@@ -1,0 +1,74 @@
+========================================================================
+Austin et al., How to Scale Your Model: Chapter 2 Verification Checks
+Python 3.13.9 | NumPy 2.5.5 | Machine arm64
+========================================================================
+
+[1] Hardware specs, ridges, and pod aggregates (book p. 19 table)
+  TPU v3  : pod=32x32    (1024 chips,  128 hosts,  2048 cores) | pod_bf16=1.434e+17 | pod_HBM= 32.77 TB | ridge_HBM=155.56 | ridge_VMEM= 7.07 | HBM/ICI_1w=  9.0x
+  TPU v4p : pod=16x16x16 (4096 chips, 1024 hosts,  8192 cores) | pod_bf16=1.126e+18 | pod_HBM=131.07 TB | ridge_HBM=229.17 | ridge_VMEM=10.42 | HBM/ICI_1w= 26.7x
+  TPU v5p : pod=16x20x28 (8960 chips, 2240 hosts, 17920 cores) | pod_bf16=4.113e+18 | pod_HBM=860.16 TB | ridge_HBM=163.93 | ridge_VMEM= 7.45 | HBM/ICI_1w= 31.1x
+  TPU v5e : pod=16x16    ( 256 chips,   32 hosts,   256 cores) | pod_bf16=5.043e+16 | pod_HBM=  4.10 TB | ridge_HBM=243.21 | ridge_VMEM=11.05 | HBM/ICI_1w= 18.0x
+  TPU v6e : pod=16x16    ( 256 chips,   32 hosts,   256 cores) | pod_bf16=2.355e+17 | pod_HBM=  8.19 TB | ridge_HBM=575.00 | ridge_VMEM=26.14 | HBM/ICI_1w= 17.8x
+  MXU clock check: 32,768 FLOPs/cycle/MXU @ 1.5 GHz = 4.9152e+13 FLOPs/s/MXU; 4 MXUs = 1.9661e+14 (table 1.97e14); int8 per MXU = 9.85e+13 (slip on p. 12 assigns full-chip 4e14 to one MXU).
+  Trillium PCIe check (fn. 9): v6e/v5e = 2.13x (text writes 'about 4x').
+
+[2] 1D/2D/3D Mesh vs Torus vs Twisted Torus (BFS cross-checked against closed forms)
+  1x1_single        : N=  1, diam= 0, avg_hops= 0.000, deg=[0,0], bisect_x=0
+  4x4_mesh          : N= 16, diam= 6, avg_hops= 2.667, deg=[2,4], bisect_x=4
+  4x4_torus         : N= 16, diam= 4, avg_hops= 2.133, deg=[4,4], bisect_x=8
+  4x4_twisted       : N= 16, diam= 3, avg_hops= 2.000, deg=[4,4], bisect_x=8
+  8x16_partial_wrap : N=128, diam=15, avg_hops= 6.677, deg=[3,4], bisect_x=16
+  16x16_mesh        : N=256, diam=30, avg_hops=10.667, deg=[2,4], bisect_x=16
+  16x16_torus       : N=256, diam=16, avg_hops= 8.031, deg=[4,4], bisect_x=32
+  16x16_twisted     : N=256, diam=12, avg_hops= 7.686, deg=[4,4], bisect_x=32
+  4x4x4_mesh        : N= 64, diam= 9, avg_hops= 3.810, deg=[3,6], bisect_x=16
+  4x4x4_torus       : N= 64, diam= 6, avg_hops= 3.048, deg=[6,6], bisect_x=32
+  4x4x4_twisted     : N= 64, diam= 5, avg_hops= 2.921, deg=[6,6], bisect_x=32
+
+[3] ICI collective cost curves (4-chip 1D ring vs open mesh, TPU v5p; exact max(T_lat, T_BW))
+  all_gather     : 64 MiB max(lat,BW) wrap=  279.6 us (lat 2 us) | open=  559.2 us (2.00x) | lat=bw crossover= 468.7 KiB
+  reduce_scatter : 64 MiB max(lat,BW) wrap=  279.6 us (lat 2 us) | open=  559.2 us (2.00x) | lat=bw crossover= 468.7 KiB
+  all_reduce     : 64 MiB max(lat,BW) wrap=  559.2 us (lat 4 us) | open= 1118.5 us (2.00x) | lat=bw crossover= 468.7 KiB
+  all_to_all     : 64 MiB max(lat,BW) wrap=   93.2 us (lat 2 us) | open=  186.4 us (2.00x) | lat=bw crossover=1406.2 KiB
+
+[4] Systolic array simulation and MXU padding / pipeline efficiency (Appendix B)
+  64x64_v5          : S=128, pad=(128,128) | spatial= 25.0%, temporal= 33.5%, combined=  8.4%
+  128x128_v5        : S=128, pad=(128,128) | spatial=100.0%, temporal= 50.2%, combined= 50.2%
+  130x130_v5        : S=128, pad=(256,256) | spatial= 25.8%, temporal= 50.6%, combined= 13.0%
+  256x256_v5        : S=128, pad=(256,256) | spatial=100.0%, temporal= 66.8%, combined= 66.8%
+  1024x1024_v5_4mxu : S=128, pad=(1024,1024) | spatial=100.0%, temporal= 89.0%, combined= 89.0%
+  128x128_v6e       : S=256, pad=(256,256) | spatial= 25.0%, temporal= 33.4%, combined=  8.4%
+  256x256_v6e       : S=256, pad=(256,256) | spatial=100.0%, temporal= 50.1%, combined= 50.1%
+  1024x1024_v6e     : S=256, pad=(1024,1024) | spatial=100.0%, temporal= 80.1%, combined= 80.1%
+
+[5] Worked exercises 2.1 through 2.6 (book pp. 19-20, Ch 12 solutions pp. 128-131)
+  Ex 2.1: 400 GB / 32 = 12.5 GB/chip | table 1.2e12 -> 10.42 ms | Sol 2.1 (1.23e12) -> 10.16 ms
+  Ex 2.2: v5e -> 32 hosts, 256 cores, 5.0432e+16 FLOPs/s, 4.096 TB | v5p -> 2240 hosts, 17920 cores, 4.1126e+18 FLOPs/s, 860.16 TB
+  Ex 2.3: v6e PCIe B_crit = 61333.33 (ceil 61334) @ 1.5e10 B/s (or 28750.0 @ 3.2e10 B/s fn. 9)
+  Ex 2.4: HBM B_crit exact=262.71 (Sol 2.4 rounded 1.3e8 -> 270.97) | VMEM B_crit exact=11.09 (64 MiB weight fits in 128 MiB VMEM)
+  Ex 2.5: 16 MiB (16.78 MB), 6 hops -> first byte 6.0 us, bw 186.41 us, total 192.41 us (Sol 2.5 rounded 1.7e7 -> 188 + 6 = 194 us)
+  Ex 2.6 (binary 16 GiB = 17.18 GB): PCIe=71.58 ms, ICI=178.96 ms, HBM=21.21 ms, FLOPs=1.40 ms | lower=178.96 ms, sum=273.15 ms
+  Ex 2.6 (book decimal 16 GB):       PCIe=66.67 ms, ICI=166.67 ms, HBM=19.75 ms, FLOPs=1.40 ms | lower=166.67 ms, sum=254.48 ms
+
+[6] Real local Apple M3 Max (arm64) C memory-hierarchy bandwidth sweep
+  Peak L1 (<=128 KiB): 168.62 GB/s | 128 MiB DRAM: 79.11 GB/s | Ratio: 2.13x
+        16 KiB: median=167.67 GB/s (IQR 161.90..168.46)
+        32 KiB: median=168.62 GB/s (IQR 162.39..170.38)
+        64 KiB: median=166.37 GB/s (IQR 163.03..169.79)
+       128 KiB: median=168.25 GB/s (IQR 166.78..168.46)
+       256 KiB: median=108.66 GB/s (IQR 108.11..110.31)
+       512 KiB: median=105.21 GB/s (IQR 104.88..106.76)
+      1024 KiB: median=105.68 GB/s (IQR 104.15..106.63)
+      2048 KiB: median=105.04 GB/s (IQR 103.38..106.59)
+      4096 KiB: median=104.88 GB/s (IQR 102.48..106.56)
+      8192 KiB: median=105.06 GB/s (IQR 101.43..106.86)
+     16384 KiB: median=100.03 GB/s (IQR 97.22..103.24)
+     32768 KiB: median= 82.22 GB/s (IQR 79.13..89.06)
+     65536 KiB: median= 81.54 GB/s (IQR 75.01..81.95)
+    131072 KiB: median= 79.11 GB/s (IQR 79.00..81.06)
+
+[7] Real local 8-device virtual JAX 2x4 mesh collective checks
+  JAX 0.12.1 (8 virtual CPU devices, 2x4 mesh): AG err=0.00e+00, AR err=0.00e+00, RS err=0.00e+00, A2A elem err=0.00e+00
+
+Wrote books/how-to-scale-your-model/data/ch02-checks.json and books/how-to-scale-your-model/assets/ch02-data.js
+ALL CH02 CHECKS PASSED

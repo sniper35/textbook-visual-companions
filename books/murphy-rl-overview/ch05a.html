@@ -1,0 +1,554 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Murphy RL Chapter 5a Companion: Games and Solution Concepts</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+  .k-one { color: #5CD0B3; } .k-two { color: #ECABC1; } .k-act { color: #FF862F; } .k-rew { color: #F0AC5F; } .k-gain { color: #E07BD2; } .k-info { color: #58C4DD; } .k-coarse { color: #CAA3E8; }
+  .widget .scroll svg { min-width: 0; }
+  @media (max-width: 700px) { .tablewrap table.data.prose th, .tablewrap table.data.prose td, .tablewrap table.data.prose td:first-child { white-space: normal; padding: 7px 5px; font-size: 12.5px; } }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>Murphy RL</b> · Chapter 5a</a>
+  <nav aria-label="Sections">
+    <a href="#s511"><span>5.1.1</span>Matrix games</a>
+    <a href="#s512"><span>5.1.2</span>States and secrets</a>
+    <a href="#s514"><span>5.1.4</span>Trees</a>
+    <a href="#s521"><span>5.2.1</span>Best response, minimax</a>
+    <a href="#s524"><span>5.2.4</span>Nash and quantal</a>
+    <a href="#s527"><span>5.2.7</span>Correlated</a>
+    <a href="#s528"><span>5.2.8</span>Pareto, welfare</a>
+    <a href="#s5211"><span>5.2.11</span>No regret</a>
+    <a href="#s5212"><span>5.2.12</span>Credit, leading</a>
+    <a href="#concepts"><span>+</span>One table</a>
+    <a href="#since"><span>+</span>Since the book</a>
+    <a href="#recap"><span>+</span>Recap</a>
+    <a href="#exercises"><span>?</span>Self-checks</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Murphy, Reinforcement Learning: An Overview (arXiv 2412.05265v5, December 2025) · Chapter 5, Sections 5.1 and 5.2 · pp. 121–133 (PDF pages are the same)</p>
+  <h1>Games and solution concepts</h1>
+  <p class="lede">With one agent, “optimal” has a clear meaning. With two, the best thing to do depends on what the other does, and that depends on you. This page builds the models of such problems with one small game, and then asks of each answer the same question: who could still do better, and what would they have to know?</p>
+  <p class="thesis">gain<sub><i>i</i></sub>(<b>π</b>) = max<sub>π′<sub><i>i</i></sub></sub> <i>U<sub>i</sub></i>(π′<sub><i>i</i></sub>, <b>π</b><sub>−<i>i</i></sub>) − <i>U<sub>i</sub></i>(<b>π</b>)<small>How much player <i>i</i> would win by changing its policy alone. At a Nash equilibrium it is zero for everyone.</small></p>
+  <p>Colours on this page: <span class="k-one">player 1, the rows</span>, <span class="k-two">player 2, the columns</span>, <span class="k-act">actions</span>, <span class="k-rew">rewards and returns</span>, <span class="k-gain">gains from deviating, regret</span>, <span class="k-info">information, beliefs and recommendations</span>. In a matrix the first number belongs to player 1 and the second to player 2. A yellow ring marks a Nash equilibrium.</p>
+  <ol class="roadmap">
+    <li><a href="#s511"><span class="n">5.1.1</span><span>Matrix games, once and repeatedly<small>Chicken, the dilemma, and what history adds</small></span></a></li>
+    <li><a href="#s512"><span class="n">5.1.2</span><span>States, and states you cannot see<small>Stochastic games and POSGs</small></span></a></li>
+    <li><a href="#s514"><span class="n">5.1.4</span><span>Trees and information sets<small>Kuhn poker in full</small></span></a></li>
+    <li><a href="#s521"><span class="n">5.2.1</span><span>Best response, minimax, exploitability<small>A linear program and a distance to equilibrium</small></span></a></li>
+    <li><a href="#s524"><span class="n">5.2.4</span><span>Nash and quantal response equilibria<small>Three equilibria in one game, and temperature</small></span></a></li>
+    <li><a href="#s527"><span class="n">5.2.7</span><span>Correlated equilibria<small>What a referee can achieve</small></span></a></li>
+    <li><a href="#s528"><span class="n">5.2.8</span><span>Pareto, welfare, fairness<small>Stable is not the same as good</small></span></a></li>
+    <li><a href="#s5211"><span class="n">5.2.11</span><span>No regret<small>The average converges, the last policy need not</small></span></a></li>
+    <li><a href="#s5212"><span class="n">5.2.12</span><span>Shapley values and Stackelberg<small>Who deserves the credit, and who should move first</small></span></a></li>
+  </ol>
+</header>
+
+<!-- ============================================================ 5.1, 5.1.1 -->
+<section id="s511">
+  <h2><span class="sec">5.1 and 5.1.1 · pp. 121–123</span>Matrix games</h2>
+  <p>Environments with several agents are called <b>games</b>, also when nobody is playing. An agent is a <b>player</b> and a policy a <b>strategy</b>. Game theory usually assumes that the rules are known and asks what to compute. Multi-agent RL assumes that they are unknown and learns by interaction. The relation is that of dynamic programming to RL. This page computes. The learning algorithms are on <a href="ch05b.html">the next page</a>.</p>
+  <p>A <b>normal-form game</b> is a single interaction of <i>n</i> players. Player <i>i</i> draws an action <i>a<sub>i</sub></i> from its policy π<sub><i>i</i></sub>, all at the same time. The <b>joint action</b> <b>a</b> = (<i>a</i><sub>1</sub>, …, <i>a<sub>n</sub></i>) decides everybody’s reward <i>r<sub>i</sub></i> = <i>R<sub>i</sub></i>(<b>a</b>). For two players the rewards fit in a matrix.</p>
+  <figure id="s-matrix" class="wide"><figcaption><b>Scene 1</b>Four matrix games, and their returns as points in a plane</figcaption></figure>
+  <p>The three families of the survey are visible in the plane. In a <b>zero-sum game</b> the rewards of every cell add up to 0. In a <b>common-payoff game</b> they are equal for all players. A <b>general-sum game</b> has no restriction. For 2 by 2 games one can even count. If each player ranks the four cells strictly, there are 78 games that differ in more than the naming of rows, columns and players, and 726 if ties are allowed. We enumerated both and found the survey’s numbers. In 21 of the 78 the two players agree on the best cell, which the survey calls <b>no-conflict</b> games.</p>
+  <div class="note book">
+    <span class="tag">Table 5.1 · p. 122</span>
+    <p>Two cells are misprinted. In the battle of the sexes the cell (O, O) reads “2,)” and should be 2,1: the row player prefers opera, and both prefer company. In the prisoner’s dilemma the cell (D, C) reads “0,5” and should be 0,−5. The text beside the table describes the mirror image correctly, five years for the one who stays silent and none for the other. We use the corrected tables.</p>
+  </div>
+  <p>A <b>repeated matrix game</b> plays the same matrix again and again. It is to games what a bandit is to MDPs: one state, many rounds. What is new is the <b>history</b> <b>h</b><sub><i>t</i></sub> = (<b>a</b><sub>0</sub>, …, <b>a</b><sub><i>t</i>−1</sub>), on which a policy π<sub><i>i</i></sub>(<i>a<sup>i</sup><sub>t</sub></i> | <b>h</b><sub><i>t</i></sub>) may depend. <b>Tit-for-tat</b> uses its last entry only: do what the other did a round ago. Scene 2 shows with two rounds what a look back can achieve. <a href="#s-pareto">Scene 12</a> returns to tit-for-tat.</p>
+</section>
+
+<!-- ============================================================ 5.1.2, 5.1.3 -->
+<section id="s512">
+  <h2><span class="sec">5.1.2 and 5.1.3 · pp. 123–125</span>States, and states you cannot see</h2>
+  <h3>5.1.2 Stochastic games</h3>
+  <p>A <b>stochastic game</b> is an MDP with several players. There is a set of states, the joint action moves the state, 𝒯(<i>s</i><sub><i>t</i>+1</sub> | <i>s<sub>t</sub></i>, <b>a</b><sub><i>t</i></sub>), and each player has its own reward <i>R<sub>i</sub></i>(<i>s</i>, <b>a</b>, <i>s</i>′). If the next state depends on the past only through the current state and joint action, as here, it is called a <b>Markov game</b>. The players draw their actions independently given the history:</p>
+  <p class="eq"><b>π</b>(<b>a</b><sub><i>t</i></sub> | <b>h</b><sub><i>t</i></sub>) = ∏<sub><i>i</i></sub> π<sub><i>i</i></sub>(<i>a<sup>i</sup><sub>t</sub></i> | <b>h</b><sub><i>t</i></sub>) <span class="no">(5.2)</span></p>
+  <figure id="s-rounds" class="wide"><figcaption><b>Scene 2</b>Chicken once, twice, and twice with a crash that lasts</figcaption></figure>
+  <p>With one state the stochastic game is a repeated game, and with one player it is an MDP. If the others’ policies are fixed and depend only on the current state, the remaining player faces an MDP on the same states too. (Against a policy that looks back, like tit-for-tat, the history it uses has to be part of the state.) The transitions are an average over what the others do:</p>
+  <p class="eq">𝒯<sub><i>i</i></sub>(<i>s</i><sub><i>t</i>+1</sub> | <i>s<sub>t</sub></i>, <i>a<sup>i</sup><sub>t</sub></i>) = ∑<sub><b>a</b><sup>−<i>i</i></sup><sub><i>t</i></sub></sub> 𝒯(<i>s</i><sub><i>t</i>+1</sub> | <i>s<sub>t</sub></i>, (<i>a<sup>i</sup><sub>t</sub></i>, <b>a</b><sup>−<i>i</i></sup><sub><i>t</i></sub>))</p>
+  <p class="eq">&nbsp;&nbsp; × ∏<sub><i>j</i>≠<i>i</i></sub> <span class="k-two">π<sub><i>j</i></sub>(<i>a<sup>j</sup><sub>t</sub></i> | <i>s<sub>t</sub></i>)</span> <span class="no">(5.3)</span></p>
+  <p>This formula contains the main difficulty of multi-agent learning. When the others learn, π<sub><i>j</i></sub> changes, and with it the MDP that agent <i>i</i> is trying to solve. The environment is stationary and looks <b>non-stationary</b> from inside.</p>
+
+  <h3>5.1.3 Partially observed stochastic games</h3>
+  <p>In a <b>POSG</b> nobody is shown the state. Player <i>i</i> receives an observation <i>o<sup>i</sup></i> from 𝒪<sub><i>i</i></sub>(<i>o<sup>i</sup></i><sub><i>t</i>+1</sub> | <i>s</i><sub><i>t</i>+1</sub>, <b>a</b><sub><i>t</i></sub>) and acts on its own history of actions and observations <i>h<sup>i</sup><sub>t</sub></i>. The loop is: every player acts, the state moves, every player gets its observation and reward, every player updates its history. A player’s aim is its expected sum of rewards. The value functions come in two kinds, given the joint history (5.4), (5.6), and given only what the player itself has seen (5.5), (5.7), where the rest is averaged out.</p>
+  <figure id="s-ice" class="wide"><figcaption><b>Scene 3</b>Chicken as a tree, and a road that only one driver can see</figcaption></figure>
+  <p>From one player’s seat the world is a stream of observations. The survey writes its distribution with the player’s own estimates of the others’ policies, the dynamics and the sensor, in (5.8) to (5.10). The formulas multiply a belief about the hidden state by a prediction of the others’ actions. That is an approximation, unless those actions tell nothing about the state. In poker they do. In the equilibrium of <a href="#s-kuhn">Scene 4</a> with <i>t</i> = 1/3, a player 2 who holds the queen should expect “king and bet” with probability 1/2. The product of the separate probabilities gives 1/3.</p>
+  <p>Two special cases have names. If all players have the same reward function, the game is a <b>Dec-POMDP</b>, which can only express cooperation. A <b>factored-observation stochastic game</b> (FOSG) splits each observation into a public and a private part. What is public is seen by all, and all know that: it is <b>common knowledge</b>. Keeping the two apart is important for solving games such as poker and Hanabi tractably.</p>
+  <div class="note book">
+    <span class="tag">Section 5.1.3 · p. 123, and (5.12), (5.15) · p. 127</span>
+    <p>“A Dec-POMDP is a special case of a POMDP” should say POSG. A Dec-POMDP has several decision makers with different information, and a POMDP has one.</p>
+    <p>Equation (5.12) gives the probability of a full history as μ(<i>s</i><sub>0</sub>) 𝒪<sup>0</sup>(<b>o</b><sub>0</sub> | <i>s</i><sub>0</sub>) times a product that starts at <i>k</i> = 1. The survey mixes two ways of counting here: the full history is defined from <i>k</i> = 1, but (5.12) begins with <i>s</i><sub>0</sub> and <b>o</b><sub>0</sub>, and the rewards in (5.13) are summed from <i>k</i> = 0. With these the product has to start at <i>k</i> = 0 too. Otherwise the first joint action and the first transition have no probability. For two rounds of the crash game of Scene 2 with uniform policies the product from <i>k</i> = 1 adds up to 8 over all histories that start with <i>s</i><sub>0</sub>, and from <i>k</i> = 0 to 1. In (5.15) the subscript of <i>R<sub>u</sub></i> should be <i>i</i>.</p>
+  </div>
+</section>
+
+<!-- ============================================================ 5.1.4 -->
+<section id="s514">
+  <h2><span class="sec">5.1.4 · pp. 125–126</span>Extensive-form games</h2>
+  <p>Game theory often draws a game as a tree. Each node is the whole history of actions so far, and a <b>chance player</b> stands for nature. This is the <b>extensive form</b>. If a player cannot see something, some nodes look the same to it. They form an <b>information set</b>, and the policy assigns one distribution over actions to the set. A game without hidden moves has <b>perfect information</b>, like chess. Poker has <b>imperfect information</b>. If the others’ payoffs or types are unknown, the game has <b>incomplete information</b>, and the player needs a belief about them, as in a Bayes-adaptive POMDP.</p>
+  <figure id="s-kuhn" class="wide"><figcaption><b>Scene 4</b>Kuhn poker with all twelve information sets, after Figure 5.3</figcaption></figure>
+  <p>Trees and matrices describe the same games. To turn a tree into a normal-form game, make one row of every <b>deterministic policy</b>, that is, of every way to choose an action for each information set. An FOSG becomes a tree by unrolling it over time. The cost is size: six sets with two actions give 64 rows in this tiny game. The value of −1/18 for player 1 comes out of the 64 by 64 matrix, and the policies in the table reach it in the tree.</p>
+</section>
+
+<!-- ============================================================ 5.2.1 to 5.2.3 -->
+<section id="s521">
+  <h2><span class="sec">5.2.1 to 5.2.3 · pp. 126–128</span>Best response, minimax and exploitability</h2>
+  <h3>5.2.1 Best response</h3>
+  <p>Let <i>U<sub>i</sub></i>(<b>π</b>) be the expected return of player <i>i</i> when all follow the joint policy <b>π</b>. Everything in this section is built from one operation. Fix all other policies, <b>π</b><sub>−<i>i</i></sub>, and optimise your own:</p>
+  <p class="eq">BR<sub><i>i</i></sub>(<b>π</b><sub>−<i>i</i></sub>) = argmax<sub>π<sub><i>i</i></sub></sub> <i>U<sub>i</sub></i>((π<sub><i>i</i></sub>, <b>π</b><sub>−<i>i</i></sub>)) <span class="no">(5.17)</span></p>
+  <p>For fixed opponents this is a single-agent problem, and a deterministic best response always exists. In a matrix game it is the best row. In a tree it takes some care, because one action must serve all nodes of an information set.</p>
+  <figure id="s-br" class="wide"><figcaption><b>Scene 5</b>A best response in Kuhn poker, one set at a time</figcaption></figure>
+  <p class="listing-cap"><b>Code</b><code>code/ch05a_examples.py</code> · evaluating policies and responding to them in a tree</p>
+  <pre class="listing" data-lang="py" data-src="code/ch05a_examples.py#efg">def expected(tree, pi):
+    """(U1, U2) when both players follow pi."""
+    if tree[0] == 'leaf':
+        return np.array(tree[1], float)
+    if tree[0] == 'chance':
+        return sum(p * expected(child, pi) for p, child in tree[1])
+    _, _, info, children = tree
+    return sum(pi[info][a] * expected(child, pi) for a, child in children.items())
+
+
+def best_response(tree, i, pi):
+    """Player i's best response to the others in pi: one action for each information set."""
+    nodes, choice = {}, {}                             # info -&gt; [(weight, node)], info -&gt; action
+
+    def collect(node, w):                              # w: chance times the others' probabilities
+        if node[0] == 'chance':
+            for p, child in node[1]:
+                collect(child, w * p)
+        elif node[0] == 'move':
+            _, player, info, children = node
+            if player == i:
+                nodes.setdefault(info, []).append((w, node))
+            for a, child in children.items():
+                collect(child, w if player == i else w * pi[info][a])
+
+    def value(node):
+        if node[0] == 'leaf':
+            return node[1][i]
+        if node[0] == 'chance':
+            return sum(p * value(child) for p, child in node[1])
+        _, player, info, children = node
+        if player != i:
+            return sum(pi[info][a] * value(child) for a, child in children.items())
+        if info not in choice:                         # decide once for the whole set
+            score = {a: sum(w * value(n[3][a]) for w, n in nodes[info]) for a in children}
+            choice[info] = max(score, key=score.get)
+        return value(children[choice[info]])
+    collect(tree, 1.0)
+    v = value(tree)
+    for info in nodes:                                 # sets that this policy itself never reaches
+        value(nodes[info][0][1])
+    return choice, v</pre>
+  <p>We checked it against all 64 deterministic policies of each player. In large games the tree cannot be visited, and a best response is itself approximated by training an RL agent against the frozen opponents. The result is then a lower bound on what a true best response would win, so a policy may look safer than it is. <a href="#sc2">Self-check 2</a> shows an error in the other direction.</p>
+
+  <h3>5.2.2 Minimax</h3>
+  <p>In a two-player zero-sum game, player 2’s best response is whatever hurts player 1 most. A careful player 1 therefore maximises its worst case. Player 2 does the same with the roles exchanged. Von Neumann showed in 1928 that the two values agree:</p>
+  <p class="eq"><i>U</i><sub>1</sub>(<b>π</b>) = max<sub>π′<sub>1</sub></sub> min<sub>π′<sub>2</sub></sub> <i>U</i><sub>1</sub>(π′<sub>1</sub>, π′<sub>2</sub>) <span class="no">(5.18)</span></p>
+  <p class="eq">&nbsp;&nbsp; = min<sub>π′<sub>2</sub></sub> max<sub>π′<sub>1</sub></sub> <i>U</i><sub>1</sub>(π′<sub>1</sub>, π′<sub>2</sub>) <span class="no">(5.19)</span></p>
+  <p>The opponent may know the policy π′<sub>1</sub>. It does not see the action that is drawn from it. A mixed policy is useful exactly because of this difference.</p>
+  <figure id="s-minimax" class="wide"><figcaption><b>Scene 6</b>Raise the floor until it meets the ceiling</figcaption></figure>
+  <p class="listing-cap"><b>Code</b><code>code/ch05a_examples.py</code> · the linear program</p>
+  <pre class="listing" data-lang="py" data-src="code/ch05a_examples.py#minimax">def solve_zero_sum(A):
+    """Player 1's half of (5.18): choose x and a floor v, and push the floor up.
+    Constraints: (x @ A)[j] &gt;= v for every pure reply j. Returns x, y, v."""
+    def best_floor(M):
+        m, n = M.shape
+        res = linprog(c=np.r_[np.zeros(m), -1.0],                    # maximise v
+                      A_ub=np.c_[-M.T, np.ones(n)], b_ub=np.zeros(n),
+                      A_eq=[np.r_[np.ones(m), 0.0]], b_eq=[1.0],
+                      bounds=[(0, None)] * m + [(None, None)])
+        return res.x[:m], res.x[m]
+    x, v = best_floor(A)
+    y, w = best_floor(-A.T)                                          # player 2 earns -A
+    assert abs(v + w) &lt; 1e-8                                         # max min = min max
+    return x, y, v</pre>
+  <p>For this game the solver returns (½, ½) and (⅜, ⅝, 0). We turned both into fractions and checked in exact arithmetic that this floor and this ceiling are both ½. That proves optimality without trusting the solver. For games with perfect information, such as chess or Go, no matrix is needed. Dynamic programming from the end of the game finds the minimax policy, and minimax search does this to a limited depth with a heuristic at the leaves.</p>
+
+  <h3>5.2.3 Exploitability</h3>
+  <p>How far is a pair of policies from the minimax solution? With <i>J</i> for player 1’s expected reward, the <b>exploitability</b> is</p>
+  <p class="eq">½ [ max<sub>π′<sub>1</sub></sub> <i>J</i>(π′<sub>1</sub>, π<sub>2</sub>) − min<sub>π′<sub>2</sub></sub> <i>J</i>(π<sub>1</sub>, π′<sub>2</sub>) ] <span class="no">(5.21)</span></p>
+  <p>and for any number of players and any rewards, <b>NashConv</b> adds up the gains from deviating:</p>
+  <p class="eq">NashConv(<b>π</b>) = ∑<sub><i>i</i></sub> δ<sub><i>i</i></sub>(<b>π</b>) <span class="no">(5.25)</span></p>
+  <p class="eq">δ<sub><i>i</i></sub>(<b>π</b>) = <i>u<sub>i</sub></i>(π<sup><i>b</i></sup><sub><i>i</i></sub>, <b>π</b><sub>−<i>i</i></sub>) − <i>u<sub>i</sub></i>(<b>π</b>) <span class="no">(5.26)</span></p>
+  <p>where π<sup><i>b</i></sup><sub><i>i</i></sub> is a best response. In a two-player zero-sum game the current returns cancel in the sum, and NashConv is twice the exploitability. Papers use both numbers, so check which one a plot shows.</p>
+  <figure id="s-exploit" class="wide"><figcaption><b>Scene 7</b>Gains, NashConv and exploitability in rock, paper, scissors</figcaption></figure>
+  <p class="listing-cap"><b>Code</b><code>code/ch05a_examples.py</code> · gains, NashConv, exploitability</p>
+  <pre class="listing" data-lang="py" data-src="code/ch05a_examples.py#nashconv">def returns(A, B, x, y):
+    return x @ A @ y, x @ B @ y
+
+
+def gains(A, B, x, y):
+    """delta_i of (5.26): what each player would gain by switching to a best response, alone."""
+    u1, u2 = returns(A, B, x, y)
+    return (A @ y).max() - u1, (x @ B).max() - u2
+
+
+def nash_conv(A, B, x, y):
+    return sum(gains(A, B, x, y))
+
+
+def exploitability(A, x, y):
+    """(5.21), for a zero-sum game with rewards A for player 1."""
+    return ((A @ y).max() - (x @ A).min()) / 2</pre>
+  <div class="note book">
+    <span class="tag">The sentence below (5.21) · p. 128</span>
+    <p>The formula is right. The sentence explains it as “the expected return of π<sub><i>i</i></sub> playing against a best response to π<sub><i>i</i></sub>, averaged over both players”. That is the negative of the formula. If both always play rock, each policy earns −1 against its best response, and (5.21) gives +1. Two readings do match: the average return <i>of the best responses</i>, or the average loss of the policies against them.</p>
+  </div>
+</section>
+
+<!-- ============================================================ 5.2.4 to 5.2.6 -->
+<section id="s524">
+  <h2><span class="sec">5.2.4 to 5.2.6 · pp. 128–129</span>Nash equilibrium and its soft relatives</h2>
+  <h3>5.2.4 Nash equilibrium</h3>
+  <p>In a general-sum game the other player is no longer out to hurt you, and the worst case is the wrong guide. The idea of mutual best responses survives. A joint policy is a <b>Nash equilibrium</b> if no player can gain by changing its own policy while the others keep theirs:</p>
+  <p class="eq">for all <i>i</i> and π′<sub><i>i</i></sub>: &nbsp; <i>U<sub>i</sub></i>(π′<sub><i>i</i></sub>, <b>π</b><sub>−<i>i</i></sub>) ≤ <i>U<sub>i</sub></i>(<b>π</b>) <span class="no">(5.22)</span></p>
+  <p>Nash proved in 1950 that every finite normal-form game has one, if mixed policies are allowed.</p>
+  <figure id="s-nash" class="wide"><figcaption><b>Scene 8</b>Best-response curves cross at the equilibria</figcaption></figure>
+  <p>The battle of the sexes looks like Chicken from this angle. It has the equilibria (Opera, Opera) and (Football, Football), and a mixed one in which each player chooses its own favourite with probability 2/3. The mixed one pays 2/3 to each, less than the 1 that even the less lucky player gets in a pure one. Rock, paper, scissors has only the uniform equilibrium.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch05a_examples.py</code> · all equilibria of a small game, by the indifference condition</p>
+  <pre class="listing" data-lang="py" data-src="code/ch05a_examples.py#nash">def all_nash(A, B):
+    """Every equilibrium with equally large supports, as fractions (that is all, without ties)."""
+    A, B = ([[Fraction(int(v)) for v in row] for row in M.tolist()] for M in (A, B))
+    m, n, found = len(A), len(A[0]), []
+
+    def indifferent(M, mine, theirs):
+        """Their mix z on `theirs`, and my value v, such that all my actions in `mine` earn v."""
+        rows = [[M[i][j] for j in theirs] + [Fraction(-1)] for i in mine]
+        rows.append([Fraction(1)] * len(theirs) + [Fraction(0)])
+        return _solve(rows, [Fraction(0)] * len(mine) + [Fraction(1)])
+    Bt = [list(col) for col in zip(*B)]
+    for k in range(1, min(m, n) + 1):
+        for I in itertools.combinations(range(m), k):
+            for J in itertools.combinations(range(n), k):
+                y, x = indifferent(A, I, J), indifferent(Bt, J, I)
+                if y is None or x is None or min(x[:-1] + y[:-1]) &lt;= 0:
+                    continue
+                X = [x[I.index(i)] if i in I else Fraction(0) for i in range(m)]
+                Y = [y[J.index(j)] if j in J else Fraction(0) for j in range(n)]
+                if (all(sum(A[i][j] * Y[j] for j in range(n)) &lt;= y[-1] for i in range(m))
+                        and all(sum(B[i][j] * X[i] for i in range(m)) &lt;= x[-1] for j in range(n))):
+                    found.append((X, Y))
+    return found</pre>
+  <p>The function guesses which actions are used, solves linear equations for mixes that make the other side indifferent, and keeps the solutions that no unused action beats. The number of guesses grows exponentially. In general, finding a Nash equilibrium is <b>PPAD-complete</b>, which suggests that no efficient method exists for all games. For two-player zero-sum games the linear program of Scene 6 is efficient.</p>
+  <p>The survey also quotes a result of Kalai and Lehrer: players who update beliefs about each other by Bayes’ rule, and best-respond to them, end up at a Nash equilibrium. The <a href="https://econometricsociety.org/publications/econometrica/1993/09/01/rational-learning-leads-nash-equilibrium">abstract of their paper</a> (1993, we read only that) adds what one should not forget. The initial beliefs must be compatible with the strategies that are actually played, and the equilibrium is one of the infinitely repeated game, not of the single round.</p>
+  <figure id="w-pair" class="widget wide"><figcaption><b>Explore</b>Any pair of policies in five small games</figcaption></figure>
+
+  <h3>5.2.5 Approximate Nash equilibrium</h3>
+  <p>Computed policies are never exact. A joint policy is an <b>ε-Nash equilibrium</b> if no player can gain more than ε, (5.23). Small gains do not mean that the returns are close to those of an equilibrium. In the game (5.24) the only Nash equilibrium is (A, C) with returns 100 and 100. At (B, D) player 1 gains nothing by moving and player 2 gains 1, so it is an ε-equilibrium for ε = 1, and it pays 1 and 1. You can load this game in the figure above.</p>
+
+  <h3>5.2.6 Quantal response equilibrium</h3>
+  <p>People, and policies trained with an entropy bonus, do not always pick the best action. They pick better actions more often. Given the action values <i>q</i> against the current opponents, the <b>α-soft</b> optimal policy is</p>
+  <p class="eq">π = argmax<sub>π′</sub> E<sub><i>A</i>~π′</sub>[<i>q</i>(<i>A</i>)] + α ℍ(π′) <span class="no">(5.27)</span></p>
+  <p class="eq">so that π(<i>a</i>) ∝ exp(<i>q</i>(<i>a</i>)/α)</p>
+  <p>It is the softmax of <a href="ch03c.html">RL as inference</a>. If every player’s policy is the soft response to the others, we have a <b>quantal response equilibrium</b> (QRE). Another reading gives the same formula: each player knows its payoffs up to private noise of Gumbel type with scale α and takes the best. For values 14/3 and 5 with α = 0.5 the softmax is 0.661, and in a million noisy choices the share was 0.660.</p>
+  <figure id="s-qre" class="wide"><figcaption><b>Scene 9</b>From one soft equilibrium to three sharp ones</figcaption></figure>
+  <p>The bound in the last step has a short proof. The soft response maximises value plus α times entropy, so a best response can be better in value by at most α times the entropy that is given up, and entropy is at most log |𝒜|. Thus NashConv ≤ α ∑<sub><i>i</i></sub> log |𝒜<sub><i>i</i></sub>|. The survey defines the QRE for two-player zero-sum games and notes that it helps to design algorithms that converge to a unique equilibrium. Uniqueness is guaranteed in these games, and the scene shows that Chicken lacks it below α = 0.729. If the softmax is applied at every decision point of a tree, the survey speaks of an <b>agent QRE</b>.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch05a_examples.py</code> · following a quantal response equilibrium as the temperature falls</p>
+  <pre class="listing" data-lang="py" data-src="code/ch05a_examples.py#qre">def soft_response(q, alpha):
+    """The maximiser of (5.27): expected value plus alpha times entropy."""
+    e = np.exp((q - q.max()) / alpha)
+    return e / e.sum()
+
+
+def qre(A, B, alphas):
+    """Follow the quantal response equilibrium from a warm alpha down to a cold one. The first guess
+    is uniform play; each solution starts the search at the next alpha. alphas: decreasing."""
+    m, n = A.shape
+    z, path = np.r_[np.full(m, 1 / m), np.full(n, 1 / n)], []
+    for alpha in alphas:
+        def residual(z):
+            x, y = z[:m], z[m:]
+            return np.r_[x - soft_response(A @ y, alpha), y - soft_response(x @ B, alpha)]
+        z = fsolve(residual, z, xtol=1e-11)
+        assert np.abs(residual(z)).max() &lt; 1e-9
+        path.append((z[:m], z[m:]))
+    return path</pre>
+</section>
+
+<!-- ============================================================ 5.2.7 -->
+<section id="s527">
+  <h2><span class="sec">5.2.7 · pp. 129–130</span>Correlated equilibrium</h2>
+  <p>So far the players randomise separately. Suppose that a referee draws a joint action from a distribution π<sub><i>c</i></sub>(<b>a</b>) that everybody knows, and whispers to each player its own part. A player may obey, or replace each recommendation by another action with a map ξ<sub><i>i</i></sub>. If no map helps, π<sub><i>c</i></sub> is a <b>correlated equilibrium</b> (CE):</p>
+  <p class="eq">∑<sub><b>a</b></sub> <span class="k-info">π<sub><i>c</i></sub>(<b>a</b>)</span> <i>R<sub>i</sub></i>((ξ<sub><i>i</i></sub>(<i>a<sup>i</sup></i>), <i>a</i><sup>−<i>i</i></sup>)) ≤ ∑<sub><b>a</b></sub> <span class="k-info">π<sub><i>c</i></sub>(<b>a</b>)</span> <i>R<sub>i</sub></i>(<b>a</b>) <span class="no">(5.28)</span></p>
+  <p>Every Nash equilibrium is a CE whose table is a product. The converse fails, as a traffic light shows.</p>
+  <figure id="s-ce" class="wide"><figcaption><b>Scene 10</b>A referee for Chicken, and all referees that are obeyed</figcaption></figure>
+  <figure id="w-referee" class="widget wide"><figcaption><b>Explore</b>Be the referee</figcaption></figure>
+  <div class="note book">
+    <span class="tag">“There is 1 CE” · p. 130</span>
+    <p>The referee with one third on each of (L, L), (S, L) and (L, S) is a correct example, and its return of 5 is right. It is not the only one. The section itself says that the CE contain all Nash equilibria, which makes three more, and every mixture of CE is a CE. There are infinitely many. The one with the largest sum of returns pays 5.25 to each driver, with weights ½, ¼ and ¼. Also, the text checks only the recommendation to leave. For a proof the recommendation to stay is needed too: 7 against 6. The mixed equilibrium pays 14/3 = 4.67, which the survey cuts to 4.66.</p>
+  </div>
+  <p>The constraints are linear in π<sub><i>c</i></sub>, one for each player, each recommended action and each replacement. Therefore a CE with any linear goal is found by a linear program, also with many players, as long as the table fits into memory. That is much easier than finding the best Nash equilibrium.</p>
+  <p>If the players must decide <i>before</i> they hear their recommendation, fewer deviations are possible and more referees pass. The result is a <b>coarse correlated equilibrium</b> (CCE). The survey does not define it. We add it here because Section 5.2.11 needs it.</p>
+  <figure id="s-cce" class="wide"><figcaption><b>Scene 11</b>Before or after the recommendation: coarse and correlated equilibria</figcaption></figure>
+  <p>With two actions per player the two notions coincide: switching to a fixed action <i>b</i> changes something only when the other action was recommended. So the blue region of Scene 10 is also the set of coarse equilibria of Chicken. A difference needs three actions.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch05a_examples.py</code> · both kinds of equilibrium as a linear program</p>
+  <pre class="listing" data-lang="py" data-src="code/ch05a_examples.py#ce">def obedience(A, B, coarse=False):
+    """Rows g with g @ pi_c.ravel() &lt;= 0, one per possible deviation.
+    CE:  told a, play b instead (the deviator has seen its recommendation).
+    CCE: play b whatever would have been told (it decides before the draw)."""
+    m, n = A.shape
+    G = []
+    for U, k in ((A, m), (B.T, n)):                    # U[own action, other's action]
+        for b in range(k):
+            swap = [np.where(np.arange(k)[:, None] == a, U[b] - U, 0.0) for a in range(k)]
+            swap = [sum(swap)] if coarse else [s for a, s in enumerate(swap) if a != b]
+            G += [(s if U is A else s.T).ravel() for s in swap]
+    return np.array(G)
+
+
+def correlated(A, B, w1=1.0, w2=1.0, coarse=False):
+    """The (coarse) correlated equilibrium with the largest w1 * U1 + w2 * U2."""
+    G = obedience(A, B, coarse)
+    res = linprog(-(w1 * A + w2 * B).ravel(), A_ub=G, b_ub=np.zeros(len(G)),
+                  A_eq=np.ones((1, A.size)), b_eq=[1.0], bounds=(0, None))
+    return res.x.reshape(A.shape)</pre>
+</section>
+
+<!-- ============================================================ 5.2.8 to 5.2.10 -->
+<section id="s528">
+  <h2><span class="sec">5.2.8 to 5.2.10 · pp. 130–131</span>What equilibria do not promise</h2>
+  <p>The survey lists three limits of equilibrium solutions. They need not maximise anybody’s return. There may be many, even infinitely many, with different returns. And the condition is silent about histories that the equilibrium never reaches, which matters when agents still learn or make mistakes. The last scene of this page shows the third limit. For the first, two more definitions help.</p>
+  <p>A joint policy <b>π</b> is <b>Pareto dominated</b> by <b>π</b>′ if</p>
+  <p class="eq">for all <i>i</i>: <i>U<sub>i</sub></i>(<b>π</b>′) ≥ <i>U<sub>i</sub></i>(<b>π</b>)</p>
+  <p class="eq">and for some <i>i</i>: <i>U<sub>i</sub></i>(<b>π</b>′) &gt; <i>U<sub>i</sub></i>(<b>π</b>) <span class="no">(5.31)</span></p>
+  <p>It is <b>Pareto optimal</b> if nothing dominates it. Here the players may change their policies together. Many points can be Pareto optimal, so one adds a criterion. <b>Welfare</b> is the sum of the returns, and <b>fairness</b> in the survey’s sense is their product:</p>
+  <p class="eq"><i>W</i>(<b>π</b>) = ∑<sub><i>i</i></sub> <i>U<sub>i</sub></i>(<b>π</b>), &nbsp; <i>F</i>(<b>π</b>) = ∏<sub><i>i</i></sub> <i>U<sub>i</sub></i>(<b>π</b>) <span class="no">(5.32), (5.33)</span></p>
+  <figure id="s-pareto" class="wide"><figcaption><b>Scene 12</b>Pareto, welfare and fairness against equilibrium, and a way out of the dilemma</figcaption></figure>
+  <p>A welfare-optimal policy is always Pareto optimal, since a dominating policy would have a larger sum. The converse fails: (7, 2) is Pareto optimal in Chicken and has welfare 9, not 12. For the battle of the sexes the survey’s fair solution is to go to the opera together half of the time and to football the other half. This needs a joint distribution, for example a common coin. Its product is 1.5 · 1.5 = 2.25. Two independent policies reach at most 2.</p>
+  <p>Repetition with a discount γ close enough to 1 makes the fear of punishment outweigh the gain, also for a selfish player. In our dilemma, defecting once against tit-for-tat gains 1 now and loses 4γ a round later. Defecting for ever turns −1/(1 − γ) into −3γ/(1 − γ). The second is harder to deter and gives the threshold 1/3. The statement concerns Nash equilibria of the repeated game. In a known, finite number of rounds the argument breaks down from the last round backwards, because defecting is better in the last round whatever happened before, and nothing can push a player who defects below the −3 of (D, D).</p>
+</section>
+
+<!-- ============================================================ 5.2.11 -->
+<section id="s5211">
+  <h2><span class="sec">5.2.11 · pp. 131–132</span>No regret</h2>
+  <p>The concepts so far describe a finished joint policy. <b>Regret</b> looks at a player who learns. After <i>E</i> rounds, compare what it earned with the best single action in hindsight, with the others’ actions left as they were:</p>
+  <p class="eq"><span class="k-gain">Regret<sup><i>E</i></sup><sub><i>i</i></sub></span> = max<sub><i>a<sup>i</sup></i></sub> ∑<sub><i>e</i>=1..<i>E</i></sub> [<i>R<sub>i</sub></i>((<i>a<sup>i</sup></i>, <b>a</b><sup>−<i>i</i></sup><sub><i>e</i></sub>)) − <i>R<sub>i</sub></i>(<b>a</b><sub><i>e</i></sub>)] <span class="no">(5.34)</span></p>
+  <p>With policies in place of actions this is (5.35). A player has <b>no regret</b> if the average Regret/<i>E</i> tends to 0 or below, (5.36). Some learning rules achieve this against any opponent. One of them is <b>regret matching</b>.</p>
+  <figure id="s-regret" class="wide"><figcaption><b>Scene 13</b>Regret matching: the average policy and the current one</figcaption></figure>
+  <p>Why does the average converge? Write <i>x̄</i> and <i>ȳ</i> for the average policies. Player 1’s average regret is max<sub><i>a</i></sub> <i>J</i>(<i>a</i>, <i>ȳ</i>) minus the average of <i>J</i>, and player 2’s is the average of <i>J</i> minus min<sub><i>b</i></sub> <i>J</i>(<i>x̄</i>, <i>b</i>). In the sum the average of <i>J</i> cancels, and what is left is the NashConv of (<i>x̄</i>, <i>ȳ</i>). So in a two-player zero-sum game</p>
+  <p class="eq">NashConv(<i>x̄</i>, <i>ȳ</i>) = (<span class="k-gain">Regret<sub>1</sub></span> + <span class="k-gain">Regret<sub>2</sub></span>) / <i>E</i></p>
+  <p>The two sides agree to 10<sup>−14</sup> in our run. The identity says nothing about the policies of the last round, and in our run they stay far away.</p>
+  <figure id="w-regret" class="widget wide"><figcaption><b>Measured</b>The average gets close, the current policies do not</figcaption></figure>
+  <p class="listing-cap"><b>Code</b><code>code/ch05a_examples.py</code> · regret matching for both players</p>
+  <pre class="listing" data-lang="py" data-src="code/ch05a_examples.py#regret">def regret_matching(A, B, T, R1, R2, average_from=0):
+    """Both players play each action in proportion to its positive regret. R1, R2: starting regrets.
+    Expected rewards, so nothing is random. Returns policies xs, ys [T, actions]."""
+    def policy(R):
+        pos = np.maximum(R, 0)
+        return pos / pos.sum() if pos.sum() &gt; 0 else np.full(len(R), 1 / len(R))
+    R1, R2, xs, ys = np.array(R1, float), np.array(R2, float), [], []
+    for _ in range(T):
+        x, y = policy(R1), policy(R2)
+        q1, q2 = A @ y, x @ B                          # what each action would have earned
+        R1 += q1 - x @ q1                              # (5.35), one term per action
+        R2 += q2 - y @ q2
+        xs.append(x)
+        ys.append(y)
+    return np.array(xs), np.array(ys)</pre>
+  <p>With sampled actions the picture is the same. After 10,000 rounds the average policies had a NashConv of 0.030 (standard error 0.001, 40 seeds) and the current ones 1.84 (0.07). On a second batch of 40 new seeds the numbers were 0.027 (0.002) and 1.83 (0.08). With this rule one has to store an average, and for neural networks that is awkward. How <a href="ch05b.html">CFR and its relatives</a> deal with this in trees is a topic of the next page.</p>
+  <p>In general-sum games the averages of the separate policies have no such guarantee. The <b>joint</b> play has a weaker one. Let <i>J</i> be the average over rounds of the joint distribution. What player <i>i</i> would gain by always playing <i>b</i> is, by definition, its average regret for <i>b</i>. If nobody has regret, nobody gains from a fixed action, so <i>J</i> approaches the set of <b>coarse correlated equilibria</b>.</p>
+  <figure id="s-general" class="wide"><figcaption><b>Scene 14</b>What no regret leads to when the game is not zero-sum</figcaption></figure>
+  <p>In this run the NashConv of the two average policies, played independently, was 0.29 after 20,000 rounds, while the gain of the joint play from fixed deviations had fallen to 0.0004. A stronger rule for both players guarantees the smaller set of correlated equilibria: no regret for replacing one action by another wherever it was played.</p>
+</section>
+
+<!-- ============================================================ 5.2.12, 5.2.13 -->
+<section id="s5212">
+  <h2><span class="sec">5.2.12 and 5.2.13 · pp. 132–133</span>Sharing credit, and moving first</h2>
+  <h3>5.2.12 Shapley values</h3>
+  <p>In a common-reward game the team gets one number. How much of it is due to each member? This is <b>credit assignment</b> between agents. Let <i>v</i>(<i>S</i>) be the value that a subset <i>S</i> of the players obtains. The <b>Shapley value</b> averages the increase that player <i>i</i> causes:</p>
+  <p class="eq">φ(<i>i</i>) = ∑<sub><i>S</i>⊆<i>N</i>∖{<i>i</i>}</sub> <i>w</i>(<i>S</i>) [<i>v</i>(<i>S</i> ∪ {<i>i</i>}) − <i>v</i>(<i>S</i>)] <span class="no">(5.37)</span></p>
+  <p class="eq"><i>w</i>(<i>S</i>) = <span class="fr"><span>|<i>S</i>|! (|<i>N</i>| − |<i>S</i>| − 1)!</span><span>|<i>N</i>|!</span></span> <span class="no">(5.38)</span></p>
+  <p>The weight is the probability that, in a random order of arrival, exactly the players of <i>S</i> come before <i>i</i>.</p>
+  <figure id="s-shapley" class="wide"><figcaption><b>Scene 15</b>Three players, six orders</figcaption></figure>
+  <figure id="w-team" class="widget wide"><figcaption><b>Explore</b>Shapley values of your own team</figcaption></figure>
+  <p>The number of subsets doubles with every player, so large problems often use sampled orders. The same formula is used to explain predictions, with input features as players (SHAP), and to weigh the tokens of a prompt. In each case someone has to say what <i>v</i> of a missing player means, and the answer depends on that choice.</p>
+
+  <h3>5.2.13 Stackelberg equilibrium</h3>
+  <p>If one player, the <b>leader</b>, commits first and the other, the <b>follower</b>, sees the commitment, the right notion is the <b>Stackelberg equilibrium</b>. The follower best-responds, and the leader optimises with this reply in mind. For actions it is found by <b>backward induction</b>: solve the follower’s problem for every action of the leader, then pick the leader’s best.</p>
+  <figure id="s-lead" class="wide"><figcaption><b>Scene 16</b>Leading helps, leading hurts, and an empty threat</figcaption></figure>
+  <p>The survey says that the sequential structure gives the leader a significant advantage. The scene shows when this holds. If the leader may commit to a mixed policy, the follower does not see the draw and ties are broken in the leader’s favour, the leader never does worse than in any Nash equilibrium: it could commit to its policy from that equilibrium. If it has to show its action, it can lose, as in rock, paper, scissors. In 300 random 3 by 3 games with whole rewards drawn uniformly from −9 to 9, mixed commitment was never below the leader’s best equilibrium. Showing an action was below even the worst equilibrium in 32 of them.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch05a_examples.py</code> · commitment, one linear program for each reply</p>
+  <pre class="listing" data-lang="py" data-src="code/ch05a_examples.py#commit">def commit(A, B, mixed=True):
+    """Stackelberg: player 1 commits, player 2 sees it and replies. Ties go to the leader.
+    One linear program per reply j: the best x for which j is a best reply. Returns x, j, value."""
+    m, n = A.shape
+    best = None
+    if not mixed:                                      # backward induction over the rows
+        for i in range(m):
+            replies = np.flatnonzero(np.isclose(B[i], B[i].max()))
+            j = max(replies, key=lambda j: A[i, j])
+            if best is None or A[i, j] &gt; best[2]:
+                best = (np.eye(m)[i], int(j), float(A[i, j]))
+        return best
+    for j in range(n):
+        res = linprog(-A[:, j], A_ub=(B - B[:, [j]]).T, b_ub=np.zeros(n),
+                      A_eq=np.ones((1, m)), b_eq=[1.0], bounds=(0, None))
+        if res.success and (best is None or -res.fun &gt; best[2] + 1e-12):
+            best = (res.x, j, float(-res.fun))
+    return best</pre>
+  <p>No fixed point is needed here. The survey notes that Stackelberg equilibria can be easier to compute than Nash equilibria. The structure appears in RL when one part designs the problem for another. In <b>setter-solver</b> training the setter proposes tasks for a solver, see <a href="ch07a.html">Section 7.4</a>, and in <a href="ch04a.html">Section 4.3</a> the model or the policy leads the other.</p>
+</section>
+
+<!-- ============================================================ one table -->
+<section id="concepts">
+  <h2><span class="sec">5.2 in one table</span>Who may deviate, and what do they know?</h2>
+  <p>Every line is checked in our script. The games are those of the scenes. “Ours” is the game of Scene 16.</p>
+  <div class="tablewrap"><table class="data prose">
+    <thead><tr><th>Concept</th><th>Who may deviate, knowing what</th><th>Satisfied by</th><th>Not satisfied by</th></tr></thead>
+    <tbody>
+      <tr><td><b>Best response</b></td><td>One player, who knows the others’ policies but not their draws.</td><td>Paper against rock.</td><td>Rock against rock: paper gains 1.</td></tr>
+      <tr><td><b>Minimax</b><br>two players, zero-sum</td><td>The opponent, who knows my policy but not my draw.</td><td>Uniform rock, paper, scissors: sure of 0.</td><td>(½, ¼, ¼): can be pushed to −0.25.</td></tr>
+      <tr><td><b>Nash</b></td><td>Each player alone, knowing the others’ policies.</td><td>Chicken, one stays and one leaves.</td><td>Chicken with two coins: each gains 0.25.</td></tr>
+      <tr><td><b>ε-Nash</b></td><td>As for Nash, but gains up to ε do not count.</td><td>(B, D) in (5.24) for ε = 1.</td><td>(B, D) for ε = 0.5.</td></tr>
+      <tr><td><b>Quantal response</b></td><td>Nobody optimises fully. Each plays the softmax of its values against the others.</td><td>Chicken at α = 1, both stay with 0.429.</td><td>Both stay with 1/3: the softmax reply is 1/2.</td></tr>
+      <tr><td><b>Correlated</b></td><td>One player, after hearing its own recommendation.</td><td>The referee of p. 130.</td><td>“Both leave” always: disobeying gains 1.</td></tr>
+      <tr><td><b>Coarse correlated</b></td><td>One player, before hearing the recommendation.</td><td>The copying referee.</td><td>“Both leave” always in Chicken.</td></tr>
+      <tr><td><b>Pareto optimal</b></td><td>All together, to any joint policy that hurts nobody.</td><td>Chicken, both leave.</td><td>Dilemma, both defect.</td></tr>
+      <tr><td><b>Welfare optimal</b></td><td>All together, if the sum grows.</td><td>Dilemma, both cooperate: sum −2.</td><td>Chicken at (7, 2): sum 9, and 12 is possible.</td></tr>
+      <tr><td><b>No regret</b><br>a learning rule</td><td>One player in hindsight, to one fixed action for all rounds.</td><td>Regret matching.</td><td>Always rock against always paper: regret 2 a round.</td></tr>
+      <tr><td><b>Stackelberg</b><br>showing an action</td><td>The leader, who foresees the reply. The follower, who has seen the leader’s move.</td><td>Ours, (D, R): the leader earns 3.</td><td>Ours, (U, L): the Nash equilibrium, the leader earns 2.</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="since">
+  <h2><span class="sec">Since the book · written 22 December 2026</span>What has changed</h2>
+  <p>The definitions of this chapter are decades old. Two lines of recent work touch them. We read the abstracts of these papers and nothing more.</p>
+  <ul>
+    <li><b>The last iterate.</b> Cai and co-authors, <a href="https://arxiv.org/abs/2311.00676">Last-Iterate Convergence Properties of Regret-Matching Algorithms in Games</a> (first version 2023, ICLR 2025), report that several practical variants of regret matching fail to converge in their last iterate even on a 3 by 3 game, and prove convergence for smoothed variants. Ren and co-authors, <a href="https://jmlr.org/papers/v27/24-2008.html">Efficient Last-Iterate Convergence in Regret Minimization via Adaptive Reward Transformation</a> (JMLR 2026), obtain it by changing the rewards during learning. Fiegel and co-authors, <a href="https://arxiv.org/abs/2604.16087">The Harder Path</a> (arXiv, April 2026), show that it has a price when each player sees only its own reward and the players do not coordinate: the best possible rate is of order <i>T</i><sup>−1/4</sup>, against <i>T</i><sup>−1/2</sup> for averages.</li>
+    <li><b>Language models in matrix games.</b> Nie and co-authors, <a href="https://arxiv.org/abs/2605.10410">Equilibrium Residuals Expose Three Regimes of Matrix-Game Strategic Reasoning in Language Models</a> (May 2026), find that models can do well on famous games and fail on the same computation when the names are removed. They also use exploitability as a training reward. Lekeas and Stamatopoulos, <a href="https://arxiv.org/abs/2604.27167">How a Cooperative-Override Circuit Suppresses Nash Play in Large Language Models</a> (April 2026, revised October 2026), report that three larger models always cooperate in the prisoner’s dilemma, and that the effect vanishes when “cooperate” and “defect” get neutral names.</li>
+  </ul>
+</section>
+
+<section id="recap">
+  <h2><span class="sec">Recap</span>What to carry into the next page</h2>
+  <ul>
+    <li>Normal form, repeated game, stochastic game, POSG: each adds one thing, namely rounds, states and hidden information. A finite one of these can be drawn as a tree with information sets, and a finite tree can be written as a matrix.</li>
+    <li>To one learner the others are part of the environment. When they change, its transitions change.</li>
+    <li>A best response in a tree chooses one action per information set. Choosing per node peeks at hidden cards.</li>
+    <li>In two-player zero-sum games max-min equals min-max with mixed policies, and a linear program finds both sides. NashConv is twice the exploitability.</li>
+    <li>General-sum games can have several Nash equilibria with different returns. In a mixed one, my mix makes the other player indifferent.</li>
+    <li>Quantal response replaces the maximum by a softmax. NashConv is at most α times the sum of the log action counts. In two-player zero-sum games the solution is unique, in Chicken it is so only above α = 0.729.</li>
+    <li>Correlated and coarse correlated equilibria differ in when the deviator decides: after or before hearing the recommendation. Both are linear programs. With two actions each they coincide.</li>
+    <li>Equilibrium, Pareto optimality and welfare are different questions. The product rule for fairness can mislead when returns are negative.</li>
+    <li>No regret makes the <b>average</b> policies approach equilibrium in two-player zero-sum games, and the average joint play approach the coarse correlated set in general. It promises nothing about the last policy.</li>
+    <li>Commitment to a mixed policy never hurts the leader, if ties go its way. Showing one’s action can hurt.</li>
+  </ul>
+</section>
+
+<!-- ============================================================ self-checks -->
+<section id="exercises">
+  <h2><span class="sec">Self-checks</span>Five questions of our own</h2>
+  <p>The survey has no exercises; these are the companion’s own. All can be done with pencil and paper.</p>
+
+  <article class="ex" id="sc1">
+    <h3><span class="num">Self-check 1</span>A braver driver<span class="where">Section 5.2.4, p. 128</span></h3>
+    <p class="q">Take <a href="#s-nash">Chicken</a> and change one number: when player 1 stays and player 2 leaves, player 1 now gets 10 in place of 7. All other rewards stay as they are, those of player 2 included. (a) Find all Nash equilibria. (b) Whose behaviour changes in the mixed one, and is player 1 better off there? (c) Explain the result to someone who expects player 1 to stay more often. (d) What would a quantal response equilibrium say?</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>(a)</b> The pure ones first. At (stay, leave) player 1 gets 10 and would get 6 by leaving, and player 2 gets 2 and would get 0 by staying. So it is an equilibrium, now with returns 10 and 2. At (leave, stay) nothing has changed: 2 and 7. For the mixed one let <i>p</i> and <i>q</i> be the probabilities that players 1 and 2 stay. Player 1 must be indifferent:</p>
+      <p class="eq">10(1 − <i>q</i>) = 2<i>q</i> + 6(1 − <i>q</i>)</p>
+      <p>This gives 4(1 − <i>q</i>) = 2<i>q</i> and <i>q</i> = 2/3.</p>
+      <p>Player 2’s rewards are the old ones, so its condition is the old one and gives <i>p</i> = 1/3.</p>
+      <p><b>(b)</b> Only player 2 changes. It stays with probability 2/3 where it was 1/3. Player 1 earns 10 · 1/3 = 10/3 = 3.33, less than the 14/3 = 4.67 of the original game. Player 2 still earns 14/3. A larger prize has made player 1 poorer in this equilibrium.</p>
+      <p><b>(c)</b> In a mixed equilibrium a player’s probabilities are not chosen to maximise its own return. At the equilibrium all its used actions earn the same, so it has nothing to choose. The probabilities have to be the ones that keep the <i>other</i> player indifferent, and player 2’s rewards did not move. To keep player 1 from staying for the larger prize, player 2 has to stay more often itself. One should add that nothing here says the players will find this equilibrium. In the two pure ones the change makes no difference to behaviour.</p>
+      <p><b>(d)</b> There each player’s probability is the softmax of its own action values, so a player’s own rewards enter its own behaviour. At α = 1 the solution that we reach by cooling down from uniform play has player 1 staying with probability 0.96 and player 2 with 0.13. In the original game both numbers are 0.43. This matches the naive expectation, and it is one reason why the concept is used to describe people.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="sc2">
+    <h3><span class="num">Self-check 2</span>Find the bug<span class="where">Sections 5.1.4 and 5.2.3, pp. 125–128</span></h3>
+    <p class="q">A colleague computes best responses in Kuhn poker with the function below. It uses the same trees as our code. For chess-like games all tests pass. (a) What does it compute in place of a best response? (b) Let player 1 bet with every card. Work out by hand what player 2’s best response earns, and what the function returns. (c) In which direction does the reported exploitability err, and what would you see at an exact equilibrium? (d) When is the function correct?</p>
+    <p class="listing-cap"><b>Code</b><code>code/ch05a_examples.py</code> · as written</p>
+    <pre class="listing" data-lang="py" data-src="code/ch05a_examples.py#bug">def best_value_as_written(node, i, pi):
+    """What player i earns with a best response to the policies in pi."""
+    if node[0] == 'leaf':
+        return node[1][i]
+    if node[0] == 'chance':
+        return sum(p * best_value_as_written(child, i, pi) for p, child in node[1])
+    _, player, info, children = node
+    values = {a: best_value_as_written(child, i, pi) for a, child in children.items()}
+    if player == i:
+        return max(values.values())
+    return sum(pi[info][a] * v for a, v in values.items())</pre>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>(a)</b> It takes the maximum at every node. In a game with hidden cards that is the value for a player who sees everything, the opponent’s card included. It never uses the label <code>info</code> of its own nodes, and this is the sign to look for.</p>
+      <p><b>(b)</b> Player 1 always bets, so player 2 chooses between folding, −1, and calling, +2 or −2. The six deals are equally likely.</p>
+      <p>The jack is always beaten, so it folds and gets −1 twice. The king is always best, so it calls and gets +2 twice. If the queen calls, it wins 2 against the jack and loses 2 against the king. That is 0 on average and better than the −1 of folding.</p>
+      <p>The sum is −1 − 1 + 2 − 2 + 2 + 2 = 2, so the value is 2/6 = 1/3. The function lets the queen call against the jack and fold against the king. That replaces one −2 by −1, and the result is 3/6 = 1/2.</p>
+      <p><b>(c)</b> Against fixed opponents a player who sees more never does worse, so each value is too large or equal, and so is the exploitability. Against uniform play the function reports 0.5 where the truth is 11/24 = 0.458. The error is larger at the exact equilibrium with <i>t</i> = 0: it reports 0.278 instead of 0. Training would seem to stall at a positive exploitability although the policy is perfect. That gives a good test: run the measure on a known solution and ask for zero.</p>
+      <p><b>(d)</b> It is correct whenever every information set of the responding player has one node, that is, with perfect information. This is why the tests on board games pass. It is also correct if the best action happens to be the same at all nodes of each set. The repair is the function <code>best_response</code> of <a href="#s-br">Scene 5</a>: collect the nodes of a set with their weights, add up the scores, and choose once. The weights contain chance and the opponents’ policies but not the player’s own, because its own earlier choices are the same for all nodes of the set, provided that it remembers them.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="sc3">
+    <h3><span class="num">Self-check 3</span>The best referee, by hand<span class="where">Section 5.2.7, pp. 129–130</span></h3>
+    <p class="q">Consider referees for <a href="#s-ce">Chicken</a> that never recommend a crash and treat both drivers alike: weight <i>v</i> on (L, L) and (1 − <i>v</i>)/2 on each of (S, L) and (L, S). (a) For which <i>v</i> are the recommendations obeyed? (b) Which <i>v</i> is best, and what does it pay? (c) The referee now announces the whole cell over a loudspeaker. What can it still achieve? (d) What does this say about a shared random seed between two agents?</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>(a)</b> A driver who is told to stay knows that the other leaves. Staying pays 7 and leaving 6, so it obeys for every <i>v</i>. A driver who is told to leave gives these weights to the other’s part: (1 − <i>v</i>)/2 for stay and <i>v</i> for leave. Without normalising,</p>
+      <p class="eq">obey: 2 · (1 − <i>v</i>)/2 + 6<i>v</i> = 1 + 5<i>v</i></p>
+      <p class="eq">stay: 0 + 7<i>v</i> = 7<i>v</i></p>
+      <p>Obeying is at least as good if 1 + 5<i>v</i> ≥ 7<i>v</i>, so <i>v</i> ≤ 1/2.</p>
+      <p><b>(b)</b> The return of each driver is 6<i>v</i> + 9(1 − <i>v</i>)/2 = 4.5 + 1.5<i>v</i>. It grows with <i>v</i>, so the constraint binds: <i>v</i> = 1/2 and the return is 5.25. The survey’s referee has <i>v</i> = 1/3 and pays 5. With <i>v</i> = 0.6 the drivers would earn 5.4 if they obeyed, but a driver told to leave would gain by staying. In the linear program the binding constraint is the price of private incentives: without it the answer would be <i>v</i> = 1 and 6.</p>
+      <p><b>(c)</b> With a loudspeaker both drivers know both parts. An announcement of (L, L) would be disobeyed, since each would then stay. Only cells that are Nash equilibria survive: (S, L) and (L, S). A coin between them pays 4.5 each, and every mixture has the sum 9. If the referee may also announce “play the mixed equilibrium”, the sum can rise to 28/3 = 9.33. Private messages reach 10.5. The useful part of the private message is what it does <i>not</i> say.</p>
+      <p><b>(d)</b> A shared random seed is a loudspeaker. Both agents know the whole draw. It allows them to take turns, which is enough for the battle of the sexes. It does not give the richer set of correlated equilibria. For that some device has to send each agent a different, partial signal.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="sc4">
+    <h3><span class="num">Self-check 4</span>Regret and NashConv<span class="where">Section 5.2.11, pp. 131–132</span></h3>
+    <p class="q">Two learners play a matrix game for <i>E</i> rounds with policies <i>x<sub>e</sub></i> and <i>y<sub>e</sub></i>. Each has average regret at most ε, measured with expected rewards. (a) Prove that in a zero-sum game the pair of average policies has NashConv at most 2ε. (b) Where does the proof use that the game is zero-sum? (c) In general-sum games, what is still true of the average joint distribution? (d) A colleague says: “Both agents have vanishing regret, so I can deploy the final checkpoint.” Answer with numbers from this page.</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>(a)</b> Let <i>A</i> be player 1’s matrix and <i>m</i> the mean over rounds of <i>x<sub>e</sub></i><sup>T</sup><i>A</i><i>y<sub>e</sub></i>. The sum over rounds in the regret is linear in the opponent’s policy, so the opponent’s average appears:</p>
+      <p class="eq">Regret<sub>1</sub>/<i>E</i> = max<sub><i>a</i></sub> (<i>A</i><i>ȳ</i>)<sub><i>a</i></sub> − <i>m</i> ≤ ε</p>
+      <p>Player 2 earns −<i>A</i>. Its best action in hindsight gives −min<sub><i>b</i></sub> (<i>x̄</i><sup>T</sup><i>A</i>)<sub><i>b</i></sub>, and it earned −<i>m</i>:</p>
+      <p class="eq">Regret<sub>2</sub>/<i>E</i> = <i>m</i> − min<sub><i>b</i></sub> (<i>x̄</i><sup>T</sup><i>A</i>)<sub><i>b</i></sub> ≤ ε</p>
+      <p>Add the two lines. The unknown <i>m</i> cancels, and max<sub><i>a</i></sub> (<i>A</i><i>ȳ</i>)<sub><i>a</i></sub> − min<sub><i>b</i></sub> (<i>x̄</i><sup>T</sup><i>A</i>)<sub><i>b</i></sub> ≤ 2ε. The left side is NashConv(<i>x̄</i>, <i>ȳ</i>), because in a zero-sum game the current returns cancel there as well. The exploitability is at most ε.</p>
+      <p><b>(b)</b> In the cancelling. Player 1’s mean reward and player 2’s mean reward must add up to 0 in every round, and also for the pair (<i>x̄</i>, <i>ȳ</i>). In a general-sum game the two mean rewards can have another sum than the two rewards of (<i>x̄</i>, <i>ȳ</i>), because the policies can be correlated over time.</p>
+      <p><b>(c)</b> Let <i>J</i> be the mean of <i>x<sub>e</sub></i><i>y<sub>e</sub></i><sup>T</sup>. Player 1’s return under <i>J</i> is exactly its mean reward, and a fixed action <i>b</i> would have earned the mean of (<i>A</i><i>y<sub>e</sub></i>)<sub><i>b</i></sub>. So the gain from <i>b</i> is at most ε, and <i>J</i> is an ε-approximate coarse correlated equilibrium. In <a href="#s-general">Scene 14</a> that gain was 0.0004 after 20,000 rounds. The product of the two marginals had NashConv 0.29.</p>
+      <p><b>(d)</b> No. Vanishing regret is a statement about the average. In <a href="#s-regret">Scene 13</a> after 10,000 rounds the average policies had NashConv 0.023 and the policies of that round 2.79. With uniform play it would be 0.67. The final checkpoint was worse than random play. Deploy the average, or draw a checkpoint at random for each game, or use an algorithm whose last iterate is known to converge.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="sc5">
+    <h3><span class="num">Self-check 5</span>When is it good to go first?<span class="where">Section 5.2.13, pp. 132–133</span></h3>
+    <p class="q">Use the game of <a href="#s-lead">Scene 16</a>, with rows U: (2, 1), (4, 0) and D: (1, 0), (3, 1). (a) Derive the leader’s best mixed commitment. (b) The follower breaks ties against the leader. What changes? (c) Prove that a leader who commits to a mix, with ties in its favour, gets at least its return in any Nash equilibrium. (d) The follower cannot verify the commitment and only hears a promise. What happens?</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>(a)</b> Let <i>d</i> be the probability of D. The follower gets 1 − <i>d</i> from L and <i>d</i> from R. It plays R if <i>d</i> ≥ 1/2, with the tie going to the leader. The leader earns</p>
+      <p class="eq">2(1 − <i>d</i>) + <i>d</i> = 2 − <i>d</i> &nbsp; if <i>d</i> &lt; 1/2</p>
+      <p class="eq">4(1 − <i>d</i>) + 3<i>d</i> = 4 − <i>d</i> &nbsp; if <i>d</i> ≥ 1/2</p>
+      <p>Both branches fall in <i>d</i>. The first is best at <i>d</i> = 0 with 2, the second at <i>d</i> = 1/2 with 3.5. So the leader commits to even odds. It uses D, which costs 1 in either column, only as much as needed to win the better column.</p>
+      <p><b>(b)</b> At <i>d</i> = 1/2 the follower would then choose L and the leader would earn 1.5. With <i>d</i> = 0.501 the follower strictly prefers R, and the leader earns 3.499. So 3.5 can be approached as closely as we like but is never reached. This is why the usual definition gives ties to the leader: the maximum exists.</p>
+      <p><b>(c)</b> Let (<i>x</i>, <i>y</i>) be a Nash equilibrium in which the leader earns <i>u</i>. Suppose the leader commits to <i>x</i>. Every action that <i>y</i> uses is a best reply to <i>x</i>, and the average of the leader’s return over these actions with weights <i>y</i> is <i>u</i>. So at least one of them gives the leader <i>u</i> or more. The follower chooses among its best replies in favour of the leader, so the leader gets at least <i>u</i>. The optimal commitment is no worse than <i>x</i>. The proof fails if the leader must show a single action, because <i>x</i> may be mixed. In rock, paper, scissors showing an action earns −1 and the equilibrium 0.</p>
+      <p><b>(d)</b> A promise is not a commitment. When the moment comes, U is better than D by 1 in both columns, so the leader would like to break its word. A follower who understands this expects U and plays L, and we are back at the Nash equilibrium with 2 and 1. The advantage comes from being unable to change one’s mind, or from the follower’s seeing what was done: a published policy, a contract, or a move already on the board.</p>
+    </div></details>
+  </article>
+</section>
+
+<footer class="end">
+  <p>Companion to Chapter 5, Sections 5.1 and 5.2, of Kevin P. Murphy, <i>Reinforcement Learning: An Overview</i>, arXiv 2412.05265v5 (December 2025), pp. 121–133. The text paraphrases the survey. Chicken, the prisoner’s dilemma, the battle of the sexes, the game (5.24) and Kuhn poker are the survey’s examples. The crash game, the icy road, the meeting game, the 2 by 3 game, the versions of rock, paper, scissors, the team and the game with a leader are ours. Every number comes from <code>checks/ch05a_checks.py</code> (log: <code>data/ch05a-checks-2026-12-22.txt</code>) or <code>code/ch05a_examples.py</code> (log: <code>data/ch05a-examples-2026-12-22.txt</code>), or is worked out on the page. See also Algorithms for Decision Making, Chapter 24, for iterated best response and fictitious play in matrix games, and Chapter 25 for Markov games.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch05a-data.js"></script>
+<script src="assets/ch05a.js"></script>
+<script src="assets/ch05a-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

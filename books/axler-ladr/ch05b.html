@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Ch 5b · Eigenvalues and Eigenvectors: Upper-Triangular Matrices, Diagonalizable Operators, Gershgorin Disk Theorem & Commuting Operators (Sections 5C-5E): Axler LADR 4e Companion</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+.c-bd { color: #29ABCA; }
+.c-te { color: #49A88F; }
+.c-ge { color: #C78D46; }
+.w-auto-body { display: grid; gap: 12px; }
+.w-auto-body .controls label { display: inline-flex; gap: 8px; align-items: center; margin-right: 14px; flex-wrap: wrap; }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="index.html"><b>LADR 4e</b> · Ch 5b · Triangularization, Diagonalization & Commuting</a>
+  <nav aria-label="Sections">
+    <a href="#s5c-upper-triangular"><span>5C</span>Upper-Triangular</a>
+    <a href="#s5d-diagonalization-gershgorin"><span>5D</span>Diagonalization & Gershgorin</a>
+    <a href="#s5e-commuting-operators"><span>5E</span>Commuting Operators</a>
+    <a href="#impl"><span>Py</span>Code</a>
+    <a href="#ex-pages"><span>Ex</span>Pages</a>
+    <a href="#since"><span>+</span>Since 2024</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Chapter 5 Part B · Eigenvalues and Eigenvectors · Sections 5C-5E · Book pp. 154-180 · PDF pp. 168-194</p>
+  <h1>Upper-Triangular Matrices & Invariant Flags, Minimal-Polynomial Criterion & Schur's Complex Triangularization, Diagonalizable Operators & Eigenspace Direct Sums, Squarefree Minimal-Polynomial Test, Gershgorin Disks, and Simultaneous Diagonalization & Triangularization of Commuting Operators</h1>
+  <p class="lede">Completing Chapter 5 across Sections 5C-5E (Book pp. 154-180, PDF pp. 168-194), Axler turns minimal-polynomial factorizations directly into canonical matrix forms: characterizing upper-triangular matrices via invariant flags span(v_1, ..., v_k) (5.39) and linear factorizations minpoly(T) = prod(z - lambda_k) (5.44) so every complex operator upper-triangularizes (5.47); characterizing diagonalizable operators via eigenspace direct sums V = (+) E(lambda_k, T) (5.55) and distinct linear factors in minpoly(T) (5.62); trapping eigenvalues inside row Gershgorin disks (5.67); and proving commuting operators ST = TS share eigenvectors (5.78), simultaneously diagonalize iff they commute (5.76), and simultaneously upper-triangularize over C to constrain eig(S + T) and eig(ST) (5.80-5.81).</p>
+  <p class="thesis">Sections 5C-5E read canonical matrix structure directly off <code>minpoly(T)</code>: <span class="c-r"><code>&#8499;(T)</code> is upper-triangular &hArr; <code>Tv<sub>k</sub> &isin; span(v<sub>1</sub>.v<sub>k</sub>)</code> (5.39), exposing all eigenvalues on the diagonal (5.41), which exists &hArr; <code>minpoly(T) = &Pi;(z &minus; &lambda;<sub>k</sub>)</code> (5.44, always over <b>C</b>, 5.47)</span>; <span class="c-u"><i>T</i> is diagonalizable &hArr; <code>V = &oplus; E(&lambda;<sub>k</sub>, T)</code> (5.55) &hArr; <code>minpoly(T)</code> has <i>distinct</i> linear factors (5.62)</span>; <span class="c-e">every eigenvalue lies in a Gershgorin disk <code>|z &minus; A<sub>j,j</sub>| &le; &Sigma;<sub>k&ne;j</sub> |A<sub>j,k</sub>|</code> (5.67)</span>; and <span class="c-t">commutativity <code>ST = TS</code> makes <code>E(&lambda;, S)</code> <i>T</i>-invariant (5.75), unlocking simultaneous diagonalization (5.76) and simultaneous complex triangularization (5.80-5.81)</span>.</p>
+  <p class="src">Colour key: <span class="c-q">vector <i>v</i> &isin; <i>V</i>, domain basis &amp; coordinates &#8499;(<i>v</i>) (blue)</span> · <span class="c-t">codomain vector <i>w</i> &isin; <i>W</i>, image <i>Tv</i> &amp; range <i>T</i> (teal)</span> · <span class="c-r">linear map / operator <i>T</i> &amp; matrix &#8499;(<i>T</i>) (gold)</span> · <span class="c-n">scalar in <b>F</b>, norm, inner product, dim &amp; rank (green)</span> · <span class="c-u">subspace <i>U</i>, sum <i>U</i><sub>1</sub> + <i>U</i><sub>2</sub>, eigenspace &amp; projection <i>P<sub>U</sub>v</i> (purple)</span> · <span class="c-e">eigenvalue &lambda;, singular value <i>s<sub>k</sub></i> &amp; polynomial zero (pink)</span> · <span class="c-h">polynomial <i>p</i>(<i>z</i>) &amp; operator polynomial <i>p</i>(<i>T</i>) (orange)</span> · <span class="c-pi">functional &phi; &isin; <i>V</i>&prime;, dual/adjoint <i>T</i>&prime;, <i>T</i><sup>&lowast;</sup> &amp; form (maroon)</span> · <span class="c-bad">null <i>T</i>, dependent vector, residual &amp; failed hypothesis (red)</span>.</p>
+</header>
+
+<section id="s5c-upper-triangular">
+  <h2><span class="sec">Section 5C · Upper-Triangular Matrices (5.35-5.47) · Book pp. 154-162 · PDF pp. 168-176</span>Single-Basis Operator Matrices M(T), Upper-Triangular Flag Criterion span(v_1, ..., v_k), Annihilator prod(T - lambda_k I) = 0, Diagonal Eigenvalues, and Linear-Factor Criterion</h2>
+  <p>For an operator <code>T &isin; &#8466;(V)</code>, Definition 5.35 emphasizes using a <i>single</i> basis <code>v<sub>1</sub>, &hellip;, v<sub>n</sub></code> on both input and output so <code>&#8499;(T) = &#8499;(T, (v<sub>1</sub>, &hellip;, v<sub>n</sub>))</code> is an <i>n</i>-by-<i>n</i> square matrix whose <i>k</i>-th column expands <code>Tv<sub>k</sub></code> (5.36). Calling entries <code>A<sub>1,1</sub>, &hellip;, A<sub>n,n</sub></code> the <b>diagonal</b> (5.37), a square matrix is <b>upper triangular</b> if all entries below the diagonal vanish (5.38): putting at least almost half of its <code>n<sup>2</sup></code> entries equal to <code>0</code>. Geometrically, <b>Theorem 5.39</b> proves the equivalence of: <b>(a) <code>&#8499;(T)</code> is upper triangular &hArr; (b) every prefix flag subspace <code>span(v<sub>1</sub>, &hellip;, v<sub>k</sub>)</code> is <i>T</i>-invariant (<code>k = 1, ..., n</code>) &hArr; (c) <code>Tv<sub>k</sub> &isin; span(v<sub>1</sub>, &hellip;, v<sub>k</sub>)</code> for each <code>k = 1, ..., n</code></b>.</p>
+  <p>Upper-triangular matrices make the spectrum transparent without determinants: peeling off basis vectors <code>(T &minus; &lambda;<sub>k</sub>I)v<sub>k</sub> &isin; span(v<sub>1</sub>, &hellip;, v<sub>k&minus;1</sub>)</code> proves <b>Theorem 5.40: <code>(T &minus; &lambda;<sub>1</sub>I)⋯(T &minus; &lambda;<sub>n</sub>I) = 0</code></b> (an instant Cayley-Hamilton annihilator whenever an upper-triangular basis exists.), and observing that <code>T &minus; &lambda;<sub>k</sub>I</code> maps <i>k</i>-dimensional <code>span(v<sub>1</sub>, &hellip;, v<sub>k</sub>)</code> into <code>(k &minus; 1)</code>-dimensional <code>span(v<sub>1</sub>, &hellip;, v<sub>k&minus;1</sub>)</code> (non-injective by 3.22.) while <code>minpoly(T)</code> divides <code>&Pi;(z &minus; &lambda;<sub>k</sub>)</code> proves <b>Theorem 5.41: the eigenvalues of <i>T</i> are precisely the diagonal entries of any upper-triangular <code>&#8499;(T)</code></b> (5.42; caution on Book p. 160: Gaussian-elimination row echelon form changes rows without conjugating columns and does <i>not</i> preserve eigenvalues, and <code>v<sub>2</sub>, &hellip;, v<sub>n</sub></code> need not be eigenvectors.).</p>
+  <p>When does an upper-triangular basis exist? <b>Theorem 5.44</b> gives the exact answer over <b>F</b>: <b><i>T</i> has an upper-triangular matrix with respect to some basis of <i>V</i> if and only if <code>minpoly(T) = (z &minus; &lambda;<sub>1</sub>)⋯(z &minus; &lambda;<sub>m</sub>)</code> splits into degree-1 factors over <b>F</b></b>. Forward divisibility follows from 5.40 and 5.29; conversely, inducting on <i>m</i> sets <code>U = range(T &minus; &lambda;<sub>m</sub>I)</code> (where <code>(T &minus; &lambda;<sub>1</sub>I)⋯(T &minus; &lambda;<sub>m&minus;1</sub>I)|<sub>U</sub> = 0</code>), upper-triangularizes <code>T|<sub>U</sub></code> on <code>u<sub>1</sub>, &hellip;, u<sub>M</sub></code>, and extends to <code>u<sub>1</sub>, &hellip;, u<sub>M</sub>, v<sub>1</sub>, &hellip;, v<sub>N</sub></code> where <code>Tv<sub>k</sub> = (T &minus; &lambda;<sub>m</sub>I)v<sub>k</sub> + &lambda;<sub>m</sub>v<sub>k</sub> &isin; U + span(v<sub>k</sub>)</code> (5.45-5.46). Example 5.43 exhibits a <code>4 &times; 4</code> operator with <code>minpoly = (z<sup>2</sup> + 1)(z &minus; 3)<sup>2</sup></code> that has <i>no</i> upper-triangular matrix over <b>R</b> yet upper-triangularizes over <b>C</b>: illustrating <b>Theorem 5.47: over <code><b>F</b> = <b>C</b></code>, every operator on finite-dimensional <i>V</i> has an upper-triangular matrix with respect to some basis</b> (via 5.44 + FTA 4.13).</p>
+  <figure id="s-upper-triangular-flags-spectrum-535-542" class="scene"><figcaption><b>Scene 1</b>5.35-5.42: upper-triangular M(T), invariant flags <span class="keep">span(v<sub>1</sub></span>, …, <span class="keep">v<sub>k</sub>)</span>, and the eigenvalues on the diagonal</figcaption></figure>
+  <figure id="s-upper-triangular-minpoly-criterion-543-547" class="scene"><figcaption><b>Scene 2</b>5.43-5.47: an upper-triangular basis exists exactly when minpoly(T) splits into linear factors</figcaption></figure>
+  <figure id="w-upper-triangular-field-split-543" class="widget wide"><figcaption><b>5.43-5.47 Triangularization Lab</b>Section 5C (5.43-5.47): Interactive Minimal-Polynomial Factorization &amp; Upper-Triangularizability Classifier Over R vs C</figcaption><div class="w-auto-body"></div></figure>
+</section>
+<section id="s5d-diagonalization-gershgorin">
+  <h2><span class="sec">Section 5D · Diagonalizable Operators & Gershgorin Disks (5.48-5.67) · Book pp. 163-174 · PDF pp. 177-188</span>Diagonal Matrices, Eigenspaces E(lambda, T) & Direct Sums, Four Equivalent Diagonalizability Conditions, Distinct Linear Factors in minpoly(T), Computing T^100, and Gershgorin Disks</h2>
+  <p>A square matrix is <b>diagonal</b> if all off-diagonal entries vanish, and an operator <code>T &isin; &#8466;(V)</code> is <b>diagonalizable</b> if <code>&#8499;(T)</code> is diagonal with respect to some basis of <i>V</i> (5.48-5.50; Example 5.51 diagonalizes <code>[[41, 7], [&minus;20, 74]]</code> to <code>diag(69, 46)</code> in eigenbasis <code>(1, 4), (7, 5)</code>). Defining the <b>eigenspace</b> <b><code>E(&lambda;, T) = null(T &minus; &lambda;I)</code></b> (5.52-5.53), Theorem 5.11 immediately implies <b>Theorem 5.54: for distinct eigenvalues <code>&lambda;<sub>1</sub>, &hellip;, &lambda;<sub>m</sub></code>, the sum <code>E(&lambda;<sub>1</sub>, T) + &hellip; + E(&lambda;<sub>m</sub>, T)</code> is a direct sum with <code>&Sigma; dim E(&lambda;<sub>k</sub>, T) &le; dim V</code></b>. Equality characterizes diagonalizability (<b>Theorem 5.55</b>): <b>(a) <i>T</i> is diagonalizable &hArr; (b) <i>V</i> has a basis of eigenvectors of <i>T</i> &hArr; (c) <code>V = E(&lambda;<sub>1</sub>, T) &oplus; ⋯ &oplus; E(&lambda;<sub>m</sub>, T)</code> &hArr; (d) <code>dim V = &Sigma;<sub>k=1</sub><sup>m</sup> dim E(&lambda;<sub>k</sub>, T)</code></b>. Thus nilpotent shift <code>T(a, b, c) = (b, c, 0)</code> (<code>E(0, T) = span(e_1)</code>, <code>1 < 3</code>, 5.57) is defective over both <b>R</b> and <b>C</b>, whereas having <code>dim V</code> distinct eigenvalues suffices for diagonalizability (<b>Theorem 5.58</b>, turning <code>T<sup>100</sup>(0, 0, 1)</code> in Example 5.59 and Fibonacci numbers <code>F<sub>n</sub></code> in Exercise 5D.21 into one-line scalar powers).</p>
+  <p>Comparing Theorem 5.44 with diagonalizability yields <b>Theorem 5.62</b>: <b><i>T</i> is diagonalizable if and only if <code>minpoly(T) = (z &minus; &lambda;<sub>1</sub>)⋯(z &minus; &lambda;<sub>m</sub>)</code> for <i>distinct</i> scalars <code>&lambda;<sub>1</sub>, &hellip;, &lambda;<sub>m</sub> &isin; <b>F</b></code></b>. The inductive key is that distinctness forces <code>range(T &minus; &lambda;<sub>m</sub>I) &cap; null(T &minus; &lambda;<sub>m</sub>I) = {0}</code> (<code>u in cap => 0 = prod_{k&lt;m}(lambda_m - lambda_k)u =&gt; u = 0</code>), splitting <code>V = range(T &minus; &lambda;<sub>m</sub>I) &oplus; E(&lambda;<sub>m</sub>, T)</code> cleanly. Hence Example 5.60's unsolvable quintic companion operator (<code>minpoly = 3 - 6z + z^5</code>, 5 distinct complex zeros) is diagonalizable over <b>C</b> (verifiable root-free via <code>gcd(p, p&prime;) = 1</code>, Exercise 5D.15d!), Example 5.61 (<code>minpoly = (z - 6)^2(z - 7)</code>) is not, and <b>every restriction <code>T|<sub>U</sub></code> of a diagonalizable operator to a <i>T</i>-invariant subspace <i>U</i> is diagonalizable</b> (<b>Corollary 5.65</b>, via <code>minpoly(T|_U) | minpoly(T)</code>). Closing Section 5D, <b>Gershgorin's Disk Theorem (5.66-5.67, 1931)</b> inspects the largest basis coordinate <code>|c<sub>j</sub>| = max<sub>k</sub> |c<sub>k</sub>|</code> of an eigenvector to prove that <b>every eigenvalue of <i>T</i> lies in at least one closed row disk <code>|z &minus; A<sub>j,j</sub>| &le; &Sigma;<sub>k&ne;j</sub> |A<sub>j,k</sub>|</code></b>.</p>
+  <figure id="s-eigenspace-direct-sum-diag-548-559" class="scene"><figcaption><b>Scene 3</b>5.48-5.59: eigenspaces <span class="keep">E(λ, T)</span>, their direct sum, and the dimension test for diagonalizability</figcaption></figure>
+  <figure id="s-squarefree-minpoly-diag-proof-560-565" class="scene"><figcaption><b>Scene 4</b>5.60-5.65: T is diagonalizable exactly when minpoly(T) has distinct linear factors</figcaption></figure>
+  <figure id="s-gershgorin-disk-theorem-566-567" class="scene"><figcaption><b>Scene 5</b>5.66-5.67: Gershgorin disks trap every eigenvalue inside a closed row disk</figcaption></figure>
+  <figure id="w-diagonalization-power-fibonacci-lab" class="widget wide"><figcaption><b>5.59 & 5D.21 Power & Fibonacci</b>Section 5D (5.59 &amp; Exercise 5D.21): Live Closed-Form Matrix Power &amp; Golden-Ratio Fibonacci Explorer via Diagonalization</figcaption><div class="w-auto-body"></div></figure>
+  <figure id="w-gershgorin-disk-explorer-567" class="widget wide"><figcaption><b>5.67 & 5D.22 Gershgorin Disks</b>Section 5D (5.66-5.67 &amp; Exercises 5D.22-23): Interactive <span class="keep">3x3</span> Gershgorin Disk Containment &amp; Strict Diagonal Dominance Test</figcaption><div class="w-auto-body"></div></figure>
+</section>
+<section id="s5e-commuting-operators">
+  <h2><span class="sec">Section 5E · Commuting Operators (5.71-5.81) · Book pp. 175-180 · PDF pp. 189-194</span>Commuting Operators ST = TS, Rarity of Commuting Matrices (0.3147%), Invariance of Eigenspaces E(lambda, S), Simultaneous Diagonalization, Common Eigenvectors, Simultaneous Triangularization, and Sum/Product Spectra</h2>
+  <p>Two operators <code>S, T &isin; &#8466;(V)</code> (or square matrices <i>A</i>, <i>B</i>) <b>commute</b> if <code>ST = TS</code> (5.71; e.g. <code>p(T)</code> and <code>q(T)</code> in 5.17b, and partial derivatives <code>D<sub>w</sub>D<sub>z</sub> = D<sub>z</sub>D<sub>w</sub></code> on bivariate polynomials <code>&#8473;<sub>m</sub>(<b>C</b><sup>2</sup>, <b>C</b>)</code> in 5.72-5.73), which holds if and only if <code>&#8499;(S)</code> and <code>&#8499;(T)</code> commute in the same basis (5.74). Commutativity is genuinely rare: testing all <code>11<sup>8</sup> = 214,358,881</code> ordered pairs of <code>2 &times; 2</code> integer matrices in <code>[&minus;5, 5]</code> (re-measured deterministically in Listing 5.4) reveals that <b>exactly <code>674,609</code> pairs (<code>0.3147% &approx; 0.3%</code>) commute</b>, matching Book p. 175 to the exact integer.</p>
+  <p>The single algebraic miracle behind commuting pairs is <b>Lemma 5.75: if <code>ST = TS</code>, then every eigenspace <code>E(&lambda;, S)</code> is invariant under <i>T</i></b> (<code>Sv = lambda v => S(Tv) = T(Sv) = lambda(Tv)</code>). Restricting diagonalizable <i>T</i> to each block of <code>V = E(&lambda;<sub>1</sub>, S) &oplus; ⋯ &oplus; E(&lambda;<sub>m</sub>, S)</code> via Corollary 5.65 immediately proves <b>Theorem 5.76: two diagonalizable operators have diagonal matrices with respect to the <i>same</i> basis if and only if they commute</b>. Over <b>C</b> (<code>0 < dim V < inf</code>) without diagonalizability, applying Theorem 5.19 to <code>T|<sub>E(&lambda;, S)</sub></code> proves <b>Theorem 5.78: every commuting pair on a nonzero finite-dimensional complex space has a common eigenvector</b> (illustrated by constant polynomials in <code>E(0, D<sub>w</sub>) &cap; E(0, D<sub>z</sub>)</code>, 5.79); projecting onto a complement <code>V = span(v<sub>1</sub>) &oplus; W</code> preserves commutativity <code>S&#770;T&#770; = T&#770;S&#770;</code> and inducts to <b>Theorem 5.80: commuting complex operators are simultaneously upper-triangularizable</b>: proving <b>Theorem 5.81: every eigenvalue of <code>S + T</code> (resp. <code>ST</code>) is an eigenvalue of <i>S</i> plus (resp. times) an eigenvalue of <i>T</i></b>.</p>
+  <figure id="s-commuting-eigenspace-simul-diag-571-577" class="scene"><figcaption><b>Scene 6</b>5.71-5.77: commuting operators keep each other's eigenspaces and diagonalize together</figcaption></figure>
+  <figure id="s-common-eigvec-simul-triangular-578-580" class="scene"><figcaption><b>Scene 7</b>5.78-5.80: a common eigenvector for commuting complex operators, then simultaneous triangularization</figcaption></figure>
+  <figure id="s-commuting-sum-product-spectra-581" class="scene"><figcaption><b>Scene 8</b>5.81 &amp; Ex 5E.10: eigenvalues of S + T and ST for commuting complex operators, and the real failure</figcaption></figure>
+  <figure id="s-fibonacci-golden-ratio-front-cover-5d21" class="scene"><figcaption><b>Scene 9</b>Ex 5D.21 &amp; 5D.15: diagonalizing <span class="keep">T(x, y) = (y, x + y)</span> gives the Fibonacci formula and a <span class="keep">gcd</span> test</figcaption></figure>
+  <figure id="w-commuting-2x2-exact-census-p175" class="widget wide"><figcaption><b>p. 175 Commuting Matrix Census</b>Section 5E (Book p. 175 &amp; Listing 5.4): Exact Enumeration of Commuting <span class="keep">2x2</span> Integer Matrix Pairs in [−M, M]</figcaption><div class="w-auto-body"></div></figure>
+  <figure id="w-simultaneous-diag-and-sum-prod-576-581" class="widget wide"><figcaption><b>5.76-5.81 Commuting Spectra Lab</b>Section 5E (5.76, 5.80-5.81): Simultaneous Diagonalization &amp; Joint Eigenvalue Pairing for Commuting vs Noncommuting Operators</figcaption><div class="w-auto-body"></div></figure>
+  <figure id="w-ch05b-table" class="widget wide"><figcaption><b>Summary</b>Verified Theorems, Matrix Decompositions &amp; Censuses Across Chapter 5 Part B (Sections 5C-5E)</figcaption><div class="tablewrap"><table class="data"><thead><tr><th>Section</th><th>Core Concept / Theorem</th><th>Verified Statement & Computational Meaning</th></tr></thead><tbody id="ch05b-summary-tbody"></tbody></table></div></figure>
+</section>
+
+<section id="impl">
+  <h2><span class="sec">Python & NumPy · Sections 5C-5E</span>Implementation examples</h2>
+  <p>In numerical linear algebra, Section 5C's upper-triangularization over <code>C</code> (5.47) is realized in backward-stable unitary arithmetic by <b>Schur decomposition</b> (<code>scipy.linalg.schur</code>, previewing Chapter 7's Spectral Theorem), Section 5D's diagonalization powers <code>T^m</code> and tests squarefreeness over <code>Q</code> via <code>gcd(p, p') == 1</code> without rootfinding (Exercise 5D.15d), and Section 5E's <code>214,358,881</code>-pair commutativity census reduces via primitive integer lattice vectors to an exact <code>0.01</code>-second calculation:</p>
+  <p class="listing-cap"><b>Listing 5.3</b>Complex upper-triangular change of basis <code>C^{-1} A C</code> (Example 5.43), exact arbitrary-precision <code>T^100(0,0,1)</code> via diagonalization (Example 5.59), and Fibonacci golden-ratio rounding (Exercise 5D.21)</p>
+  <pre class="listing" data-lang="python" data-src="code/ch05b_examples.py#upper-tri-diag-power-and-fibonacci"># Example 5.43: 4x4 real matrix not upper-triangularizable over R, upper-triangularized over C
+A_543 = np.array(
+    [[0, -1, 0, 0], [1, 0, 0, 0], [2, 0, 3, 0], [0, 0, 1, 3]], dtype=np.complex128
+)
+C_543 = np.column_stack(
+    [
+        [4 - 3j, -3 - 4j, -3 + 1j, 1],
+        [4 + 3j, -3 + 4j, -3 - 1j, 1],
+        [0, 0, 0, 1],
+        [0, 0, 1, 0],
+    ]
+).astype(np.complex128)
+U_543 = np.linalg.solve(C_543, A_543 @ C_543)
+assert np.allclose(
+    U_543,
+    np.array([[1j, 0, 0, 0], [0, -1j, 0, 0], [0, 0, 3, 1], [0, 0, 0, 3]]),
+)
+
+
+# Example 5.59: exact T^100(0, 0, 1) via eigenbasis (1,0,0), (1,3,0), (1,6,6)
+def mat_mul_int(X: list[list[int]], Y: list[list[int]]) -&gt; list[list[int]]:
+    n = len(X)
+    return [[sum(X[i][k] * Y[k][j] for k in range(n)) for j in range(n)] for i in range(n)]
+
+
+def mat_pow_int(A: list[list[int]], exp: int) -&gt; list[list[int]]:
+    n = len(A)
+    res = [[1 if i == j else 0 for j in range(n)] for i in range(n)]
+    base = A
+    e = exp
+    while e &gt; 0:
+        if e &amp; 1:
+            res = mat_mul_int(res, base)
+        base = mat_mul_int(base, base)
+        e &gt;&gt;= 1
+    return res
+
+
+M_559 = [[2, 1, 0], [0, 5, 3], [0, 0, 8]]
+M_559_100 = mat_pow_int(M_559, 100)
+col3_100 = [M_559_100[0][2], M_559_100[1][2], M_559_100[2][2]]
+diag_formula_559 = [
+    (2**100 - 2 * (5**100) + 8**100) // 6,
+    8**100 - 5**100,
+    8**100,
+]
+assert col3_100 == diag_formula_559
+
+# Exercise 5D.21: Fibonacci diagonalization T(x, y) = (y, x + y) and closest-integer golden ratio
+phi = (1.0 + math.sqrt(5.0)) / 2.0
+psi = (1.0 - math.sqrt(5.0)) / 2.0
+fib = [0, 1]
+for _ in range(2, 36):
+    fib.append(fib[-2] + fib[-1])
+for n_idx, fn in enumerate(fib):
+    assert round((phi**n_idx - psi**n_idx) / math.sqrt(5.0)) == fn
+    assert round((phi**n_idx) / math.sqrt(5.0)) == fn</pre>
+  <p>Numerical pitfalls: Even when a matrix <code>A</code> is theoretically diagonalizable (<code>5.58, 5.62</code>), if its eigenvector matrix <code>V</code> is nearly singular (<code>kappa(V) >> 1</code>, non-normal matrices in Chapter 7), <code>V @ diag(lam**k) @ inv(V)</code> amplifies rounding error by <code>kappa(V)</code>. Unitary Schur triangularization <code>A = Q U Q^*</code> (<code>kappa(Q) = 1</code>) avoids eigenvector ill-conditioning completely.</p>
+  <p class="listing-cap"><b>Listing 5.4</b>Root-free complex diagonalizability test via exact rational Euclidean <code>gcd(p, p') == 1</code> (Examples 5.60-5.61 & Exercise 5D.15d) and exact <code>674,609 / 11^8</code> commuting <code>2 x 2</code> integer matrix count (Book p. 175)</p>
+  <pre class="listing" data-lang="python" data-src="code/ch05b_examples.py#gershgorin-gcd-and-commuting-2x2-count">def poly_trim_q(p: list[Fraction]) -&gt; list[Fraction]:
+    q = list(p)
+    while len(q) &gt; 1 and q[-1] == 0:
+        q.pop()
+    return q
+
+
+def poly_mod_q(a: list[Fraction], b: list[Fraction]) -&gt; list[Fraction]:
+    r = poly_trim_q(a)
+    b = poly_trim_q(b)
+    db = len(b) - 1
+    assert b[-1] != 0
+    while len(r) - 1 &gt;= db and not (len(r) == 1 and r[0] == 0):
+        lead = r[-1] / b[-1]
+        shift = len(r) - 1 - db
+        for k in range(db + 1):
+            r[shift + k] -= lead * b[k]
+        r = poly_trim_q(r)
+    return r
+
+
+def poly_gcd_monic_q(p: list[int | Fraction], q: list[int | Fraction]) -&gt; list[Fraction]:
+    """Exact monic gcd(p, q) over Q via Euclidean algorithm (Exercise 5D.15d)."""
+    a = poly_trim_q([Fraction(x) for x in p])
+    b = poly_trim_q([Fraction(x) for x in q])
+    while not (len(b) == 1 and b[0] == 0):
+        a, b = b, poly_mod_q(a, b)
+    lead = a[-1]
+    return [c / lead for c in a]
+
+
+def is_squarefree_over_c(minpoly_asc: list[int | Fraction]) -&gt; bool:
+    """Test diagonalizability over C without rootfinding via gcd(p, p') == 1 (Ex 5D.15d)."""
+    p = [Fraction(x) for x in minpoly_asc]
+    dp = [k * p[k] for k in range(1, len(p))]
+    return poly_gcd_monic_q(p, dp) == [Fraction(1)]
+
+
+# Ex 5.60: 3 - 6z + z^5 is diagonalizable over C (gcd = 1); Ex 5.61: (z-6)^2(z-7) is NOT (gcd = z - 6)
+assert is_squarefree_over_c([3, -6, 0, 0, 0, 1]) is True
+p_561 = [-252, 120, -19, 1]  # (z - 6)^2 (z - 7) = z^3 - 19z^2 + 120z - 252
+assert poly_gcd_monic_q(p_561, [120, -38, 3]) == [Fraction(-6), Fraction(1)]
+
+
+def count_commuting_2x2_pairs(bound: int = 5) -&gt; tuple[int, int]:
+    """Exact count of ordered pairs (A, B) of 2x2 integer matrices in [-bound, bound]
+    such that AB = BA (re-measuring Book p. 175's 674,609 / 214,358,881 for bound = 5).
+    """
+    side = 2 * bound + 1
+    total_single = side**4
+    total_pairs = total_single**2
+    commuting = 0
+    rng_vals = range(-bound, bound + 1)
+    for a in rng_vals:
+        for d in rng_vals:
+            ad = a - d
+            for b in rng_vals:
+                for c in rng_vals:
+                    if ad == 0 and b == 0 and c == 0:
+                        commuting += total_single
+                        continue
+                    g = math.gcd(abs(ad), math.gcd(abs(b), abs(c)))
+                    u, v, t = ad // g, b // g, c // g
+                    # (x - w, y, z) = k * (u, v, t) with |y| &lt;= bound, |z| &lt;= bound, |x - w| &lt;= 2*bound
+                    k_max = 2 * bound
+                    if u != 0:
+                        k_max = min(k_max, (2 * bound) // abs(u))
+                    if v != 0:
+                        k_max = min(k_max, bound // abs(v))
+                    if t != 0:
+                        k_max = min(k_max, bound // abs(t))
+                    for k in range(-k_max, k_max + 1):
+                        commuting += side - abs(k * u)
+    return commuting, total_pairs
+
+
+comm_5, total_5 = count_commuting_2x2_pairs(5)
+assert (comm_5, total_5) == (674_609, 214_358_881)</pre>
+  <p>Numerical pitfalls: Testing <code>AB == BA</code> in floating-point requires <code>np.allclose(A @ B, B @ A, atol=1e-12 * normA * normB)</code>, and naive simultaneous diagonalization by running <code>np.linalg.eig(S)</code> and <code>np.linalg.eig(T)</code> independently fails whenever <code>S</code> has repeated eigenvalues (<code>dim E(lambda, S) >= 2</code>): you must restrict <code>T</code> to each eigenspace <code>E(lambda, S)</code> first, exactly as in Axler's proof of Theorem 5.76.</p>
+</section>
+
+<section id="ex-pages">
+  <h2><span class="sec">Exercises · Sections 5C-5E (47 Exercises)</span>Chapter Exercise Pages</h2>
+  <p>Complete rigorous proofs, counterexamples, and closed-form derivations (including Exercise 5D.21's front-cover Fibonacci formula) for all 47 exercises in Sections 5C-5E appear across four dedicated pages:</p>
+  <ul class="book-list">
+    <li><a href="ch05x6.html"><b>Ch 5x6 · Exercises 5C.1-5C.14</b> · T^2 triangular R-counterexample, upper-tri sums/products/inverses, k-dim C-invariant subspaces, local p_v | minpoly, lower-tri flags, and T|_U + T/U equivalence.</a></li>
+    <li><a href="ch05x7.html"><b>Ch 5x7 · Exercises 5D.1-5D.12</b> · T^4=I & T^4=T vs T^4=T^2, diagonal multiplicity = dim E(lambda,T), V = null(T-cI) (+) range(T-cI), dim E(8,T)=4, nonzero eigenspaces <= rank, and F^3/F^4 similarity.</a></li>
+    <li><a href="ch05x8.html"><b>Ch 5x8 · Exercises 5D.13-5D.23</b> · Distinct-diagonal commutant, invertible T^k, root-free gcd(p,p')=1, invariant U = (+)(U cap E_k), diag basis of L(V), Fibonacci Binet/closest-integer, and Gershgorin dominance.</a></li>
+    <li><a href="ch05x9.html"><b>Ch 5x9 · Exercises 5E.1-5E.10</b> · Infinite commuting families (simultaneous diag & Lie-Kolchin triangularization), null/range p(S) T-invariance, joint range ≠ V, P_3(R^2) basis for D_x/D_y, and R-failure of 5.81.</a></li>
+  </ul>
+</section>
+
+<section id="since">
+  <h2><span class="sec">Schur Decomposition (QR Algorithm), Quantum Commuting Observables & Formalization · 2024-2026</span>Since the book</h2>
+  <p class="src">Numerical linear-algebra references, LAPACK conventions, and Lean 4 mathlib identifiers cited below that were not executed locally are summarized from memory, not checked.</p>
+  <p><b>Francis's shifted QR algorithm computes Theorem 5.47's upper-triangular matrix, and Theorem 5.76 underpins quantum mechanics and graph DSP.</b> In <code>LAPACK</code> (<code>zgees</code> / <code>dgees</code>, <code>scipy.linalg.schur</code>), every dense eigenvalue computation actually executes Theorem 5.47 (over <code>C</code>, complex Schur form <code>Q^* A Q = U</code>) or its real <code>2 x 2</code>-block version (real Schur form, matching Theorem 4.16's linear and <code>b^2 < 4c</code> quadratic blocks.) via Householder Hessenberg reduction followed by implicit double-shift <code>QR</code> sweeps (<code>O(n^3)</code> flops), reading eigenvalues directly off the diagonal via Theorem 5.41. Meanwhile, Theorem 5.76 (<code>ST = TS</code> <=> simultaneous eigenbasis) is the mathematical bedrock of <b>compatible observables in quantum mechanics</b> (measuring <code>S</code> projects onto <code>E(lambda, S)</code>, which is <code>T</code>-invariant by 5.75 so a joint eigenbasis exists iff <code>[S, T] = ST - TS = 0</code>) and <b>Fast Fourier Transforms / Graph Signal Processing</b> (circulant matrices commute with the cyclic shift operator, so all circulant convolutions diagonalize simultaneously in the DFT basis.).</p>
+  <p><b>Lean 4 mathlib formalization.</b> In Lean 4's <code>mathlib</code>, upper-triangular matrices (5.38) are <code>Matrix.BlockTriangular</code> (<code>Subtype.val</code>), eigenspaces <code>E(lambda, T)</code> (5.52) are <code>Module.End.eigenspace T μ</code>, linear independence / direct-sum decomposition of eigenspaces (5.54) is <code>Module.End.independent_eigenspaces</code>, Gershgorin's disk theorem (5.67) is <code>eigenvalue_mem_ball</code> in <code>Mathlib.LinearAlgebra.Matrix.Gershgorin</code>, and simultaneous triangularization of commuting operators over algebraically closed fields (5.80, Exercise 5E.9) connects to Lie's theorem (<code>LieModule.exists_nontrivial_weightSpace</code>).</p>
+</section>
+
+<footer class="end">
+  <p>Verified by <code>checks/ch05b_checks.py</code> (<code>data/ch05b-checks-2026-12-07.txt</code>). Throughout Axler 4e, <b>F</b> denotes <b>R</b> or <b>C</b>, lists are ordered tuples (not sets), inner products are linear in the first slot and conjugate-linear in the second, and PDF page = Book page + 14.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch05b-data.js"></script>
+<script src="assets/ch05b.js"></script>
+<script src="assets/ch05b-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

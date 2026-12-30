@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>RLHF Chapter 2 Companion</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>RLHF</b> · Chapter 2</a>
+  <nav aria-label="Sections">
+    <a href="#s2"><span>2</span>Why history</a>
+    <a href="#s21"><span>2.1</span>To 2018</a>
+    <a href="#s22"><span>2.2</span>2019–2022</a>
+    <a href="#s23"><span>2.3</span>ChatGPT era</a>
+    <a href="#since"><span>+</span>Since the book</a>
+    <a href="#lines"><span>≡</span>Recap</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Lambert, Reinforcement Learning from Human Feedback (web edition, 11 November 2026) · Chapter 2 · book pp. 18–20 · PDF pp. 18–20</p>
+  <h1>A tiny history of RLHF</h1>
+  <p class="lede">Three pages, seventeen years. The chapter traces the methods of this book back to a few papers: a person pressing a key to train a game agent in 2008, comparisons of robot clips in 2017, GPT-2 fine-tuned on human choices in 2019, and the recipe that shipped as ChatGPT in 2022. Most parts of today’s pipeline look the way they do because of where they started.</p>
+  <p class="thesis"><span class="c-n">human judgement</span> → <span class="c-r"><i>r</i><sub>θ</sub></span> → <span class="c-q"><i>π</i><sub>θ</sub></span> maximises 𝔼[<span class="c-r"><i>r</i><sub>θ</sub></span>] − <span class="c-u"><i>β</i></span> <span style="white-space:nowrap">KL(<span class="c-q"><i>π</i><sub>θ</sub></span> ‖ <span class="c-t"><i>π</i><sub>ref</sub></span>)</span>
+    <small>Learn a reward from people, then optimise it without moving too far from where you started. Each era in this chapter added one piece of that line.</small></p>
+  <p>Every scene can be played, stepped or scrubbed: <b>Play</b> runs it, <b>Next</b> and <b>Back</b> move one idea at a time, and the arrow keys do the same once a figure has focus. The colours are the book-wide key and keep one meaning on every page of this companion: <span class="c-q">the policy being trained, <i>π</i><sub>θ</sub>, is blue</span>; <span class="c-t">any frozen model, such as the reference <i>π</i><sub>ref</sub>, is teal</span>; <span class="c-r">a reward or reward-model score is gold</span>; <span class="c-h">an advantage is orange</span>; <span class="c-u">the KL term and its weight <i>β</i>, everything that holds the update back, are lavender</span>; <span class="c-n">a chosen answer is green</span> and <span class="c-bad">a rejected one red</span>; <span class="c-e">sampling is pink</span>; and <span class="c-a">yellow marks what is being worked on</span>.</p>
+  <p>Notation. Section 2.1 is about control tasks, so it uses a state or observation <i>s</i> and an action <i>a</i>. From Section 2.2 on, <i>x</i> is the prompt and <i>y</i> the completion, as in Chapters 5, 8 and 9 of the book. The chapter itself has no equations and no exercises. The measured figures on this page are small analogues I built to make the chapter’s claims checkable; each says so. They come from <code>checks/ch02_toys.py</code> (log <code>data/ch02-toys-2026-11-29.txt</code>), and the code listings run in <code>code/ch02_examples.py</code> (log <code>data/ch02-examples-2026-11-29.txt</code>).</p>
+  <ol class="roadmap">
+    <li><a href="#s2"><span class="n">2</span><span>Why a history<small>The book’s Figure 2, built era by era and then opened up</small></span></a></li>
+    <li><a href="#s21"><span class="n">2.1</span><span>Origins to 2018: RL on preferences<small>TAMER, COACH, and the comparison loop of Christiano et al.; scores against comparisons, measured</small></span></a></li>
+    <li><a href="#s22"><span class="n">2.2</span><span>2019 to 2022: RL from human preferences on language models<small>Ziegler et al.’s reward model and KL penalty, the applications, and over-optimisation, measured</small></span></a></li>
+    <li><a href="#s23"><span class="n">2.3</span><span>2023 to the present: the ChatGPT era<small>One recipe and its variants, and the four sources of signal behind preference fine-tuning</small></span></a></li>
+    <li><a href="#since"><span class="n">+</span><span>Since the book<small>The changelog, the 2025–26 recipes, and what the chapter’s labels mean now</small></span></a></li>
+    <li><a href="#lines"><span class="n">≡</span><span>Recap<small>The chapter in seven lines</small></span></a></li>
+  </ol>
+</header>
+
+<!-- ============================================================ 2 -->
+<section id="s2">
+  <h2><span class="sec">2 · book p. 18 · PDF p. 18</span>Why a history</h2>
+  <p>The chapter opens with its reason for existing. RLHF is very new, much of how it is done was settled only recently, and much of it is documented in papers rather than textbooks. So the book will say where it is unsure, and expects some details to change around a few core practices. The history also explains why some parts of the pipeline look odd: several of the papers that set them up were about Atari games and simulated robots, not language models.</p>
+  <p>It is a starting point and a retelling, not a survey, and it is deliberately focused on the line of work that led to ChatGPT. For the wider literature on learning from preferences the book points to the surveys of Wirth et al. (2017), Kaufmann et al. (2025) and Casper et al. (2023).</p>
+
+  <figure id="s-timeline" class="wide"><figcaption><b>Scene 1</b>Figure 2 of the book, built era by era</figcaption></figure>
+
+  <p>The figure shows eleven events. The text of the chapter cites about twenty more. The next figure places all of them, and for each one says what the signal was and what was learned from it. Click a dot or a name, or step through with the buttons.</p>
+
+  <figure id="w-timeline" class="widget wide"><figcaption><b>Explore</b>Every paper the chapter cites, on the book’s timeline</figcaption></figure>
+</section>
+
+<!-- ============================================================ 2.1 -->
+<section id="s21">
+  <h2><span class="sec">2.1 · book pp. 18–19 · PDF pp. 18–19</span>Origins to 2018: RL on preferences</h2>
+  <p>The field became popular with deep reinforcement learning and has since grown into a broad study of how to apply language models, carried by many large companies. Many of the techniques in use today still come straight from early work on RL from preferences.</p>
+
+  <h3>TAMER and COACH</h3>
+  <p>One of the first approaches resembling modern RLHF is <b>TAMER</b>, <i>Training an Agent Manually via Evaluative Reinforcement</i> (Knox and Stone, 2008). A person scores the agent’s actions as it goes; the scores train a model of the person’s feedback, and that model drives the policy. Later, <b>COACH</b> (MacGlashan et al., 2017; grouped alongside TAMER in the book) took an actor-critic route: human feedback, positive and negative, is used to tune the <span class="c-h">advantage</span>. The scene runs both on the same five-cell corridor so the difference shows.</p>
+
+  <figure id="s-tamer" class="wide"><figcaption><b>Scene 2</b>One key press, two jobs: a reward in TAMER, an advantage in COACH</figcaption></figure>
+
+  <p>Both ideas survive. TAMER’s is the reward model: learn a model of what people approve of, then optimise against the model. COACH’s is that a human judgement can play the role of the advantage in a policy-gradient update, which is where Chapter 6’s algorithms put it.</p>
+
+  <h3>Christiano et al. (2017): comparisons of trajectories</h3>
+  <p>The primary reference, and the paper the field counts from, is Christiano et al. (2017). It applies RLHF to preferences between short clips of agents playing Atari games and controlling simulated robots. It came soon after DeepMind’s Deep Q-Networks had shown that RL agents could learn video games from scratch. The book’s summary of the result: having humans choose between trajectories can be more effective in some domains than learning from the environment directly. The book adds that the setup uses some clever conditions, and the result is impressive nonetheless. Figure 3 of the book is the loop, and the scene below works through one comparison with numbers you can check by hand.</p>
+
+  <figure id="s-loop" class="wide"><figcaption><b>Scene 3</b>The Christiano et al. loop, and one comparison worked through</figcaption></figure>
+
+  <p>Two choices in this loop are still standard. The reward is learned from <b>comparisons</b>, not from scores. And the probability of a preference is the <b>Bradley–Terry</b> model, a logistic function of the difference in summed reward, which is the reward-model loss of Chapter 5. Why comparisons? A person may have no stable scale for “how good was that, out of ten”, yet still answer “which of these two” reliably. The figure below measures the simplest version of that argument.</p>
+
+  <figure id="w-prefs" class="widget wide"><figcaption><b>Measured</b>Scores or comparisons: which labels teach a reward better?</figcaption></figure>
+
+  <div class="note box">
+    <span class="tag">Measured · 400 paired problems per point · 2026-11-29</span>
+    <p>In this toy each rater perceives the true return of a clip plus noise (sd 0.5) plus a private offset, their own idea of where “zero” is. A score reports the number. A comparison reports which of two clips looked better to the same rater, so the offset cancels. With 128 labels:</p>
+    <figure id="w-tbl-ch02-1" class="widget wide"><figcaption><b>Summary</b>Chapter reference comparison table</figcaption><div class="tablewrap"><table class="data">
+      <thead><tr><th>Spread of rater offsets (sd)</th><th>Scores</th><th>Comparisons</th><th>Comparisons − scores</th></tr></thead>
+      <tbody>
+        <tr><td>0 (raters agree on zero)</td><td>96.9%</td><td>94.5%</td><td>−2.4 ± 0.1 points</td></tr>
+        <tr><td>0.5</td><td>95.6%</td><td>94.5%</td><td>−1.2 ± 0.1</td></tr>
+        <tr><td>1 (as large as the spread of true returns)</td><td>93.3%</td><td>94.5%</td><td>+1.2 ± 0.1</td></tr>
+        <tr><td>2</td><td>88.2%</td><td>94.5%</td><td>+6.2 ± 0.2</td></tr>
+        <tr><td>3</td><td>83.5%</td><td>94.5%</td><td>+11.0 ± 0.3</td></tr>
+      </tbody>
+    </table></div></figure>
+    <p class="src">Share of fresh clip pairs that the learned linear reward orders correctly; ± one standard error of the paired difference. Log: <code>data/ch02-toys-2026-11-29.txt</code>, part B.</p>
+    <p>What this shows, and what it does not. When raters agree on the scale, a score carries more information than a yes-or-no comparison and scores win. Comparisons win once raters disagree about the zero point by about as much as the clips differ. The toy has no other human factors in it (fatigue, anchoring, scale use that drifts over a session), and those are the usual reasons given for comparisons; I did not model them.</p>
+  </div>
+
+  <h3>The rest of the era</h3>
+  <p>The method was extended to learn from human preferences and demonstrations together (Ibarz et al., 2018), and deep learning reached TAMER a year after Christiano et al. with <b>Deep TAMER</b> (Warnell et al., 2018), a neural network over raw pixels. The era ends as reward models start being proposed as a general approach to studying alignment, not just a tool for solving RL problems (Leike et al., 2018).</p>
+
+  <h3>Implementation example</h3>
+  <p>Christiano et al.’s predictor loss, in today’s PyTorch. Any network that maps one step’s features to a number can be the reward model; the loss sums it over each clip and applies Bradley–Terry. The paper also assumes that a human answers at random 10% of the time, which keeps the predicted probability away from 0 and 1.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch02_examples.py</code> · learning a reward from clip comparisons</p>
+  <pre class="listing" data-lang="py" data-src="code/ch02_examples.py#pref_loss">def segment_preference_loss(reward_model, seg_a, seg_b, mu, p_random=0.1):
+    """Christiano et al. (2017): learn a reward predictor r_hat from a human's choice between two clips.
+
+    seg_a, seg_b: (B, T, D) features of the T (observation, action) steps of each clip
+    mu:           (B,) 1.0 if the human preferred clip a, 0.0 if clip b, 0.5 if judged equal
+    """
+    sum_a = reward_model(seg_a).squeeze(-1).sum(-1)     # (B,) S_a: predicted reward summed over clip a
+    sum_b = reward_model(seg_b).squeeze(-1).sum(-1)     # (B,) S_b
+    p_a = torch.sigmoid(sum_a - sum_b)                  # (B,) P(a &gt; b) = exp S_a / (exp S_a + exp S_b)
+    p_a = (1 - p_random) * p_a + p_random / 2           # the paper assumes a 10% chance of a random answer
+    return -(mu * p_a.log() + (1 - mu) * (1 - p_a).log()).mean()</pre>
+  <p class="src">The self-test reproduces Scene 3: with sums 1.00 and 0.00 and the human preferring clip b, P = 0.7311, loss 1.3133 and a gradient of +0.7311 on every step of clip a; with the 10% term, P = 0.7080, loss 1.2308, gradient +0.6059. A small MLP trained on 300 batches of 64 synthetic comparisons orders 98.4% of held-out clip pairs correctly. Log: <code>data/ch02-examples-2026-11-29.txt</code>.</p>
+  <p>The loss is a few lines. The engineering is in which pairs reach a person. Christiano et al. trained an ensemble of predictors and asked about the clips on which the ensemble disagreed most, so each scarce human answer taught as much as possible. The predictor must also keep up with a policy whose behaviour keeps changing, and its output has to be normalised so the RL algorithm sees a reward of stable scale. In language-model RLHF the same problems return as preference-data collection (Chapter 11) and reward-model training (Chapter 5).</p>
+</section>
+
+<!-- ============================================================ 2.2 -->
+<section id="s22">
+  <h2><span class="sec">2.2 · book p. 19 · PDF p. 19</span>2019 to 2022: RL from human preferences on language models</h2>
+  <p>RLHF, often called RL from human <i>preferences</i> in its early days, was quickly taken up by AI labs that were scaling language models. Much of this work happened between GPT-2 (2019) and GPT-3 (2020). The earliest paper, <i>Fine-Tuning Language Models from Human Preferences</i> (Ziegler et al., 2019), is strikingly close to modern RLHF and to the content of this book. It formalised many of the canonical pieces: the learned reward model, the KL distance to the starting model, the feedback diagrams. Its evaluation tasks and the abilities of its models were very different from today’s.</p>
+
+  <figure id="s-kl" class="wide"><figcaption><b>Scene 4</b>Ziegler et al.: a reward model, and a penalty for moving away from the reference</figcaption></figure>
+
+  <p>The penalty is the knob that the rest of the book keeps turning. With <i>β</i> large the policy hardly moves; with <i>β</i> small it chases the reward model wherever it points. For one prompt with a handful of possible completions the best policy for a given <i>β</i> has a closed form, <i>π</i>*(<i>y</i>) ∝ <i>π</i><sub>ref</sub>(<i>y</i>) exp(<i>r</i>(<i>y</i>)/<i>β</i>), the same expression Chapter 8 derives DPO from. Try it, and then give the reward model a blind spot.</p>
+
+  <figure id="w-dial" class="widget wide"><figcaption><b>Explore</b>The KL penalty as a dial, on one prompt with eight completions</figcaption></figure>
+
+  <p>From there RLHF was applied to many tasks: summarisation (Stiennon et al., 2020), recursive summarisation of whole books (Wu et al., 2021), instruction following with InstructGPT (Ouyang et al., 2022), browser-assisted question answering with WebGPT (Nakano et al., 2021), answers supported by quotations with GopherCite (Menick et al., 2022), and general dialogue with Sparrow (Glaese et al., 2022). The timeline above has a card for each.</p>
+
+  <h3>Three research areas</h3>
+  <p>Beyond applications, a few papers defined areas that shape the field now:</p>
+  <ol>
+    <li><b>Reward-model over-optimisation</b> (Gao et al., 2023): an RL optimiser can over-fit to a reward model trained on preference data. The proxy score keeps rising while true quality rises and then falls. Chapter 14 is about this.</li>
+    <li><b>Language models as a general area of study for alignment</b> (Askell et al., 2021).</li>
+    <li><b>Red teaming</b> (Ganguli et al., 2022): people deliberately trying to make a model behave badly, to assess its safety.</li>
+  </ol>
+  <p>Gao et al. measured over-optimisation with a large “gold” reward model standing in for people and a smaller proxy being optimised. Their simplest setting is best-of-<i>n</i>: sample <i>n</i> answers and keep the one the proxy likes best. The figure below is a small analogue in which the mechanism is visible. An answer has a quality and a length. The proxy likes both. The true reward likes quality and a little length, and dislikes a lot of length.</p>
+
+  <figure id="w-bon" class="widget wide"><figcaption><b>Measured</b>Over-optimisation under best-of-<i>n</i>: the reward model keeps improving, the answers do not</figcaption></figure>
+
+  <div class="note box">
+    <span class="tag">Predicted, then measured · 2026-11-29</span>
+    <p>Quality <i>q</i> and length <i>l</i> are independent standard normals under the reference policy. The proxy is <i>s</i> = <i>q</i> + <i>l</i>; the true reward is <i>g</i> = <i>q</i> + 0.5<i>l</i> − 0.5<i>l</i><sup>2</sup>. Given the kept answer’s score <i>s</i>, its quality and length are <i>s</i>/2 ± a shared normal part of variance ½, so 𝔼[<i>g</i> | <i>s</i>] = 3<i>s</i>/4 − <i>s</i><sup>2</sup>/8 − 1/4. This rises until <i>s</i> = 3 and falls after. The kept score is √2 times the largest of <i>n</i> standard normals, which reaches 3 on average near <i>n</i> = 40 to 50. That was the prediction.</p>
+    <figure id="w-tbl-ch02-2" class="widget wide"><figcaption><b>Summary</b>Chapter reference comparison table</figcaption><div class="tablewrap"><table class="data">
+      <thead><tr><th><i>n</i></th><th>KL (nats)</th><th>Proxy</th><th>True, exact</th><th>True, sampled</th></tr></thead>
+      <tbody>
+        <tr><td>1</td><td>0</td><td>0</td><td>−0.500</td><td>−0.512 ± 0.015</td></tr>
+        <tr><td>8</td><td>1.20</td><td>2.01</td><td>0.660</td><td>0.688 ± 0.013</td></tr>
+        <tr><td>43 (peak)</td><td>2.78</td><td>3.10</td><td>0.818</td><td>0.788 ± 0.024*</td></tr>
+        <tr><td>256</td><td>4.55</td><td>4.00</td><td>0.712</td><td>0.706 ± 0.020</td></tr>
+        <tr><td>8192</td><td>8.01</td><td>5.38</td><td>0.145</td><td>0.107 ± 0.026</td></tr>
+      </tbody>
+    </table></div></figure>
+    <p class="src">Exact values by numerical integration; Monte Carlo over 8,000 prompts per <i>n</i> (*the <i>n</i> = 43 row: 4,000 prompts, run by <code>code/ch02_examples.py</code>). Log: <code>data/ch02-toys-2026-11-29.txt</code>, part A.</p>
+    <p>The peak is at <i>n</i> = 43, as predicted. Past it the proxy score keeps climbing while the true reward falls, to 0.15 at <i>n</i> = 8192. The control line uses a proxy with the same amount of error, but error unrelated to length; it never turns down. Over-optimisation here comes from the proxy rewarding something the true reward punishes at the extremes, not from noise as such. Gao et al.’s functional form for best-of-<i>n</i>, gain = <i>d</i>(<i>a</i> − <i>b</i>·<i>d</i>) with <i>d</i> = √KL, fits this toy with an RMS error of 0.005 on gains up to 1.31. That the form fits a toy says the form is flexible; it does not test their scaling laws.</p>
+  </div>
+
+  <p>Work continued on applying RLHF to chat models. Anthropic used it extensively for early versions of Claude (Bai et al., 2022), and the first open-source RLHF tools appeared: RL4LMs (Ramamurthy et al., 2023), trlX (Havrilla et al., 2023) and TRL (von Werra et al., 2020).</p>
+
+  <h3>Implementation example</h3>
+  <p>Ziegler et al.’s reward model learned from a labeller’s pick among four samples, which is a four-way classification over the reward model’s scores:</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch02_examples.py</code> · the best-of-four reward-model loss</p>
+  <pre class="listing" data-lang="py" data-src="code/ch02_examples.py#best_of_four">def best_of_k_loss(rewards, chosen):
+    """Ziegler et al. (2019): a labeller picks the best of four samples for one prompt.
+
+    rewards: (B, 4) reward-model scores r(x, y_i); chosen: (B,) index of the labeller's pick
+    """
+    return F.cross_entropy(rewards, chosen)   # mean of -log softmax(rewards)[chosen]</pre>
+  <p class="src">With scores 2.0, 1.5, 0.3, −0.5 and the labeller picking <i>y</i><sub>2</sub> (Scene 4): loss 1.1266, gradient 0.534, −0.676, 0.098, 0.044, which sums to 0. Most reward models since use the two-way case of this loss, Bradley–Terry on a chosen and a rejected answer (Chapter 5).</p>
+  <p>The reward that PPO maximises subtracts the KL penalty, computed from per-token log-probabilities of the sampled completion under the policy and under the frozen reference:</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch02_examples.py</code> · reward with a KL penalty</p>
+  <pre class="listing" data-lang="py" data-src="code/ch02_examples.py#kl_reward">def kl_shaped_reward(scores, logprobs, ref_logprobs, completion_mask, beta):
+    """Ziegler et al. (2019): R(x, y) = r(x, y) - beta * log( pi(y|x) / pi_ref(y|x) ).
+
+    scores:                 (B,)   reward-model score of each completion
+    logprobs, ref_logprobs: (B, L) per-token log-probs under the policy and the frozen reference
+    completion_mask:        (B, L) 1 on completion tokens, 0 on prompt and padding
+    """
+    log_ratio = ((logprobs - ref_logprobs) * completion_mask).sum(-1)   # (B,) log pi(y|x) - log pi_ref(y|x)
+    return scores - beta * log_ratio                                    # (B,) what PPO maximises</pre>
+  <p class="src">Scene 4’s numbers, spread over three tokens each with a masked padding token: 0.50, 1.40, 0.55, −0.50.</p>
+  <p>Ziegler et al. also let <i>β</i> adapt: if the measured KL is above a target, raise <i>β</i> by a few percent; if below, lower it.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch02_examples.py</code> · the adaptive KL controller</p>
+  <pre class="listing" data-lang="py" data-src="code/ch02_examples.py#adaptive_kl">class AdaptiveKLController:
+    """Ziegler et al. (2019): move beta so the measured KL approaches a target, a few percent per step."""
+
+    def __init__(self, beta=0.1, target=6.0, k_beta=0.1):
+        self.beta, self.target, self.k_beta = beta, target, k_beta
+
+    def update(self, kl):
+        error = min(max((kl - self.target) / self.target, -0.2), 0.2)   # proportional error, clipped
+        self.beta *= 1 + self.k_beta * error                            # too much KL -&gt; larger beta
+        return self.beta</pre>
+  <p class="src">On the KL dial’s eight completions, starting from <i>β</i> = 0.1 (KL 2.12 nats) with a target of 0.5 nats, the controller is within 0.01 nats of the target after 84 updates and settles at <i>β</i> = 0.452. The clip at ±0.2 limits each change to 2%, which is why it takes so many steps.</p>
+  <p>And best-of-<i>n</i>, with the KL formula used on the horizontal axis of the measured figure:</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch02_examples.py</code> · best-of-<i>n</i> and its KL</p>
+  <pre class="listing" data-lang="py" data-src="code/ch02_examples.py#best_of_n">def best_of_n(scores):
+    """Keep the highest-scoring of n samples per prompt. scores: (B, n) -&gt; (B,) index of the kept sample."""
+    return scores.argmax(-1)
+
+
+def best_of_n_kl(n):
+    """KL(best-of-n || reference) in nats when the score has no ties; an upper bound in general."""
+    return math.log(n) - (n - 1) / n</pre>
+  <p>The hard parts are not in these lines. The KL term needs a second forward pass through a frozen copy of the model on every batch, which is a large share of the memory and compute of RLHF. The log-probabilities of policy and reference must be aligned token for token with the mask, or the penalty silently measures the prompt. The per-sample log ratio is a noisy, sometimes negative, estimate of the KL; Chapter 15 compares estimators. And the controller interacts with everything else in PPO: many recent RL recipes use a small fixed <i>β</i> or drop the KL term (DAPO, Yu et al., 2025, removes it for reasoning RL). For best-of-<i>n</i>, log <i>n</i> − (<i>n</i> − 1)/<i>n</i> is exact only when no two samples tie; Beirami et al. (2024) showed it is an upper bound in general.</p>
+</section>
+
+<!-- ============================================================ 2.3 -->
+<section id="s23">
+  <h2><span class="sec">2.3 · book p. 20 · PDF p. 20</span>2023 to the present: the ChatGPT era</h2>
+  <p>The announcement of ChatGPT was explicit about the role of RLHF (OpenAI, 2022): “We trained this model using Reinforcement Learning from Human Feedback (RLHF), using the same methods as InstructGPT, but with slight differences in the data collection setup.” Since then RLHF has been used in most leading language models: Anthropic’s Constitutional AI for Claude (Bai et al., 2022), Meta’s Llama 2 (Touvron et al., 2023) and Llama 3 (Grattafiori et al., 2024), NVIDIA’s Nemotron (Adler et al., 2024), Ai2’s Tülu 3 (Lambert et al., 2024), and more. The scene sets their recipes side by side, as their papers describe them.</p>
+
+  <figure id="s-recipes" class="wide"><figcaption><b>Scene 5</b>One recipe and its variants, 2022 to 2025</figcaption></figure>
+
+  <p>The chapter closes by renaming the field. RLHF is growing into <b>preference fine-tuning</b> (PreFT), which includes process rewards for intermediate reasoning steps (Lightman et al., 2024; Chapter 5), direct alignment algorithms inspired by DPO (Rafailov et al., 2023; Chapter 8), and learning from execution feedback on code or math (Kumar et al., 2025; Singh et al., 2024) along with other online reasoning methods inspired by OpenAI’s o1 (Chapter 7).</p>
+
+  <figure id="s-signals" class="wide"><figcaption><b>Scene 6</b>Four sources of signal, one destination</figcaption></figure>
+</section>
+
+<!-- ============================================================ since -->
+
+  <figure id="s-instructgpt" class="scene">
+    <figcaption><b>Scene 7</b>InstructGPT’s scaling inversion: 1.3B RLHF outperforming 175B base GPT-3</figcaption>
+  </figure>
+  <figure id="s-openweights" class="scene">
+    <figcaption><b>Scene 8</b>The open-weights arc: from closed RLHF recipes to DPO, Tülu 3, and RLVR</figcaption>
+  </figure>
+
+  <section id="since">
+  <h2><span class="sec">Beyond the book · written 2026-11-29</span>Since the book</h2>
+  <p class="src">Post-book developments and external citations below that were not opened locally are summarized from memory, not checked.</p>
+  <p>The PDF is from 11 November 2026, eighteen days before this page. Little can have changed in the field. What can be added is the part of the history the chapter leaves to later chapters, and a check of its claims.</p>
+
+  <h3>The changelog</h3>
+  <p>rlhfbook.com was last built on 18 November 2026. Its changelog has no entry after August 2026 (course finished; the July 2026 Manning print edition before that), and its errata cover Chapters 3, 5, 6, 12, 15 and 16, none for Chapter 2 (checked 2026-11-29).</p>
+
+  <h3>After the figure: 2025–26</h3>
+  <p>Figure 2 stops at DeepSeek R1 in January 2025. The book continues the story in Section 3.2.4, and the third setting of the timeline above adds those dots. In the book’s account:</p>
+  <div class="tablewrap"><table class="data prose">
+    <thead><tr><th>Release</th><th>What the book says the post-training recipe was</th></tr></thead>
+    <tbody>
+      <tr><td>Qwen3 (May 2025), MiMo 7B (May 2025)</td><td>The DeepSeek R1 recipe: cold-start SFT, reasoning RL, rejection-sampling SFT, mixed RL (§3.2.3). For Qwen3 only the 32B dense and 235B mixture-of-experts models.</td></tr>
+      <tr><td>MiMo-V2-Flash (Jan 2026)</td><td>The first report of multi-teacher on-policy distillation (MOPD): general SFT, specialist teachers trained with more SFT and extensive RL, then one student distilled on its own samples from all teachers (§3.2.4, Figure 12).</td></tr>
+      <tr><td>GLM-5 (Feb 2026)</td><td>A three-stage RL process, then MOPD (§3.2.4, Figure 13).</td></tr>
+      <tr><td>Nemotron 3 Ultra (Jun 2026)</td><td>More than ten experts and two consecutive MOPD phases.</td></tr>
+      <tr><td>Kimi K3 (Jul 2026), DeepSeek V4 (2026)</td><td>MOPD as the final stage, with nine and more than ten experts.</td></tr>
+    </tbody>
+  </table></div>
+  <p>So the 2025–26 era adds a fourth signal to the three of Scene 1: the log-probabilities of frozen specialist teachers, which in the book’s colour key are teal. These are the book’s summaries. The 2026 reports postdate my own reading and I have not checked them against the reports. A web search on 2026-11-29 for technical reports released between 11 and 29 November 2026 found none with a documented post-training recipe that I could confirm, so the list ends where the book’s does.</p>
+
+  <h3>What “used RLHF” means in Section 2.3</h3>
+  <p>My reading, from the papers themselves: two of the models the chapter lists as using RLHF did their preference stage without RL. Llama 3 used rejection sampling, SFT and DPO (Grattafiori et al., 2024), and Nemotron-4 340B used DPO and then RPO (Adler et al., 2024). Scene 5 shows this. It is consistent with the chapter’s own move to the wider term “preference fine-tuning”, but a reader should not take every name on the list as a PPO pipeline.</p>
+
+  <h3>Over-optimisation and comparisons since</h3>
+  <p>Over-optimisation turned out not to be special to RL. Rafailov et al. (2024) found the same rise-and-fall pattern in direct alignment algorithms such as DPO, which never query a reward model during training. Ensembles of reward models reduce it (Coste et al., 2024). Comparisons remain the default label, but not the only one: NVIDIA’s HelpSteer2 data rates answers on several attributes with Likert scores, and Wang et al. (2024) found that combining such ratings with preference labels gave a better reward model than either alone. The measured figure in Section 2.1 is the simplest version of that trade.</p>
+
+  <div class="note book">
+    <span class="tag">Checked against the book · Figure 2, p. 18</span>
+    <p>I read the dot positions off the page image at 300 dpi and compared them with the arXiv or announcement dates. All are within about two months. Constitutional AI was posted on 15 December 2022 but is drawn just after the 2023 tick, while ChatGPT (30 November 2022) is just before it; DPO (posted 29 May 2023) is drawn about a month early. These are drawing details, not errors of substance. Scene 1 and the timeline above place the dots by the dates.</p>
+  </div>
+</section>
+
+<!-- ============================================================ recap -->
+<section id="lines">
+  <h2><span class="sec">Recap</span>The chapter in seven lines</h2>
+  <ol>
+    <li>RLHF is young and still moving; the book will say where it is unsure.</li>
+    <li>TAMER (2008) learned a model of a trainer’s key presses and acted greedily on it: the first reward model learned from people.</li>
+    <li>COACH (2017) used the same feedback as an advantage in a policy-gradient update.</li>
+    <li>Christiano et al. (2017) learned a reward from comparisons of clips with the Bradley–Terry model and trained an agent on it, asking people about less than 1% of its interactions.</li>
+    <li>Ziegler et al. (2019) brought it to language models: a learned reward model, PPO, and a KL penalty to the starting model.</li>
+    <li>Over-optimisation, alignment research on language models, and red teaming became fields of their own between 2021 and 2022.</li>
+    <li>ChatGPT shipped the InstructGPT recipe in 2022; since then the signal has moved from people to AI judges and answer checkers, and RLHF has widened into preference fine-tuning.</li>
+  </ol>
+  <p>The book gives no exercises or suggested experiments for this chapter.</p>
+</section>
+
+<footer class="end">
+  <p>Companion to Chapter 2 of Nathan Lambert, <i>Reinforcement Learning from Human Feedback</i> (web edition of 11 November 2026; print edition Manning, July 2026). The text paraphrases the book; its Figures 2 and 3 are redrawn as Scenes 1 and 3. Measurements: <code>checks/ch02_toys.py</code> with numpy, and <code>code/ch02_examples.py</code> with PyTorch, 2026-11-29.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/ch02-data.js"></script>
+<script src="assets/ch02.js"></script>
+<script src="assets/ch02-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

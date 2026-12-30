@@ -1,0 +1,560 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Murphy RL Chapter 3a Companion: Policy Gradients and Actor-Critic</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+  .k-state { color: #58C4DD; } .k-act { color: #FF862F; } .k-rew { color: #F0AC5F; } .k-val { color: #83C167; } .k-pol { color: #5CD0B3; }
+  .eq.parts { white-space: normal; } .eq.parts > span { display: inline-block; white-space: nowrap; margin: 0 0.12em; }   /* long equations break between parts on a narrow screen */
+  .k-adv { color: #E07BD2; } .k-model { color: #CAA3E8; } .k-off { color: #ECABC1; }
+  #w-two small { color: var(--muted); }
+  .widget .scroll svg { min-width: 0; }   /* the charts of this page are drawn as wide as their box */
+  @media (max-width: 560px) { #w-two table { font-size: 12px; } #w-two th, #w-two td { padding-left: 4px; padding-right: 4px; white-space: normal; } }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>Murphy RL</b> · Chapter 3a</a>
+  <nav aria-label="Sections">
+    <a href="#s31"><span>3.1</span>Policy gradients</a>
+    <a href="#s32"><span>3.2</span>Actor-critic</a>
+    <a href="#since"><span>+</span>Since the book</a>
+    <a href="#recap"><span>+</span>Recap</a>
+    <a href="#exercises"><span>?</span>Self-checks</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Murphy, Reinforcement Learning: An Overview (arXiv 2412.05265v5, December 2025) · Chapter 3, Sections 3.1 and 3.2 · pp. 51–63 (PDF pages are the same)</p>
+  <h1>Policy gradients and actor-critic</h1>
+  <p class="lede">Instead of learning what actions are worth and deriving a policy, adjust the policy itself and climb its expected return. The difficulty is that the return can only be sampled, and samples are noisy. This page uses a problem with fourteen possible episodes, so that the exact gradient is known and every estimate can be graded against it: does it aim at the right vector, and how far does a single episode stray?</p>
+  <p class="thesis">∇<i>J</i> = E[ ∑<sub><i>t</i></sub> <span class="k-adv">Ψ<sub><i>t</i></sub></span> <span class="k-pol">∇log π(<i>a<sub>t</sub></i> | <i>s<sub>t</sub></i>)</span> ]<small>One formula. The methods differ in what they put for Ψ, for example γ<sup><i>t</i></sup> times the return that follows, and pay for it in variance or in bias.</small></p>
+  <p>Colours, as in the whole book: <span class="k-state">states</span>, <span class="k-act">actions</span>, <span class="k-rew">rewards and returns</span>, <span class="k-val">values and the critic</span>, <span class="k-pol">the policy, its parameters and scores</span>, <span class="k-adv">TD errors, advantages and gradient estimates</span>, <span class="k-model">the world</span>. Red marks bias and unsafe choices, yellow what a step is about.</p>
+  <ol class="roadmap">
+    <li><a href="#s31"><span class="n">3.1</span><span>Policy gradients<small>The likelihood ratio, reward-to-go, REINFORCE, the policy gradient theorem, baselines</small></span></a></li>
+    <li><a href="#s32"><span class="n">3.2</span><span>Actor-critic<small>A2C and what a wrong critic costs, GAE, natural gradients, deterministic policies, TD3</small></span></a></li>
+    <li><a href="#exercises"><span class="n">?</span><span>Five self-checks<small>A gradient by hand, two surprises about variance, a missing stop-gradient, a wrong Fisher matrix</small></span></a></li>
+  </ol>
+</header>
+
+<!-- ============================================================ 3.1 -->
+<section id="s31">
+  <h2><span class="sec">3.1 · pp. 51–55</span>Policy gradient methods</h2>
+  <p>The survey opens with four complaints about methods that learn <i>Q</i> and act greedily. A maximum over continuous actions is hard to compute. Training may diverge with function approximation (<a href="ch02b.html">Section 2.5</a>). The TD loss is not the return we care about. And the resulting policy is deterministic, while under partial observation a random one can be strictly better. <b>Policy search</b> optimises the parameters <span class="k-pol">θ</span> of a policy <span class="k-pol">π<sub>θ</sub>(<i>a</i> | <i>s</i>)</span> directly, for the return itself. In Section 3.1 a learned value is at most a baseline, trained on returns that were seen. The critic of Section 3.2 brings some of the trouble back: a TD loss that may diverge, and in Section 3.2.6 a deterministic policy. For discrete actions the network usually ends in a softmax, for continuous ones in a Gaussian, sometimes clipped to a range. More flexible outputs exist, such as a <b>diffusion policy</b>.</p>
+
+  <figure id="s-mdp" class="wide"><figcaption><b>Scene 1</b>A decision problem with fourteen possible episodes</figcaption></figure>
+  <p class="listing-cap"><b>Code</b><code>code/ch03a_examples.py</code> · the problem, the policy, its score, and the full list of episodes</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03a_examples.py#mdp">GAMMA, END = 0.8, 3
+# STEP[s][a] lists what can happen: (probability, reward, next state). Episodes start in state 0.
+STEP = {0: {0: [(0.7, 3.0, 1), (0.3, 3.0, 2)], 1: [(0.3, 2.0, 1), (0.7, 2.0, 2)]},
+        1: {0: [(1.0, 4.0, END)], 1: [(1.0, 0.0, 2)]},
+        2: {0: [(1.0, 2.0, END)], 1: [(0.5, 6.0, END), (0.5, 0.0, END)]}}
+
+
+def policy(theta):
+    """pi[s, a] of a softmax. theta[s] is the log-odds of action 1 over action 0 in state s."""
+    p1 = 1 / (1 + np.exp(-theta))
+    return np.stack([1 - p1, p1], axis=1)
+
+
+def score(theta, s, a):
+    """Gradient of log pi(a | s) with respect to theta. Only the entry of state s is not 0."""
+    g = np.zeros(3)
+    g[s] = a - policy(theta)[s, 1]
+    return g
+
+
+def trajectories(theta, s=0):
+    """Every trajectory from s to the end: (probability, [(s, a, r), ...])."""
+    if s == END:
+        return [(1.0, [])]
+    pi = policy(theta)
+    return [(pi[s, a] * p * q, [(s, a, r)] + rest)
+            for a in (0, 1) for p, r, s2 in STEP[s][a] for q, rest in trajectories(theta, s2)]</pre>
+
+  <h3>3.1.1 The likelihood ratio estimate</h3>
+  <p>The value of a policy is the expected return of a trajectory τ drawn with it. Write <i>r<sub>t</sub></i> for the reward of step <i>t</i>, count time from 0, and let <i>T</i> be the number of steps. (The survey changes between counting from 1 and from 0, also within a section.)</p>
+  
+<p class="eq parts"><span><i>J</i>(θ) = E<sub>τ</sub>[<span class="k-rew"><i>R</i>(τ)</span>],</span> <span><i>R</i>(τ) = ∑<sub><i>t</i></sub> γ<sup><i>t</i></sup> <i>r<sub>t</sub></i></span> <span><span class="no">(3.1)</span></span></p>
+  <p class="eq parts"><span><i>p</i><sub>θ</sub>(τ) = <i>p</i>(<i>s</i><sub>0</sub>)</span> <span>∏<sub><i>t</i>=0</sub><sup><i>T</i>−1</sup> <span class="k-pol">π<sub>θ</sub>(<i>a<sub>t</sub></i> | <i>s<sub>t</sub></i>)</span></span> <span><span class="k-model"><i>p<sub>S</sub></i>(<i>s</i><sub><i>t</i>+1</sub> | <i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>)</span></span> <span><span class="no">(3.2)</span></span></p>
+  <p>The parameters appear in the probabilities and not in the return. So the gradient is a sum over trajectories of ∇<i>p</i><sub>θ</sub>(τ) <i>R</i>(τ). That is no expectation yet, because ∇<i>p</i> is not a distribution. Multiply and divide by <i>p</i>, and use ∇log <i>p</i> = ∇<i>p</i> / <i>p</i>, the <b>log-derivative trick</b>:</p>
+  <p class="eq parts"><span>∇<i>J</i>(θ) = ∑<sub>τ</sub> <i>p</i><sub>θ</sub>(τ)</span> <span><span class="fr"><span>∇<i>p</i><sub>θ</sub>(τ)</span><span><i>p</i><sub>θ</sub>(τ)</span></span> <i>R</i>(τ)</span> <span>= E<sub>τ</sub>[∇log <i>p</i><sub>θ</sub>(τ) <i>R</i>(τ)]</span> <span><span class="no">(3.3), (3.4)</span></span></p>
+  <p>The logarithm turns the product (3.2) into a sum, and the factors of the world drop out because they do not contain θ. What remains needs only the policy’s own <b>score function</b> ∇log π:</p>
+  <p class="eq parts"><span>∇<i>J</i>(θ) = E<sub>τ</sub>[</span> <span>(∑<sub><i>t</i></sub> <span class="k-pol">∇log π<sub>θ</sub>(<i>a<sub>t</sub></i> | <i>s<sub>t</sub></i>)</span>)</span> <span><span class="k-rew"><i>R</i>(τ)</span> ]</span> <span><span class="no">(3.6)</span></span></p>
+  <figure id="s-trick" class="wide"><figcaption><b>Scene 2</b>The gradient as a weighted list</figcaption></figure>
+  <p>For our softmax with one number per state the score is the simplest it can be: the indicator of <i>a</i><sub>1</sub> minus the chance of <i>a</i><sub>1</sub>, in the entry of the visited state. At θ = 0 that is ±½. (The same word names another object in diffusion models, where the gradient is taken with respect to the sample and not the parameters.)</p>
+  <p>The step from (3.3) to (3.4) has a price that is easy to miss. It turns the slope of a function into the average of a noisy product, and it never looks at <i>R</i> except as a number. That is why the method works with rewards that have no derivative, and why it needs many samples.</p>
+
+  <h3>3.1.2 Reward-to-go</h3>
+  <p>A decision cannot change what has already been paid. In (3.6) every score is nevertheless multiplied by the whole return, past rewards included.</p>
+  <figure id="s-rtg" class="wide"><figcaption><b>Scene 3</b>Nine products, and three that teach nothing</figcaption></figure>
+  <p>The argument for one struck-out product: let <i>l</i> &lt; <i>t</i>. Condition on everything up to and including the state <i>s<sub>t</sub></i>. Then <i>r<sub>l</sub></i> is a known number, and only the action <i>a<sub>t</sub></i> is still to be drawn:</p>
+  <p class="eq parts"><span>E[∇log π(<i>a<sub>t</sub></i> | <i>s<sub>t</sub></i>) | <i>s<sub>t</sub></i>]</span> <span>= ∑<sub><i>a</i></sub> π(<i>a</i> | <i>s<sub>t</sub></i>) <span class="fr"><span>∇π(<i>a</i> | <i>s<sub>t</sub></i>)</span><span>π(<i>a</i> | <i>s<sub>t</sub></i>)</span></span></span> <span>= ∇ ∑<sub><i>a</i></sub> π(<i>a</i> | <i>s<sub>t</sub></i>) = ∇1 = 0</span></p>
+  <p>This line, <b>the score has mean zero</b>, will be used again for baselines. What is left of the table is</p>
+  <p class="eq parts"><span>∇<i>J</i>(θ) = E<sub>τ</sub>[ ∑<sub><i>t</i>=0</sub><sup><i>T</i>−1</sup></span> <span>γ<sup><i>t</i></sup> <span class="k-rew"><i>G<sub>t</sub></i></span> ∇log π<sub>θ</sub>(<i>a<sub>t</sub></i> | <i>s<sub>t</sub></i>) ],</span> <span><span class="k-rew"><i>G<sub>t</sub></i></span> = ∑<sub><i>l</i>=<i>t</i></sub><sup><i>T</i>−1</sup> γ<sup><i>l</i>−<i>t</i></sup> <i>r<sub>l</sub></i></span> <span><span class="no">(3.16), (3.17)</span></span></p>
+  <p>Given <i>s<sub>t</sub></i> and <i>a<sub>t</sub></i>, the return <i>G<sub>t</sub></i> is a sample whose mean is <i>Q</i>(<i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>). So the average does not change if <i>G<sub>t</sub></i> is replaced by <i>Q</i><sub>θ</sub>(<i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>), which is (3.18).</p>
+  <div class="note book">
+    <span class="tag">Misprints in the derivation · pp. 52 and 53</span>
+    <p>In (3.8) the third reward is printed as <i>r</i> + 3γ<sup>2</sup> and should be <i>r</i><sub>3</sub>γ<sup>2</sup>. In (3.11), the row of <i>f</i><sub>3</sub>, two factors are printed as <i>f</i><sub>2</sub>. In (3.17) the sum stops at <i>r</i><sub><i>T</i>−1</sub>, while (3.14) to (3.16) and Algorithm 3, which also count from 1, run to <i>r<sub>T</sub></i>. We count from 0, where the last of <i>T</i> rewards is <i>r</i><sub><i>T</i>−1</sub>.</p>
+  </div>
+
+  <h3>3.1.3 REINFORCE</h3>
+  <p>Play one episode, form the sum inside (3.16), take a step of size η along it, repeat. That is <b>REINFORCE</b> (Williams, 1992).</p>
+  <figure id="s-reinforce" class="wide"><figcaption><b>Scene 4</b>Algorithm 3 on one episode</figcaption></figure>
+  <p>The survey’s summary is that a positive return makes the trajectory more likely and a negative one less likely. No return is negative here, so no action is ever made less likely for having been taken, and learning happens only because better actions are reinforced <i>more</i>. Shifting all rewards by a constant would not change the best policy in a problem with fixed length, and yet it would change this noise a great deal. Section 3.1.5 repairs that.</p>
+
+  <h3>3.1.4 The policy gradient theorem</h3>
+  <p>Equation (3.16) speaks about whole episodes. In a problem that never ends we would like a statement about states. Define the <b>discounted state visitation measure</b></p>
+  <p class="eq parts"><span>ρ<sup>γ</sup><sub>π</sub>(<i>s</i>) = ∑<sub><i>t</i>=0</sub><sup>∞</sup> γ<sup><i>t</i></sup> <i>P</i>(<i>s<sub>t</sub></i> = <i>s</i> | π),</span> <span><i>p</i><sup>γ</sup><sub>π</sub>(<i>s</i>) = (1 − γ) ρ<sup>γ</sup><sub>π</sub>(<i>s</i>)</span> <span><span class="no">(3.20) to (3.22)</span></span></p>
+  <figure id="s-visit" class="wide"><figcaption><b>Scene 5</b>Counting visits, later ones for less</figcaption></figure>
+  <p>The survey states the theorem and points to the literature for the proof. The proof is short, and our problem is small enough to carry it out in numbers.</p>
+  <figure id="s-theorem" class="wide"><figcaption><b>Scene 6</b>The policy gradient theorem, proved on three states</figcaption></figure>
+  <p>In symbols, with <i>P</i><sub>π</sub>(<i>s</i>′ | <i>s</i>) = ∑<sub><i>a</i></sub> π(<i>a</i> | <i>s</i>) <i>p<sub>S</sub></i>(<i>s</i>′ | <i>s</i>, <i>a</i>), the recursion is</p>
+  <p class="eq parts"><span>∇<i>V</i>(<i>s</i>) = <span class="k-pol">∑<sub><i>a</i></sub> ∇π(<i>a</i> | <i>s</i>) <i>Q</i>(<i>s</i>, <i>a</i>)</span></span> <span>+ γ ∑<sub><i>s</i>′</sub> <i>P</i><sub>π</sub>(<i>s</i>′ | <i>s</i>) ∇<i>V</i>(<i>s</i>′)</span></p>
+  <p>It has the form of Bellman’s equation, with the local term in the place of the reward. Its solution is therefore the discounted sum of local terms along the way, and summing by state gives the weights ρ. Averaged over the start states:</p>
+  <p class="eq parts"><span>∇<i>J</i>(θ) = ∑<sub><i>s</i></sub> ρ<sup>γ</sup><sub>π</sub>(<i>s</i>)</span> <span>∑<sub><i>a</i></sub> π(<i>a</i> | <i>s</i>) <span class="k-val"><i>Q</i><sub>π</sub>(<i>s</i>, <i>a</i>)</span> <span class="k-pol">∇log π(<i>a</i> | <i>s</i>)</span></span> <span>= <span class="fr"><span>1</span><span>1 − γ</span></span> E<sub><i>p</i><sup>γ</sup><sub>π</sub> π</sub>[<i>Q</i><sub>π</sub> ∇log π]</span> <span><span class="no">(3.24), (3.25)</span></span></p>
+  <p>On our problem the listing over episodes, the theorem and finite differences of <i>J</i> agree, at θ = 0 and at 200 random θ, to within 10<sup>−10</sup>. The factor 1/(1 − γ) needs a word in episodic problems. The distribution <i>p</i><sup>γ</sup><sub>π</sub> then includes the end state, where the score is taken as 0.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch03a_examples.py</code> · values, visits, and the gradient by the theorem</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03a_examples.py#theorem">def values(theta):
+    """V[s] and Q[s, a] by dynamic programming from the end; V[END] = 0."""
+    pi, V, Q = policy(theta), np.zeros(4), np.zeros((3, 2))
+    for s in (2, 1, 0):
+        for a in (0, 1):
+            Q[s, a] = sum(p * (r + GAMMA * V[s2]) for p, r, s2 in STEP[s][a])
+        V[s] = pi[s] @ Q[s]
+    return V, Q
+
+
+def visitation(theta):
+    """rho[s], equation (3.20): the discounted number of visits, pushed forward from the start."""
+    pi, rho = policy(theta), np.array([1.0, 0.0, 0.0, 0.0])
+    for s in (0, 1, 2):
+        for a in (0, 1):
+            for p, _, s2 in STEP[s][a]:
+                rho[s2] += GAMMA * rho[s] * pi[s, a] * p
+    return rho[:3]
+
+
+def policy_gradient(theta):
+    """The policy gradient theorem (3.24): the sum over s and a of rho(s) pi(a|s) Q(s, a) score."""
+    pi, rho, (_, Q) = policy(theta), visitation(theta), values(theta)
+    return sum(rho[s] * pi[s, a] * Q[s, a] * score(theta, s, a) for s in range(3) for a in (0, 1))</pre>
+  <p>For another route through the same proof, with the short corridor as the example, see Sutton and Barto, Chapter 13.</p>
+
+  <h3>3.1.5 Baselines</h3>
+  <p>Subtract from <i>Q</i> any number <i>b</i>(<i>s</i>) that depends on the state only:</p>
+  <p class="eq parts"><span>∇<i>J</i>(θ) = E<sub>ρπ</sub>[</span> <span>(<span class="k-val"><i>Q</i><sub>π</sub>(<i>s</i>, <i>a</i>)</span> − <i>b</i>(<i>s</i>)) ∇log π(<i>a</i> | <i>s</i>) ]</span> <span><span class="no">(3.26)</span></span></p>
+  <figure id="s-baseline" class="wide"><figcaption><b>Scene 7</b>A baseline moves the pushes, and their sum stays</figcaption></figure>
+  <p>The common choice is <i>b</i>(<i>s</i>) = <i>V</i>(<i>s</i>). The bracket is then the <b>advantage</b> <span class="k-adv">Adv(<i>s</i>, <i>a</i>) = <i>Q</i>(<i>s</i>, <i>a</i>) − <i>V</i>(<i>s</i>)</span>: how much better than usual was this action?</p>
+  <div class="note book">
+    <span class="tag">Which baselines are allowed · p. 54</span>
+    <p>The survey says that a baseline is valid if E[∇<sub>θ</sub><i>b</i>(<i>s</i>)] = 0, and that <i>V</i>(<i>s</i>) qualifies when it comes from an old, frozen policy. The condition is not needed. In (3.26) the baseline is multiplied by the score and never differentiated, and <i>b</i>(<i>s</i>) ∑<sub><i>a</i></sub> ∇π(<i>a</i> | <i>s</i>) = 0 whatever <i>b</i>(<i>s</i>) is and however it depends on θ.</p>
+    <p>We checked this by enumeration at 200 random θ. With the value of the <i>current</i> policy as the baseline, whose own gradient has entries up to 0.57, the mean of the estimate is the exact gradient to rounding error. What a baseline must not do is depend on the action. Taking <i>b</i> = 1 for <i>a</i><sub>1</sub> and 0 for <i>a</i><sub>0</sub> moves the mean by (−0.25, −0.10, −0.14). In code the freezing matters for another reason: automatic differentiation must be told not to send the policy loss into <i>V</i> (Self-check 4).</p>
+  </div>
+  <figure id="s-four" class="wide"><figcaption><b>Scene 8</b>Four estimators with one mean</figcaption></figure>
+  <p class="listing-cap"><b>Code</b><code>code/ch03a_examples.py</code> · one episode in, one estimate of the gradient out</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03a_examples.py#estimators">def estimate(theta, episode, kind, w=None):
+    """One episode's estimate of the gradient. w[s] is the critic, with w[END] = 0."""
+    states, actions, rewards = zip(*episode)
+    T, g = len(episode), np.zeros(3)
+    after = list(states[1:]) + [END]
+    for t in range(T):
+        go = sum(GAMMA ** (k - t) * rewards[k] for k in range(t, T))  # reward-to-go G_t
+        if kind == 'total':                                          # (3.6), the whole return
+            psi = sum(GAMMA ** k * rewards[k] for k in range(T))
+        elif kind == 'to go':                                        # (3.16)
+            psi = GAMMA ** t * go
+        elif kind == 'baseline':                                     # (3.30)
+            psi = GAMMA ** t * (go - w[states[t]])
+        elif kind == 'td':                                           # (3.33)
+            psi = GAMMA ** t * (rewards[t] + GAMMA * w[after[t]] - w[states[t]])
+        g += psi * score(theta, states[t], actions[t])
+    return g</pre>
+  <p>Is <i>V</i> the best baseline? No. The next figure strips the problem to one state with two actions and sure rewards. The variance is then <i>p</i>(1 − <i>p</i>)(<i>b</i> − <i>b</i>*)<sup>2</sup>, and the best <i>b</i>* weighs each reward by the chance of the <i>other</i> action. Try <i>p</i> = 0.9 with rewards 1 and 0. Self-check 3 derives it.</p>
+  <figure id="w-baseline" class="widget wide"><figcaption><b>Explore</b>The value of the state is a good baseline, not always the best one</figcaption></figure>
+
+  <h3>3.1.6 REINFORCE with a learned baseline</h3>
+  <p>The values are unknown, so learn them alongside: move <i>V</i><sub><b>w</b></sub>(<i>s<sub>t</sub></i>) toward the return that was seen, and use the difference δ = <i>G<sub>t</sub></i> − <i>V</i><sub><b>w</b></sub>(<i>s<sub>t</sub></i>) in the policy update. This is Algorithm 4.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch03a_examples.py</code> · Algorithms 3 and 4</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03a_examples.py#reinforce">def act_and_step(theta, s, rng):
+    a = int(rng.random() &lt; policy(theta)[s, 1])
+    u, options = rng.random(), STEP[s][a]
+    _, r, s2 = options[0] if u &lt; options[0][0] else options[-1]
+    return a, r, s2
+
+
+def reinforce(episodes, lr, lr_w, rng):
+    """Algorithm 4, with the sign of its line 7 corrected. With lr_w = 0 it is Algorithm 3."""
+    theta, w = np.zeros(3), np.zeros(4)
+    for _ in range(episodes):
+        s, episode = 0, []
+        while s != END:                                   # play one episode with a fixed policy
+            a, r, s2 = act_and_step(theta, s, rng)
+            episode.append((s, a, r))
+            s = s2
+        G, returns = 0.0, []
+        for _, _, r in reversed(episode):                 # reward-to-go in one backward pass
+            G = r + GAMMA * G
+            returns.append(G)
+        for t, ((s, a, _), G) in enumerate(zip(episode, returns[::-1])):
+            delta = G - w[s]
+            w[s] += lr_w * delta                          # the survey prints a minus here
+            theta += lr * GAMMA ** t * delta * score(theta, s, a)
+    return theta, w</pre>
+  <div class="note book">
+    <span class="tag">Algorithm 4, line 7 · p. 55</span>
+    <p>The critic’s update is printed as <b>w</b> ← <b>w</b> − η<sub><b>w</b></sub> δ ∇<i>V</i><sub><b>w</b></sub>(<i>s</i>). With δ = <i>G</i> − <i>V</i><sub><b>w</b></sub> the sign must be plus, as in line 9 of Algorithm 5: minus the gradient of ½(<i>G</i> − <i>V</i><sub><b>w</b></sub>)<sup>2</sup> is +δ∇<i>V</i><sub><b>w</b></sub>. With the printed sign each update multiplies the error by 1 + η.</p>
+    <p>Measured over 400 runs of 100 episodes, with step sizes 1.0 and 0.1 for actor and critic: the median size of <i>V</i><sub><b>w</b></sub>(<i>s</i><sub>0</sub>) is 5.76 with plus and 67,500 with minus. The mean <i>J</i> is 5.703 (standard error 0.022) against 4.972 (0.038). The text also says that this baseline is estimated with TD. The algorithm regresses on the full return <i>G</i>, which is Monte Carlo.</p>
+  </div>
+</section>
+
+<!-- ============================================================ 3.2 -->
+<section id="s32">
+  <h2><span class="sec">3.2 · pp. 55–63</span>Actor-critic methods</h2>
+  <p>Once a value function is there, it can do more than serve as a baseline. An <b>actor-critic</b> method lets it stand in for the rest of the episode. The actor is the policy, the critic is the value function, trained by temporal differences (<a href="ch02a.html">Section 2.3</a>).</p>
+
+  <h3>3.2.1 Advantage actor-critic (A2C)</h3>
+  <p>Replace <i>G<sub>t</sub></i> by the one-step target <i>r<sub>t</sub></i> + γ<i>V</i><sub><b>w</b></sub>(<i>s</i><sub><i>t</i>+1</sub>) and use <i>V</i><sub><b>w</b></sub>(<i>s<sub>t</sub></i>) as the baseline. The multiplier becomes the TD error:</p>
+  <p class="eq parts"><span>θ ← θ + η ∑<sub><i>t</i></sub> γ<sup><i>t</i></sup></span> <span><span class="k-adv">(<i>r<sub>t</sub></i> + γ<i>V</i><sub><b>w</b></sub>(<i>s</i><sub><i>t</i>+1</sub>) − <i>V</i><sub><b>w</b></sub>(<i>s<sub>t</sub></i>))</span></span> <span>∇log π<sub>θ</sub>(<i>a<sub>t</sub></i> | <i>s<sub>t</sub></i>)</span> <span><span class="no">(3.33)</span></span></p>
+  <figure id="s-a2c" class="wide"><figcaption><b>Scene 9</b>Algorithm 5 on two transitions</figcaption></figure>
+  <p class="listing-cap"><b>Code</b><code>code/ch03a_examples.py</code> · Algorithm 5</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03a_examples.py#a2c">def a2c(episodes, lr, lr_w, rng):
+    """Algorithm 5. Nothing waits for the end of the episode: every transition updates both."""
+    theta, w = np.zeros(3), np.zeros(4)                   # w[END] is never updated, so it stays 0
+    for _ in range(episodes):
+        s, t = 0, 0
+        while s != END:
+            a, r, s2 = act_and_step(theta, s, rng)
+            delta = r + GAMMA * w[s2] - w[s]              # critic's surprise
+            w[s] += lr_w * delta                          # critic
+            theta += lr * GAMMA ** t * delta * score(theta, s, a)   # actor
+            s, t = s2, t + 1
+    return theta, w</pre>
+  <p>If <i>V</i><sub><b>w</b></sub> were exactly <i>V</i><sub>π</sub>, the mean of δ given (<i>s</i>, <i>a</i>) would be the advantage. The survey calls δ a single-sample approximation of it. With a critic that is off by <i>e</i>(<i>s</i>) = <i>V</i><sub><b>w</b></sub>(<i>s</i>) − <i>V</i><sub>π</sub>(<i>s</i>) the mean becomes</p>
+  <p class="eq parts"><span>E[δ<sub><i>t</i></sub> | <i>s</i>, <i>a</i>] = Adv(<i>s</i>, <i>a</i>)</span> <span>+ γ E[<i>e</i>(<i>s</i>′) | <i>s</i>, <i>a</i>]</span> <span>− <i>e</i>(<i>s</i>)</span></p>
+  <p>The last term is the same for every action. It is a baseline, and harmless on average. The middle term differs between actions whenever they lead to states with different errors, and that part is <b>bias</b>.</p>
+  <figure id="s-bias" class="wide"><figcaption><b>Scene 10</b>What a wrong critic costs</figcaption></figure>
+  <p>So actor-critic trades variance for bias. How does the trade come out when the critic is learned at the same time?</p>
+  <figure id="w-learn" class="widget wide"><figcaption><b>Measured</b>Three algorithms on the three-state problem, mean of 400 runs</figcaption></figure>
+  <div class="note box">
+    <span class="tag">Measured · our MDP, 400 runs, from θ = 0 and w = 0</span>
+    <p>After 100 episodes the exact value of the learned stochastic policy is 5.490 (standard error 0.028) for REINFORCE, 5.748 (0.019) with the learned baseline and 5.875 (0.006) for A2C. The best possible is 5.96. All runs use the same random numbers, so they can be paired: A2C is ahead of the baseline version by 0.127 (0.019) at 100 episodes. At 3,000 the difference is 0.003 (0.004), within its standard error.</p>
+    <p>Step sizes come from a grid and are those with the best average over the eight marks in the chart. Another criterion picks another: REINFORCE with η = 0.1 starts more slowly and is worth 5.946 at 3,000 episodes, against the 5.799 shown. This is a table of three values, where a critic is easy to learn. It says nothing about how A2C compares when the critic is a network that generalises badly.</p>
+  </div>
+  <p>With a single network for both parts, parameters ϕ, one minimises a combined loss: the squared TD error, minus the policy term, minus an <b>entropy bonus</b> that keeps the policy from becoming deterministic too early.</p>
+  <p class="eq parts"><span>ℒ(ϕ) = <span class="fr"><span>1</span><span><i>T</i></span></span> ∑<sub><i>t</i></sub> [</span> <span>λ<sub>TD</sub> (sg(<i>y<sub>t</sub></i>) − <i>V</i><sub>ϕ</sub>(<i>s<sub>t</sub></i>))<sup>2</sup></span> <span>− λ<sub>PG</sub> sg(<i>y<sub>t</sub></i> − <i>V</i><sub>ϕ</sub>(<i>s<sub>t</sub></i>)) log π<sub>ϕ</sub>(<i>a<sub>t</sub></i> | <i>s<sub>t</sub></i>)</span> <span>− λ<sub>ent</sub> <i>H</i>(π<sub>ϕ</sub>(· | <i>s<sub>t</sub></i>)) ]</span> <span><span class="no">(3.34) to (3.38)</span></span></p>
+  <p>Here <i>y<sub>t</sub></i> = <i>r<sub>t</sub></i> + γ(1 − done<sub><i>t</i></sub>)<i>V</i><sub>ϕ</sub>(<i>s</i><sub><i>t</i>+1</sub>), and sg(·) means that no gradient passes through. The flag done<sub><i>t</i></sub> says that this transition ended the episode, so it is <i>s</i><sub><i>t</i>+1</sub> whose value counts as 0. The terms live on different scales that change during training. <b>PopArt</b> rescales the value targets as they drift, so that one set of weights λ can be kept.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch03a_examples.py</code> · the combined loss, in PyTorch</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03a_examples.py#loss">def actor_critic_loss(net, states, actions, adv, targets, c_td=0.5, c_pg=1.0, c_ent=0.01):
+    """Line 6 of Algorithm 7 for one batch of steps. net(states) returns (logits, value).
+    adv and targets are plain data: no gradient flows through them, the stop-gradient sg."""
+    logits, value = net(states)                           # [T, actions], [T]
+    logp = nnf.log_softmax(logits, dim=-1)
+    td = (value - targets.detach()).pow(2).mean()
+    pg = (adv.detach() * logp.gather(1, actions[:, None])[:, 0]).mean()
+    entropy = -(logp.exp() * logp).sum(-1).mean()
+    return c_td * td - c_pg * pg - c_ent * entropy     # minimise: error down, reward and entropy up</pre>
+  <p>The survey also mentions A3C, an earlier version in which many workers update shared parameters asynchronously.</p>
+  <div class="note book">
+    <span class="tag">The reward’s index · p. 56</span>
+    <p>Under (3.33) the text defines δ<sub><i>t</i></sub> = <i>r</i><sub><i>t</i>+1</sub> + γ<i>V</i><sub><b>w</b></sub>(<i>s</i><sub><i>t</i>+1</sub>) − <i>V</i><sub><b>w</b></sub>(<i>s<sub>t</sub></i>). Equation (3.33) itself and Algorithm 5 have <i>r<sub>t</sub></i>, which fits the convention of Chapter 1 that <i>r<sub>t</sub></i> is the reward for <i>a<sub>t</sub></i>. The other form belongs to Sutton and Barto’s convention.</p>
+  </div>
+
+  <h3>3.2.2 Generalized advantage estimation</h3>
+  <p>One-step targets and full returns are the two ends of a scale. In between, use <i>n</i> real rewards and then trust the critic:</p>
+  <p class="eq parts"><span>Adv<sub><i>t</i></sub><sup>(<i>n</i>)</sup> = <i>r<sub>t</sub></i> + γ<i>r</i><sub><i>t</i>+1</sub> + … + γ<sup><i>n</i>−1</sup><i>r</i><sub><i>t</i>+<i>n</i>−1</sub></span> <span>+ γ<sup><i>n</i></sup> <i>v</i><sub><i>t</i>+<i>n</i></sub> − <i>v<sub>t</sub></i></span> <span>= ∑<sub><i>l</i>=0</sub><sup><i>n</i>−1</sup> γ<sup><i>l</i></sup> δ<sub><i>t</i>+<i>l</i></sub></span> <span><span class="no">(3.39) to (3.44)</span></span></p>
+  <p>The second form holds because the values in the middle cancel in pairs. <b>Generalized advantage estimation</b> (GAE; Schulman and others, 2016) averages all <i>n</i> with weights that fall by a factor λ each time. It is the forward view of TD(λ) from <a href="ch02a.html">Section 2.3</a>, applied to advantages.</p>
+  <figure id="s-gae" class="wide"><figcaption><b>Scene 11</b>Three horizons, one backward pass</figcaption></figure>
+  <p class="eq parts"><span>δ<sub><i>t</i></sub> = <i>r<sub>t</sub></i> + γ<i>v</i><sub><i>t</i>+1</sub> − <i>v<sub>t</sub></i>,</span> <span><span class="k-adv">Adv<sub><i>t</i></sub></span> = ∑<sub><i>l</i></sub> (γλ)<sup><i>l</i></sup> δ<sub><i>t</i>+<i>l</i></sub> = δ<sub><i>t</i></sub> + γλ <span class="k-adv">Adv</span><sub><i>t</i>+1</sub></span> <span><span class="no">(3.46), (3.47)</span></span></p>
+  <p class="listing-cap"><b>Code</b><code>code/ch03a_examples.py</code> · Algorithm 6</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03a_examples.py#gae">def gae(rewards, v, gamma, lam):
+    """Algorithm 6. rewards has T entries and v has T + 1: v[T] is the value after the last reward,
+    0 if the episode ended there, the critic's estimate if it was only cut."""
+    T, adv, last = len(rewards), np.zeros(len(rewards)), 0.0
+    for t in reversed(range(T)):
+        delta = rewards[t] + gamma * v[t + 1] - v[t]
+        last = delta + gamma * lam * last                 # A_t = delta_t + gamma lam A_{t+1}
+        adv[t] = last
+    return adv, adv + v[:-1]                              # advantages, and targets for the critic</pre>
+  <div class="note book">
+    <span class="tag">Equation (3.45) does not give (3.47) · p. 57</span>
+    <p>The survey defines the average as ∑ <i>w<sub>n</sub></i>Adv<sup>(<i>n</i>)</sup> / ∑ <i>w<sub>n</sub></i> over <i>n</i> = 1, …, <i>T</i> with <i>w<sub>n</sub></i> = λ<sup><i>n</i>−1</sup>, and says that the recursion follows. For a finite <i>T</i> it does not. Take two steps: the printed average is δ<sub>0</sub> + γδ<sub>1</sub> · λ/(1 + λ), and the recursion gives δ<sub>0</sub> + γδ<sub>1</sub> · λ. At λ = 1 the first is not even the Monte Carlo advantage.</p>
+    <p>The recursion comes from the infinite sum (1 − λ) ∑<sub><i>n</i>≥1</sub> λ<sup><i>n</i>−1</sup> Adv<sup>(<i>n</i>)</sup>. After the end of the episode all longer sums are equal, so the last one collects the remaining weight λ<sup><i>T</i>−1</sup>. In Scene 11 the weights are ½, ¼, ¼ and give 1.48, as the recursion does. The printed weights would give 1.29.</p>
+  </div>
+  <p>With λ = 1 the critic is only a baseline, so there is no bias, however wrong it is. We verified that for 100 random critics. With λ = 0 the full error of the critic enters.</p>
+  <figure id="s-dial" class="wide"><figcaption><b>Scene 12</b>The dial between bias and variance</figcaption></figure>
+  <figure id="w-dial" class="widget wide"><figcaption><b>Explore</b>Choose the critic’s mistakes, the data and λ</figcaption></figure>
+  <p>Start with the defaults, the critic of Scene 10 and 100 episodes, and raise λ. Then set the critic to the truth, 3 and 2.5, and see that the best λ falls to 0. All numbers are exact for θ = 0.</p>
+  <p>Algorithm 7 puts the parts together: play a batch, compute advantages and targets with GAE, take a gradient step on the combined loss.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch03a_examples.py</code> · Algorithm 7, with a table in place of the network</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03a_examples.py#loop">def actor_critic_gae(net, opt, iterations, episodes, gamma, lam, rng, **weights):
+    """Algorithm 7: play a batch, compute advantages, take one step on the loss."""
+    for _ in range(iterations):
+        S, A, ADV, Y = [], [], [], []
+        with torch.no_grad():                             # playing needs no gradients
+            logits, v = net(torch.arange(3))
+        theta, v = (logits[:, 1] - logits[:, 0]).numpy(), np.append(v.numpy(), 0.0)  # 0: the end
+        for _ in range(episodes):
+            s, path = 0, []
+            while s != END:
+                a, r, s2 = act_and_step(theta, s, rng)
+                path.append((s, a, r))
+                s = s2
+            states, actions, rewards = zip(*path)
+            adv, y = gae(rewards, v[list(states) + [END]], gamma, lam)
+            S += states; A += actions; ADV += adv.tolist(); Y += y.tolist()
+        ADV, Y = torch.tensor(np.array([ADV, Y]))
+        loss = actor_critic_loss(net, torch.tensor(S), torch.tensor(A), ADV, Y, **weights)
+        opt.zero_grad()
+        loss.backward()
+        opt.step()
+    return theta</pre>
+  <p>Twenty runs of 200 batches of 16 episodes, with λ = 0.9, plain SGD with step size 1 and entropy weight 0.01, end at <i>J</i> = 5.946 (standard error 0.001) out of 5.96. With an entropy weight of 0.3 they end at 5.910 (0.004). The bonus is a different objective, and a strong one shows.</p>
+  <p>All these methods fit one template, equation (3.48): multiply each score by some Ψ<sub><i>t</i></sub>.</p>
+  <div class="tablewrap"><table class="data prose">
+    <thead><tr><th>Ψ<sub><i>t</i></sub></th><th>Biased when</th><th>Variance here</th></tr></thead>
+    <tbody>
+      <tr><td>γ<sup><i>t</i></sup><i>G<sub>t</sub></i></td><td>never</td><td>8.14</td></tr>
+      <tr><td>γ<sup><i>t</i></sup>(<i>G<sub>t</sub></i> − <i>V</i>(<i>s<sub>t</sub></i>))</td><td>never, for any <i>V</i></td><td>1.23</td></tr>
+      <tr><td>γ<sup><i>t</i></sup>δ<sub><i>t</i></sub></td><td><i>V</i> is wrong at next states, by amounts that depend on the action</td><td>0.53</td></tr>
+      <tr><td>γ<sup><i>t</i></sup>Adv(<i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>) or γ<sup><i>t</i></sup><i>Q</i>(<i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>)</td><td>the function is wrong in a way that depends on the action</td><td>not used on this page</td></tr>
+    </tbody>
+  </table></div>
+  <div class="note book">
+    <span class="tag">The missing γ<sup><i>t</i></sup> · pp. 56 to 58</span>
+    <p>The list (3.49) to (3.53) writes the Monte Carlo entries with rewards discounted from the start, ∑<sub><i>i</i>≥<i>t</i></sub> γ<sup><i>i</i></sup><i>r<sub>i</sub></i>, which contains the factor γ<sup><i>t</i></sup>. The entries for the advantage, <i>Q</i> and the TD error have no such factor. So with γ &lt; 1 they cannot all equal the same ∇<i>J</i>, and they disagree with (3.29), (3.33) and Algorithm 5, where the factor is present. For θ = 0 and the exact critic, the TD entry has mean (−0.29, −0.20, 0.14) with γ<sup><i>t</i></sup> and (−0.29, −0.25, 0.1875) without it. The loss (3.34) and Algorithm 7 leave it out as well.</p>
+    <p>Leaving it out is common practice, since the factor makes the late steps of a long episode count for almost nothing. It is still a different update. On our MDP the vector field without γ<sup><i>t</i></sup> has a Jacobian that is not symmetric (by 0.0086 at one test point, against 10<sup>−12</sup> with it), so it is not the gradient of any function of θ. Nota and Thomas, <a href="https://arxiv.org/abs/1906.07073">Is the Policy Gradient a Gradient?</a> (2019; we read the abstract), make this point in general and give an example where the update leads to a bad policy.</p>
+  </div>
+
+  <h3>3.2.3 Two time scales</h3>
+  <p>The critic chases a moving target, the value of a policy that keeps changing. The survey’s advice is to let it learn faster than the actor, with a larger step size or more updates (<b>two-time-scale</b> or bilevel optimisation), or to alternate phases of policy and value learning (<b>phasic policy gradient</b>). We varied only the critic’s step size in A2C.</p>
+  <figure id="w-two" class="widget wide"><figcaption><b>Measured</b>A2C with η<sub>θ</sub> = 0.3 and six critic speeds, 400 runs, standard errors in brackets</figcaption></figure>
+  <p>The critic error is the root mean square distance between <b>w</b> and the true values of the current policy over the three states. A slow critic is far behind after 100 episodes and costs about 0.05 of <i>J</i>. The fastest one is worse again than the middle: with η<sub><b>w</b></sub> = 0.9 the table holds nearly the last target it saw, noise included. After 1,000 episodes the policies of all six are equally good within 0.002. The step sizes multiply different things, a value error and a score, so the ratio 1 has no special meaning. The effect goes in the direction of the survey’s advice up to a point, and it is small on this problem.</p>
+
+  <h3>3.2.4 Natural policy gradients</h3>
+  <p>A gradient step is the solution of a small problem: minimise the linear approximation of a loss, <b>g</b><sup>T</sup>δ, without moving farther than a given distance from the current parameters. The answer depends on the ruler. With Euclidean distance it is plain gradient descent. The <b>natural gradient</b> measures how far the <i>distribution</i> moves, by the KL divergence. For small steps</p>
+  <p class="eq parts"><span><i>D</i><sub>KL</sub>(<i>p</i><sub>θ</sub> || <i>p</i><sub>θ+δ</sub>) ≈ ½ δ<sup>T</sup><b>F</b>δ,</span> <span><b>F</b> = E[∇log <i>p</i><sub>θ</sub> ∇log <i>p</i><sub>θ</sub><sup>T</sup>]</span> <span><span class="no">(3.57), (3.58)</span></span></p>
+  <p>and the best step under this ruler is along <b>F</b><sup>−1</sup><b>g</b>, with a minus sign for a loss and a plus sign for a return.</p>
+  <figure id="s-natural" class="wide"><figcaption><b>Scene 13</b>Measuring a step by what it does to the policy</figcaption></figure>
+  <p>For a softmax with a table the result is exact and worth remembering: the natural gradient in state <i>s</i> is <i>Q</i>(<i>s</i>, <i>a</i><sub>1</sub>) − <i>Q</i>(<i>s</i>, <i>a</i><sub>0</sub>). How often the state is visited and how sure the policy already is have both cancelled.</p>
+  <figure id="s-race" class="wide"><figcaption><b>Scene 14</b>From a good start and from bad ones</figcaption></figure>
+  <p class="listing-cap"><b>Code</b><code>code/ch03a_examples.py</code> · Fisher matrix, and a step of a given size</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03a_examples.py#natural">def fisher(theta):
+    """F = sum over s of rho(s) E_pi[score score^T], over the states the policy visits."""
+    pi, rho = policy(theta), visitation(theta)
+    return sum(rho[s] * pi[s, a] * np.outer(score(theta, s, a), score(theta, s, a))
+               for s in range(3) for a in (0, 1))
+
+
+def step_of_size(direction, F, eps):
+    """Scale a direction so that d^T F d = eps. For d = F^-1 g this is the step size (3.63)."""
+    return direction * np.sqrt(eps / (direction @ F @ direction))
+
+
+def natural_step(theta, eps):
+    F = fisher(theta)
+    return step_of_size(np.linalg.solve(F, policy_gradient(theta)), F, eps)</pre>
+  <p>To fix the size of the step, choose η so that δ<sup>T</sup><b>F</b>δ = ε, which gives <span style="white-space:nowrap">η = √(ε / <b>g</b><sup>T</sup><b>F</b><sup>−1</sup><b>g</b>)</span>, equation (3.63). <a href="ch03b.html">TRPO</a> builds on this. For a network <b>F</b> is too large to store. One can solve <b>F</b><i>x</i> = <b>g</b> by conjugate gradients, which needs only products of <b>F</b> with vectors (<b>Hessian-free</b> optimisation), or approximate <b>F</b> by blocks that are Kronecker products (<b>KFAC</b>). The survey also describes the <b>empirical Fisher</b>, which averages over the outputs in the data set in place of outputs drawn from the model. For a policy evaluated on its own actions the two coincide on average.</p>
+  <div class="note book">
+    <span class="tag">Constants and signs · pp. 59 and 60</span>
+    <p><b>(3.55).</b> The step size is said to be proportional to ε. The constraint is on the <i>squared</i> length, so the best step has length √ε, and η = √ε / ||<b>g</b>||. Equation (3.63) has the square root.</p>
+    <p><b>(3.61), (3.62).</b> The update follows from setting the <i>gradient</i> of <i>J<sub>k</sub></i>(δ) to zero, not <i>J<sub>k</sub></i> itself. That gives <b>g</b> + 2η<sub><i>k</i></sub><b>F</b>δ = 0 and δ = −<b>F</b><sup>−1</sup><b>g</b> / (2η<sub><i>k</i></sub>). The η of (3.62) is therefore 1/(2η) of the multiplier in (3.61), and the two should not share a letter.</p>
+    <p><b>(3.67), (3.68).</b> The matrix is built from <b>g</b><sub><i>kt</i></sub> = ∇(<i>A<sub>t</sub></i> log π), so it contains <i>A<sub>t</sub></i><sup>2</sup>. The Fisher matrix of (3.58) has the scores alone, as the survey’s own (3.82) does. The difference matters: at θ = 0 the exact version of (3.68) turns the direction (−1.16, −2, 1) into (−3.45, −2, 4), and multiplying all rewards by 10 makes the step 10 times <i>smaller</i>. Self-check 5 explains the numbers. Also, with this <b>g</b>, the gradient of a return, the update δ = −η<b>F</b><sup>−1</sup><b>g</b> goes downhill. With step 0.1 and the true Fisher matrix it takes <i>J</i> from 4.700 to 4.613. With a plus sign it gives 4.788.</p>
+  </div>
+
+  <h3>3.2.5 Architecture</h3>
+  <p>Actor and critic are often two heads on one network. The Amago method does this with a transformer, trained on the combined loss with PopArt. The survey also quotes work arguing that separate networks can be better, at least for MLPs and CNNs, since the two tasks need different features.</p>
+
+  <h3>3.2.6 Deterministic policy gradients</h3>
+  <p>If actions are continuous and the critic can be differentiated with respect to the action, the policy can be a plain function <span class="k-pol"><i>a</i> = μ<sub>θ</sub>(<i>s</i>)</span>. The survey’s picture is a DQN for continuous actions: the actor is trained to output the action that maximises <i>Q</i>. The <b>deterministic policy gradient theorem</b> (Silver and others, 2014) says</p>
+  <p class="eq parts"><span>∇<sub>θ</sub><i>J</i> = ∑<sub><i>s</i></sub> ρ<sub>μ</sub>(<i>s</i>)</span> <span><span class="k-pol">∇<sub>θ</sub>μ<sub>θ</sub>(<i>s</i>)</span> <span class="k-val">∇<sub><i>a</i></sub><i>Q</i><sub>μ</sub>(<i>s</i>, <i>a</i>)</span>|<sub><i>a</i>=μ<sub>θ</sub>(<i>s</i>)</sub></span> <span><span class="no">(3.71)</span></span></p>
+  <p>with an integral over continuous states. In (3.70), one line earlier, the gradient has to be read as acting on the action only. <i>Q</i><sub>μ</sub> also depends on θ through the later actions, and ρ already accounts for that.</p>
+  <figure id="s-dpg" class="wide"><figcaption><b>Scene 15</b>The critic’s slope moves the controller</figcaption></figure>
+  <p class="listing-cap"><b>Code</b><code>code/ch03a_examples.py</code> · the theorem on a problem with a closed-form answer</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03a_examples.py#dpg">def cost_to_go(k, gamma=0.9):
+    """World s' = s + a, reward -(s^2 + a^2), controller a = -k s. Then V(s) = -P s^2."""
+    return (1 + k ** 2) / (1 - gamma * (1 - k) ** 2)
+
+
+def dpg(k, starts, gamma=0.9, steps=400):
+    """Equation (3.71): the sum over visited states of grad_k mu(s) grad_a Q(s, a) at a = mu(s)."""
+    P, s, g = cost_to_go(k, gamma), np.array(starts, float), 0.0
+    for t in range(steps):
+        a = -k * s
+        dq_da = -2 * a - 2 * gamma * P * (s + a)        # Q(s, a) = -(s^2 + a^2) - gamma P (s + a)^2
+        dmu_dk = -s
+        g += gamma ** t * np.mean(dmu_dk * dq_da)
+        s = s + a
+    return g</pre>
+  <p>The theorem is on-policy, and a deterministic policy explores nothing. In practice the data come from another, noisy policy π<sub><i>b</i></sub>. Averaging the same expression over the states of π<sub><i>b</i></sub>, equation (3.73), drops a term with ∇<sub>θ</sub><i>Q</i><sub>μ</sub>, so it is an approximation. It needs no importance weights: the actor’s own action is computed and not sampled, and the critic is trained in the style of Q-learning. In our linear problem one gain <i>k</i> is best in every state, so states from any source will do, as long as they are not all 0. With 1,000 states drawn from a normal distribution and the exact critic of the current controller, (3.73) also arrives at <i>k</i> = 0.588.</p>
+  <p>A critic of the special form <i>Q</i><sub><b>w</b></sub> = <b>w</b><sup>T</sup>∇<sub>θ</sub>μ(<i>s</i>) <i>a</i> plus a function of the state is called <b>compatible</b>, and the survey notes that it does not bias the gradient. The theorem has a second condition, which the survey does not mention: <b>w</b> must be the least-squares fit to the true slope ∇<sub><i>a</i></sub><i>Q</i>. Then the fit’s error is orthogonal to ∇<sub>θ</sub>μ, and that is just the factor it is multiplied by.</p>
+
+  <h3>DDPG, TD3 and WPO</h3>
+  <p><b>DDPG</b> combines this with the machinery of DQN: a replay buffer, a slowly moving target network, exploration noise. The critic minimises the squared TD error against the target network, and the actor climbs the critic. (<b>D4PG</b> adds distributed training and a distributional critic.) The weak point is the climbing.</p>
+  <figure id="s-twin" class="wide"><figcaption><b>Scene 16</b>An actor finds the critic’s mistakes</figcaption></figure>
+  <p class="listing-cap"><b>Code</b><code>code/ch03a_examples.py</code> · the three pieces of Algorithm 8 that differ from plain regression</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03a_examples.py#td3">def td3_target(r, s2, actor_bar, critics_bar, gamma, noise, clip, limit):
+    """Lines 17 and 18 of Algorithm 8. actor_bar and critics_bar are the slow target copies."""
+    with torch.no_grad():
+        a2 = actor_bar(s2)
+        a2 = a2 + (noise * torch.randn_like(a2)).clamp(-clip, clip)       # target policy smoothing
+        a2 = a2.clamp(-limit, limit)
+        return r + gamma * torch.min(critics_bar[0](s2, a2), critics_bar[1](s2, a2))  # clipped
+
+
+def actor_loss(s, actor, critic):
+    """Line 26 without the printed square: maximise Q(s, mu(s)), so minimise its negative."""
+    return -critic(s, actor(s)).mean()
+
+
+def ema(target, source, rho):
+    """Lines 22 and 28: move the target copy a little toward the trained parameters."""
+    with torch.no_grad():
+        for p, q in zip(target, source):
+            p.mul_(rho).add_((1 - rho) * q)</pre>
+  <figure id="w-td3" class="widget wide"><figcaption><b>Measured</b>How often DDPG and TD3 are far from the best controller, small networks</figcaption></figure>
+  <div class="note box">
+    <span class="tag">Measured · <i>s</i>′ = <i>s</i> + <i>a</i>, noisy reward, 440 runs of 3,000 steps</span>
+    <p>Eleven batches of 40 runs, each batch with its own seed. Run <i>i</i> of DDPG and run <i>i</i> of TD3 start from the same weights. Both use two critic updates per step in the world. DDPG moves the actor after each of them, TD3 once. We grade the final actor, without noise, by the value it loses against the exact best controller, which is worth −1.27 on average over the starts.</p>
+    <p><b>The difference is in the bad runs.</b> A loss above 1 at the end happens to 73 of 440 runs with DDPG and to 28 with TD3. In the pairs, 58 times only DDPG is bad and 13 times only TD3. With the limit at 0.5 the counts are 116 and 53, at 2 they are 46 and 20. In no batch does TD3 have more bad runs than DDPG, but in two of the eleven it has as many.</p>
+    <p><b>The typical run differs less.</b> The median loss is 0.185 for DDPG and 0.103 for TD3, a difference of 0.08 (95 percent interval 0.04 to 0.11). TD3 is ahead in 277 of 440 pairs. A single batch of 40 does not settle the order of the medians: DDPG’s ranges from 0.11 to 0.31 over the batches, TD3’s from 0.08 to 0.17, and in two batches DDPG’s is the smaller one. Early on neither is useful. At 100 steps the medians are 576 and 1,570, with TD3 the worse.</p>
+    <p>The critics err in opposite directions. At the end DDPG’s value of its own policy is too high by 0.62 on average (standard error 0.08) and TD3’s is too low by 1.11 (0.04). So TD3 has the better policies here and the larger average error of the critic, and “less biased” would be the wrong summary. We changed all three ingredients at once and cannot say which one helped.</p>
+  </div>
+  <div class="note book">
+    <span class="tag">The actor’s objective · pp. 62 and 63</span>
+    <p>For DDPG the text says that the actor minimises <i>Q</i><sub><b>w</b></sub>(<i>s</i>, μ<sub>θ</sub>(<i>s</i>)), equation (3.77). <i>Q</i> is a return, so the actor must maximise it, or minimise −<i>Q</i>. The replayed samples are (<i>s</i>, <i>a</i>, <i>r</i>, <i>s</i>′), not (<i>s</i>, <i>a</i>, <i>r</i>, <i>a</i>′).</p>
+    <p>In Algorithm 8, line 26 defines the objective to ascend as the mean of <i>Q</i><sub><b>w</b><sub>1</sub></sub>(<i>s</i>, μ<sub>θ</sub>(<i>s</i>))<sup>2</sup>. The square should not be there. Its gradient is 2<i>Q</i>∇<i>Q</i>, which points the wrong way wherever <i>Q</i> is negative. In our problem all values are negative. TD3 with the printed line learned to run away at full speed in 119 of 120 runs, with a median loss of 6,885. With the corrected line and the same seeds the median is 0.101 and the largest loss 17.6.</p>
+  </div>
+  <p><b>Wasserstein policy optimisation</b> (WPO) uses the slope of <i>Q</i> with a random policy. Its update is the natural-gradient form <b>F</b><sup>−1</sup> E[∇<sub>θ</sub>(∇<sub><i>a</i></sub> log π)<sup>T</sup> ∇<sub><i>a</i></sub><i>Q</i>], equation (3.81). For a Gaussian policy with mean μ<sub>θ</sub> and fixed variance σ<sup>2</sup> we have ∇<sub>θ</sub>∇<sub><i>a</i></sub> log π = ∇<sub>θ</sub>μ/σ<sup>2</sup>, and <b>F</b> = E[∇<sub>θ</sub>μ ∇<sub>θ</sub>μ<sup>T</sup>]/σ<sup>2</sup>. The σ<sup>2</sup> cancels, and what remains is the deterministic direction averaged over sampled actions and preconditioned. The survey’s footnote adds that related methods which reach random policies by reparameterisation do not cover every case, such as mixtures.</p>
+</section>
+
+<section id="since">
+  <h2><span class="sec">Since the book · written 22 December 2026</span>What has changed</h2>
+  <p>Version 5 of the survey is still the newest on arXiv (page opened on 22 December 2026). The theorem, GAE and TD3 are unchanged.</p>
+  <p>Two papers of 2026 continue themes of this page. We read their abstracts only, so the claims are the authors’. Pan and others, <a href="https://arxiv.org/abs/2604.19485">EVPO</a> (April 2026), look at the critic in language-model training. They argue that with sparse rewards a learned critic can add more noise than it removes, and they switch between the critic and a batch mean according to the explained variance measured on the batch. That is Scene 7 in practice: a baseline can hurt. Wang and others, <a href="https://arxiv.org/abs/2605.06149">AdaGamma</a> (May 2026), learn a discount that depends on the state inside actor-critic methods. They report that training it on the TD error alone invites a shortcut, since a small discount makes the target easy to predict.</p>
+  <p>For the use of these gradients on language models see <a href="ch06a.html">Chapter 6</a> and <a href="../lambert-rlhf/ch06a.html">Lambert’s Chapter 6</a>.</p>
+</section>
+
+<section id="recap">
+  <h2><span class="sec">Recap</span>What to carry into the next page</h2>
+  <ul>
+    <li>∇<i>p</i> = <i>p</i> ∇log <i>p</i> turns the gradient of an expectation into an expectation that can be sampled without knowing the world.</li>
+    <li>The score has mean zero in every state. So past rewards and any baseline <i>b</i>(<i>s</i>) that does not look at the action can be removed or added without changing the mean. Their effect on the variance has to be computed or measured. It was a reduction on our problem, and Self-check 2 has a counterexample.</li>
+    <li>Policy gradient theorem, for γ &lt; 1 with bounded rewards or for episodes of bounded length: ∇<i>J</i> = ∑<sub><i>s</i></sub> ρ<sup>γ</sup><sub>π</sub>(<i>s</i>) ∑<sub><i>a</i></sub> ∇π(<i>a</i> | <i>s</i>) <i>Q</i><sub>π</sub>(<i>s</i>, <i>a</i>). No gradient of ρ appears.</li>
+    <li>On our problem the variance of one episode went 13.54, 8.14, 1.23, 0.53: whole return, reward-to-go, minus <i>V</i>, TD error with the exact critic.</li>
+    <li>A wrong critic biases the TD form through its errors at the <i>next</i> states, and only as far as their average differs between the actions.</li>
+    <li>GAE sums TD errors with weights (γλ)<sup><i>l</i></sup>. λ = 1 has no bias for any critic. On our problem the best λ rose with the amount of data, and was 0 for an exact critic.</li>
+    <li>The natural gradient measures steps by the change of the policy. For a tabular softmax with two actions it is the gap in action values.</li>
+    <li>With a differentiable critic and continuous actions, follow ∇<sub><i>a</i></sub><i>Q</i> through the policy. The actor then exploits the critic’s errors, and TD3 answers with two critics, smoothing and delay. On our problem it had fewer bad runs, 28 against 73 of 440.</li>
+  </ul>
+</section>
+
+<!-- ============================================================ self-checks -->
+<section id="exercises">
+  <h2><span class="sec">Self-checks</span>Five questions of our own</h2>
+  <p>The survey has no exercises; these are the companion’s own. All five can be done on paper.</p>
+
+  <article class="ex" id="sc1">
+    <h3><span class="num">Self-check 1</span>The gradient with another discount<span class="where">Section 3.1.4, pp. 53–54</span></h3>
+    <p class="q">Take the problem of <a href="#s-mdp">Scene 1</a> with θ = 0, but with γ = 0.5. (a) Compute <i>V</i>, <i>Q</i>, ρ and the gradient by the policy gradient theorem. (b) What vector would an agent follow on average if it used the exact advantages and forgot the factor γ<sup><i>t</i></sup>?</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>(a) Values, from the end.</b> In <i>s</i><sub>2</sub> nothing follows, so <i>Q</i> = 2 and ½ · 6 = 3, and <i>V</i>(<i>s</i><sub>2</sub>) = 2.5. In <i>s</i><sub>1</sub> the first action pays 4 and the second leads to <i>s</i><sub>2</sub>, worth 0.5 · 2.5 = 1.25. So <i>V</i>(<i>s</i><sub>1</sub>) = 2.625. In <i>s</i><sub>0</sub>:</p>
+      <p class="eq"><i>Q</i>(<i>s</i><sub>0</sub>, <i>a</i><sub>0</sub>) = 3 + 0.5(0.7 · 2.625 + 0.3 · 2.5) = 4.29375</p>
+      <p class="eq"><i>Q</i>(<i>s</i><sub>0</sub>, <i>a</i><sub>1</sub>) = 2 + 0.5(0.3 · 2.625 + 0.7 · 2.5) = 3.26875</p>
+      <p><b>Visits.</b> The chances of being in <i>s</i><sub>1</sub> and <i>s</i><sub>2</sub> at time 1 are ½ each: ½(0.7 + 0.3). At time 2 the agent is in <i>s</i><sub>2</sub> with chance ½ · ½ = ¼. Hence ρ(<i>s</i><sub>0</sub>) = 1, ρ(<i>s</i><sub>1</sub>) = 0.5 · ½ = 0.25 and ρ(<i>s</i><sub>2</sub>) = 0.5 · ½ + 0.25 · ¼ = 0.3125.</p>
+      <p><b>Gradient.</b> At θ = 0 the slope of each chance is ±¼, so the local term of a state is ¼ of the gap <i>Q</i>(<i>s</i>, <i>a</i><sub>1</sub>) − <i>Q</i>(<i>s</i>, <i>a</i><sub>0</sub>). The gaps are −1.025, −2.75 and 1. Multiply by ρ:</p>
+      <p class="eq">∇<i>J</i> = (−0.2563, −0.1719, 0.0781)</p>
+      <p>Compare with γ = 0.8, where it was (−0.29, −0.20, 0.14). The last entry shrinks most. The gap in <i>s</i><sub>2</sub> is the same, but the state now counts for less from the start’s point of view.</p>
+      <p><b>(b) Without γ<sup><i>t</i></sup></b> every visit counts fully, however late. The weights are the plain expected visits 1, ½ and ½ + ¼ = ¾, and the vector is (−0.2563, −0.3438, 0.1875). The values inside <i>Q</i> are still discounted. The later entries are 2 and 2.4 times too large as a gradient of <i>J</i>. All signs are right here, so a small step would still improve the policy. In general the update need not be the gradient of anything, and that is worth knowing when a proof assumes that it is.</p>
+      <p>A program that enumerates the problem confirms all of these numbers.</p>
+    </div></details>
+  </article>
+  <article class="ex" id="sc2">
+    <h3><span class="num">Self-check 2</span>When reward-to-go hurts<span class="where">Section 3.1.2, pp. 52–53</span></h3>
+    <p class="q">A game has two moves, each a fair coin flip of the agent between two actions, with γ = 1 and one policy parameter per move. Entering costs 10: the first move pays −10 whatever is done. The second pays 10 for <i>a</i><sub>0</sub> and 11 for <i>a</i><sub>1</sub>. Compute the mean and variance of the gradient estimate for the second parameter with the whole return and with reward-to-go. Compare with <a href="#s-rtg">Scene 3</a>. What has gone wrong, and what repairs it?</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>Set up.</b> The score of the second move is +½ for <i>a</i><sub>1</sub> and −½ for <i>a</i><sub>0</sub>, each with chance ½. The first move does not influence the rewards.</p>
+      <p><b>Whole return.</b> The total is −10 + 10 = 0 after <i>a</i><sub>0</sub> and −10 + 11 = 1 after <i>a</i><sub>1</sub>. The estimate is −½ · 0 = 0 or ½ · 1 = ½. Its mean is ¼ and its variance (¼)<sup>2</sup> = 0.0625.</p>
+      <p><b>Reward-to-go.</b> The entry fee is in the past and is dropped. The estimate is −½ · 10 = −5 or ½ · 11 = 5.5. The mean is ½(−5 + 5.5) = ¼, as it must be. The variance is (5.25)<sup>2</sup> = 27.5625, which is 441 times larger.</p>
+      <p><b>What went wrong.</b> Nothing with the proof: the dropped term, score times −10, has mean zero. But it was strongly correlated with the term that stayed. The fee happened to cancel the size of the second reward, so it was working as a baseline, by accident a nearly perfect one. Dropping a term of mean zero changes the variance by its own variance plus twice a covariance. If the covariance is negative and large, the variance goes up when the term leaves:</p>
+      <p class="eq">Var(<i>X</i> + <i>Y</i>) = Var(<i>X</i>) + Var(<i>Y</i>) + 2 Cov(<i>X</i>, <i>Y</i>)</p>
+      <p>In Scene 3 the past rewards were positive like the future ones, so the covariance worked in the other direction, and dropping them helped.</p>
+      <p><b>The repair</b> is to choose the baseline on purpose. The value of the second state is 10.5. With it the estimate is −½ · (10 − 10.5) = ¼ or ½ · (11 − 10.5) = ¼: the exact answer every time, with variance 0. In this game reward-to-go with the value as the baseline is therefore the best of the three, and “reward-to-go always reduces the variance” is false as a theorem. For the first parameter both versions multiply by the same total, and the variance is 0.125 either way.</p>
+    </div></details>
+  </article>
+  <article class="ex" id="sc3">
+    <h3><span class="num">Self-check 3</span>The best baseline<span class="where">Section 3.1.5, p. 54</span></h3>
+    <p class="q">One state, two actions, sure rewards <i>r</i><sub>1</sub> and <i>r</i><sub>0</sub>, and π(<i>a</i><sub>1</sub>) = <i>p</i> with the log-odds as parameter. Find the variance of the one-sample estimate (<i>r</i> − <i>b</i>)∇log π as a function of <i>b</i>, and the best <i>b</i>. When is <i>V</i> worse than no baseline? You can test your answer in the <a href="#w-baseline">figure above</a>.</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>The two outcomes.</b> The score is 1 − <i>p</i> for <i>a</i><sub>1</sub> and −<i>p</i> for <i>a</i><sub>0</sub>. So the estimate is <i>x</i><sub>1</sub> = (1 − <i>p</i>)(<i>r</i><sub>1</sub> − <i>b</i>) with chance <i>p</i>, and <i>x</i><sub>0</sub> = −<i>p</i>(<i>r</i><sub>0</sub> − <i>b</i>) with chance 1 − <i>p</i>.</p>
+      <p><b>Mean.</b> <i>p</i><i>x</i><sub>1</sub> + (1 − <i>p</i>)<i>x</i><sub>0</sub> = <i>p</i>(1 − <i>p</i>)(<i>r</i><sub>1</sub> − <i>r</i><sub>0</sub>). The baseline has cancelled.</p>
+      <p><b>Variance.</b> A variable with two values has variance <i>p</i>(1 − <i>p</i>)(<i>x</i><sub>1</sub> − <i>x</i><sub>0</sub>)<sup>2</sup>. The difference is</p>
+      <p class="eq"><i>x</i><sub>1</sub> − <i>x</i><sub>0</sub> = (1 − <i>p</i>)<i>r</i><sub>1</sub> + <i>p</i><i>r</i><sub>0</sub> − <i>b</i></p>
+      <p>since the two parts with <i>b</i> add up to −(1 − <i>p</i>)<i>b</i> − <i>p</i><i>b</i> = −<i>b</i>. Therefore</p>
+      <p class="eq">variance = <i>p</i>(1 − <i>p</i>)(<i>b</i> − <i>b</i>*)<sup>2</sup>, &nbsp; <i>b</i>* = (1 − <i>p</i>)<i>r</i><sub>1</sub> + <i>p</i><i>r</i><sub>0</sub></p>
+      <p>At <i>b</i>* both outcomes give the exact gradient and the variance is 0. That is special to two actions with sure rewards.</p>
+      <p><b>Compare with <i>V</i></b> = <i>p</i><i>r</i><sub>1</sub> + (1 − <i>p</i>)<i>r</i><sub>0</sub>. The weights are swapped. The rare action has the large score, so its reward must be cancelled more carefully, and the best baseline sits near the reward of the rare action. The two agree when <i>p</i> = ½ or when the rewards are equal.</p>
+      <p><b><i>V</i> is worse than nothing</b> when it is farther from <i>b</i>* than 0 is. Take <i>p</i> = 0.9, <i>r</i><sub>1</sub> = 1, <i>r</i><sub>0</sub> = 0. Then <i>V</i> = 0.9 and <i>b</i>* = 0.1. The variance is 0.09 · 0.64 = 0.0576 with <i>V</i> and 0.09 · 0.01 = 0.0009 without a baseline, 64 times less. This is the state of a policy that has nearly finished learning and happens to have rewards near 0.</p>
+      <p><b>Why <i>V</i> is used all the same.</b> It can be learned by regression, it serves the critic’s other job of bootstrapping, and when the returns are large compared with their differences, as in Scene 8, it removes nearly everything there is to remove.</p>
+    </div></details>
+  </article>
+  <article class="ex" id="sc4">
+    <h3><span class="num">Self-check 4</span>Find the bug<span class="where">Section 3.2.1, p. 56</span></h3>
+    <p class="q">This loss trains actor and critic together, as in (3.34), and it runs without an error. With the policy frozen at one half in every state of our MDP, the critic settles at (6.06, 3.97, 3.19) where the values are (4.7, 3, 2.5). Where is the bug? Predict the three wrong numbers. <a href="#s-a2c">Scene 9</a> shows what each update should do.</p>
+    <p class="listing-cap"><b>Code</b><code>code/ch03a_examples.py</code> · as written</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03a_examples.py#bug">def critic_step(net, s, a, r, v_next, done, gamma=0.8, c_td=0.5):
+    """One batch of transitions, written from memory in a hurry."""
+    logits, value = net(s)
+    logp = nnf.log_softmax(logits, dim=-1).gather(1, a[:, None])[:, 0]
+    y = (r + gamma * (1 - done) * v_next).detach()
+    adv = y - value
+    return c_td * adv.pow(2).mean() - (adv * logp).mean()</pre>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>The bug</b> is in the last term. <code>adv</code> is <code>y − value</code>, and <code>value</code> carries a gradient. The policy term −adv · log π therefore also trains the critic. The survey’s (3.37) has a stop-gradient around the whole difference: <code>(adv.detach() * logp)</code>. Only the target <code>y</code> was detached here.</p>
+      <p><b>What it does.</b> Collect the slope of the loss with respect to the value <i>w</i> of the current state. The first term is ½(<i>y</i> − <i>w</i>)<sup>2</sup>, with slope <i>w</i> − <i>y</i>. The second is −(<i>y</i> − <i>w</i>) log π, with slope log π. On average over the actions the critic stops moving when</p>
+      <p class="eq"><i>w</i> − E[<i>y</i>] + E[log π] = 0, &nbsp; so &nbsp; <i>w</i> = E[<i>y</i>] + <i>H</i>(π)</p>
+      <p>because −E[log π] is the entropy. Every decision adds the entropy of the policy to the value, as if the agent were paid for being random. At one half the entropy is ln 2 = 0.6931.</p>
+      <p><b>The numbers, from the end.</b> <i>w</i>(<i>s</i><sub>2</sub>) = 2.5 + 0.6931 = 3.193. In <i>s</i><sub>1</sub> the targets are 4 and 0.8 · 3.193 = 2.554, with mean 3.277, so <i>w</i>(<i>s</i><sub>1</sub>) = 3.970. In <i>s</i><sub>0</sub> the mean reward is 2.5 and each next state has chance ½, so <i>w</i>(<i>s</i><sub>0</sub>) = 2.5 + 0.4 · (3.970 + 3.193) + 0.6931 = 6.059. Running the loss gives the same three values.</p>
+      <p><b>Does it matter for the policy?</b> The extra entropy of the current state is a baseline and does not move the average. The extra value of the next state is counted only by actions that do not end the episode. In <i>s</i><sub>1</sub> the gap between the actions, as judged by this critic, is 2.554 − 4 = −1.45 and not −2. The agent is biased toward staying in the game.</p>
+      <p><b>How to notice.</b> Nothing crashes, and the critic does settle. The test is the one used here: freeze the policy, and compare the critic with values you know. Interestingly the wrong critic solves a real problem, the one with an entropy bonus in the reward. <a href="ch03c.html">Soft actor-critic</a> does this on purpose and with a weight that can be set.</p>
+    </div></details>
+  </article>
+  <article class="ex" id="sc5">
+    <h3><span class="num">Self-check 5</span>A Fisher matrix that is not one<span class="where">Section 3.2.4, pp. 59–60</span></h3>
+    <p class="q">(a) For the softmax with one log-odds θ<sub><i>s</i></sub> per state, show that the natural gradient at <i>s</i> is <i>Q</i>(<i>s</i>, <i>a</i><sub>1</sub>) − <i>Q</i>(<i>s</i>, <i>a</i><sub>0</sub>), the last column of <a href="#s-natural">Scene 13</a>. (b) Equation (3.68) puts the advantage inside the matrix. Which direction results at θ = 0, where both actions have chance ½? Which state gets the largest step?</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>(a) The gradient.</b> Write <i>p</i> = π(<i>a</i><sub>1</sub> | <i>s</i>). The slope of <i>p</i> is <i>p</i>(1 − <i>p</i>) and the slope of 1 − <i>p</i> is its negative. By the theorem</p>
+      <p class="eq"><i>g<sub>s</sub></i> = ρ(<i>s</i>) <i>p</i>(1 − <i>p</i>) (<i>Q</i>(<i>s</i>, <i>a</i><sub>1</sub>) − <i>Q</i>(<i>s</i>, <i>a</i><sub>0</sub>))</p>
+      <p><b>The Fisher matrix.</b> The score has only one nonzero entry, that of the visited state, so the matrix is diagonal. The entry is the mean square of the score: 1 − <i>p</i> with chance <i>p</i>, and −<i>p</i> with chance 1 − <i>p</i>:</p>
+      <p class="eq"><i>F<sub>ss</sub></i> = ρ(<i>s</i>)[<i>p</i>(1 − <i>p</i>)<sup>2</sup> + (1 − <i>p</i>)<i>p</i><sup>2</sup>] = ρ(<i>s</i>) <i>p</i>(1 − <i>p</i>)</p>
+      <p>Dividing gives the gap in action values. This needs ρ(<i>s</i>) &gt; 0 and 0 &lt; <i>p</i> &lt; 1, otherwise the matrix cannot be inverted. In practice one adds a small multiple of the identity.</p>
+      <p><b>(b) With the advantage inside.</b> Call the gap Δ. At <i>p</i> = ½ the value lies in the middle, so the advantages are ±Δ/2, and the square of the score is ¼ for both actions. The printed matrix has the entry</p>
+      <p class="eq">ρ(<i>s</i>) · (Δ/2)<sup>2</sup> · ¼ = ρ(<i>s</i>) Δ<sup>2</sup>/16</p>
+      <p>and the gradient is ρ(<i>s</i>)Δ/4. The quotient is 4/Δ. For the gaps −1.16, −2 and 1 this is (−3.45, −2, 4). The signs are right and the sizes are upside down: the state where the choice matters <i>least</i> gets the largest step. And if all rewards are multiplied by 10, the step becomes 10 times smaller.</p>
+      <p><b>Why it looks plausible.</b> Averages of outer products of per-sample gradients appear in several methods, among them Adam, which divides by the root of the mean square. For a log-likelihood loss that average is the empirical Fisher. The policy gradient is no log-likelihood gradient, since each term carries the factor <i>A</i>. The Fisher matrix belongs to the policy and the states it visits. No reward enters it.</p>
+    </div></details>
+  </article>
+</section>
+
+<footer class="end">
+  <p>Companion to Sections 3.1 and 3.2 of Kevin P. Murphy, <i>Reinforcement Learning: An Overview</i>, arXiv 2412.05265v5 (December 2025), pp. 51–63. Sections 3.3 to 3.5 are on <a href="ch03b.html">the next page</a>. The text paraphrases the survey. The three-state problem, the controller problem and the noisy critics are ours; Scene 13 begins with the idea of the survey’s Figure 3.1. Every number comes from <code>checks/ch03a_checks.py</code> (log: <code>data/ch03a-checks-2026-12-22.txt</code>), <code>checks/ch03a_train.py</code> (results: <code>data/ch03a-td3-2026-12-22.json</code>) or <code>code/ch03a_examples.py</code> (log: <code>data/ch03a-examples-2026-12-22.txt</code>). See also Sutton and Barto, Chapter 13 and PML 2, Chapter 35.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch03a-data.js"></script>
+<script src="assets/ch03a.js"></script>
+<script src="assets/ch03a-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

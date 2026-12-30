@@ -1,0 +1,639 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Murphy RL Chapter 5b Companion: Multi-Agent RL Algorithms</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+  .k-one { color: #5CD0B3; } .k-two { color: #ECABC1; } .k-act { color: #FF862F; } .k-rew { color: #F0AC5F; } .k-gain { color: #E07BD2; } .k-info { color: #58C4DD; } .k-val { color: #83C167; } .k-model { color: #CAA3E8; }
+  .widget .scroll svg { min-width: 0; }
+  @media (max-width: 700px) { .tablewrap table.data.prose th, .tablewrap table.data.prose td, .tablewrap table.data.prose td:first-child { white-space: normal; padding: 7px 5px; font-size: 12.5px; } }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>Murphy RL</b> · Chapter 5b</a>
+  <nav aria-label="Sections">
+    <a href="#s531"><span>5.3.1</span>Central, independent</a>
+    <a href="#s5324"><span>5.3.2.4</span>Dynamics</a>
+    <a href="#s533"><span>5.3.3</span>CTDE, credit</a>
+    <a href="#s534"><span>5.3.4</span>VDN and QMIX</a>
+    <a href="#s535"><span>5.3.5</span>Self-play to PSRO</a>
+    <a href="#s539"><span>5.3.9</span>CFR</a>
+    <a href="#s5310"><span>5.3.10</span>Magnets</a>
+    <a href="#s5311"><span>5.3.11</span>Search</a>
+    <a href="#s5312"><span>5.3.12</span>LLM agents</a>
+    <a href="#since"><span>+</span>Since the book</a>
+    <a href="#recap"><span>+</span>Recap</a>
+    <a href="#exercises"><span>?</span>Self-checks</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Murphy, Reinforcement Learning: An Overview (arXiv 2412.05265v5, December 2025) · Chapter 5, Section 5.3 · pp. 133–146 (PDF pages are the same)</p>
+  <h1>Multi-agent RL algorithms</h1>
+  <p class="lede">Give every player a learner from the earlier chapters and let them all run. Sometimes that works. Often the learners chase each other in circles, or a team settles on a poor habit that no member can change on its own. This page takes the cures one at a time, on games so small that the right answer is known.</p>
+  <p class="thesis"><i>q<sub>i</sub></i>(<i>a<sub>i</sub></i>) = 𝔼<sub><b>a</b><sub>−<i>i</i></sub> ∼ <b>π</b><sub>−<i>i</i></sub></sub> [<i>R<sub>i</sub></i>(<i>a<sub>i</sub></i>, <b>a</b><sub>−<i>i</i></sub>)]<small>What an action is worth to one learner depends on what all the others do now. When they learn, it changes.</small></p>
+  <p>Colours on this page: <span class="k-one">player or agent 1</span>, <span class="k-two">player or agent 2</span>, <span class="k-act">actions</span>, <span class="k-rew">rewards</span>, <span class="k-val">values</span>, <span class="k-gain">regret and advantage</span>, <span class="k-info">beliefs and reach probabilities</span>, <span class="k-model">the magnet</span>. A yellow ring marks a Nash equilibrium. Best response, exploitability, regret and the equilibrium concepts are defined on <a href="ch05a.html">the page before this one</a>.</p>
+  <ol class="roadmap">
+    <li><a href="#s531"><span class="n">5.3.1</span><span>Central and independent learning<small>A target that moves because the partner learns</small></span></a></li>
+    <li><a href="#s5324"><span class="n">5.3.2.4</span><span>Learning dynamics<small>Circles, spirals, and three repairs</small></span></a></li>
+    <li><a href="#s533"><span class="n">5.3.3</span><span>Centralised training<small>Critics that see more, and a baseline for each agent</small></span></a></li>
+    <li><a href="#s534"><span class="n">5.3.4</span><span>Value decomposition<small>What a sum and a monotone mix can hold</small></span></a></li>
+    <li><a href="#s535"><span class="n">5.3.5</span><span>Self-play, fictitious play, PSRO<small>Which opponent to train against</small></span></a></li>
+    <li><a href="#s539"><span class="n">5.3.9</span><span>Counterfactual regret<small>Kuhn poker solved, step by step</small></span></a></li>
+    <li><a href="#s5310"><span class="n">5.3.10</span><span>Magnetic mirror descent<small>Making the last policy good</small></span></a></li>
+    <li><a href="#s5311"><span class="n">5.3.11</span><span>Search at decision time<small>Belief, rollouts, one careful update</small></span></a></li>
+  </ol>
+</header>
+
+<!-- ============================================================ 5.3.1, 5.3.2 -->
+<section id="s531">
+  <h2><span class="sec">5.3.1 to 5.3.2.3 · pp. 133–135</span>Central and independent learning</h2>
+  <h3>5.3.1 Centralized learning</h3>
+  <p>The simplest idea is to have no multi-agent problem at all. Treat the team as one agent whose action is the joint action <b>a</b> = (<i>a</i><sub>1</sub>, …, <i>a<sub>n</sub></i>) and use any method of the earlier chapters. Three things stand in the way. The rewards of all agents must be turned into one number, which is natural for a team and may be impossible for rivals. The number of joint actions grows exponentially with <i>n</i>. And the result is a policy that has to see all observations at once.</p>
+  <h3>5.3.2 Independent learning</h3>
+  <p>The opposite idea gives each agent its own learner, which treats everybody else as part of the environment. Tables stay small. The price is the subject of the first scene.</p>
+  <figure id="s-moving" class="wide"><figcaption><b>Scene 1</b>A team game, and a value that moves although the rules do not</figcaption></figure>
+  <p>From x = 1/3, the uniform start, each agent follows its gradient without error, and the team ends at (B or C, B or C) with reward 0. That is a Nash equilibrium: nobody can improve alone. It is also far from the 8 that the pair could have. In this game independent learners have two attractors, and the starting point decides between them.</p>
+  <h3>Independent Q-learning</h3>
+  <p>Algorithm 18 runs one DQN per agent, each with its own network, target network and replay buffer. The buffer has an extra problem here. It stores <i>o<sup>i</sup></i>, <i>a<sup>i</sup></i>, <i>r<sup>i</sup></i> and the next observation, and the <i>r<sup>i</sup></i> were produced by partners who have changed since. Our version uses tables in place of networks, on a game whose learned values can be predicted.</p>
+  <figure id="s-iql" class="wide"><figcaption><b>Scene 2</b>Algorithm 18 on the two-step game, against the exact values</figcaption></figure>
+  <p class="listing-cap"><b>Code</b><code>code/ch05b_examples.py</code> · Algorithm 18 with tables</p>
+  <pre class="listing" data-lang="py" data-src="code/ch05b_examples.py#iql">def independent_q(eps, steps, rng, lr=0.01, batch=16, copy_every=50, capacity=2000, gamma=1.0):
+    """Algorithm 18 with tables for networks. Q[i][s, a]: agent i's values, blind to the other."""
+    Q = [np.zeros((3, 2)) for _ in range(2)]
+    target = [q.copy() for q in Q]
+    D = [[], []]                                              # one replay buffer per agent
+    s = 0
+    for t in range(steps):
+        a = [rng.integers(2) if rng.random() &lt; eps else int(np.argmax(Q[i][s])) for i in range(2)]
+        r, s2, done = two_step(s, *a)
+        for i in range(2):
+            D[i].append((s, a[i], r, s2, done))               # the other action is not even stored
+            oldest = max(0, len(D[i]) - capacity)
+            for k in rng.integers(oldest, len(D[i]), size=batch):
+                sk, ak, rk, nk, dk = D[i][k]
+                y = rk if dk else rk + gamma * target[i][nk].max()
+                Q[i][sk, ak] += lr * (y - Q[i][sk, ak])
+            if t % copy_every == 0:
+                target[i] = Q[i].copy()
+        s = 0 if done else s2
+    return Q</pre>
+  <p>The prediction assumes that both agents have found out that (B, B) is best in game B and that they explore with a constant rate. The threshold ε = 2/7 follows from 1 + 7(1 − ε/2) = 7. So an agent’s estimate of the best move depends on how often its <i>partner</i> experiments. The usual remedy, lowering ε during training, changes the environment of everybody else.</p>
+  <h3>Independent actor-critic</h3>
+  <p>For policies the same idea starts from a multi-agent policy gradient theorem. The gradient for agent <i>i</i> uses its own score and its own value of the joint action:</p>
+  <p class="eq">∇<sub>θ<sub><i>i</i></sub></sub><i>J</i> ∝ 𝔼[ <span class="k-val"><i>Q<sub>i</sub></i><sup>π</sup>(<i>ĥ</i>, (<i>a<sub>i</sub></i>, <b>a</b><sub>−<i>i</i></sub>))</span> ∇<sub>θ<sub><i>i</i></sub></sub> log π(<i>a<sub>i</sub></i> | <i>h<sub>i</sub></i>; θ<sub><i>i</i></sub>) ] <span class="no">(5.39)</span></p>
+  <p>Here <i>ĥ</i> is the full history and <i>h<sub>i</sub></i> the part that agent <i>i</i> has seen. Subtracting the value <i>V<sub>i</sub></i>(<i>ĥ</i>) gives the advantage (5.40), and with a critic per agent this is Algorithm 19, <b>MAA2C</b>. It runs <i>K</i> environments in parallel in place of a replay buffer, because its gradient must come from the current policies. Independent PPO (IPPO) is the same with the PPO update of <a href="ch03b.html#s-clip">Section 3.3.3</a>.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch05b_examples.py</code> · Algorithm 19 with tables</p>
+  <pre class="listing" data-lang="py" data-src="code/ch05b_examples.py#maa2c">def maa2c(updates, rng, K=32, lr_actor=0.2, lr_critic=0.2, gamma=1.0):
+    """Algorithm 19 on the two-step game. theta[i, s, a]: logits of agent i; w[i, s]: its critic."""
+    theta, w = np.zeros((2, 3, 2)), np.zeros((2, 3))
+    s = np.zeros(K, int)                                      # K environments in parallel
+    for _ in range(updates):
+        pi = softmax(theta)
+        a = np.array([(rng.random(K) &lt; pi[i, s, 1]).astype(int) for i in range(2)])
+        done = s &gt; 0
+        r = np.where(done, TWO_STEP[s, a[0], a[1]], 0.0)
+        s2 = np.where(done, 0, 1 + a[0])
+        for i in range(2):
+            y = r + gamma * np.where(done, 0.0, w[i, s2])     # critic target, lines 15 and 18
+            adv = y - w[i, s]                                 # lines 14 and 17
+            grad = np.zeros((3, 2))
+            np.add.at(grad, (s, a[i]), adv)               # adv * d log pi / d theta, summed over K
+            np.add.at(grad, s, -adv[:, None] * pi[i, s])
+            theta[i] += lr_actor * grad / K                   # up the gradient of E[adv * log pi]
+            np.add.at(w[i], s, lr_critic * adv / K)          # adv equals y - V, the critic's error
+        s = np.where(done, 0, s2)
+    return softmax(theta), w</pre>
+  <p>On the two-step game the outcome depended on details. With uniform policies game B is worth 2.5 and game A 7, so the first gradient steps lead away from B. Exact gradient ascent recovers and reaches the 8 from an even start. The sampled algorithm did so in none of 80 runs with a slow critic (step 0.05), and with a fast critic (step 2) in 44 of 80 runs with <i>K</i> = 32 and in 71 of 80 with <i>K</i> = 256. Each count adds two batches of 40 seeds, 21 and 23 for <i>K</i> = 32, 34 and 37 for <i>K</i> = 256. The other runs went to the safe 7.</p>
+  <div class="note book">
+    <span class="tag">Algorithm 19 · p. 134</span>
+    <p>The actor loss in line 19 is printed as the mean of Adv · log π, and line 21 <i>minimises</i> it. That would make good actions rarer. The loss needs a minus sign: −(1/<i>K</i>) ∑ Adv · log π. Our finite-difference check gives the gradient (5.39) at the uniform start as −1.125 for the logit of B, which is the direction of ascent on <i>J</i>.</p>
+  </div>
+</section>
+
+<!-- ============================================================ 5.3.2.4 -->
+<section id="s5324">
+  <h2><span class="sec">5.3.2.4 · p. 135</span>When everybody climbs at once</h2>
+  <p>Remove sampling, networks and states, and ask only what simultaneous gradient ascent does. With two actions each, the policies are two numbers, α for player 1 and β for player 2, and both follow their own exact gradient:</p>
+  <p class="eq">α<sub><i>k</i>+1</sub> = α<sub><i>k</i></sub> + κ ∂<span class="k-one"><i>U</i><sub>1</sub></span>/∂α, &nbsp; β<sub><i>k</i>+1</sub> = β<sub><i>k</i></sub> + κ ∂<span class="k-two"><i>U</i><sub>2</sub></span>/∂β <span class="no">(5.44)</span></p>
+  <figure id="s-cycle" class="wide"><figcaption><b>Scene 3</b>Gradient ascent in matching pennies: a circle, a spiral, and an average</figcaption></figure>
+  <p>The survey states the result for infinitely small steps: the pair may fail to converge, and if it converges, the limit is a Nash equilibrium. Pennies is the standard case of failure. For steps of any fixed size the pair moves away from the equilibrium, which is an unstable point of (5.44). <a href="#sc2">Self-check 2</a> derives the factor and asks whether smaller steps would help.</p>
+  <figure id="s-cures" class="wide"><figcaption><b>Scene 4</b>Average, change the step sizes, or change the objective</figcaption></figure>
+  <p><b>WoLF</b>, win or learn fast, is the second repair (Bowling and Veloso, 2002). A player is winning if its policy does better than its equilibrium policy would do against the same opponent. In the survey’s words this can ensure convergence for two players with two actions. The practical variant is WoLF-PHC. By the survey’s account it needs to know neither the rewards nor the policies. The survey’s Figure 5.5 shows such a run for rock, paper, scissors. Our runs use the exact rule. In the limit of small steps the distance falls to a quarter per turn when the ratio of the steps is ½. With κ = 0.05 we measured a factor of 0.399, because part of the gain is lost to the outward drift of Scene 3.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch05b_examples.py</code> · gradient ascent for both players, with the WoLF rule</p>
+  <pre class="listing" data-lang="py" data-src="code/ch05b_examples.py#dynamics">def learn(A, x, y, steps, kappa, rule='gradient', slow=0.5, xe=None, ye=None):
+    """Both players climb their own expected reward at once, (5.44). x, y = P(first action)."""
+    path = [(x, y)]
+    value = lambda x, y: np.array([x, 1 - x]) @ A @ np.array([y, 1 - y])
+    for _ in range(steps):
+        dx = (A[0] - A[1]) @ [y, 1 - y]                  # dU1/dx, depends only on the other player
+        dy = -np.array([x, 1 - x]) @ (A[:, 0] - A[:, 1])      # dU2/dy with U2 = -U1
+        k1 = k2 = kappa
+        if rule == 'wolf':                                    # learn slowly when winning
+            k1 = kappa * (slow if value(x, y) &gt; value(xe, y) else 1)
+            k2 = kappa * (slow if -value(x, y) &gt; -value(x, ye) else 1)
+        x, y = np.clip(x + k1 * dx, 0, 1), np.clip(y + k2 * dy, 0, 1)
+        path.append((x, y))
+    return np.array(path)</pre>
+  <figure id="w-learn" class="widget wide"><figcaption><b>Explore</b>Two games, three rules, 400 updates</figcaption></figure>
+  <p>Two settings are worth a try. With biased pennies the average of plain gradient ascent settles beside the equilibrium when the step size is constant. After 100,000 updates its exploitability was still 0.069 with κ = 0.05 and 0.011 with κ = 0.01, against at most 0.0003 for matching pennies. So the good average of Scene 3 owes something to the symmetry of the game, and in general the step has to shrink. And with a weak magnet and a large step the path moves outward again. <a href="#s-magnet">Scene 13</a> gives the condition.</p>
+</section>
+
+<!-- ============================================================ 5.3.3 -->
+<section id="s533">
+  <h2><span class="sec">5.3.3 · pp. 135–136</span>Train together, act alone</h2>
+  <p><b>Centralised training with decentralised execution</b> (CTDE) uses the fact that training often happens in a simulator, where everything can be seen. Anything that is used only in training may use everything. A critic is such a thing. It can be written <i>V</i>(<i>h<sup>i</sup></i>, <i>c</i>), where <i>c</i> is central information, for example all observations and actions. The policy π(<i>a<sup>i</sup></i> | <i>h<sup>i</sup></i>) must not use <i>c</i>. This changes MAA2C in one place, and the same change to PPO is called <b>MAPPO</b>.</p>
+  <p>A critic that sees all actions can answer a question that a team reward hides: what did <i>my</i> action contribute? The survey stops at the central critic. We add the best-known next step, because it shows what the extra information is good for. The <b>counterfactual baseline</b> of COMA (Foerster and co-authors, 2018, <a href="https://arxiv.org/abs/1705.08926">arXiv 1705.08926</a>, read in part) keeps the others’ actions fixed and averages over the agent’s own:</p>
+  <p class="eq"><span class="k-gain"><i>A<sub>i</sub></i>(<b>a</b>)</span> = <i>Q</i>(<b>a</b>) − ∑<sub><i>a</i>′<sub><i>i</i></sub></sub> π<sub><i>i</i></sub>(<i>a</i>′<sub><i>i</i></sub>) <i>Q</i>(<i>a</i>′<sub><i>i</i></sub>, <b>a</b><sub>−<i>i</i></sub>)</p>
+  <figure id="s-credit" class="wide"><figcaption><b>Scene 5</b>One reward for four agents, and three baselines</figcaption></figure>
+  <p>All variances here are computed by enumeration and added over the two logits of agent 1. In the additive team they are (<i>n</i><sup>2</sup> + <i>n</i> − 1)/8 without a baseline and (<i>n</i> − 1)/8 with <i>V</i>. The value 0 for the counterfactual baseline depends on two things: the reward is a sum, and the policy is even. The first makes the partners cancel, the second removes the agent’s own noise.</p>
+  <p>The baseline is unbiased for every game, since it does not depend on <i>a<sub>i</sub></i>. Lower variance is not guaranteed. In random teams of two with normal rewards and random policies it had the larger variance in 40 and 43 percent of 1,000 cases each, and in teams of six in 32 and 35 percent of 100 cases each. The median ratio of the two variances fell from about 0.95 to about 0.8. These are small random games, and they say nothing about the size of the effect in a real task. <a href="#sc3">Self-check 3</a> works through a case where it loses.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch05b_examples.py</code> · the exact variance of one gradient sample</p>
+  <pre class="listing" data-lang="py" data-src="code/ch05b_examples.py#credit">def gradient_moments(R, policies, i, baseline):
+    """Exact mean and total variance of agent i's one-sample gradient for its softmax logits.
+    R[a1, ..., an]: team reward. policies: one vector per agent. baseline: none, V or COMA."""
+    n, pi = R.ndim, policies[i]
+    V = R
+    for p in reversed(policies):
+        V = V @ p
+    others = np.tensordot(R, pi, axes=(i, 0))           # E over a_i alone: a table over the others
+    mean, second = np.zeros(len(pi)), 0.0
+    for a in np.ndindex(R.shape):
+        prob = np.prod([policies[j][a[j]] for j in range(n)])
+        rest = a[:i] + a[i + 1:]
+        b = {'none': 0.0, 'V': V, 'COMA': others[rest]}[baseline]
+        g = (R[a] - b) * (np.eye(len(pi))[a[i]] - pi)   # (reward - baseline) * d log pi / d logits
+        mean += prob * g
+        second += prob * g @ g
+    return mean, second - mean @ mean</pre>
+  <figure id="w-credit" class="widget wide"><figcaption><b>Explore</b>Variance of the three baselines for teams of up to ten</figcaption></figure>
+  <h3>Cicero</h3>
+  <p>The survey’s example of CTDE is <b>Cicero</b>, which reached human level in Diplomacy, a game for seven with negotiation in plain language. It joins a language model for the dialogue with a policy that starts from human games and is refined by self-play with regret minimisation. It also keeps an explicit model of what the other players intend. The survey calls the result human-level performance in a game that needs cooperation and competition together.</p>
+</section>
+
+<!-- ============================================================ 5.3.4 -->
+<section id="s534">
+  <h2><span class="sec">5.3.4 · pp. 136–137</span>Splitting one value among many agents</h2>
+  <p>Suppose the team has learned a central <i>Q</i>(<i>h</i>, <i>c</i>, <b>a</b>). Acting greedily on it takes a search over joint actions and knowledge of <i>c</i>. Value decomposition builds the central <i>Q</i> from one function per agent, so that each can maximise its own. It works for common rewards only. The requirement is called <b>IGM</b>, individual global max: the joint action <b>a</b> maximises <i>Q</i>(<i>h</i>, <i>c</i>, ·) exactly when every <i>a<sup>i</sup></i> maximises <i>Q</i>(<i>h<sup>i</sup></i>, ·) (5.45).</p>
+  <p><b>VDN</b> takes a sum (5.46). <b>QMIX</b> takes a network that increases in each input (5.47). Both satisfy the requirement by construction, and so the maximum over joint actions in the TD target can be taken agent by agent (5.48). The question is what they can no longer say.</p>
+  <figure id="s-twostep" class="wide"><figcaption><b>Scene 6</b>The two-step game: a sum earns 7, a monotone mix earns 8</figcaption></figure>
+  <p>This is the example of the QMIX paper (Rashid and co-authors, 2018, <a href="https://arxiv.org/abs/1803.11485">arXiv 1803.11485</a>, Sections 4 and 5 read), and our training agrees with its result. The next game is from the QTRAN paper (Son and co-authors, 2019, <a href="https://arxiv.org/abs/1905.05408">arXiv 1905.05408</a>, Table 1 read), which reports that VDN and QMIX both choose wrongly on it.</p>
+  <figure id="s-penalty" class="wide"><figcaption><b>Scene 7</b>A game whose ranking turns over</figcaption></figure>
+  <p>So “QMIX fails on this game” has two parts. The class cannot hold the table, for any penalty above 0. Whether its best approximation still points to the right cell depends on <i>p</i> and on how often each cell is visited. At the paper’s <i>p</i> = 12 with even weights the exact best fit is right, by 288 against 320, and training usually misses it. With a mixing network of width 32 whose parameters start with standard deviation 0.3, 1 of 200 runs chose (A, A), for each of two step sizes. Over eight setups (width 8 or 32, start scale 0.3 or 1, step size 0.01 or 0.03) the count was 2 to 43 of 200. At <i>p</i> = 4 it was 164 to 200, and at <i>p</i> = 20, where the best fit is wrong too, 0 to 29. The visits matter as much. If both agents play A with chance <i>x</i> in the data, the sum prefers A for <i>x</i> &gt; <i>p</i>/(8 + 2<i>p</i>). That is the threshold of an independent learner, 3/8 for <i>p</i> = 12. In this respect the sum has not improved on independence.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch05b_examples.py</code> · the best sum and the best monotone table</p>
+  <pre class="listing" data-lang="py" data-src="code/ch05b_examples.py#decompose">def additive_fit(M, W):
+    """VDN: the least-squares fit of M[a1, a2] by q1[a1] + q2[a2]. W: weight of each cell."""
+    m, n = M.shape
+    X = np.array([[i == k for k in range(m)] + [j == k for k in range(n)]
+                  for i in range(m) for j in range(n)], float)
+    root = np.sqrt(W.ravel())
+    q = np.linalg.lstsq(X * root[:, None], M.ravel() * root, rcond=None)[0]
+    return (X @ q).reshape(m, n)
+
+
+def upper_sets(m, n):
+    """All sets of cells that contain, with a cell, everything to its right and below."""
+    for cut in itertools.product(range(n + 1), repeat=m):
+        if all(cut[i] &gt;= cut[i + 1] for i in range(m - 1)):
+            yield np.arange(n)[None] &gt;= np.array(cut)[:, None]
+
+
+def isotonic(M, W):
+    """The best fit that increases (weakly) along every row and column: the max-min formula."""
+    fit, sets = np.full(M.shape, -np.inf), list(upper_sets(*M.shape))
+    for U in sets:
+        low = np.full(M.shape, np.inf)
+        for V in sets:
+            block = U &amp; ~V
+            if block.any():
+                low[~V] = np.minimum(low[~V], (W * M)[block].sum() / W[block].sum())
+        fit[U] = np.maximum(fit[U], low[U])
+    return fit
+
+
+def monotone_fit(M, W):
+    """QMIX at its best: try every ranking of the two agents' actions, keep the best fit."""
+    best = (np.inf, None, None)
+    for r in itertools.permutations(range(M.shape[0])):
+        for c in itertools.permutations(range(M.shape[1])):
+            F = np.empty(M.shape)
+            F[np.ix_(r, c)] = isotonic(M[np.ix_(r, c)], W[np.ix_(r, c)])
+            loss = (W * (M - F) ** 2).sum()
+            if loss &lt; best[0] - 1e-9:
+                best = (loss, (r[-1], c[-1]), F)       # the top-ranked actions are the greedy ones
+    return best</pre>
+  <p class="listing-cap"><b>Code</b><code>code/ch05b_examples.py</code> · a monotone mixing network</p>
+  <pre class="listing" data-lang="py" data-src="code/ch05b_examples.py#qmix">class Mixer(torch.nn.Module):
+    """Agent values and a monotone mixing network for a table of games [state, a1, a2]."""
+    def __init__(self, states, actions, hidden=32, scale=0.3):
+        super().__init__()
+        p = lambda *shape: torch.nn.Parameter(scale * torch.randn(*shape))
+        self.q1, self.q2 = p(states, actions), p(states, actions)
+        # The hypernetwork maps the state to weights. With a one-hot state it is a table.
+        self.w1, self.b1 = p(states, 2, hidden), p(states, hidden)
+        self.w2, self.b2 = p(states, hidden), p(states)
+
+    def forward(self):
+        S, A = self.q1.shape
+        pair = torch.stack([self.q1[:, :, None].expand(S, A, A),
+                            self.q2[:, None, :].expand(S, A, A)], -1)
+        # weights through abs(), so never negative; biases are free
+        h = torch.einsum('sabi,sih-&gt;sabh', pair, self.w1.abs()) + self.b1[:, None, None]
+        h = torch.nn.functional.elu(h)
+        return torch.einsum('sabh,sh-&gt;sab', h, self.w2.abs()) + self.b2[:, None, None]</pre>
+  <figure id="w-mix" class="widget wide"><figcaption><b>Explore</b>Change the penalty and the data</figcaption></figure>
+  <div class="note book">
+    <span class="tag">Equations (5.45), (5.47), (5.49) · pp. 136–137</span>
+    <p>Below (5.45) the set <i>A</i>*<sub><i>i</i></sub>(<i>h<sup>i</sup></i>; θ) is defined with an argmax over the joint action <b>a</b>. It has to be over <i>a<sup>i</sup></i>, the only argument of <i>Q</i>(<i>h<sup>i</sup></i>, <i>a<sup>i</sup></i>). In (5.49) the prediction is <i>Q</i>(<i>h<sub>t</sub></i>, <i>c<sub>t</sub></i>, <b>a</b>; θ) and should be taken at the action of the data, <b>a</b><sub><i>t</i></sub>. The survey says that the network that produces the mixing weights is conditioned on “the state” <i>h<sup>i</sup><sub>t</sub></i>, the history of one agent. In the QMIX paper it is the global state, which is available in training and is what makes the mix differ between states.</p>
+  </div>
+</section>
+
+<!-- ============================================================ 5.3.5 - 5.3.8 -->
+<section id="s535">
+  <h2><span class="sec">5.3.5 to 5.3.8 · pp. 137–140</span>Which opponent should I train against?</h2>
+  <h3>5.3.5 Self-play</h3>
+  <p>In a symmetric zero-sum game one policy is enough. In chess, swap the two sides of the board by a function ψ and let the same policy move for both: π<sub>2</sub>(<i>s</i>) = π<sub>1</sub>(ψ(<i>s</i>)). For the learner the opponent is then a part of the transition function (5.50), and PPO or tree search can be used as they are. This is <b>self-play</b>. <a href="ch04a.html#s-selfplay">AlphaZero</a> learned that way. The survey notes that convergence can be proved for zero-sum games with perfect information, and that with hidden information or general rewards the policies may cycle and be easy to exploit. Scene 3 is the smallest such case.</p>
+  <h3>5.3.6 Opponent models</h3>
+  <p>An agent that saw the others’ actions in training can learn to predict them. In Figure 5.6 an encoder turns the agent’s history into a short vector <i>m<sup>i</sup><sub>t</sub></i>, a decoder predicts the others’ policies from it, and the agent’s own policy receives <i>m<sup>i</sup><sub>t</sub></i> as an additional input. The decoder is only a training signal. When acting, the encoder needs nothing but the agent’s own history.</p>
+  <h3>5.3.7 Best responses and fictitious play</h3>
+  <p>If the others’ policies are known, the best action maximises the expected value over their actions, (5.51) and (5.52). <b>Fictitious play</b> estimates those policies by counting: it replies to the average of everything the opponent has done, (5.53) and (5.54). In finite two-player zero-sum games the average policies converge to a Nash equilibrium. <b>Neural fictitious self-play</b> (NFSP) replaces the count by a network trained to imitate past behaviour (5.55), and the exact reply by a DQN.</p>
+  <h3>5.3.8 Populations and PSRO</h3>
+  <p><b>PSRO</b>, policy space response oracles, keeps a set of policies for each player. The players’ choice of a policy from their sets is itself a normal-form game, the <b>meta-game</b>. Each generation fills in its table by playing, solves it, and adds to each set a best response to the opponent’s mixture (5.56). With exact replies and an exact Nash solver the mixtures end at an equilibrium of the original game.</p>
+  <figure id="s-psro" class="wide"><figcaption><b>Scene 8</b>Figure 5.7 recomputed: rock, paper, scissors from two policies</figcaption></figure>
+  <div class="note book">
+    <span class="tag">Figure 5.7 · p. 140</span>
+    <p>In the row <i>k</i> = 4 the best response of player 1 is printed as R. Player 2’s mixture there is (1/3, 2/3, 0) on rock, paper and scissors. Against it rock earns 1/3 · 0 − 2/3 · 1 = −2/3, paper 1/3 · 1 + 2/3 · 0 = 1/3, and scissors −1/3 + 2/3 = 1/3. So the entry should be P/S. The other entries agree with our computation, and the run ends the same way, since player 1 already has all three policies.</p>
+  </div>
+  <p>The three methods differ in one line of code, the opponent. So they can be compared on equal terms.</p>
+  <figure id="s-oracle" class="wide"><figcaption><b>Scene 9</b>Self-play, fictitious play and PSRO with exact best replies</figcaption></figure>
+  <p>The numbers are means over random first policies. After 5 rounds PSRO had an exploitability of 0.094 and 0.090 in two batches of 100 starts (standard error 0.005), and fictitious play 0.193 and 0.202 in two batches of 30 (0.012 and 0.010). After 10 rounds it was 0.001 in both batches against 0.109 and 0.115. Reaching 0 once is not the end of the matter. In 18 and 13 of the 100 runs the exploitability rose again later, because the game among known policies had another equilibrium that is not one of the full game. All runs were at 0 in round 15. We compare rounds, not computing time.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch05b_examples.py</code> · three opponents, one loop</p>
+  <pre class="listing" data-lang="py" data-src="code/ch05b_examples.py#psro">def solve(A):
+    """A maximin policy for the rows and a minimax policy for the columns of a zero-sum game."""
+    m, n = A.shape
+    r = linprog([0] * m + [-1], np.c_[-A.T, np.ones(n)], np.zeros(n), [[1] * m + [0]], [1],
+                [(0, 1)] * m + [(None, None)])
+    c = linprog([0] * n + [1], np.c_[A, -np.ones(m)], np.zeros(m), [[1] * n + [0]], [1],
+                [(0, 1)] * n + [(None, None)])
+    return r.x[:m], c.x[:n], -r.fun
+
+
+def reply(values, rng):
+    """A best action; ties are broken at random."""
+    return int(rng.choice(np.flatnonzero(values &gt; values.max() - 1e-9)))
+
+
+def exploitability(A, x, y):
+    return ((A @ y).max() - (x @ A).min()) / 2                # (5.21)
+
+
+def respond(A, method, start, rounds, rng):
+    """start: one pure policy each. Every round both add a best response to the other's mixture:
+    self: the newest policy. fp: the average of all so far. psro: an equilibrium among them."""
+    pop, out = [[start[0]], [start[1]]], []
+    for k in range(rounds):
+        x, y = np.zeros(A.shape[0]), np.zeros(A.shape[1])
+        if method == 'self':
+            x[pop[0][-1]] = y[pop[1][-1]] = 1
+        elif method == 'fp':
+            np.add.at(x, pop[0], 1 / len(pop[0]))
+            np.add.at(y, pop[1], 1 / len(pop[1]))
+        else:
+            rows, cols = sorted(set(pop[0])), sorted(set(pop[1]))
+            x[rows], y[cols] = solve(A[np.ix_(rows, cols)])[:2]
+        out.append(exploitability(A, x, y))
+        pop[0].append(reply(A @ y, rng))
+        pop[1].append(reply(-(x @ A), rng))
+    return np.array(out), pop</pre>
+  <p><b>AlphaStar</b> reached grandmaster level in StarCraft II with a league of agents of different styles and strengths. The survey describes it as a method like PSRO, whose opponents are drawn from a Nash mixture. A later review (<a href="https://arxiv.org/abs/2111.07631">arXiv 2111.07631</a>, read in part) describes the choice as prioritised fictitious self-play, which prefers opponents that the learner still loses to. We did not read the AlphaStar paper itself.</p>
+</section>
+
+<!-- ============================================================ 5.3.9 -->
+<section id="s539">
+  <h2><span class="sec">5.3.9 · pp. 140–142</span>Counterfactual regret minimisation</h2>
+  <p>A game tree with hidden cards has one difficulty that a matrix does not have. A decision at one information set matters only if play gets there, and that depends on everybody’s earlier decisions. <b>CFR</b> (Zinkevich and co-authors, 2007) places a small regret minimiser at every information set and gives it the right values to learn from. It is an algorithm for two-player zero-sum games with perfect recall. We build it on <a href="ch05a.html#s-kuhn">Kuhn poker</a>, three cards and a value of −1/18 for player 1.</p>
+  <p>The probability of reaching a point τ of the game is a product of everyone’s action probabilities, those of the dealer included. It splits into a player’s own factor and the rest, η(τ) = η<sub><i>i</i></sub>(τ) η<sub>−<i>i</i></sub>(τ) (5.57).</p>
+  <figure id="s-reach" class="wide"><figcaption><b>Scene 10</b>One information set: reach, counterfactual value, regret</figcaption></figure>
+  <p>In formulas, with the sum over the nodes τ of the information set <i>h<sup>i</sup></i> and all ways <i>z</i> in which the game can end from there:</p>
+  <p class="eq"><span class="k-val"><i>q<sup>c</sup></i>(<i>h<sup>i</sup></i>, <i>a<sup>i</sup></i>)</span> = ∑<sub>τ, <i>z</i></sub> <span class="k-info">η<sub>−<i>i</i></sub>(τ)</span> η(<i>z</i> | τ<i>a<sup>i</sup></i>) <i>u<sub>i</sub></i>(<i>z</i>) <span class="no">(5.58)</span></p>
+  <p class="eq"><span class="k-val"><i>v<sup>c</sup></i>(<i>h<sup>i</sup></i>)</span> = ∑<sub><i>a</i></sub> π<sub><i>i</i></sub>(<i>a</i> | <i>h<sup>i</sup></i>) <i>q<sup>c</sup></i>(<i>h<sup>i</sup></i>, <i>a</i>) <span class="no">(5.59)</span></p>
+  <p class="eq"><span class="k-gain"><i>r<sub>k</sub></i>(<i>h<sup>i</sup></i>, <i>a</i>)</span> = <i>q<sup>c</sup></i>(<i>h<sup>i</sup></i>, <i>a</i>) − <i>v<sup>c</sup></i>(<i>h<sup>i</sup></i>), &nbsp; <i>R<sub>k</sub></i> = ∑<sub><i>j</i>≤<i>k</i></sub> <i>r<sub>j</sub></i> <span class="no">(5.60), (5.61)</span></p>
+  <p>The next policy at each set follows <b>regret matching</b> (5.62), as in <a href="ch05a.html#s5211">Section 5.2.11</a>: probabilities in proportion to the positive part of <i>R<sub>k</sub></i>, and uniform if no regret is positive.</p>
+  <div class="note book">
+    <span class="tag">Equation (5.58) · p. 141</span>
+    <p>The survey writes the second factor as η<sup>π</sup>(τ<i>a<sup>i</sup></i>, <i>z</i>) and has introduced this symbol as the probability of the trajectory τ followed by <i>z</i>, from the start of the game. With that reading the way to τ would be counted twice. The factor has to be the probability of <i>z</i> <i>given</i> that τ<i>a<sup>i</sup></i> was reached. Scene 10 uses this form, and with it the values at the set are −1/6 and 0.</p>
+  </div>
+  <p class="listing-cap"><b>Code</b><code>code/ch05b_examples.py</code> · one pass over the tree</p>
+  <pre class="listing" data-lang="py" data-src="code/ch05b_examples.py#cfr_walk">def counterfactual_values(tree, pi, rng=None):
+    """One walk through the tree. q[info][a]: equation (5.58). own[info], others[info]: the two
+    reach probabilities of the set. With rng, one deal is sampled in place of the sum over deals."""
+    q, own, others = {}, {}, {}
+
+    def walk(node, reach):                             # reach = [player 1's, player 2's, chance's]
+        if node[0] == 'leaf':
+            return np.array(node[1], float)
+        if node[0] == 'chance' and rng is not None:
+            return walk(node[1][rng.choice(len(node[1]), p=[p for p, _ in node[1]])][1], reach)
+        if node[0] == 'chance':
+            return sum(p * walk(child, reach * [1, 1, p]) for p, child in node[1])
+        _, i, info, children = node
+        below = {}
+        for a, child in children.items():
+            step = np.ones(3)
+            step[i] = pi[info][a]
+            below[a] = walk(child, reach * step)       # both returns, everybody on pi from here on
+        w = reach[1 - i] * reach[2]
+        table = q.setdefault(info, dict.fromkeys(children, 0.0))
+        for a in children:
+            table[a] += w * below[a][i]                       # summed over the nodes of the set
+        others[info] = others.get(info, 0.0) + w
+        own[info] = reach[i]                               # the same at every node: perfect recall
+        return sum(pi[info][a] * below[a] for a in children)
+    walk(tree, np.ones(3))
+    return q, own, others</pre>
+  <figure id="s-match" class="wide"><figcaption><b>Scene 11</b>The first three iterations at all twelve information sets</figcaption></figure>
+  <p class="listing-cap"><b>Code</b><code>code/ch05b_examples.py</code> · the algorithm</p>
+  <pre class="listing" data-lang="py" data-src="code/ch05b_examples.py#cfr">def regret_matching(R):
+    """(5.62): play in proportion to positive regret."""
+    pos = {a: max(r, 0.0) for a, r in R.items()}
+    z = sum(pos.values())
+    return {a: p / z if z &gt; 0 else 1 / len(R) for a, p in pos.items()}
+
+
+def cfr(tree, iterations, marks=(), rng=None):
+    R = {s: dict.fromkeys(p, 0.0) for s, p in uniform(tree).items()}     # cumulative regret (5.61)
+    S = {s: dict.fromkeys(p, 0.0) for s, p in R.items()}              # sums for the average policy
+    log = {}
+    for k in range(1, iterations + 1):
+        pi = {s: regret_matching(R[s]) for s in R}
+        q, own, _ = counterfactual_values(tree, pi, rng)
+        for s in q:
+            v = sum(pi[s][a] * q[s][a] for a in R[s])                     # (5.59)
+            for a in R[s]:
+                R[s][a] += q[s][a] - v                                    # (5.60)
+                S[s][a] += own[s] * pi[s][a]                            # weighted by the own reach
+        if k in marks:
+            log[k] = (average(S), pi)
+    return average(S), R, log
+
+
+def average(S):
+    z = {s: sum(d.values()) for s, d in S.items()}
+    return {s: {a: x / z[s] if z[s] &gt; 0 else 1 / len(d) for a, x in d.items()}
+            for s, d in S.items()}</pre>
+  <h3>The average policy</h3>
+  <p>The guarantee is about averages. The survey says so in one sentence and gives no formula. The formula has a trap, so here it is. Weight each iteration’s policy by the player’s <b>own</b> probability of reaching the set:</p>
+  <p class="eq">π<sub>avg</sub>(<i>a</i> | <i>h</i>) = ∑<sub><i>k</i></sub> <span class="k-one">η<sub><i>i</i></sub><sup><i>k</i></sup>(<i>h</i>)</span> π<sub><i>k</i></sub>(<i>a</i> | <i>h</i>) / ∑<sub><i>k</i></sub> <span class="k-one">η<sub><i>i</i></sub><sup><i>k</i></sup>(<i>h</i>)</span></p>
+  <figure id="s-average" class="wide"><figcaption><b>Scene 12</b>Convergence of the average, and how to average</figcaption></figure>
+  <p>Two weights are in play and they are easy to confuse. Regrets use the reach of the <i>others</i>. Averages use the reach of the player <i>itself</i>. With the second weight the average policy earns against any fixed opponent exactly the mean of what the single policies earned. We checked this to twelve digits. A plain mean breaks it.</p>
+  <p>The survey quotes the bound ε = O(max<sub><i>i</i></sub> |ℋ<sub><i>i</i></sub>| √|𝒜<sub><i>i</i></sub>| / √<i>t</i>). For Kuhn poker after 10,000 iterations a bound of this form, with payoffs between −2 and 2, allows 0.339. We measured 0.0023, so the rate is right and the constant is generous here.</p>
+  <figure id="w-kuhn" class="widget wide"><figcaption><b>Measured</b>CFR and magnetic mirror descent on Kuhn poker</figcaption></figure>
+  <h3>From Kuhn to real poker</h3>
+  <p>Real games are too large to walk. This paragraph is the survey’s account; we did not open these papers. <b>Monte Carlo CFR</b> samples part of the tree, as in the third step of Scene 12. <b>Deep CFR</b> replaces the tables of regrets by networks. <b>DeepStack</b>, the first to join CFR with neural networks according to the survey, beat professionals at two-player no-limit Texas hold’em, and <b>Libratus</b>, which has no networks, beat humans at the same game. <b>Pluribus</b> extended Libratus to six players. The two-player zero-sum theory no longer covers that game, and it won against humans nevertheless. <b>Student of Games</b> uses CFR as the policy improvement step inside an AlphaZero-like loop and plays chess and Go as well as poker and Scotland Yard.</p>
+</section>
+
+<!-- ============================================================ 5.3.10 -->
+<section id="s5310">
+  <h2><span class="sec">5.3.10 · pp. 142–143</span>Regularised policy gradients</h2>
+  <p>An average over thousands of tables is easy to store, and an average over networks is not. It would be convenient if the last policy were good. <b>Magnetic mirror descent</b> (MMD) adds two penalties to the greedy step. One keeps the new policy close to the old one, the other close to a fixed <b>magnet</b> ρ:</p>
+  <p class="eq">π<sub><i>k</i>+1</sub> = argmax<sub>π</sub> ⟨π, <span class="k-val"><i>q<sub>k</sub></i></span>⟩ − <span class="k-model">α KL(π ‖ ρ)</span></p>
+  <p class="eq">&nbsp;&nbsp; − (1/η) KL(π ‖ π<sub><i>k</i></sub>) <span class="no">(5.63)</span></p>
+  <p class="eq">π<sub><i>k</i>+1</sub> ∝ [ π<sub><i>k</i></sub> · <span class="k-model">ρ<sup>αη</sup></span> · <i>e</i><sup>η<i>q<sub>k</sub></i></sup> ]<sup>1/(1+αη)</sup> <span class="no">(5.64)</span></p>
+  <p>With α = 0 only the second penalty remains, and (5.65) is the exponentiated gradient, which circles as in Scene 3. With a uniform ρ the magnet is an entropy bonus.</p>
+  <figure id="s-magnet" class="wide"><figcaption><b>Scene 13</b>A magnet, what it costs, and how to let it fade</figcaption></figure>
+  <p>The resting point is the <a href="ch05a.html#s-qre">quantal response equilibrium</a> with temperature α. For matrix games the MMD paper (Sokota and co-authors, <a href="https://arxiv.org/abs/2206.05825">arXiv 2206.05825</a>, read in part) proves convergence at a geometric rate if η ≤ α/<i>L</i><sup>2</sup>, where <i>L</i> bounds the size of the payoffs. The theorem is cautious in this example: with payoffs up to 2 it allows η ≤ α/4, and near the equilibrium the update is stable up to about 1.4α for α up to 0.2, and further for stronger magnets. With α = 0.05 and η = 0.1, beyond that limit, the policies kept circling. In a tree, with the update applied at each set, the resting point is the agent quantal response equilibrium. For this case the paper reports convergence in experiments and leaves the proof open.</p>
+  <p>The schedules in the fifth step are our choice. We tried two in which both constants fall, and both are drawn. With η = 1/√<i>k</i> the exploitability was 0.035 after 10,000 updates and 0.015 after 100,000, and with η = 0.25/√<i>k</i> it was 0.072 and 0.069. A constant magnet of 0.2 had come to rest at 0.032. So letting the magnet fall paid only in the long run, and for one of the two schedules. On Kuhn poker we tried 24 pairs of constants. After 1,000 iterations the exploitability of the last policy ranged from 0.0042 to 0.23. CFR’s average had 0.0073, and four of the 24 pairs were below it. With a deck of five cards and the best pair from the three-card game it was 0.0031 against 0.0054.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch05b_examples.py</code> · the update, and the same update at every information set</p>
+  <pre class="listing" data-lang="py" data-src="code/ch05b_examples.py#mmd">def mmd_update(pi, q, alpha, eta, magnet=None):
+    """(5.64) for one state. pi, q and the magnet are vectors over actions. alpha = 0: (5.65)."""
+    rho = np.full(len(pi), 1 / len(pi)) if magnet is None else magnet
+    z = (np.log(np.maximum(pi, 1e-300)) + eta * (alpha * np.log(rho) + q)) / (1 + alpha * eta)
+    p = np.exp(z - z.max())
+    return p / p.sum()
+
+
+def action_values(tree, pi):
+    """q(h, a) for every information set: (5.58) divided by the reach probability of the others."""
+    q, _, others = counterfactual_values(tree, pi)
+    return {s: {a: v / others[s] for a, v in q[s].items()} for s in q}
+
+
+def mmd(tree, iterations, alpha, eta, marks=()):
+    """The update at every information set of both players at once. alpha, eta: functions of k."""
+    pi, log = uniform(tree), {}
+    for k in range(1, iterations + 1):
+        q = action_values(tree, pi)
+        for s in pi:
+            acts = list(pi[s])
+            old, val = np.array([pi[s][a] for a in acts]), np.array([q[s][a] for a in acts])
+            new = mmd_update(old, val, alpha(k), eta(k))
+            pi[s] = dict(zip(acts, new))
+        if k in marks:
+            log[k] = {s: dict(p) for s, p in pi.items()}
+    return pi, log</pre>
+  <h3>5.3.10.2 Is this PPO?</h3>
+  <p>Nearly. PPO with a KL penalty (5.66) and MMD (5.67) have the same three parts: a gain, an entropy bonus and a penalty for change. The survey names one main difference, the direction of the KL divergence, and adds in brackets that the two also differ by the factor 1/π<sub>old</sub> and the offset <i>v</i><sub>old</sub>. It returns to the KL divergence when it asks why PPO did worse in the first experiments. An experiment on single-agent control found little difference between the directions. Rudolph and co-authors (2025) suggest another reason: the entropy coefficient. Good values for two-player zero-sum games were 0.05 to 2.0, and common PPO defaults are 0 to 0.01. In our terms, the magnet was almost switched off. With tuned coefficients PPO and MMD had the lowest exploitability on versions of tic-tac-toe and Hex with hidden moves. They propose the <b>policy gradient hypothesis</b>: well-tuned policy gradients of this kind match or beat deep methods built on fictitious play, population training or CFR in such games. It is a hypothesis about tuned methods, supported by experiments.</p>
+  <div class="note book">
+    <span class="tag">Equations (5.66), (5.67) · p. 142</span>
+    <p>Both formulas are called losses, but they are to be <i>maximised</i>, like (5.63), which is printed with an argmax. The same is true of (5.71) on p. 144. In (5.67) the first term is an expectation over <i>a<sub>t</sub></i> of π(<i>a<sub>t</sub></i> | <i>s<sub>t</sub></i>) <i>q</i>(<i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>). If the actions are drawn from the old policy, as in (5.66), that is not the ⟨π, <i>q</i>⟩ of (5.63). Take π<sub>old</sub> = (0.9, 0.1), π = (0.4, 0.6) and <i>q</i> = (0, 1). Then ⟨π, <i>q</i>⟩ = 0.6 and the printed term is 0.1 · 0.6 = 0.06. So the factor 1/π<sub>old</sub> that the survey mentions in brackets is not a harmless scale. Read (5.67) as a sum over all actions. The ratio in (5.66) corrects for the sampling, and it gives ⟨π, <i>q</i>⟩ − <i>v</i><sub>old</sub> = 0.5.</p>
+  </div>
+</section>
+
+<!-- ============================================================ 5.3.11 -->
+<section id="s5311">
+  <h2><span class="sec">5.3.11 · pp. 143–145</span>Planning at decision time</h2>
+  <p>Chess programs do not simply play the move of a stored policy. They search from the current position. With hidden information the current position is unknown, and this is the new difficulty. The survey treats one method in detail. It rests on an observation about <a href="ch02a.html#s-improve">policy iteration</a>: its improvement step is an update of the policy at one state, π<sub>new</sub> = <i>U</i>(π, <i>q</i>), which takes the values <i>q</i> and returns the greedy policy, (5.68) and (5.69). Estimate <i>q</i> by rollouts at the state where you are, and the search does the same update there and nowhere else. Any other update rule <i>U</i> can be used the same way.</p>
+  <p><b>Magnetic mirror descent search</b> (MMDS) uses the update of the last section, because greedy steps circle in games.</p>
+  <figure id="s-search" class="wide"><figcaption><b>Scene 14</b>Algorithm 20 at one information set of Kuhn poker</figcaption></figure>
+  <p class="listing-cap"><b>Code</b><code>code/ch05b_examples.py</code> · Algorithm 20, with the belief computed exactly</p>
+  <pre class="listing" data-lang="py" data-src="code/ch05b_examples.py#mmds">def belief(tree, info, pi):
+    """P(node | information set) when everybody follows pi. The searcher's own past moves cancel."""
+    found = []
+
+    def walk(node, w):
+        if node[0] == 'chance':
+            for p, child in node[1]:
+                walk(child, w * p)
+        elif node[0] == 'move':
+            if node[2] == info:
+                found.append((w, node))
+            for a, child in node[3].items():
+                walk(child, w * pi[node[2]][a])
+    walk(tree, 1.0)
+    w = np.array([f[0] for f in found])
+    return w / w.sum(), [f[1] for f in found]
+
+
+def rollout(node, pi, rng):
+    while node[0] != 'leaf':
+        acts = list(node[3])                                  # no more deals after the first one
+        node = node[3][acts[rng.choice(len(acts), p=[pi[node[2]][a] for a in acts])]]
+    return node[1]
+
+
+def mmds(tree, info, pi, budget, alpha, eta, rng):
+    """Algorithm 20, with the division and the return after the loop, where they belong."""
+    probs, nodes = belief(tree, info, pi)
+    i, acts = nodes[0][1], list(nodes[0][3])
+    q, N = np.zeros(len(acts)), np.zeros(len(acts))
+    for _ in range(budget):
+        node = nodes[rng.choice(len(nodes), p=probs)]       # line 4: a world state from the belief
+        for j, a in enumerate(acts):
+            q[j] += rollout(node[3][a], pi, rng)[i]           # lines 6 and 7
+            N[j] += 1
+    q = q / N
+    return mmd_update(np.array([pi[info][a] for a in acts]), q, alpha, eta), q</pre>
+  <p>If the values were exact, a search at each of the twelve sets would be the same as one iteration of MMD, and we verified this. From the uniform blueprint, with α = 0.1 and η = 1, that single step lowers the exploitability from 0.458 to 0.241. This also shows the limits: a search at decision time is worth one update, unless the updated policy is used again as the next blueprint.</p>
+  <div class="note book">
+    <span class="tag">Algorithm 20 · p. 144</span>
+    <p>Lines 9 and 10, the division by <i>N</i>[<i>a</i>] and the return, are printed inside the repeat loop. As written the algorithm returns after one pass. If only the return is moved, <i>q</i> is divided again on every pass: with exact returns 0.5 and 1 it would be 0.005 and 0.010 after 100 passes, and the update would hardly change the policy. The return belongs after the loop, as in Algorithm 1 of the original paper (<a href="https://arxiv.org/abs/2304.13138">arXiv 2304.13138</a>, read in part). So does the division, because the survey adds up returns where the original keeps a running mean.</p>
+  </div>
+  <h3>Beliefs, experiments, open questions</h3>
+  <p>In Kuhn poker the belief is a fraction with two terms. In larger games it is approximated by a particle filter, or learned. <b>Learned belief search</b>, made for the cooperative card game Hanabi, trains a sequence model to predict a player’s private cards from public history. It relies on the partners following the blueprint. In the survey’s summary of the experiments, search with 10,000 samples per move on top of a PPO blueprint gave modest gains over rival methods in Hanabi, and with a belief of only 10 particles it improved the blueprints in hidden-move versions of Hex and tic-tac-toe. A policy trained ten times longer without search did better still. What happens with a learned world model, whose rollouts are wrong in a <a href="ch04b.html#s-compound">systematic way</a>, is open. So is a convergence proof for searches that also update the policy at later decisions.</p>
+</section>
+
+<!-- ============================================================ 5.3.12 -->
+<section id="s5312">
+  <h2><span class="sec">5.3.12 · p. 145</span>Language models as the agents</h2>
+  <p>The survey gives this subject one paragraph. Language models can act as agents and talk to each other through protocols such as A2A, and MARL methods can be used to train such systems. The ideas of this page carry over as questions. Do the agents share one reward, and then who gets the credit? Are they trained at the same time, and then does each have a moving target? Does one model play all roles, and then is it self-play? <a href="ch06a.html">Chapter 6</a> takes up self-play for training language models.</p>
+  <h3>The methods side by side</h3>
+  <div class="tablewrap"><table class="data prose">
+    <thead><tr><th>Method</th><th>Made for</th><th>Trains against</th><th>What is guaranteed or was measured here</th></tr></thead>
+    <tbody>
+      <tr><td>Independent Q, A2C, PPO</td><td>any rewards</td><td>the others as they are now</td><td>nothing in general; poor equilibria (Scenes 1, 2), circles (Scene 3)</td></tr>
+      <tr><td>MAPPO, COMA</td><td>teams, or any</td><td>the same, with a critic that sees all</td><td>COMA: the baseline adds no bias; with exact values its variance is often lower than with <i>V</i>, not always (Scene 5). MAPPO was not run here</td></tr>
+      <tr><td>VDN, QMIX</td><td>teams</td><td>the joint reward</td><td>consistent greedy actions, for the values that the class can hold (Scenes 6, 7)</td></tr>
+      <tr><td>Fictitious play, NFSP</td><td>two-player zero-sum</td><td>the average of the past</td><td>the average converges; slow (Scene 9)</td></tr>
+      <tr><td>PSRO</td><td>any</td><td>an equilibrium of the population</td><td>exact replies and solver: ends at an equilibrium (Scenes 8, 9)</td></tr>
+      <tr><td>CFR</td><td>two-player zero-sum trees</td><td>the current policies</td><td>the average converges, about 1/√<i>k</i> here (Scene 12)</td></tr>
+      <tr><td>MMD</td><td>two-player zero-sum</td><td>the current policies</td><td>in matrix games the last policy converges to a QRE if the step is small enough for the magnet (Scene 13)</td></tr>
+      <tr><td>MMDS</td><td>teams, two-player zero-sum</td><td>the blueprint, in rollouts</td><td>one MMD step where you are (Scene 14)</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="since">
+  <h2><span class="sec">Since the book · written 22 December 2026</span>What has changed</h2>
+  <p>We read the abstracts of these papers and nothing more.</p>
+  <ul>
+    <li><b>The policy gradient hypothesis.</b> The paper behind it, Rudolph and co-authors, <a href="https://arxiv.org/abs/2502.08938">arXiv 2502.08938</a>, was revised in May 2026 and appeared at ICLR 2026. Its abstract reports more than 7,000 training runs, in which methods based on fictitious play, double oracle and CFR did not outperform generic policy gradients.</li>
+    <li><b>Algorithms found by search.</b> Li and co-authors, <a href="https://arxiv.org/abs/2602.16928">arXiv 2602.16928</a> (February 2026), let a language-model system rewrite the code of CFR and PSRO variants and report new versions of both.</li>
+    <li><b>World models for hidden-information games.</b> Holeček and Lisý, <a href="https://arxiv.org/abs/2609.01549">NashDreamer</a> (September 2026, NeurIPS 2026), work on the learned-model case that the survey calls open.</li>
+    <li><b>Language models.</b> Liu and co-authors, <a href="https://arxiv.org/abs/2506.24119">SPIRAL</a> (2025, ICLR 2026), train language models by self-play on zero-sum games. Li and co-authors, <a href="https://arxiv.org/abs/2603.21563">arXiv 2603.21563</a> (March 2026), use counterfactual credit for teams of language-model agents, the question of Scene 5.</li>
+  </ul>
+</section>
+
+<section id="recap">
+  <h2><span class="sec">Recap</span>What to keep</h2>
+  <ul>
+    <li>For one learner the others are part of the environment. In the penalty game the best action of agent 1 turns over when its partner’s chance of A crosses 3/8.</li>
+    <li>With exploration rate ε for both, independent Q-learning values game B at 1 + 7(1 − ε/2). Above ε = 2/7 the team prefers the safe 7.</li>
+    <li>Simultaneous gradient ascent in matching pennies multiplies the distance from the equilibrium by √(1 + 16κ<sup>2</sup>) at each step. The average policy still approaches it.</li>
+    <li>CTDE: critics and mixers may see everything, policies may not. A counterfactual baseline removes the partners’ part of the noise in an additive team. It is always unbiased and not always better than <i>V</i>.</li>
+    <li>A sum cannot say “only together”. A monotone mix can, but cannot hold a ranking that turns over. On the penalty game with <i>p</i> = 12 its best fit is right, and training missed it in more than three quarters of the runs in every setup that we tried.</li>
+    <li>Self-play, fictitious play and PSRO differ in the opponent: the newest policy, the average, the equilibrium of the population.</li>
+    <li>CFR: regrets are weighted by the reach of the others, averages by the player’s own reach. On Kuhn poker the average had exploitability 0.0023 after 10,000 iterations. The current policy had 0.15.</li>
+    <li>A magnet makes the last policy converge in matrix games, to a point beside the equilibrium, if the step is small enough for the magnet. Weakening both together can come closer in long runs.</li>
+    <li>Search at decision time is a policy update at one place, with values from rollouts and states from a belief.</li>
+  </ul>
+</section>
+
+<!-- ============================================================ self-checks -->
+<section id="exercises">
+  <h2><span class="sec">Self-checks</span>Five questions of our own</h2>
+  <p>The survey has no exercises; these are the companion’s own. All can be done with pencil and paper.</p>
+
+  <article class="ex" id="sc1">
+    <h3><span class="num">Self-check 1</span>What IGM does and does not say<span class="where">Section 5.3.4, pp. 136–137</span></h3>
+    <p class="q">(a) Show that a sum of individual values satisfies IGM (5.45) in both directions. (b) A mixer has non-negative weights, and for some state the weight of agent 1 is exactly 0, so that <i>Q</i>(<b>a</b>) = <i>Q</i><sub>2</sub>(<i>a</i><sub>2</sub>). Which direction of IGM survives? Does it matter when the team acts? (c) Can a table that no monotone mix can represent satisfy IGM? Use the penalty game of <a href="#s-penalty">Scene 7</a>.</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>(a)</b> Let <i>m<sub>i</sub></i> be the maximum of <i>Q<sub>i</sub></i>. Then <i>Q</i>(<b>a</b>) = ∑ <i>Q<sub>i</sub></i>(<i>a<sub>i</sub></i>) ≤ ∑ <i>m<sub>i</sub></i> for every <b>a</b>. If each <i>a<sub>i</sub></i> is a maximiser, the bound is reached, so <b>a</b> is a joint maximiser. In the other direction, a joint maximiser must reach the bound, because some action does. A sum of terms <i>Q<sub>i</sub></i> − <i>m<sub>i</sub></i> ≤ 0 can be 0 only if each term is 0. So each <i>a<sub>i</sub></i> is an individual maximiser.</p>
+      <p>The same argument works for any <i>f</i> that is <i>strictly</i> increasing in each argument: if one <i>a<sub>i</sub></i> were not a maximiser, exchanging it for one would raise <i>Q</i>.</p>
+      <p><b>(b)</b> “All individual maximisers together give a joint maximiser” survives, since raising an argument never lowers <i>f</i>. The converse fails. With <i>Q</i><sub>1</sub> = (0, 1) and <i>Q</i><sub>2</sub> = (0, 1) the joint maximisers are (first, second) and (second, second), but the first action is not a maximiser for agent 1. For acting this does no harm: the agents maximise individually, and that direction holds. It also keeps (5.48) valid. The harm is in learning. In this state no gradient reaches <i>Q</i><sub>1</sub>, so agent 1’s ranking stays whatever it was. The survey’s text allows zero weights and claims the equivalence, which is correct for positive weights.</p>
+      <p><b>(c)</b> Yes. Take <i>Q</i><sub>1</sub> = <i>Q</i><sub>2</sub> = (1, 0, 0) for actions A, B, C and the true table as <i>Q</i>. The only joint maximiser is (A, A), and A is the only individual maximiser for both. IGM holds. But the table is not a monotone function of the two values: from (B, B) to (A, B) the first value rises from 0 to 1 and the reward falls from 0 to −12. So monotone mixing is sufficient for IGM and not necessary. QTRAN was built to use this gap: it aims at all tables that satisfy IGM.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="sc2">
+    <h3><span class="num">Self-check 2</span>Would a smaller step help?<span class="where">Section 5.3.2.4, p. 135</span></h3>
+    <p class="q">Two players run (5.44) on matching pennies, <i>U</i><sub>1</sub> = (2α − 1)(2β − 1) = −<i>U</i><sub>2</sub>. (a) Show that the distance from (½, ½) grows by √(1 + 16κ<sup>2</sup>) at every step inside the square. (b) About how many steps and how many turns does it take from distance <i>r</i><sub>0</sub> to the distance ½? What does halving κ change? (c) A colleague uses κ<sub><i>k</i></sub> = <i>c</i>/<i>k</i>. Does the pair converge to the equilibrium? (d) The players now move in turn, player 2 after seeing the new α. What happens?</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>(a)</b> Let <i>x</i> = α − ½ and <i>y</i> = β − ½. Then <i>U</i><sub>1</sub> = 4<i>xy</i>. The gradients are 4<i>y</i> for player 1 and −4<i>x</i> for player 2, so</p>
+      <p class="eq"><i>x</i>′ = <i>x</i> + 4κ<i>y</i>, &nbsp; <i>y</i>′ = <i>y</i> − 4κ<i>x</i></p>
+      <p class="eq"><i>x</i>′<sup>2</sup> + <i>y</i>′<sup>2</sup> = (1 + 16κ<sup>2</sup>)(<i>x</i><sup>2</sup> + <i>y</i><sup>2</sup>)</p>
+      <p>The mixed terms 8κ<i>xy</i> cancel. The step is a rotation by arctan 4κ and a stretch.</p>
+      <p><b>(b)</b> The number of steps is ln(½/<i>r</i><sub>0</sub>) / (½ ln(1 + 16κ<sup>2</sup>)), and for small κ about ln(½/<i>r</i><sub>0</sub>)/(8κ<sup>2</sup>). From 0.2 with κ = 0.05 the first formula gives 46.7 and the second 45.8. In the run the border was touched at step 48. Each step turns by about 4κ, so the number of turns is about ln(½/<i>r</i><sub>0</sub>)/(4πκ), here 1.46. Halving κ multiplies the steps by four and the turns by two. The pair circles for longer and arrives at the same border.</p>
+      <p><b>(c)</b> No. After <i>K</i> steps the distance is <i>r</i><sub>0</sub> times the product of √(1 + 16κ<sub><i>k</i></sub><sup>2</sup>). Every factor is above 1, so the distance can never fall. The sum of the κ<sub><i>k</i></sub><sup>2</sup> is finite, so the product is finite too: the pair ends up on a circle, a little larger than the one it started on. With <i>c</i> = 0.05 and <i>r</i><sub>0</sub> = 0.2 the distance after 100,000 steps is 0.207. The usual rule for step sizes in stochastic approximation removes noise. It does not create a pull inward where the field has none.</p>
+      <p><b>(d)</b> Now <i>y</i>′ = <i>y</i> − 4κ<i>x</i>′. The map from (<i>x</i>, <i>y</i>) to (<i>x</i>′, <i>y</i>′) has determinant 1 and trace 2 − 16κ<sup>2</sup>. For κ &lt; ½ its eigenvalues lie on the unit circle, so the pair stays on an ellipse. With κ = 0.05 the distance stayed between 0.19 and 0.21 for 100,000 steps. Taking turns stops the spiral, and the players still do not converge.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="sc3">
+    <h3><span class="num">Self-check 3</span>A better question, a worse baseline<span class="where">Section 5.3.3, pp. 134–135</span></h3>
+    <p class="q">Agent 1 plays action 1 with probability 0.9, agent 2 with probability ½. The team earns 1 if agent 1 plays 1 and agent 2 plays 0, and otherwise nothing. Agent 1 has a softmax policy with two logits. (a) Why does the counterfactual baseline leave the mean gradient unchanged? (b) Compute the variance of a one-sample gradient, added over both logits, with the baselines 0, <i>V</i> and the counterfactual one. (c) Which baseline that depends on agent 2’s action is the best one? (d) When would you expect the counterfactual baseline to help?</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>(a)</b> The baseline <i>b</i>(<i>a</i><sub>2</sub>) does not contain <i>a</i><sub>1</sub>. For each fixed <i>a</i><sub>2</sub> it multiplies the expected score of agent 1, which is 0. This uses that agents draw their actions independently given the histories. A baseline that contains <i>a</i><sub>1</sub>, for example half of the reward received, would change the mean. Here it would halve it.</p>
+      <p><b>(b)</b> The score for the logit of action 1 is 0.1 after action 1 and −0.9 after action 0. The other logit has the opposite sign, so we compute one and double it. The mean is 0.45 · 0.1 = 0.045, and the squared mean, doubled, is 0.00405.</p>
+      <p>Without a baseline only (1, 0) contributes, with 0.1: 2 · 0.45 · 0.01 − 0.00405 = 0.00495.</p>
+      <p>With <i>V</i> = 0.45 the samples are 0.055 and −0.045, each with probability 0.45, and 0.405 with probability 0.1. The doubled mean square is 0.03735, and the variance 0.0333.</p>
+      <p>The counterfactual baseline is 0.9 when agent 2 plays 0, and 0 otherwise. The samples are 0.01 with probability 0.45 and 0.81 with probability 0.05. The doubled mean square is 0.0657, and the variance 0.0617.</p>
+      <p><b>(c)</b> When agent 2 plays 1 all rewards are 0, and <i>b</i> = 0 is best. When it plays 0, minimise 0.9 · 0.01 · (1 − <i>b</i>)<sup>2</sup> + 0.1 · 0.81 · <i>b</i><sup>2</sup>. The solution is <i>b</i> = 0.1, and the variance becomes 0.0041. The expected reward, 0.9, is a poor choice because the rare action has the large score. For it the baseline should be close to the reward of the rare action, which is 0. This is a fact about baselines in general, with one agent or many: the mean is not the variance-optimal value.</p>
+      <p><b>(d)</b> When most of the noise comes from the partners, so with many agents, and when the agent’s own policy is not lopsided. For an even policy with two actions the expected reward is the best baseline, and the counterfactual one can then never lose to <i>V</i>. We found no exception in 1,000 random games with an even agent 1.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="sc4">
+    <h3><span class="num">Self-check 4</span>Three value bets for every bluff<span class="where">Section 5.3.9, pp. 140–141</span></h3>
+    <p class="q">In Kuhn poker player 1 opens with a bet with probability <i>b</i> when it holds the jack and 3<i>b</i> with the king, and never with the queen. (a) Compute the counterfactual values of folding and calling for player 2 with the queen. (b) Explain the factor 3 by the pot. (c) Player 1 bets the jack with 0.3 and the king with 0.6. What are the regrets of a player 2 who calls half of the time, and what will CFR do next? (d) With what probability must the queen call so that player 1 is indifferent about bluffing with the jack? Compare with <a href="#s-match">Scene 11</a>.</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>(a)</b> Each deal has probability 1/6. The reach of the others is <i>b</i>/6 for the jack and 3<i>b</i>/6 for the king. Folding loses 1 at both nodes, calling wins 2 against the jack and loses 2 against the king:</p>
+      <p class="eq"><i>q</i>(fold) = −(<i>b</i> + 3<i>b</i>)/6 = −4<i>b</i>/6</p>
+      <p class="eq"><i>q</i>(call) = (2<i>b</i> − 6<i>b</i>)/6 = −4<i>b</i>/6</p>
+      <p>They are equal for every <i>b</i>.</p>
+      <p><b>(b)</b> After a bet the queen faces the jack with probability 1/4. Calling returns 2 · ¼ − 2 · ¾ = −1, the same as folding. A caller risks one more chip to win the three that are in the pot, so it must win one time in four. If bluffs were rarer the queen would always fold and bluffs would be profitable. If they were more frequent she would always call.</p>
+      <p><b>(c)</b> Fold: −(0.3 + 0.6)/6 = −0.15. Call: (0.6 − 1.2)/6 = −0.10. The current value is −0.125, so the regrets of this iteration are −0.025 for fold and +0.025 for call. They are added to the old sums. If this were the first iteration, regret matching would call always. In general the weight of calling goes up. That lowers the value of bluffing with the jack and raises the value of betting the king, so the next regrets push the ratio of the two up again. The policies of Scene 11 react to each other in this way.</p>
+      <p><b>(d)</b> Let the queen call with probability <i>c</i>. The king always calls. A bluff with the jack earns (1 − <i>c</i>) − 2<i>c</i> = 1 − 3<i>c</i> against the queen and −2 against the king, on average (−1 − 3<i>c</i>)/2. Checking earns −1: the queen checks too and wins the showdown, and the king bets, after which the jack folds. Indifference requires −1 − 3<i>c</i> = −2, so <i>c</i> = 1/3. The average policy after 10,000 iterations calls with 0.339. Note who controls what: the frequency of bluffs is set by the queen’s indifference, and the frequency of calls by the jack’s.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="sc5">
+    <h3><span class="num">Self-check 5</span>Find the bug<span class="where">Section 5.3.9, p. 141</span></h3>
+    <p class="q">A colleague’s CFR uses correct regrets and returns the average policy with the function below. On Kuhn poker the exploitability after 1,000 iterations is 0.0074, and the correct code gives 0.0073. (a) What is wrong? (b) Use the two policies of <a href="#s-average">Scene 12</a>: enter and then go left, and stay out with the plan to go right. What do the correct average and this function do, and why is one of them right? (c) Why does Kuhn poker hardly show the mistake? (d) Design a test that would find it.</p>
+    <p class="listing-cap"><b>Code</b><code>code/ch05b_examples.py</code> · as written</p>
+  <pre class="listing" data-lang="py" data-src="code/ch05b_examples.py#bug">def average_as_written(policies):
+    """The average policy after a run of CFR. policies: the list pi^1, ..., pi^K."""
+    K = len(policies)
+    return {s: {a: sum(pi[s][a] for pi in policies) / K for a in acts}
+            for s, acts in policies[0].items()}</pre>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>(a)</b> It averages the tables with equal weights. The policy of iteration <i>k</i> at a set should count in proportion to the player’s own probability of getting there, <i>η<sub>i</sub><sup>k</sup></i>(<i>h</i>).</p>
+      <p><b>(b)</b> Both versions enter with probability ½, because the first decision is always reached. For the second decision the correct weights are 1 for the first policy and 0 for the second, so the average goes left for sure. Its outcomes are “left” with ½ and “out” with ½. That is exactly what a player does who flips a coin at the start and then follows one of the two policies. The plain mean goes left and right with ½ each, so a quarter of its hands end at “right”, an outcome that neither policy ever produced. The regret argument is about the first kind of average, since it adds up what the policies really earned.</p>
+      <p><b>(c)</b> In Kuhn poker only player 1 decides twice. Player 2 moves once, so its own reach is 1 at all six sets, and both formulas agree. For player 1 the second decision comes after a check. The king always calls there and the jack always folds after the first iterations. For policies that hardly change, the weights do not matter. Only the queen mixes at her second decision, and she checks nearly always, so her weights are almost equal too. The test game was too small.</p>
+      <p><b>(d)</b> Use an identity and not a threshold. Against any fixed opponent, the return of the correct average equals the mean of the returns of the single policies. Save the first 100 policies of player 1, draw a random policy for player 2, and compare. We did this. The mean of the returns was 0.20605. The weighted average earned 0.20605, and the plain mean 0.20986. The first two agree to rounding error, and the third does not. The test needs no equilibrium and no convergence. It works on any tree, and one opponent drawn at random is normally enough.</p>
+    </div></details>
+  </article>
+</section>
+
+<footer class="end">
+  <p>Companion to Chapter 5, Section 5.3, of Kevin P. Murphy, <i>Reinforcement Learning: An Overview</i>, arXiv 2412.05265v5 (December 2025), pp. 133–146. The text paraphrases the survey. Matching pennies, rock, paper, scissors as in Figure 5.7 and Kuhn poker are standard examples. The two-step game is from the QMIX paper and the penalty game from the QTRAN paper. The additive team, the biased pennies and the random games are ours. Every number comes from <code>checks/ch05b_checks.py</code> (log: <code>data/ch05b-checks-2026-12-22.txt</code>), from the repeated runs in <code>checks/ch05b_train.py</code> (<code>data/ch05b-runs-2026-12-22.json</code> and <code>data/ch05b-setups-2026-12-22.json</code>) or from <code>code/ch05b_examples.py</code> (log: <code>data/ch05b-examples-2026-12-22.txt</code>), or is worked out on the page.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch05b-data.js"></script>
+<script src="assets/ch05b.js"></script>
+<script src="assets/ch05b-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

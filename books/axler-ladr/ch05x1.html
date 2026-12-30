@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Ch 5x1 · Worked Exercises 5A.1-5A.15 (Invariant Subspace Sums & Intersections, Universal Invariance, Explicit 2D/3D/Polynomial Spectra, Idempotents P^2 = P, Isolated Eigenvalues, Similarity, Real-Eigenvalue-Free R^4 Operator & Dual Spectrum): Axler LADR 4e Companion</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+.c-bd { color: #29ABCA; }
+.c-te { color: #49A88F; }
+.c-ge { color: #C78D46; }
+.w-auto-body { display: grid; gap: 12px; }
+.w-auto-body .controls label { display: inline-flex; gap: 8px; align-items: center; margin-right: 14px; flex-wrap: wrap; }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="index.html"><b>LADR 4e</b> · Ch 5x1 · Exercises 5A.1-5A.15</a>
+  <nav aria-label="Sections">
+    <a href="#s-overview"><span>5A.1-15</span>Overview & Strategy</a>
+    <a href="#exercises"><span>Ex</span>5A.1-5A.15</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Chapter 5 Exercises 5A.1-5A.15 · Section 5A · Book pp. 139-140 · PDF pp. 153-154</p>
+  <h1>Worked Exercises 5A.1-5A.15: Subspaces Inside null T or Containing range T, Sums & Arbitrary Intersections of Invariant Subspaces, Universal Invariance Characterization, Explicit Eigenvalues on R^2/F^2/F^3/P(R)/P_4(R), Idempotents & Projections, Isolated Eigenvalues, Similarity Invariance, Eigenvalue-Free Operators on R^4, and eig(T) = eig(T')</h1>
+  <p class="lede">Complete rigorous proofs, explicit operator constructions, and interactive invariant-subspace and spectrum explorers for Exercises 5A.1 through 5A.15 (Book pp. 139-140, PDF pp. 153-154) in Sheldon Axler's Linear Algebra Done Right (4th ed.).</p>
+  <p class="thesis">Verified Results Across Exercises 5A.1-5A.15 (Book pp. 139-140 · PDF pp. 153-154): &nbsp; <span class="c-u">5A.1-5A.4 Lattice Closure of <i>T</i>-Invariant Subspaces &amp; Only <code>{0}, V</code> Are Invariant Under Every Operator</span>, &nbsp; <span class="c-e">5A.5-5A.10 &amp; 5A.12 Explicit Spectra of Rotations, Swaps, Shears, <code>P<sup>2</sup> = P</code> (`{0, 1}`), <code>Dp = p&prime;</code> (`{0}`) &amp; Euler <code>xp&prime;(x)</code> (`{0, 1, 2, 3, 4}`)</span>, &nbsp; and &nbsp; <span class="c-pi">5A.11, 5A.13-5A.15 Isolated Eigenvalues (<code>0 &lt; |&alpha; &minus; &lambda;| &lt; &delta;</code>), Similarity <code>S<sup>&minus;1</sup>TS</code>, Eigenvalue-Free <b>R</b><sup>4</sup> Rotation &amp; Dual Equality <code>eig(T) = eig(T&prime;)</code></span></p>
+  <p class="src">Colour key: <span class="c-q">vector <i>v</i> &isin; <i>V</i>, domain basis &amp; coordinates &#8499;(<i>v</i>) (blue)</span> · <span class="c-t">codomain vector <i>w</i> &isin; <i>W</i>, image <i>Tv</i> &amp; range <i>T</i> (teal)</span> · <span class="c-r">linear map / operator <i>T</i> &amp; matrix &#8499;(<i>T</i>) (gold)</span> · <span class="c-n">scalar in <b>F</b>, norm, inner product, dim &amp; rank (green)</span> · <span class="c-u">subspace <i>U</i>, sum <i>U</i><sub>1</sub> + <i>U</i><sub>2</sub>, eigenspace &amp; projection <i>P<sub>U</sub>v</i> (purple)</span> · <span class="c-e">eigenvalue &lambda;, singular value <i>s<sub>k</sub></i> &amp; polynomial zero (pink)</span> · <span class="c-h">polynomial <i>p</i>(<i>z</i>) &amp; operator polynomial <i>p</i>(<i>T</i>) (orange)</span> · <span class="c-pi">functional &phi; &isin; <i>V</i>&prime;, dual/adjoint <i>T</i>&prime;, <i>T</i><sup>&lowast;</sup> &amp; form (maroon)</span> · <span class="c-bad">null <i>T</i>, dependent vector, residual &amp; failed hypothesis (red)</span>.</p>
+</header>
+
+<section id="s-overview">
+  <h2><span class="sec">Exercises 5A.1-5A.15 · Section 5A · Book pp. 139-140 · PDF pp. 153-154</span>Lattice closure of invariant subspaces, computing eigenvalues and eigenspaces from coordinate and polynomial equations, and structural invariance under similarity and duality</h2>
+  <p>Exercises <code>5A.1-5A.15</code> (Book pp. 139-140, PDF pp. 153-154; return to <a href="ch05a.html#s5a-invariant-eigen">Ch 5a Section 5A</a>) develop the foundational geometry and algebra of invariant subspaces and eigenvalues: proving that subspaces sandwiched inside <code>null T</code> or containing <code>range T</code> are automatically <i>T</i>-invariant (<code>5A.1</code>), proving that finite sums and arbitrary intersections of <i>T</i>-invariant subspaces remain <i>T</i>-invariant while only <code>{0}</code> and <i>V</i> survive <i>every</i> operator in <code>&#8466;(V)</code> (<code>5A.2-5A.4</code>), computing complete eigenvalues and eigenvectors for coordinate maps on <b>R</b><sup>2</sup>, <b>F</b><sup>2</sup>, <b>F</b><sup>3</sup>, idempotents <code>P<sup>2</sup> = P</code>, projections onto <code>U &oplus; W</code>, differentiation <code>Tp = p&prime;</code> on <code>&#8473;(<b>R</b>)</code>, and Euler's degree operator <code>(Tp)(x) = xp&prime;(x)</code> on <code>&#8473;<sub>4</sub>(<b>R</b>)</code> (<code>5A.5-5A.10, 5A.12</code>), deducing from the finite spectrum bound <code>&le; dim V</code> (5.12) that every punctured disk <code>0 &lt; |&alpha; &minus; &lambda;| &lt; &delta;</code> around any scalar <code>&alpha;</code> consists solely of invertible shifts <code>T &minus; &lambda;I</code> (<code>5A.11</code>), transporting eigenpairs across similarity <code>S<sup>&minus;1</sup>TS</code> via <code>v &mapsto; S<sup>&minus;1</sup>v</code> (<code>5A.13</code>), pairing two <code>90&deg;</code> rotations to build an eigenvalue-free operator on <b>R</b><sup>4</sup> (<code>5A.14</code>), and combining Theorem 5.7 with Theorem 3.129/3.131 to prove <code>T</code> and its dual <code>T&prime;</code> share the exact same eigenvalues (<code>5A.15</code>).</p>
+  <details class="scene-fold answer"><summary>Show Scene 1 (it gives away answers to 5A.1 to 5A.4)</summary><div>
+    <figure id="s-5a1-5a4-invariant-lattice" class="scene"><figcaption><b>Scene 1</b>5A.1-5A.4: Subspaces inside <span class="keep">null T</span> or containing <span class="keep">range T</span>, sums, intersections, and invariance under every T</figcaption></figure>
+  </div></details>
+  <details class="scene-fold answer"><summary>Show Scene 2 (it gives away answers to 5A.5 to 5A.8 and 5A.12)</summary><div>
+    <figure id="s-5a5-5a8-5a12-explicit-spectra-projections" class="scene"><figcaption><b>Scene 2</b>5A.5-5A.8 &amp; 5A.12: Eigenvalues and eigenvectors on R<sup>2</sup>, F<sup>2</sup> and F<sup>3</sup>, and of idempotents P<sup>2</sup> = P</figcaption></figure>
+  </div></details>
+  <details class="scene-fold answer"><summary>Show Scene 3 (it gives away answers to 5A.9 and 5A.10)</summary><div>
+    <figure id="s-5a9-5a10-polynomial-operators" class="scene"><figcaption><b>Scene 3</b>5A.9-5A.10: Differentiation on P(R) has only <span class="keep">λ = 0</span>; the Euler operator <span class="keep">x p′(x)</span> has 0, 1, 2, 3, 4</figcaption></figure>
+  </div></details>
+  <details class="scene-fold answer"><summary>Show Scene 4 (it gives away answers to 5A.11 and 5A.13)</summary><div>
+    <figure id="s-5a11-5a13-isolated-similarity" class="scene"><figcaption><b>Scene 4</b>5A.11 &amp; 5A.13: A punctured disk 0 &lt; <span class="keep">|α − λ|</span> &lt; <span class="keep">δ</span> avoids eigenvalues; similar S<sup>−1</sup> TS shares <span class="keep">eig(T)</span></figcaption></figure>
+  </div></details>
+  <details class="scene-fold answer"><summary>Show Scene 5 (it gives away answers to 5A.14 and 5A.15)</summary><div>
+    <figure id="s-5a14-5a15-r4-no-eigs-and-dual" class="scene"><figcaption><b>Scene 5</b>5A.14-5A.15: A double 90-degree rotation of R<sup>4</sup> has no eigenvalues, and <span class="keep">eig(T) = eig(T′)</span></figcaption></figure>
+  </div></details>
+  <details class="scene-fold answer wide"><summary>Show Widget 1 (it gives away answers to 5A.5 to 5A.7 and 5A.14)</summary><div>
+    <figure id="w-5a5-5a7-coordinate-spectrum-lab" class="widget wide"><figcaption><b>5A.5-5A.7 & 5A.14 Spectrum Lab</b>Exercises 5A.5-5A.7 &amp; 5A.14: Interactive Eigenvalue &amp; Eigenspace Solver for Section <span class="keep">5A's</span> Concrete Operators</figcaption><div class="w-auto-body"></div></figure>
+  </div></details>
+  <details class="scene-fold answer wide"><summary>Show Widget 2 (it gives away answers to 5A.9 and 5A.10)</summary><div>
+    <figure id="w-5a10-euler-operator-p4-lab" class="widget wide"><figcaption><b>5A.9-5A.10 Polynomial Operators</b>Exercises 5A.9-5A.10: Action of Differentiation <span class="keep">p′</span> vs Euler Operator <span class="keep">x p′(x)</span> on <span class="keep">p(x) = a<sub>0</sub> + a<sub>1</sub> x + a<sub>2</sub> x<sup>2</sup> + a<sub>3</sub> x<sup>3</sup> + a<sub>4</sub> x<sup>4</sup></span></figcaption><div class="w-auto-body"></div></figure>
+  </div></details>
+  <details class="scene-fold answer wide"><summary>Show Widget 3 (it gives away answers to 5A.11 and 5A.15)</summary><div>
+    <figure id="w-5a11-5a15-punctured-disk-dual-lab" class="widget wide"><figcaption><b>5A.11 & 5A.15 Punctured Disk</b>Exercises 5A.11 &amp; 5A.15: Punctured Invertibility Radius <span class="keep">δ</span> Around <span class="keep">α</span> and Primal/Dual Spectrum Matching</figcaption><div class="w-auto-body"></div></figure>
+  </div></details>
+  <details class="scene-fold answer wide"><summary>Show the table of solutions</summary><div>
+    <figure id="w-ch05x1-table" class="widget wide"><figcaption><b>Summary</b>Verified Solutions Matrix for Section 5A Exercises 5A.1-5A.15</figcaption><div class="tablewrap"><table class="data"><thead><tr><th>Exercises</th><th>Mathematical Scope</th><th>Verified Answer / Formula</th></tr></thead><tbody id="ch05x1-summary-tbody"></tbody></table></div></figure>
+  </div></details>
+</section>
+
+<section id="exercises">
+  <h2><span class="sec">Worked Exercises 5A.1-5A.15 · Book pp. 139-140 · PDF pp. 153-154</span>Complete Worked Proofs and Solutions for Exercises 5A.1-5A.15</h2>
+  <article class="ex" id="ex-5a-01">
+    <h3><b>Exercise 5A.1</b>Proving U subseteq null T Implies U Is T-Invariant and range T subseteq U Implies U Is T-Invariant (Book p. 139 · PDF p. 153)</h3>
+    <p>Suppose <code>T &isin; &#8466;(V)</code> and <i>U</i> is a subspace of <i>V</i>. (a) Prove that if <code>U &sube; null T</code>, then <i>U</i> is invariant under <i>T</i>. (b) Prove that if <code>range T &sube; U</code>, then <i>U</i> is invariant under <i>T</i>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-5a1-5a4-invariant-lattice">Scene 1</a>.</p><p><b>Part (a): Subspace Inside <code>null T</code>:</b> Assume <code>U &sube; null T</code>. To verify Definition 5.2, let <code>u &isin; U</code> be arbitrary. Because <code>U &sube; null T</code>, we have <code>u &isin; null T</code>, so <code>Tu = 0</code>. Because <i>U</i> is a subspace of <i>V</i>, <i>U</i> contains the additive identity <code>0</code> (1.34a); therefore <code>Tu = 0 &isin; U</code>. Since <code>Tu &isin; U</code> holds for every <code>u &isin; U</code>, <i>U</i> is invariant under <i>T</i>.</p>
+      <p><b>Part (b): Subspace Containing <code>range T</code>:</b> Assume <code>range T &sube; U</code>, and let <code>u &isin; U</code> be arbitrary. By Definition 3.17, <code>Tu &isin; {Tv : v &isin; V} = range T</code> (since <code>u &isin; U &sube; V</code>). Because <code>range T &sube; U</code> by hypothesis, it follows immediately that <code>Tu &isin; U</code>. Since <code>Tu &isin; U</code> holds for every <code>u &isin; U</code>, <i>U</i> is invariant under <i>T</i>. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-5a-02">
+    <h3><b>Exercise 5A.2</b>Proving the Sum V_1 + .. + V_m of T-Invariant Subspaces Is Invariant Under T (Book p. 139 · PDF p. 153)</h3>
+    <p>Suppose that <code>T &isin; &#8466;(V)</code> and <code>V<sub>1</sub>, &hellip;, V<sub>m</sub></code> are subspaces of <i>V</i> invariant under <i>T</i>. Prove that <code>V<sub>1</sub> + &hellip; + V<sub>m</sub></code> is invariant under <i>T</i>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-5a1-5a4-invariant-lattice">Scene 1</a>.</p><p><b>1. Subspace Setup and Decomposition of an Arbitrary Element:</b> By Result 1.40, the sum <code>W = V<sub>1</sub> + &hellip; + V<sub>m</sub></code> is a subspace of <i>V</i>. To check invariance under <i>T</i> (Definition 5.2), let <code>v &isin; V<sub>1</sub> + &hellip; + V<sub>m</sub></code> be arbitrary. By Definition 1.39, there exist vectors <code>v<sub>1</sub> &isin; V<sub>1</sub>, v<sub>2</sub> &isin; V<sub>2</sub>, &hellip;, v<sub>m</sub> &isin; V<sub>m</sub></code> such that:<br><code>v = v<sub>1</sub> + v<sub>2</sub> + &hellip; + v<sub>m</sub></code>.</p>
+      <p><b>2. Applying Linearity of <i>T</i> and Termwise Invariance:</b> Applying the linear operator <i>T</i> to both sides gives:<br><code>Tv = T(v<sub>1</sub> + v<sub>2</sub> + &hellip; + v<sub>m</sub>) = Tv<sub>1</sub> + Tv<sub>2</sub> + &hellip; + Tv<sub>m</sub></code>.<br>Because each subspace <code>V<sub>k</sub></code> (<code>k = 1, .., m</code>) is invariant under <i>T</i> and <code>v<sub>k</sub> &isin; V<sub>k</sub></code>, we have <code>Tv<sub>k</sub> &isin; V<sub>k</sub></code> for each <code>k = 1, &hellip;, m</code>. Hence <code>Tv = Tv<sub>1</sub> + &hellip; + Tv<sub>m</sub></code> is a sum of elements from <code>V<sub>1</sub>, &hellip;, V<sub>m</sub></code>, so <code>Tv &isin; V<sub>1</sub> + &hellip; + V<sub>m</sub></code>. Therefore <code>V<sub>1</sub> + &hellip; + V<sub>m</sub></code> is invariant under <i>T</i>. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-5a-03">
+    <h3><b>Exercise 5A.3</b>Proving the Intersection of Every Collection of T-Invariant Subspaces Is Invariant Under T (Book p. 139 · PDF p. 153)</h3>
+    <p>Suppose <code>T &isin; &#8466;(V)</code>. Prove that the intersection of every collection of subspaces of <i>V</i> invariant under <i>T</i> is invariant under <i>T</i>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-5a1-5a4-invariant-lattice">Scene 1</a>.</p><p><b>1. Subspace Verification for Arbitrary Collections:</b> Let <code>{U<sub>&alpha;</sub>}<sub>&alpha;&isin;A</sub></code> be any collection of subspaces of <i>V</i> (where if the index set <i>A</i> is empty, the empty intersection inside <i>V</i> is <i>V</i> itself, which is <i>T</i>-invariant by Example 5.4; assume now <code>A &ne; &empty;</code>) such that each <code>U<sub>&alpha;</sub></code> is invariant under <i>T</i>, and set <code>U = &bigcap;<sub>&alpha;&isin;A</sub> U<sub>&alpha;</sub></code>. By Exercise <code>1C.4</code>, <i>U</i> is a subspace of <i>V</i> (<code>0 in U_alpha</code> for every <code>alpha</code>, and if <code>u, w in U</code> and <code>c in F</code> then <code>u + w in U_alpha</code> and <code>cu in U_alpha</code> for every <code>alpha</code>).</p>
+      <p><b>2. Checking <code>Tu &isin; U</code> for Every <code>u &isin; U</code>:</b> Let <code>u &isin; U = &bigcap;<sub>&alpha;&isin;A</sub> U<sub>&alpha;</sub></code>. By definition of set intersection, <code>u &isin; U<sub>&alpha;</sub></code> holds for every index <code>&alpha; &isin; A</code>. Because each subspace <code>U<sub>&alpha;</sub></code> is invariant under <i>T</i> (Definition 5.2), <code>u &isin; U<sub>&alpha;</sub></code> implies <code>Tu &isin; U<sub>&alpha;</sub></code> for every <code>&alpha; &isin; A</code>. Consequently, <code>Tu &isin; &bigcap;<sub>&alpha;&isin;A</sub> U<sub>&alpha;</sub> = U</code>, proving that <i>U</i> is invariant under <i>T</i>. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-5a-04">
+    <h3><b>Exercise 5A.4</b>Proving That Only {0} and V Are Invariant Under Every Operator on Finite-Dimensional V (Book p. 139 · PDF p. 153)</h3>
+    <p>Prove or give a counterexample: If <i>V</i> is finite-dimensional and <i>U</i> is a subspace of <i>V</i> that is invariant under every operator on <i>V</i>, then <code>U = {0}</code> or <code>U = V</code>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-5a1-5a4-invariant-lattice">Scene 1</a>.</p><p><b>1. Verdict: true (Proof by Contrapositive):</b> We prove the contrapositive: suppose <i>U</i> is a subspace of finite-dimensional <i>V</i> satisfying both <code>U &ne; {0}</code> and <code>U &ne; V</code>; we construct an explicit operator <code>T &isin; &#8466;(V)</code> under which <i>U</i> is <i>not</i> invariant.</p>
+      <p><b>2. Constructing <i>T</i> via Basis Extension (2.32) and the Linear Map Lemma (3.4):</b> Because <code>U &ne; {0}</code>, there exists a nonzero vector <code>u<sub>1</sub> &isin; U</code> (<code>u_1 ≠ 0</code>). Because <code>U &ne; V</code> (and <code>U &sube; V</code>), there exists a vector <code>w &isin; V</code> with <code>w &notin; U</code>. Since the 1-element list <code>u<sub>1</sub></code> is linearly independent in finite-dimensional <i>V</i> (<code>u_1 ≠ 0</code>), Theorem 2.32 extends <code>u<sub>1</sub></code> to a basis <code>u<sub>1</sub>, u<sub>2</sub>, &hellip;, u<sub>n</sub></code> of <i>V</i> (<code>n = dim V >= 2</code>). By the Linear Map Lemma (3.4), define a unique linear map <code>T &isin; &#8466;(V)</code> on this basis by:<br><code>Tu<sub>1</sub> = w</code> &nbsp; and &nbsp; <code>Tu<sub>k</sub> = 0</code> for all <code>k = 2, &hellip;, n</code>.<br>Because <code>u<sub>1</sub> &isin; U</code> while <code>Tu<sub>1</sub> = w &notin; U</code>, <i>U</i> fails Definition 5.2 and is not invariant under <i>T</i>. Hence any subspace invariant under <i>every</i> operator in <code>&#8466;(V)</code> must equal <code>{0}</code> or <i>V</i>. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-5a-05">
+    <h3><b>Exercise 5A.5</b>Finding All Eigenvalues of T(x, y) = (-3y, x) on R^2 (Book p. 139 · PDF p. 153)</h3>
+    <p>Suppose <code>T &isin; &#8466;(<b>R</b><sup>2</sup>)</code> is defined by <code>T(x, y) = (&minus;3y, x)</code>. Find the eigenvalues of <i>T</i>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-5a5-5a8-5a12-explicit-spectra-projections">Scene 2</a>, <a href="#w-5a5-5a7-coordinate-spectrum-lab">Widget 1</a>.</p><p><b>1. Setting Up the Eigenvalue System Over <b>R</b>:</b> By Definition 5.5, a real number <code>&lambda; &isin; <b>R</b></code> is an eigenvalue of <code>T &isin; &#8466;(<b>R</b><sup>2</sup>)</code> if and only if there exists a nonzero vector <code>(x, y) &isin; <b>R</b><sup>2</sup> &setminus; {(0, 0)}</code> such that <code>T(x, y) = &lambda;(x, y)</code>, which is the pair of scalar equations:<br>(1) <code>&minus;3y = &lambda;x</code> &nbsp; and &nbsp; (2) <code>x = &lambda;y</code>.</p>
+      <p><b>2. Substitution Eliminates <i>x</i> and Exposes Contradiction in <b>R</b>:</b> Substituting <code>x = &lambda;y</code> from (2) into (1) gives:<br><code>&minus;3y = &lambda;(&lambda;y) = &lambda;<sup>2</sup>y &rArr; (&lambda;<sup>2</sup> + 3)y = 0</code>.<br>&bull; If <code>y = 0</code>, then (2) forces <code>x = &lambda;&middot;0 = 0</code>, giving <code>(x, y) = (0, 0)</code>, which is not allowed in Definition 5.5.<br>&bull; Therefore any eigenpair must have <code>y &ne; 0</code>, which forces <code>&lambda;<sup>2</sup> + 3 = 0</code> (<code>lambda^2 = -3</code>). Because <code>&lambda;<sup>2</sup> &ge; 0</code> for every real number <code>&lambda; &isin; <b>R</b></code>, <code>&lambda;<sup>2</sup> = &minus;3</code> has no real solution. Hence <b><i>T</i> has no eigenvalues</b> (its eigenvalue set in <b>R</b> is empty). &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-5a-06">
+    <h3><b>Exercise 5A.6</b>Finding All Eigenvalues and Eigenvectors of Coordinate Swap T(w, z) = (z, w) on F^2 (Book p. 139 · PDF p. 153)</h3>
+    <p>Define <code>T &isin; &#8466;(<b>F</b><sup>2</sup>)</code> by <code>T(w, z) = (z, w)</code>. Find all eigenvalues and eigenvectors of <i>T</i>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-5a5-5a8-5a12-explicit-spectra-projections">Scene 2</a>, <a href="#w-5a5-5a7-coordinate-spectrum-lab">Widget 1</a>.</p><p><b>1. Solving <code>T(w, z) = &lambda;(w, z)</code> for Nonzero <code>(w, z) &isin; <b>F</b><sup>2</sup></code>:</b> The equation <code>(z, w) = (&lambda;w, &lambda;z)</code> is equivalent to the simultaneous system:<br><code>z = &lambda;w</code> &nbsp; and &nbsp; <code>w = &lambda;z</code>.<br>Substituting <code>z = &lambda;w</code> into the second equation gives <code>w = &lambda;<sup>2</sup>w</code>, or <code>(1 &minus; &lambda;<sup>2</sup>)w = 0</code>. Note that <code>w</code> cannot be <code>0</code> for an eigenvector (since <code>w = 0 &rArr; z = &lambda;&middot;0 = 0</code>). Dividing by <code>w &ne; 0</code> yields <code>&lambda;<sup>2</sup> = 1</code>, i.e., <code>(&lambda; &minus; 1)(&lambda; + 1) = 0</code>, so the only candidate eigenvalues in <b>F</b> (for either <code><b>F</b> = <b>R</b></code> or <code><b>F</b> = <b>C</b></code>) are <b><code>&lambda; = 1</code> and <code>&lambda; = &minus;1</code></b>.</p>
+      <p><b>2. Verifying Both Eigenvalues and Listing All Corresponding Eigenvectors:</b><br>&bull; <i>For <code>&lambda; = 1</code>:</i> The system reduces to <code>z = w</code> with <code>(w, z) &ne; (0, 0)</code>, which holds if and only if <code>(w, z) = (w, w)</code> with <code>w &isin; <b>F</b> &setminus; {0}</code> (check: <code>T(w, w) = (w, w) = 1(w, w)</code>).<br>&bull; <i>For <code>&lambda; = &minus;1</code>:</i> The system reduces to <code>z = &minus;w</code> with <code>(w, z) &ne; (0, 0)</code>, which holds if and only if <code>(w, z) = (w, &minus;w)</code> with <code>w &isin; <b>F</b> &setminus; {0}</code> (check: <code>T(w, -w) = (-w, w) = -1(w, -w)</code>).<br>Thus the eigenvalues of <i>T</i> are <b><code>1</code></b> (eigenvectors <code>{(w, w) : w &isin; <b>F</b>, w &ne; 0}</code>) and <b><code>&minus;1</code></b> (eigenvectors <code>{(w, &minus;w) : w &isin; <b>F</b>, w &ne; 0}</code>). &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-5a-07">
+    <h3><b>Exercise 5A.7</b>Finding All Eigenvalues and Eigenvectors of T(z_1, z_2, z_3) = (2z_2, 0, 5z_3) on F^3 (Book p. 139 · PDF p. 153)</h3>
+    <p>Define <code>T &isin; &#8466;(<b>F</b><sup>3</sup>)</code> by <code>T(z<sub>1</sub>, z<sub>2</sub>, z<sub>3</sub>) = (2z<sub>2</sub>, 0, 5z<sub>3</sub>)</code>. Find all eigenvalues and eigenvectors of <i>T</i>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-5a5-5a8-5a12-explicit-spectra-projections">Scene 2</a>, <a href="#w-5a5-5a7-coordinate-spectrum-lab">Widget 1</a>.</p><p><b>1. Analyzing the Three Coordinate Equations <code>T(z<sub>1</sub>, z<sub>2</sub>, z<sub>3</sub>) = &lambda;(z<sub>1</sub>, z<sub>2</sub>, z<sub>3</sub>)</code>:</b> Equating coordinates gives:<br>(1) <code>2z<sub>2</sub> = &lambda;z<sub>1</sub></code>, &nbsp; (2) <code>0 = &lambda;z<sub>2</sub></code>, &nbsp; (3) <code>5z<sub>3</sub> = &lambda;z<sub>3</sub></code> &nbsp; (i.e., <code>(5 &minus; &lambda;)z<sub>3</sub> = 0</code>),<br>with <code>(z<sub>1</sub>, z<sub>2</sub>, z<sub>3</sub>) &ne; (0, 0, 0)</code>. Split on whether <code>&lambda; = 0</code> or <code>&lambda; &ne; 0</code>:<br>&bull; <i>Case 1 (<code>&lambda; = 0</code>):</i> Equation (1) gives <code>2z<sub>2</sub> = 0 &rArr; z<sub>2</sub> = 0</code>, Equation (2) holds automatically, and Equation (3) gives <code>5z<sub>3</sub> = 0 &rArr; z<sub>3</sub> = 0</code>, while <code>z<sub>1</sub> &isin; <b>F</b></code> is unrestricted. Requiring <code>(z<sub>1</sub>, 0, 0) &ne; (0, 0, 0)</code> yields <code>z<sub>1</sub> &ne; 0</code>, so <b><code>&lambda; = 0</code> is an eigenvalue</b> with eigenvectors <b><code>{(z<sub>1</sub>, 0, 0) : z<sub>1</sub> &isin; <b>F</b>, z<sub>1</sub> &ne; 0}</code></b>.</p>
+      <p><b>2. Case 2 (<code>&lambda; &ne; 0</code>):</b> When <code>&lambda; &ne; 0</code>, Equation (2) forces <code>z<sub>2</sub> = 0</code>, and substituting <code>z<sub>2</sub> = 0</code> into Equation (1) (<code>0 = lambda z_1</code>) forces <code>z<sub>1</sub> = 0</code>. Since <code>(z<sub>1</sub>, z<sub>2</sub>, z<sub>3</sub>) = (0, 0, z<sub>3</sub>)</code> must be nonzero, we must have <code>z<sub>3</sub> &ne; 0</code>. Equation (3) (<code>(5 - lambda)z_3 = 0</code>) then forces <b><code>&lambda; = 5</code></b>, and every vector <code>(0, 0, z<sub>3</sub>)</code> with <code>z<sub>3</sub> &ne; 0</code> satisfies <code>T(0, 0, z<sub>3</sub>) = (0, 0, 5z<sub>3</sub>) = 5(0, 0, z<sub>3</sub>)</code>.<br><b>Summary:</b> The eigenvalues of <i>T</i> are <b><code>0</code></b> (eigenvectors <code>(z<sub>1</sub>, 0, 0)</code> with <code>z<sub>1</sub> &ne; 0</code>) and <b><code>5</code></b> (eigenvectors <code>(0, 0, z<sub>3</sub>)</code> with <code>z<sub>3</sub> &ne; 0</code>). &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-5a-08">
+    <h3><b>Exercise 5A.8</b>Proving That Every Eigenvalue lambda of an Idempotent Operator P^2 = P Satisfies lambda = 0 or lambda = 1 (Book p. 139 · PDF p. 153)</h3>
+    <p>Suppose <code>P &isin; &#8466;(V)</code> is such that <code>P<sup>2</sup> = P</code>. Prove that if <code>&lambda;</code> is an eigenvalue of <i>P</i>, then <code>&lambda; = 0</code> or <code>&lambda; = 1</code>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-5a5-5a8-5a12-explicit-spectra-projections">Scene 2</a>.</p><p><b>1. Applying <i>P</i> Twice to an Eigenvector <code>v &ne; 0</code>:</b> Suppose <code>&lambda; &isin; <b>F</b></code> is an eigenvalue of <i>P</i>. By Definition 5.5, there exists a vector <code>v &isin; V</code> with <code>v &ne; 0</code> such that:<br><code>Pv = &lambda;v</code>.<br>Apply <i>P</i> to both sides and use homogeneity of <i>P</i>:<br><code>P<sup>2</sup>v = P(Pv) = P(&lambda;v) = &lambda;(Pv) = &lambda;(&lambda;v) = &lambda;<sup>2</sup>v</code>.</p>
+      <p><b>2. Using <code>P<sup>2</sup> = P</code> and Cancelling Nonzero <i>v</i>:</b> Because <code>P<sup>2</sup> = P</code>, the left-hand side <code>P<sup>2</sup>v</code> also equals <code>Pv = &lambda;v</code>. Equating the two expressions gives:<br><code>&lambda;<sup>2</sup>v = &lambda;v &rArr; (&lambda;<sup>2</sup> &minus; &lambda;)v = 0</code>.<br>By Result 1.30 (<code>av = 0</code> implies <code>a = 0</code> or <code>v = 0</code>), since <code>v &ne; 0</code> we must have <code>&lambda;<sup>2</sup> &minus; &lambda; = &lambda;(&lambda; &minus; 1) = 0</code> in the field <b>F</b>, forcing <b><code>&lambda; = 0</code> or <code>&lambda; = 1</code></b>. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-5a-09">
+    <h3><b>Exercise 5A.9</b>Finding All Eigenvalues and Eigenvectors of Differentiation Tp = p' on P(R) (Book p. 140 · PDF p. 154)</h3>
+    <p>Define <code>T : &#8473;(<b>R</b>) &rarr; &#8473;(<b>R</b>)</code> by <code>Tp = p&prime;</code>. Find all eigenvalues and eigenvectors of <i>T</i>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-5a9-5a10-polynomial-operators">Scene 3</a>, <a href="#w-5a10-euler-operator-p4-lab">Widget 2</a>.</p><p><b>1. Degree Comparison Rules Out Every Polynomial of Degree <code>m &ge; 1</code>:</b> Suppose <code>p &isin; &#8473;(<b>R</b>)</code> is a nonzero polynomial (<code>p ≠ 0</code>) satisfying <code>p&prime; = Tp = &lambda;p</code> for some <code>&lambda; &isin; <b>R</b></code>. Let <code>m = deg p &ge; 0</code>. Suppose for contradiction that <code>m &ge; 1</code>, so <code>p(x) = a<sub>0</sub> + a<sub>1</sub>x + &hellip; + a<sub>m</sub>x<sup>m</sup></code> with <code>a<sub>m</sub> &ne; 0</code>. Then:<br><code>p&prime;(x) = a<sub>1</sub> + 2a<sub>2</sub>x + &hellip; + ma<sub>m</sub>x<sup>m&minus;1</sup></code><br>has degree <code>m &minus; 1</code> (since <code>ma<sub>m</sub> &ne; 0</code>). Meanwhile, <code>(&lambda;p)(x)</code> has degree <i>m</i> if <code>&lambda; &ne; 0</code> (since <code>m &gt; m &minus; 1</code>) and equals the zero polynomial (<code>deg 0 = -inf ≠ m - 1 >= 0</code>) if <code>&lambda; = 0</code>. By uniqueness of polynomial degree (4.8), <code>p&prime; = &lambda;p</code> is impossible whenever <code>deg p &ge; 1</code>.</p>
+      <p><b>2. Degree-0 Constant Polynomials Yield Unique Eigenvalue <code>&lambda; = 0</code>:</b> Consequently, any eigenvector <code>p &isin; &#8473;(<b>R</b>)</code> (<code>p ≠ 0</code>) must have <code>deg p = 0</code>, meaning <code>p(x) = c</code> is a nonzero constant polynomial (<code>c &isin; <b>R</b> &setminus; {0}</code>). For every such constant polynomial, <code>(Tp)(x) = p&prime;(x) = 0 = 0 &middot; p(x)</code>, which holds if and only if <code>&lambda; = 0</code>. Therefore, the <b>only eigenvalue of <i>T</i> on <code>&#8473;(<b>R</b>)</code> is <code>0</code></b>, and its eigenvectors are all <b>nonzero constant polynomials <code>p(x) = c</code> (<code>c &isin; <b>R</b> &setminus; {0}</code>)</b>. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-5a-10">
+    <h3><b>Exercise 5A.10</b>Finding All Eigenvalues and Eigenvectors of Euler's Operator (Tp)(x) = xp'(x) on P_4(R) (Book p. 140 · PDF p. 154)</h3>
+    <p>Define <code>T &isin; &#8466;(&#8473;<sub>4</sub>(<b>R</b>))</code> by <code>(Tp)(x) = xp&prime;(x)</code> for all <code>x &isin; <b>R</b></code>. Find all eigenvalues and eigenvectors of <i>T</i>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-5a9-5a10-polynomial-operators">Scene 3</a>, <a href="#w-5a10-euler-operator-p4-lab">Widget 2</a>.</p><p><b>1. Expanding <code>Tp = &lambda;p</code> in the Monomial Basis <code>1, x, x<sup>2</sup>, x<sup>3</sup>, x<sup>4</sup></code>:</b> Write any <code>p &isin; &#8473;<sub>4</sub>(<b>R</b>)</code> as <code>p(x) = a<sub>0</sub> + a<sub>1</sub>x + a<sub>2</sub>x<sup>2</sup> + a<sub>3</sub>x<sup>3</sup> + a<sub>4</sub>x<sup>4</sup></code> (<code>a_0, .., a_4 in R</code>). Differentiating and multiplying by <i>x</i> gives:<br><code>(Tp)(x) = x(a<sub>1</sub> + 2a<sub>2</sub>x + 3a<sub>3</sub>x<sup>2</sup> + 4a<sub>4</sub>x<sup>3</sup>) = 0&middot;a<sub>0</sub> + 1&middot;a<sub>1</sub>x + 2&middot;a<sub>2</sub>x<sup>2</sup> + 3&middot;a<sub>3</sub>x<sup>3</sup> + 4&middot;a<sub>4</sub>x<sup>4</sup></code>.<br>By uniqueness of polynomial coefficients (4.8), <code>Tp = &lambda;p</code> holds if and only if:<br><code>(k &minus; &lambda;)a<sub>k</sub> = 0</code> &nbsp; for every <code>k &isin; {0, 1, 2, 3, 4}</code>.</p>
+      <p><b>2. Reading Off All Five Eigenvalues and Their Monomial Eigenvectors:</b> For <i>p</i> to be an eigenvector, <i>p</i> must be nonzero (<code>p ≠ 0</code>), so there exists at least one index <code>m &isin; {0, 1, 2, 3, 4}</code> with <code>a<sub>m</sub> &ne; 0</code>. The equation <code>(m &minus; &lambda;)a<sub>m</sub> = 0</code> then forces <code>&lambda; = m</code>. Once <code>&lambda; = m &isin; {0, 1, 2, 3, 4}</code> is fixed, for every other index <code>k &ne; m</code> we have <code>k &minus; m &ne; 0</code>, so <code>(k &minus; m)a<sub>k</sub> = 0</code> forces <code>a<sub>k</sub> = 0</code>. Conversely, for each <code>m &isin; {0, 1, 2, 3, 4}</code> and any nonzero scalar <code>c &isin; <b>R</b> &setminus; {0}</code>, <code>p(x) = cx<sup>m</sup></code> satisfies <code>(Tp)(x) = x(mcx<sup>m&minus;1</sup>) = m(cx<sup>m</sup>)</code>.<br><b>Summary:</b> The eigenvalues of <i>T</i> are <b><code>0, 1, 2, 3, 4</code></b>, and for each <code>m &isin; {0, 1, 2, 3, 4}</code> the eigenvectors corresponding to <i>m</i> are <b><code>{cx<sup>m</sup> : c &isin; <b>R</b>, c &ne; 0}</code></b>. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-5a-11">
+    <h3><b>Exercise 5A.11</b>Proving Punctured-Neighborhood Invertibility: Exists delta > 0 Such That T - lambda I Is Invertible for All 0 < |alpha - lambda| < delta (Book p. 140 · PDF p. 154)</h3>
+    <p>Suppose <i>V</i> is finite-dimensional, <code>T &isin; &#8466;(V)</code>, and <code>&alpha; &isin; <b>F</b></code>. Prove that there exists <code>&delta; &gt; 0</code> such that <code>T &minus; &lambda;I</code> is invertible for all <code>&lambda; &isin; <b>F</b></code> such that <code>0 &lt; |&alpha; &minus; &lambda;| &lt; &delta;</code>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-5a11-5a13-isolated-similarity">Scene 4</a>, <a href="#w-5a11-5a15-punctured-disk-dual-lab">Widget 3</a>.</p><p><b>1. Defining <code>&delta; &gt; 0</code> From the Finiteness of <code>eig(T)</code> (Theorem 5.12):</b> Because <i>V</i> is finite-dimensional, Theorem 5.12 guarantees that <i>T</i> has at most <code>dim V</code> distinct eigenvalues in <b>F</b>. Let <i>E</i> denote the set of all eigenvalues of <i>T</i> that are <i>not</i> equal to <code>&alpha;</code>:<br><code>E = {&mu; &isin; <b>F</b> : &mu; is an eigenvalue of T and &mu; &ne; &alpha;}</code>.<br>Then <i>E</i> is a finite set (of cardinality at most <code>dim V</code>), and for every <code>&mu; &isin; E</code> the real distance <code>|&alpha; &minus; &mu;|</code> is strictly positive (<code>|alpha - mu| > 0</code>). Define <code>&delta; &gt; 0</code> by:<br>&bull; <code>&delta; = 1</code> &nbsp; if <code>E = &empty;</code>;<br>&bull; <code>&delta; = min{|&alpha; &minus; &mu;| : &mu; &isin; E}</code> &nbsp; if <code>E &ne; &empty;</code> (a finite minimum of strictly positive numbers, so <code>&delta; &gt; 0</code>).</p>
+      <p><b>2. Verifying Invertibility of <code>T &minus; &lambda;I</code> on <code>0 &lt; |&alpha; &minus; &lambda;| &lt; &delta;</code> via Theorem 5.7:</b> Let <code>&lambda; &isin; <b>F</b></code> satisfy <code>0 &lt; |&alpha; &minus; &lambda;| &lt; &delta;</code>.<br>&bull; First, <code>|&alpha; &minus; &lambda;| &gt; 0</code> implies <code>&lambda; &ne; &alpha;</code>.<br>&bull; Second, if <code>E &ne; &empty;</code>, then for every <code>&mu; &isin; E</code> we have <code>|&alpha; &minus; &lambda;| &lt; &delta; &le; |&alpha; &minus; &mu;|</code>, so <code>&lambda; &ne; &mu;</code> (and if <code>E = &empty;</code>, <code>&lambda; &notin; E</code> vacuously).<br>Because every eigenvalue of <i>T</i> belongs to <code>E &cup; {&alpha;}</code> and <code>&lambda; &notin; E &cup; {&alpha;}</code>, <code>&lambda;</code> is <i>not</i> an eigenvalue of <i>T</i>. Since <i>V</i> is finite-dimensional, Theorem 5.7 <code>(a) <=> (d)</code> proves that <b><code>T &minus; &lambda;I</code> is invertible</b>. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-5a-12">
+    <h3><b>Exercise 5A.12</b>Finding All Eigenvalues and Eigenvectors of the Projection P(u + w) = u Along V = U (+) W (Book p. 140 · PDF p. 154)</h3>
+    <p>Suppose <code>V = U &oplus; W</code>, where <i>U</i> and <i>W</i> are nonzero subspaces of <i>V</i>. Define <code>P &isin; &#8466;(V)</code> by <code>P(u + w) = u</code> for each <code>u &isin; U</code> and each <code>w &isin; W</code>. Find all eigenvalues and eigenvectors of <i>P</i>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-5a5-5a8-5a12-explicit-spectra-projections">Scene 2</a>.</p><p><b>1. Well-Definedness, Idempotence <code>P<sup>2</sup> = P</code>, and Candidate Spectrum <code>{0, 1}</code>:</b> Because <code>V = U &oplus; W</code> is a direct sum, every vector <code>v &isin; V</code> decomposes <i>uniquely</i> as <code>v = u + w</code> with <code>u &isin; U</code> and <code>w &isin; W</code> (1.44), so <i>P</i> is well-defined and linear; moreover, <code>P<sup>2</sup>(u + w) = P(u + 0) = u = P(u + w)</code>, meaning <code>P<sup>2</sup> = P</code>. By Exercise <code>5A.8</code>, every eigenvalue <code>&lambda;</code> of <i>P</i> must satisfy <code>&lambda; = 1</code> or <code>&lambda; = 0</code>.</p>
+      <p><b>2. Characterizing Eigenvectors for <code>&lambda; = 1</code> and <code>&lambda; = 0</code>:</b> Write any <code>v &isin; V</code> uniquely as <code>v = u + w</code> (<code>u in U, w in W</code>).<br>&bull; <i>Testing <code>&lambda; = 1</code>:</i> <code>Pv = 1v &hArr; u = u + w &hArr; w = 0 &hArr; v = u &isin; U</code>. Because <i>U</i> is a <i>nonzero</i> subspace, <code>U &setminus; {0} &ne; &empty;</code>, so <b><code>&lambda; = 1</code> is an eigenvalue</b> and its eigenvectors are <b><code>U &setminus; {0}</code></b> (all nonzero vectors in <i>U</i>).<br>&bull; <i>Testing <code>&lambda; = 0</code>:</i> <code>Pv = 0v &hArr; u = 0 &hArr; v = w &isin; W</code>. Because <i>W</i> is a <i>nonzero</i> subspace, <code>W &setminus; {0} &ne; &empty;</code>, so <b><code>&lambda; = 0</code> is an eigenvalue</b> and its eigenvectors are <b><code>W &setminus; {0}</code></b> (all nonzero vectors in <i>W</i>). &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-5a-13">
+    <h3><b>Exercise 5A.13</b>Similarity Invariance: Proving T and S^{-1}TS Have the Same Eigenvalues and Relating Their Eigenvectors (Book p. 140 · PDF p. 154)</h3>
+    <p>Suppose <code>T &isin; &#8466;(V)</code>. Suppose <code>S &isin; &#8466;(V)</code> is invertible. (a) Prove that <i>T</i> and <code>S<sup>&minus;1</sup>TS</code> have the same eigenvalues. (b) What is the relationship between the eigenvectors of <i>T</i> and the eigenvectors of <code>S<sup>&minus;1</sup>TS</code>?</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-5a11-5a13-isolated-similarity">Scene 4</a>.</p><p><b>1. Exact Bijection Between Eigenvectors (Proving Parts b and a Simultaneously):</b> We claim that for every scalar <code>&lambda; &isin; <b>F</b></code>, a vector <code>v &isin; V</code> is an eigenvector of <i>T</i> corresponding to <code>&lambda;</code> if and only if <b><code>S<sup>&minus;1</sup>v</code> is an eigenvector of <code>S<sup>&minus;1</sup>TS</code> corresponding to <code>&lambda;</code></b> (equivalently, <i>w</i> is a <code>&lambda;</code>-eigenvector of <code>S<sup>&minus;1</sup>TS</code> if and only if <code>Sw</code> is a <code>&lambda;</code>-eigenvector of <i>T</i>).</p>
+      <p><b>2. Two-Way Proof:</b><br>&bull; <i>(&rArr;):</i> Suppose <i>v</i> is an eigenvector of <i>T</i> corresponding to <code>&lambda;</code>, so <code>v &ne; 0</code> and <code>Tv = &lambda;v</code>. Because <code>S<sup>&minus;1</sup></code> is invertible (3D.1) and hence injective (<code>null S^{-1} = {0}</code>), <code>v &ne; 0</code> implies <code>S<sup>&minus;1</sup>v &ne; 0</code>. Applying <code>S<sup>&minus;1</sup>TS</code> to <code>S<sup>&minus;1</sup>v</code> yields:<br><code>(S<sup>&minus;1</sup>TS)(S<sup>&minus;1</sup>v) = S<sup>&minus;1</sup>T(SS<sup>&minus;1</sup>v) = S<sup>&minus;1</sup>(Tv) = S<sup>&minus;1</sup>(&lambda;v) = &lambda;(S<sup>&minus;1</sup>v)</code>.<br>Thus <code>S<sup>&minus;1</sup>v</code> is a <code>&lambda;</code>-eigenvector of <code>S<sup>&minus;1</sup>TS</code> (so every eigenvalue of <i>T</i> is an eigenvalue of <code>S<sup>&minus;1</sup>TS</code>).<br>&bull; <i>(&lArr;):</i> Conversely, if <code>w &ne; 0</code> satisfies <code>(S<sup>&minus;1</sup>TS)w = &lambda;w</code>, then <code>v = Sw &ne; 0</code> (since <i>S</i> is injective) and applying <i>S</i> to both sides gives <code>T(Sw) = S(S<sup>&minus;1</sup>TSw) = S(&lambda;w) = &lambda;(Sw)</code>, so <code>v = Sw</code> is a <code>&lambda;</code>-eigenvector of <i>T</i> (<code>w = S^{-1}v</code>). Hence <i>T</i> and <code>S<sup>&minus;1</sup>TS</code> have the exact same eigenvalues (part a), and applying <code>S<sup>&minus;1</sup></code> maps the <code>&lambda;</code>-eigenvectors of <i>T</i> bijectively onto the <code>&lambda;</code>-eigenvectors of <code>S<sup>&minus;1</sup>TS</code> (part b). &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-5a-14">
+    <h3><b>Exercise 5A.14</b>Constructing an Operator on R^4 With No Real Eigenvalues (Book p. 140 · PDF p. 154)</h3>
+    <p>Give an example of an operator on <code><b>R</b><sup>4</sup></code> that has no (real) eigenvalues.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-5a14-5a15-r4-no-eigs-and-dual">Scene 5</a>, <a href="#w-5a5-5a7-coordinate-spectrum-lab">Widget 1</a>.</p><p><b>1. Block 90-Degree Rotation Definition:</b> Define <code>T &isin; &#8466;(<b>R</b><sup>4</sup>)</code> by rotating both coordinate planes <code>(x<sub>1</sub>, x<sub>2</sub>)</code> and <code>(x<sub>3</sub>, x<sub>4</sub>)</code> counterclockwise by <code>90&deg;</code>:<br><b><code>T(x<sub>1</sub>, x<sub>2</sub>, x<sub>3</sub>, x<sub>4</sub>) = (&minus;x<sub>2</sub>, x<sub>1</sub>, &minus;x<sub>4</sub>, x<sub>3</sub>)</code></b>.<br>Slotwise linearity is immediate (<code>T(x + y) = Tx + Ty</code> and <code>T(cx) = cTx</code>), so <code>T &isin; &#8466;(<b>R</b><sup>4</sup>)</code>.</p>
+      <p><b>2. Verification That <i>T</i> Has Zero Real Eigenvalues:</b> Apply <i>T</i> twice to any vector <code>x = (x<sub>1</sub>, x<sub>2</sub>, x<sub>3</sub>, x<sub>4</sub>) &isin; <b>R</b><sup>4</sup></code>:<br><code>T<sup>2</sup>(x<sub>1</sub>, x<sub>2</sub>, x<sub>3</sub>, x<sub>4</sub>) = T(&minus;x<sub>2</sub>, x<sub>1</sub>, &minus;x<sub>4</sub>, x<sub>3</sub>) = (&minus;x<sub>1</sub>, &minus;x<sub>2</sub>, &minus;x<sub>3</sub>, &minus;x<sub>4</sub>) = &minus;x</code>,<br>so <code>T<sup>2</sup> = &minus;I</code>. Suppose for contradiction that <code>&lambda; &isin; <b>R</b></code> were an eigenvalue of <i>T</i> with eigenvector <code>v &isin; <b>R</b><sup>4</sup> &setminus; {0}</code> (<code>Tv = lambda v</code>). Then:<br><code>&minus;v = T<sup>2</sup>v = T(&lambda;v) = &lambda;<sup>2</sup>v &rArr; (&lambda;<sup>2</sup> + 1)v = 0</code>.<br>Because <code>&lambda; &isin; <b>R</b></code> implies <code>&lambda;<sup>2</sup> + 1 &ge; 1 &gt; 0</code>, multiplying by <code>1/(&lambda;<sup>2</sup> + 1)</code> forces <code>v = 0</code>, contradicting <code>v &ne; 0</code>. Therefore <i>T</i> has no real eigenvalues. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-5a-15">
+    <h3><b>Exercise 5A.15</b>Proving lambda Is an Eigenvalue of T in L(V) If and Only If lambda Is an Eigenvalue of the Dual Operator T' in L(V') (Book p. 140 · PDF p. 154)</h3>
+    <p>Suppose <i>V</i> is finite-dimensional, <code>T &isin; &#8466;(V)</code>, and <code>&lambda; &isin; <b>F</b></code>. Show that <code>&lambda;</code> is an eigenvalue of <i>T</i> if and only if <code>&lambda;</code> is an eigenvalue of the dual operator <code>T&prime; &isin; &#8466;(V&prime;)</code>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-5a14-5a15-r4-no-eigs-and-dual">Scene 5</a>, <a href="#w-5a11-5a15-punctured-disk-dual-lab">Widget 3</a>.</p><p><b>1. Computing the Dual of the Shifted Operator <code>T &minus; &lambda;I<sub>V</sub></code>:</b> First verify that the dual of the identity operator <code>I<sub>V</sub> &isin; &#8466;(V)</code> is the identity operator <code>I<sub>V&prime;</sub> &isin; &#8466;(V&prime;)</code>: for every <code>&phi; &isin; V&prime;</code> and <code>v &isin; V</code>, <code>((I<sub>V</sub>)&prime;(&phi;))(v) = (&phi; &circ; I<sub>V</sub>)(v) = &phi;(v)</code>, so <code>(I<sub>V</sub>)&prime; = I<sub>V&prime;</sub></code>. By linearity of the dual map construction (Theorem 3.120a-b), we have:<br><code>(T &minus; &lambda;I<sub>V</sub>)&prime; = T&prime; &minus; &lambda;(I<sub>V</sub>)&prime; = T&prime; &minus; &lambda;I<sub>V&prime;</sub> &isin; &#8466;(V&prime;)</code>.</p>
+      <p><b>2. Chaining Theorem 5.7 With Section 3F Injectivity-Surjectivity Duality (3.131):</b> Because <i>V</i> is finite-dimensional, <code>V&prime;</code> is also finite-dimensional (<code>dim V' = dim V < inf</code>, Theorem 3.111). Therefore Theorem 5.7 applies to both <code>T &isin; &#8466;(V)</code> and <code>T&prime; &isin; &#8466;(V&prime;)</code>, while Theorem 3.131 states that an operator on finite-dimensional <i>V</i> is injective if and only if its dual is surjective (equivalently, <i>not</i> injective &hArr; dual is <i>not</i> surjective):<br><code>&lambda;</code> is an eigenvalue of <i>T</i><br><code>&hArr; T &minus; &lambda;I<sub>V</sub></code> is not injective &nbsp; (Theorem 5.7, <code>(a) <=> (b)</code> on <i>V</i>)<br><code>&hArr; (T &minus; &lambda;I<sub>V</sub>)&prime; = T&prime; &minus; &lambda;I<sub>V&prime;</sub></code> is not surjective &nbsp; (Theorem 3.131)<br><code>&hArr; &lambda;</code> is an eigenvalue of <code>T&prime;</code> &nbsp; (Theorem 5.7, <code>(c) <=> (a)</code> on <code>V&prime;</code>). &#8718;</p>
+    </details>
+  </article>
+</section>
+
+<footer class="end">
+  <p>Verified by <code>checks/ch05x1_checks.py</code> (<code>data/ch05x1-checks-2026-12-07.txt</code>). Throughout Axler 4e, <b>F</b> denotes <b>R</b> or <b>C</b>, lists are ordered tuples (not sets), inner products are linear in the first slot and conjugate-linear in the second, and PDF page = Book page + 14.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch05x1-data.js"></script>
+<script src="assets/ch05x1.js"></script>
+<script src="assets/ch05x1-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

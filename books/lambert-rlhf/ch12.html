@@ -1,0 +1,503 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>RLHF Chapter 12 Companion</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>RLHF</b> · Chapter 12</a>
+  <nav aria-label="Sections">
+    <a href="#s121"><span>12.1</span>Roles</a>
+    <a href="#s122"><span>12.2</span>Distillation</a>
+    <a href="#s123"><span>12.3</span>On-policy</a>
+    <a href="#s124"><span>12.4</span>AI feedback</a>
+    <a href="#s125"><span>12.5</span>Constitutional AI</a>
+    <a href="#s126"><span>12.6</span>Rubrics</a>
+    <a href="#since"><span>+</span>Since the book</a>
+    <a href="#lines"><span>≡</span>Recap</a>
+    <a href="#exercises"><span>Ex</span>Experiments</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Lambert, Reinforcement Learning from Human Feedback, web edition of 11 November 2026 · Chapter 12 · book pp. 151–166 · PDF pp. 151–166</p>
+  <h1>Synthetic data &amp; distillation</h1>
+  <p class="lede">RLHF began as a way to put people into the training loop: people wrote the answers and people said which answer was better. Once models became better writers and steadier graders than most annotators, a model could do much of that work for a cent instead of a dollar. This chapter is about the places where models now make the training data: completions written by a stronger teacher, a teacher’s full probability distributions copied into a student, preferences labelled by an AI judge under a written constitution, and per-prompt rubrics that turn a judge into a reward.</p>
+  <p class="thesis"><span class="c-h"><i>A</i><sub><i>t</i></sub><sup>OPD</sup></span> = log <span class="c-t"><i>π<sub>T</sub></i>(<i>a<sub>t</sub></i> | <i>s<sub>t</sub></i>)</span> − log <span class="c-q"><i>π<sub>θ</sub></i>(<i>a<sub>t</sub></i> | <i>s<sub>t</sub></i>)</span>
+    <small>The chapter’s newest idea in one line: let the student write, let the teacher grade every token the student wrote, and use the gap as a dense reward. It is eq. (150), and its average is minus the reverse KL.</small></p>
+  <p>Every scene can be played, stepped or scrubbed: <b>Play</b> runs it, <b>Next</b> and <b>Back</b> move one idea at a time, and the arrow keys do the same once a figure has focus. The colours are the ones every page of this companion uses: <span class="c-q">the model being trained (the student) is blue</span>, <span class="c-t">any frozen model (a teacher, a judge, the old policy) is teal</span>, <span class="c-r">a reward or a judge’s score is gold</span>, <span class="c-h">an advantage is orange</span>, <span class="c-u">a KL term is lavender</span>, <span class="c-n">a correct answer or a kept sample is green</span>, <span class="c-bad">a wrong token, a bias or a lost fact is red</span>, <span class="c-e">sampling, temperature and label noise are pink</span>, and <span class="c-a">yellow marks what is being worked on now</span>.</p>
+  <p>Notation. Section 12.3 uses the RL letters of Chapter 6: <i>s</i> is the prompt, <i>a</i> = (<i>a</i><sub>1</sub>, …, <i>a<sub>L</sub></i>) a completion the student sampled, <i>s<sub>t</sub></i> = (<i>s</i>, <i>a</i><sub>&lt;<i>t</i></sub>) the state before token <i>t</i>, and <i>u</i> a completion the teacher wrote. Sections 12.5 and 12.6 switch to <i>x</i> for the prompt and <i>y</i> for a completion. In Kim and Rush’s equations <i>q</i> is the teacher’s distribution and <i>p</i> the student’s, the opposite of the usual habit of writing <i>p</i> for the target. Measured numbers come from three scripts: <code>checks/ch12_distill.py</code> (numpy, exact sums and seeded simulations, log <code>data/ch12-distill-2026-11-29.txt</code>), <code>code/ch12_examples.py</code> (every listing on the page, with a self-test, log <code>data/ch12-examples-2026-11-29.txt</code>), and <code>checks/ch12_box_sdpo.py</code>, which runs the book’s own SDPO code on a GPU for the suggested experiments.</p>
+  <ol class="roadmap">
+    <li><a href="#s121"><span class="n">12.1</span><span>The roles of synthetic data<small>Where models replaced people, how big the datasets became, and model collapse in a toy you can run</small></span></a></li>
+    <li><a href="#s122"><span class="n">12.2</span><span>Distillation with synthetic data<small>Fig. 39 as an animation: soft labels, temperature, and the data engine</small></span></a></li>
+    <li><a href="#s123"><span class="n">12.3</span><span>The path to on-policy distillation<small>Word- and sequence-level KD, exposure bias and its O(<i>εL</i>²) cost, the OPD advantage, multiple teachers and self-distillation</small></span></a></li>
+    <li><a href="#s124"><span class="n">12.4</span><span>AI feedback<small>A dollar against a cent, noise against bias, and a judge asked more than once</small></span></a></li>
+    <li><a href="#s125"><span class="n">12.5</span><span>Constitutional AI<small>Critique and revise, then label preferences under a principle</small></span></a></li>
+    <li><a href="#s126"><span class="n">12.6</span><span>Rubrics<small>A per-prompt checklist as a reward, with the book’s rubric format in code</small></span></a></li>
+    <li><a href="#since"><span class="n">+</span><span>Since the book<small>What changed between 11 and 29 November 2026, and which of the book’s dated claims still hold</small></span></a></li>
+    <li><a href="#exercises"><span class="n">Ex</span><span>Suggested experiments 1–2<small>SDPO on string reversal, run on the book’s code at reduced size, with measured answers</small></span></a></li>
+  </ol>
+</header>
+
+<!-- ============================================================ 12.1 -->
+<section id="s121">
+  <h2><span class="sec">12.1 · book pp. 151–152 · PDF pp. 151–152</span>The roles of synthetic data</h2>
+  <p>When the first RLHF models were trained, people were the only source good enough for two things: writing answers worth imitating and saying reliably which of two answers was better. Both assumptions broke as models improved. The book dates the turn to the GPT-4 class of models (2023): GPT-3.5 and Llama 2 were not reliable enough to generate or supervise data pipelines, GPT-4 was, and the ability to act as a judge appeared in the same jump. Synthetic data is now used at almost every step of post-training: writing new prompts from seed examples, rewriting prompts, writing completions, labelling preferences, filtering.</p>
+
+  <figure id="s-roles" class="wide"><figcaption><b>Scene 1</b>Where models replaced people, and where they did not</figcaption></figure>
+
+  <p>The datasets grew in two directions at once: more prompts, and much longer answers, because reasoning traces are long. The book’s numbers: Alpaca has 52K prompts and about 10M training tokens; Tülu 3 has over a million and about 500M tokens (50 times Alpaca); OpenThoughts 3 is on the order of 10B tokens. The last step of the scene draws them on a log scale. That growth is also why quickstart guides still start from Alpaca: it trains in minutes.</p>
+
+  <h3>Model collapse</h3>
+  <p>The standard criticism of synthetic data is <b>model collapse</b> (Shumailov et al., 2024): train a model on its own outputs, then train the next model on that model’s outputs, and so on, and the distribution narrows. Rare facts are sampled rarely, a fact that happens not to be sampled gets probability zero, and nothing brings it back. The book’s position is that collapse belongs to a specific regime (self-training on unfiltered, repetitive, single-model outputs) and that mixing in real data, using several teachers, deduplicating and filtering largely avoid it.</p>
+  <p>The figure is the smallest version of that regime. A “model” is a probability for each of 1,000 facts, with Zipf frequencies like real text. Each generation draws 5,000 training examples and the next model is the maximum-likelihood fit: the observed frequencies. Choose how much of each generation’s training data is real.</p>
+
+  <figure id="w-collapse" class="widget wide"><figcaption><b>Explore</b>Model collapse in a vocabulary of 1,000 facts</figcaption></figure>
+
+  <div class="note box">
+    <span class="tag">Measured · 30 seeds per setting · checks/ch12_distill.py part C · 2026-11-29</span>
+    <p>Facts with any probability left after 30 generations: <b>127</b> of 1,000 when every generation trains only on the previous model’s samples, <b>421</b> with 10% real data in each generation’s mix and <b>622</b> with half real data (standard errors about 2). The first generation loses the same 340 facts in all three settings, because 5,000 samples cannot show every fact once. What differs is what happens next: without real data the losses keep compounding, and with real data the count levels off. The share of probability on facts outside the top 100 stays at 0.23 throughout, so collapse here is a loss of rare facts, not a shift of mass toward common ones. This is a caricature with no generalisation and no filtering, which is the point the book makes: the failure needs the narrow regime.</p>
+  </div>
+
+  <p>Synthetic data has not replaced human data evenly. For <b>instruction data</b> (SFT) it has largely won: distillation from stronger models writes better completions than most human writers can at scale, with exceptions in the hardest reasoning problems. For <b>preference data</b> the picture is mixed: academic work finds synthetic preferences perform comparably, and frontier labs still treat human preference data as a competitive moat. For <b>evaluation</b>, LLM judges score outputs cheaply while the benchmarks and their ground-truth labels are still made by people. The book’s summary: synthetic data dominates where models are more reliable than people, and people remain essential at the frontier of capability, for ground truth, and for steering training.</p>
+</section>
+
+<!-- ============================================================ 12.2 -->
+<section id="s122">
+  <h2><span class="sec">12.2 · book pp. 152–153 · PDF pp. 152–153</span>Distillation with synthetic data</h2>
+  <p>“Distillation” has two meanings in this chapter. The technical one is <b>knowledge distillation</b> (KD; Hinton, Vinyals and Dean, 2015): a student network is trained to match the full output distribution of a teacher network, and the teacher’s probabilities on the wrong classes carry information that a one-hot label throws away. The colloquial one is any use of a stronger model’s outputs to train a weaker model. The book’s fig. 39 is the technical meaning, and the scene animates it on one next-token prediction.</p>
+
+  <figure id="s-kd" class="wide"><figcaption><b>Scene 2</b>Fig. 39 on one next-token prediction: soft labels, temperature, one-way gradient</figcaption></figure>
+
+  <p>Temperature <span class="c-e"><i>τ</i></span> divides the logits before the softmax. At <i>τ</i> = 1 the teacher is nearly certain and the soft label is almost one-hot; at <i>τ</i> = 4 the ranking of the wrong answers becomes visible. Hinton et al. multiply the loss by <i>τ</i>² so that the gradient keeps its size as <i>τ</i> changes; the implementation example in 12.3.1 does the same.</p>
+
+  <figure id="w-temp" class="widget wide"><figcaption><b>Explore</b>What a temperature reveals in the teacher’s distribution</figcaption></figure>
+
+  <p>The colloquial meaning is the book’s small diagram on p. 153: prompts {<i>x<sub>i</sub></i>} go into a strong model, completions {<i>y<sub>i</sub></i>} come out, and the pairs become a synthetic dataset for smaller models. In post-training this takes two forms:</p>
+  <ol>
+    <li><b>A data engine</b> used across post-training: completions for instructions, preference labels (Constitutional AI is one case), verification for RL. This is why a lab trains a large internal model it never releases, such as Claude Opus or Gemini Ultra in the book’s examples, and why open models are often trained on completions from closed API models.</li>
+    <li><b>Skill transfer</b>: a limited dataset from a stronger model to improve one ability of a weaker one, such as mathematical reasoning or test-time scaling (s1 used 1,000 distilled reasoning traces).</li>
+  </ol>
+  <p>In both, the work is in curating the prompts and filtering the teacher’s responses. Only the first (technical) meaning needs the teacher’s probabilities; the second needs only its text, which is why it works through an API.</p>
+</section>
+
+<!-- ============================================================ 12.3 -->
+<section id="s123">
+  <h2><span class="sec">12.3 · book pp. 153–160 · PDF pp. 153–160</span>The path to on-policy, teacher–student distillation</h2>
+  <p>Teacher–student KD returned with reasoning and agentic models. The book lists Qwen3, Xiaomi’s MiMo-V2-Flash, Zhipu AI’s GLM-5 and DeepSeek-V4-Pro as models trained with new forms of it. The path runs from matching the teacher on the teacher’s own text (offline) to matching it on text the student writes (on-policy), and then to several teachers and to a model that teaches itself.</p>
+
+  <h3>12.3.1 Adapting knowledge distillation for language models</h3>
+  <p>A language model makes one classification per token, so KD applies per position. Let <i>s</i> be the prompt, <i>u</i> = (<i>u</i><sub>1</sub>, …, <i>u<sub>J</sub></i>) a complete output written by the teacher, 𝒱 the vocabulary, <span class="c-t"><i>q</i></span> the teacher’s next-token distribution and <span class="c-q"><i>p</i></span> the student’s. Word-level KD (Kim and Rush, 2016) sums a cross-entropy against the teacher’s whole distribution at every position:</p>
+  <p class="eq"><span class="c-u">ℒ<sub>WORD-KD</sub></span> = − <span style="font-size:1.3em">Σ</span><sub><i>j</i>=1</sub><sup><i>J</i></sup> <span style="font-size:1.3em">Σ</span><sub><i>k</i>=1</sub><sup>|𝒱|</sup> <span class="c-t"><i>q</i>(<i>u<sub>j</sub></i> = <i>k</i> | <i>s</i>, <i>u</i><sub>&lt;<i>j</i></sub>)</span> log <span class="c-q"><i>p</i>(<i>u<sub>j</sub></i> = <i>k</i> | <i>s</i>, <i>u</i><sub>&lt;<i>j</i></sub>)</span><span class="no">(141)</span></p>
+  <p>Sequence-level KD instead asks the student to match the teacher’s distribution over whole sequences. The sum over all sequences is intractable, so Kim and Rush replace the teacher’s distribution with a point mass on its beam-search output <i>û</i> ≈ argmax<sub><i>u</i></sub> <i>q</i>(<i>u</i> | <i>s</i>):</p>
+  <p class="eq left">ℒ<sub>SEQ-KD</sub>(<i>s</i>) = − <span style="font-size:1.3em">Σ</span><sub><i>u</i>∈𝒰</sub> <i>q</i>(<i>u</i> | <i>s</i>) log <i>p</i>(<i>u</i> | <i>s</i>) ≈ − log <i>p</i>(<i>û</i> | <i>s</i>)<br>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;= − <span style="font-size:1.3em">Σ</span><sub><i>j</i>=1</sub><sup>|<i>û</i>|</sup> log <i>p</i>(<i>û<sub>j</sub></i> | <i>s</i>, <i>û</i><sub>&lt;<i>j</i></sub>)<span class="no">(142)</span></p>
+  <p>The last line is ordinary SFT on text the teacher wrote, which is how most “distilled” open models are trained. The scene runs both losses over three positions, with the listing of a three-line loop beside it.</p>
+
+  <figure id="s-wordkd" class="wide"><figcaption><b>Scene 3</b>Word-level KD, sequence-level KD, and the part of the loss the student can change</figcaption></figure>
+
+  <p>The scene ends on the identity that ties this chapter to Chapter 15. Cross-entropy splits into the teacher’s entropy and a KL divergence:</p>
+  <p class="eq left"><i>H</i>(<span class="c-t"><i>q</i></span>, <span class="c-q"><i>p</i></span>) = − <span style="font-size:1.3em">Σ</span><sub><i>z</i></sub> <i>q</i>(<i>z</i>) log <i>p</i>(<i>z</i>)<span class="no">(143)</span><br>
+    <i>H</i>(<i>q</i>, <i>p</i>) = <i>H</i>(<span class="c-t"><i>q</i></span>) + <span class="c-u"><i>D</i><sub>KL</sub>(<i>q</i> ‖ <i>p</i>)</span> = − <span style="font-size:1.3em">Σ</span><sub><i>z</i></sub> <i>q</i>(<i>z</i>) log <i>q</i>(<i>z</i>) + <span style="font-size:1.3em">Σ</span><sub><i>z</i></sub> <i>q</i>(<i>z</i>) log <span class="fr"><span><i>q</i>(<i>z</i>)</span><span><i>p</i>(<i>z</i>)</span></span><span class="no">(144)</span></p>
+  <p>The teacher is frozen, so <i>H</i>(<i>q</i>) is a constant and minimising cross-entropy is minimising the <b>forward</b> KL from teacher to student. That is the direction used by offline KD and by SFT. (DistilBERT and TinyBERT, the best-known offline-KD models, are encoders: they match per-position distributions, never sequences.)</p>
+  <div class="note box">
+    <span class="tag">Checked · checks/ch12_distill.py part A · code/ch12_examples.py test 1–2</span>
+    <p>Over 200 random pairs (<i>q</i>, <i>p</i>) with vocabularies of 2 to 199 tokens, |<i>H</i>(<i>q</i>, <i>p</i>) − <i>H</i>(<i>q</i>) − <i>D</i><sub>KL</sub>(<i>q</i>‖<i>p</i>)| never exceeds 3 × 10⁻¹⁵. The gradient of the forward KL on the student’s logits is <i>p</i> − <i>q</i> (central differences agree to 4 × 10⁻¹⁰), and at temperature <i>τ</i> the <i>τ</i>²-scaled loss below has gradient <i>τ</i>(<i>p</i><sub><i>τ</i></sub> − <i>q</i><sub><i>τ</i></sub>), checked against autograd to 2 × 10⁻¹⁷. Sequence-level KD gives the same number as word-level KD against a teacher that puts all its mass on <i>û<sub>j</sub></i>.</p>
+  </div>
+
+  <h3>Implementation example</h3>
+  <p>Both losses on tensors shaped the way a trainer has them: logits for B sequences of L completion tokens over V vocabulary entries, and a mask that is 1 on the tokens in the loss.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch12_examples.py</code> · word-level KD with temperature, eq. (141)</p>
+  <pre class="listing" data-lang="py" data-src="code/ch12_examples.py#word_kd">def word_kd_loss(student_logits, teacher_logits, completion_mask, tau=1.0):
+    """Eq. (141)/(145): per-token forward KL(teacher || student) on the teacher's own text.
+
+    student_logits, teacher_logits: (B, L, V)   completion_mask: (B, L), 1 on tokens in the loss
+    """
+    t_logp = F.log_softmax(teacher_logits / tau, dim=-1)              # (B, L, V)  soft labels q
+    s_logp = F.log_softmax(student_logits / tau, dim=-1)              # (B, L, V)  student p
+    per_token = (t_logp.exp() * (t_logp - s_logp)).sum(-1)           # (B, L)     KL(q || p) at each position
+    per_token = per_token * tau**2                                   # Hinton's tau^2 keeps gradient size fixed
+    return (per_token * completion_mask).sum() / completion_mask.sum()</pre>
+  <p class="listing-cap"><b>Code</b><code>code/ch12_examples.py</code> · sequence-level KD, eq. (142)</p>
+  <pre class="listing" data-lang="py" data-src="code/ch12_examples.py#seq_kd">def seq_kd_loss(student_logits, teacher_ids, completion_mask):
+    """Eq. (142): sequence-level KD is ordinary SFT on text the teacher generated (one-hot labels).
+
+    student_logits: (B, L, V)   teacher_ids: (B, L) tokens of the teacher's beam-search output u_hat
+    """
+    logp = F.log_softmax(student_logits, dim=-1)                                      # (B, L, V)
+    per_token_logps = logp.gather(-1, teacher_ids.unsqueeze(-1)).squeeze(-1)          # (B, L) log p(u_j | s, u_&lt;j)
+    return -(per_token_logps * completion_mask).sum() / completion_mask.sum()</pre>
+  <p class="src">Self-test: <code>word_kd_loss</code> = 1.343599 on a random batch and cross-entropy minus the teacher’s entropy = 1.343599; <code>seq_kd_loss</code> = 2.990005, the same as <code>word_kd_loss</code> with a one-hot teacher. Log: <code>data/ch12-examples-2026-11-29.txt</code>.</p>
+  <p>The engineering difficulty is not in these lines. Word-level KD needs the teacher’s logits at every position: either a teacher forward pass inside the training loop or stored logits, and V is 150,000 for Qwen3, so practitioners keep only the top 20 to 100 per position. It also needs the same tokenizer for teacher and student, or the two distributions are over different sets. Sequence-level KD needs neither, which is why distilling from an API model is always sequence-level: you get text, and at best the top few log-probabilities.</p>
+
+  <h3>12.3.2 From offline to on-policy distillation</h3>
+  <p>Offline KD trains the student on prefixes the teacher wrote. At inference the student continues its own prefixes. The book calls the mismatch <b>exposure bias</b>: offline KD minimises</p>
+  <p class="eq">ℒ<sub>KD</sub>(<i>θ</i>) = 𝔼<sub><i>s</i>∼𝒟, <span class="c-t"><i>u</i>∼<i>π<sub>T</sub></i>(·|<i>s</i>)</span></sub> <span style="font-size:1.3em">Σ</span><sub><i>t</i></sub> <span class="c-u"><i>D</i><sub>KL</sub>( <i>π<sub>T</sub></i>(· | <i>s</i>, <i>u</i><sub>&lt;<i>t</i></sub>) ‖ <i>π<sub>θ</sub></i>(· | <i>s</i>, <i>u</i><sub>&lt;<i>t</i></sub>) )</span><span class="no">(145)</span></p>
+  <p>while what matters is the task loss along the student’s own trajectories,</p>
+  <p class="eq">ℒ<sub>eval</sub>(<i>θ</i>) = 𝔼<sub><i>s</i>∼𝒟<sub>test</sub>, <span class="c-q"><i>a</i>∼<i>π<sub>θ</sub></i>(·|<i>s</i>)</span></sub> ℓ<sub>task</sub>(<i>s</i>, <i>a</i>)<span class="no">(146)</span></p>
+  <p>The prefixes (<i>s</i>, <i>u</i><sub>&lt;<i>t</i></sub>) in training and (<i>s</i>, <i>a</i><sub>&lt;<i>t</i></sub>) at test time come from different distributions as soon as the student differs from the teacher at all. The imitation-learning literature has a number for the cost. If the student disagrees with the teacher with probability at most <i>ε</i> on the teacher’s states,</p>
+  <p class="eq">𝔼<sub><i>s<sub>t</sub></i>∼<i>d</i><sub><i>π<sub>T</sub></i></sub></sub> [ <b>1</b>( <i>π<sub>θ</sub></i>(<i>s<sub>t</sub></i>) ≠ <i>π<sub>T</sub></i>(<i>s<sub>t</sub></i>) ) ] ≤ <i>ε</i><span class="no">(147)</span></p>
+  <p>then the loss accumulated over a length-<i>L</i> trajectory sampled from the student can grow as</p>
+  <p class="eq">𝔼<sub><i>a</i>∼<i>π<sub>θ</sub></i>(·|<i>s</i>)</sub> [ <span style="font-size:1.3em">Σ</span><sub><i>t</i>=1</sub><sup><i>L</i></sup> ℓ(<i>s</i>, <i>a</i><sub>&lt;<i>t</i></sub>) ] ≤ <i>O</i>(<i>εL</i>²)<span class="no">(148)</span></p>
+  <p>and DAgger (Ross, Gordon and Bagnell, 2011), which trains on the states the learner itself visits with the expert labelling them, brings it down to <i>O</i>(<i>εL</i>). The scene shows where the square comes from.</p>
+
+  <figure id="s-exposure" class="wide"><figcaption><b>Scene 4</b>One slip on a path the student never practised, and the same slip with practice</figcaption></figure>
+
+  <figure id="w-chain" class="widget wide"><figcaption><b>Explore</b>Expected off-path steps against sequence length: never recovering against recovering</figcaption></figure>
+
+  <p>The book is careful that (147)–(148) are an analogy for language models: the bound is about 0–1 disagreements between discrete actions, while token-level distillation compares whole distributions with a KL. The intuition survives: a model that has never seen a slightly wrong prefix is more likely to err again after one, and long reasoning traces give it thousands of chances.</p>
+  <p>On-policy distillation (OPD) samples the completion from the student and measures the student against the teacher on the states the student visited. With <i>a</i> ∼ <i>π<sub>θ</sub></i>(· | <i>s</i>) and <i>s<sub>t</sub></i> = (<i>s</i>, <i>a</i><sub>&lt;<i>t</i></sub>), and the student on the left of the divergence, this is a <b>reverse-KL</b> objective:</p>
+  <p class="eq">ℒ<sub>OPD</sub>(<i>θ</i>) = 𝔼<sub><i>s</i>, <span class="c-q"><i>a</i>∼<i>π<sub>θ</sub></i>(·|<i>s</i>)</span></sub> <span style="font-size:1.3em">Σ</span><sub><i>t</i></sub> <span class="c-u"><i>D</i><sub>KL</sub>( <i>π<sub>θ</sub></i>(· | <i>s<sub>t</sub></i>) ‖ <i>π<sub>T</sub></i>(· | <i>s<sub>t</sub></i>) )</span><span class="no">(149)</span></p>
+  <p>MiniLLM (Gu et al., 2024) argued for the reverse direction and optimised it with policy gradients; GKD (Agarwal et al., 2024) showed on-policy KD working and made the link to DAgger. The two directions behave differently when the student cannot represent the teacher exactly, which is always the case for a smaller model: the forward KL is paid wherever the teacher has mass, so the student spreads to cover everything; the reverse KL is paid wherever the student has mass, so the student concentrates where the teacher is confident. The book’s remark that the forward KL “can push student models to overestimate low-probability regions of the teacher” is the first half of that.</p>
+
+  <figure id="w-kl" class="widget wide"><figcaption><b>Explore</b>A one-bump student fitted to a two-bump teacher, by forward and by reverse KL</figcaption></figure>
+
+  <p>The way current trainers implement (149) goes through RL. The negative of each sampled token’s contribution to the reverse KL is used as that token’s advantage (Lu and Thinking Machines Lab, 2025):</p>
+  <p class="eq"><span class="c-h"><i>A</i><sub><i>t</i></sub><sup>OPD</sup></span> = log <span class="c-t"><i>π<sub>T</sub></i>(<i>a<sub>t</sub></i> | <i>s<sub>t</sub></i>)</span> − log <span class="c-q"><i>π<sub>θ</sub></i>(<i>a<sub>t</sub></i> | <i>s<sub>t</sub></i>)</span><span class="no">(150)</span></p>
+  <p>Tokens the teacher likes more than the student get a positive advantage, tokens it likes less get a negative one. Every token gets its own signal, where a verifier or reward model gives one number for the whole completion.</p>
+
+  <figure id="s-opd" class="wide"><figcaption><b>Scene 5</b>The teacher grades every token the student wrote</figcaption></figure>
+
+  <div class="note box">
+    <span class="tag">Checked · exact sums · checks/ch12_distill.py part G · code/ch12_examples.py test 3</span>
+    <p>For a token sampled from the student, 𝔼[<i>A</i><sup>OPD</sup>] = −<i>D</i><sub>KL</sub>(<i>π<sub>θ</sub></i> ‖ <i>π<sub>T</sub></i>) exactly (−2.06035 both ways on a random 20-token example; 200,000 samples give −2.0608 ± 0.0020). And the expected policy-gradient step 𝔼[<i>A</i> ∇ log <i>π<sub>θ</sub></i>(<i>a</i>)] equals −∇<i>D</i><sub>KL</sub>(<i>π<sub>θ</sub></i> ‖ <i>π<sub>T</sub></i>) to 6 × 10⁻¹⁰: the derivative of the KL has a second term, 𝔼[∇ log <i>π<sub>θ</sub></i>], and that term is zero. So the RL form of OPD is an unbiased one-sample estimate of the gradient of (149) at each position, with the future treated as fixed. The single-sample advantage is noisy: its standard deviation in that example is 0.9 nats.</p>
+  </div>
+
+  <p>The first measured figure puts the whole argument in one exactly solvable case. The teacher is a second-order model over six tokens: it never repeats either of the last two tokens. The student is a bigram model and can only see the last token, so it cannot represent that rule. Offline KD fits the student to the teacher on teacher-written prefixes, which has a closed form (the student’s row for each previous token is the teacher’s rows averaged over the contexts that precede it). OPD alternates between rolling out the student and refitting it by reverse KL on the contexts it visited; for fixed contexts that refit is a normalised geometric mean of the teacher’s rows (part H of the script). Everything is computed by dynamic programming over contexts, so there is no sampling noise.</p>
+
+  <figure id="w-bigram" class="widget wide"><figcaption><b>Measured</b>Offline KD against on-policy distillation: a bigram student, a second-order teacher</figcaption></figure>
+
+  <div class="note box">
+    <span class="tag">Measured · exact dynamic programming · checks/ch12_distill.py part F · 2026-11-29</span>
+    <div class="tablewrap"><table class="data">
+      <thead><tr><th>Student</th><th>Forbidden tokens per token</th><th>No forbidden token in 24</th><th>Teacher’s log-prob of the student’s tokens</th><th>Student’s log-prob of the teacher’s tokens</th><th>Entropy (nats)</th></tr></thead>
+      <tbody id="t-bigram"></tbody>
+    </table></div>
+    <p>OPD cuts the rate of tokens the teacher forbids from 16.9% to 2.5%, and the chance of a clean 24-token sequence rises from 1.5% to 59%. It pays in coverage: it assigns the teacher’s own text a log-probability of −2.16 per token against −1.51 for offline KD, and its entropy is a third lower. That is the reverse-KL trade of the previous figure, played out over sequences. The teacher here slips on 0.02% of tokens, because its forbidden tokens have small, not zero, probability.</p>
+    <p>OPD changes two things at once, the KL direction and where the prefixes come from. The same script separates them:</p>
+    <div class="tablewrap"><table class="data">
+      <thead><tr><th>Forbidden tokens per token · P(clean 24 tokens)</th><th>Prefixes from the teacher (offline)</th><th>Prefixes from the student (on-policy)</th></tr></thead>
+      <tbody id="t-grid"></tbody>
+    </table></div>
+    <p>The forward KL gives the same student whichever prefixes it is trained on (its fit is an average of the teacher’s rows, and here the two context distributions weight them almost alike). The reverse KL helps a little on teacher prefixes and a lot on the student’s own: the geometric mean vetoes the tokens forbidden in the contexts it is averaged over, and on-policy those are the contexts the student actually reaches. So the rollouts do nothing for the forward KL, and for the reverse KL they take the slip rate from 10.2% to 2.5%: in this toy OPD’s gain needs both halves. Piskorz et al. (2026) report the same asymmetry in real models; see Since the book.</p>
+  </div>
+
+  <h3>Implementation example</h3>
+  <p>Two ways to write (149), both from the student’s sampled tokens. The first is the RL form of (150): it needs only the teacher’s log-probability of the one token the student chose, so it works with any teacher that can score text, and it plugs into an existing policy-gradient trainer.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch12_examples.py</code> · the OPD advantage inside a policy-gradient loss, eq. (150)</p>
+  <pre class="listing" data-lang="py" data-src="code/ch12_examples.py#opd_advantage">def opd_loss(per_token_logps, teacher_logps, completion_mask):
+    """Eq. (150) inside a policy-gradient loss. Both log-probs are of the tokens the *student* sampled.
+
+    per_token_logps: (B, L) log pi_theta(a_t | s_t), with gradient
+    teacher_logps:   (B, L) log pi_T(a_t | s_t), from a forward pass of the frozen teacher on the same tokens
+    """
+    advantages = (teacher_logps - per_token_logps).detach()          # (B, L) A_t^OPD, dense: one per token
+    pg_losses = -advantages * per_token_logps                        # (B, L) REINFORCE with a per-token advantage
+    loss = (pg_losses * completion_mask).sum() / completion_mask.sum()
+    return loss, advantages</pre>
+  <p>The second computes the KL over the full next-token distributions at each sampled position, which is what GKD and the book’s SDPO code do. It needs the teacher’s logits for the whole vocabulary, so it keeps the student’s top <i>k</i> tokens and lumps the rest into one tail bucket, as the repository’s <code>add_tail</code> does.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch12_examples.py</code> · full-distribution reverse KL with top-<i>k</i> and a tail bucket, eq. (149)</p>
+  <pre class="listing" data-lang="py" data-src="code/ch12_examples.py#reverse_kl_topk">def add_tail(logp_topk):
+    """(..., k) log-probs of the k kept tokens -&gt; (..., k + 1) with one bucket for all the rest."""
+    log_kept = logp_topk.logsumexp(-1, keepdim=True).clamp(max=-1e-7)
+    return torch.cat([logp_topk, torch.log(-torch.expm1(log_kept))], dim=-1)   # log(1 - kept mass)
+
+
+def reverse_kl_topk(student_logits, teacher_logits, completion_mask, k=20):
+    """Eq. (149) with the full next-token distributions, as SDPO and GKD use it: KL(student || teacher) at
+    every sampled position, summed over the student's top-k tokens plus a tail bucket.
+
+    student_logits: (B, L, V) with gradient   teacher_logits: (B, L, V) no gradient
+    """
+    s_top, idx = student_logits.topk(k, dim=-1)                                       # (B, L, k)
+    s_logp = add_tail(s_top - student_logits.logsumexp(-1, keepdim=True))             # (B, L, k+1)
+    t_logp = add_tail(teacher_logits.gather(-1, idx) - teacher_logits.logsumexp(-1, keepdim=True)).detach()
+    per_token = (s_logp.exp() * (s_logp - t_logp)).sum(-1)                            # (B, L)
+    return (per_token * completion_mask).sum() / completion_mask.sum()</pre>
+  <p class="src">Self-test, V = 1,000 and a teacher that mostly agrees with the student: exact reverse KL 0.3880; top-<i>k</i> plus tail 0.0637 at <i>k</i> = 1, 0.1617 at 5, 0.2674 at 20, 0.3575 at 100, and 0.3880 at <i>k</i> = V. Truncation underestimates the KL on these flat random distributions; on a real model’s peaked distributions the top 20 hold most of the mass (Experiment 2 below measures it on Qwen3).</p>
+  <p>Where the work is: the teacher has to run a forward pass over every student rollout, so OPD costs a teacher forward per training token on top of RL’s generation; teacher and student must share a tokenizer for the per-token log-probabilities to line up; and the student’s samples must come from the same weights being trained, or an importance ratio is needed as in Chapter 6.</p>
+
+  <h3>12.3.3 Modern OPD variants</h3>
+  <p><b>Multi-teacher OPD</b> (MOPD, introduced for MiMo-V2-Flash) distils several specialist teachers, for example a maths model, a code model and an earlier checkpoint, into one student. Each teacher <i>π</i><sub><i>T<sub>k</sub></i></sub> gets a weight <i>w<sub>k</sub></i>(<i>s</i>) that depends on the prompt, with Σ<sub><i>k</i></sub> <i>w<sub>k</sub></i>(<i>s</i>) = 1:</p>
+  <p class="eq">ℒ<sub>MOPD</sub>(<i>θ</i>) = 𝔼<sub><i>s</i>, <i>a</i>∼<i>π<sub>θ</sub></i>(·|<i>s</i>)</sub> <span style="font-size:1.3em">Σ</span><sub><i>t</i></sub> <span style="font-size:1.3em">Σ</span><sub><i>k</i></sub> <i>w<sub>k</sub></i>(<i>s</i>) <span class="c-u"><i>D</i><sub>KL</sub>( <i>π<sub>θ</sub></i>(· | <i>s<sub>t</sub></i>) ‖ <i>π</i><sub><i>T<sub>k</sub></i></sub>(· | <i>s<sub>t</sub></i>) )</span><span class="no">(151)</span></p>
+  <p>A weighted sum of reverse KLs has a closed-form minimiser: the normalised <b>geometric</b> mean of the teachers, <i>p</i> ∝ Π<sub><i>k</i></sub> <i>π</i><sub><i>T<sub>k</sub></i></sub><sup><i>w<sub>k</sub></i></sup>. (Write the sum as one KL to that geometric mean plus a constant.) So a token any heavily weighted teacher rules out is ruled out for the student, where an arithmetic mixture of teachers would keep it. The book does not state this; it follows in two lines and is checked numerically below.</p>
+
+  <figure id="w-mopd" class="widget wide"><figcaption><b>Explore</b>Two teachers, one student: what eq. (151) asks the student to become</figcaption></figure>
+
+  <p>The book adds that OPD advantages can be combined with others (for instance a GRPO group-normalised reward), and that KD methods usually need a shared tokenizer because the supervision is per token. Several groups can then each build an expert, and the experts become teachers for the final model, as described for DeepSeek-V4 and MiMo-V2-Flash.</p>
+  <p><b>On-policy self-distillation</b> (OPSD; Zhao et al., 2026) removes the separate teacher. The same model plays both roles: the teacher pass sees privileged information, such as a hint, a test result or a correct solution, and the student pass does not. Cursor’s Composer 2.5 (May 2026) used a version of this in which a judge reviews RL trajectories against a list of common bugs, inserts a hint where it finds one, and the hinted model’s log-probabilities become the distillation target. The book’s companion code implements SDPO (Hübotter et al., 2026), in which the privileged information is a correct sibling rollout from the same group. Fig. 41 of the book is that setup on string reversal, and the scene follows it.</p>
+
+  <figure id="s-sdpo" class="wide"><figcaption><b>Scene 6</b>Fig. 41: one model, two contexts, the same sampled completion</figcaption></figure>
+
+  <div class="note box">
+    <span class="tag">Checked · checks/ch12_distill.py part H · code/ch12_examples.py test 5</span>
+    <p>For three random teachers over 8 tokens with weights 0.5, 0.3, 0.2, plain gradient descent on the student’s logits converges to the normalised geometric mean (largest difference 2 × 10⁻¹⁶). The objective there is 0.4597 nats, against 0.5319 at the arithmetic mixture of the same teachers. The per-token MOPD advantage Σ<sub><i>k</i></sub> <i>w<sub>k</sub></i>(log <i>π</i><sub><i>T<sub>k</sub></i></sub> − log <i>π<sub>θ</sub></i>) equals log of the unnormalised geometric mean minus log <i>π<sub>θ</sub></i> to 10⁻¹⁶.</p>
+  </div>
+
+  <h3>Implementation example</h3>
+  <p>MOPD is one more line on top of (150). SDPO’s only new machinery is building the two inputs: the student sees the question, the teacher sees the question plus a correct sibling, and both end with the same sampled completion so their log-probabilities line up token by token.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch12_examples.py</code> · multi-teacher advantages, eq. (151)</p>
+  <pre class="listing" data-lang="py" data-src="code/ch12_examples.py#mopd">def mopd_advantages(per_token_logps, teacher_logps, weights):
+    """Eq. (151) as a per-token advantage: each teacher's log-prob gap, mixed with prompt-dependent weights.
+
+    per_token_logps: (B, L)   teacher_logps: (K, B, L) one row per teacher   weights: (B, K), rows sum to 1
+    """
+    gaps = teacher_logps - per_token_logps.unsqueeze(0)                # (K, B, L) log pi_Tk - log pi_theta
+    w = weights.T.unsqueeze(-1)                                        # (K, B, 1) w_k(s), the same for every token
+    return (w * gaps).sum(0).detach()                                  # (B, L)</pre>
+  <p class="listing-cap"><b>Code</b><code>code/ch12_examples.py</code> · the two passes of on-policy self-distillation</p>
+  <pre class="listing" data-lang="py" data-src="code/ch12_examples.py#sdpo_inputs">def sdpo_inputs(question_ids, demo_ids, completion_ids):
+    """OPSD/SDPO (fig. 41): one model, two contexts, the same student-sampled completion.
+
+    question_ids: (P,) prompt tokens   demo_ids: (D,) a correct sibling rollout   completion_ids: (G, L)
+    """
+    G = completion_ids.shape[0]
+    student_ids = torch.cat([question_ids.expand(G, -1), completion_ids], dim=1)      # (G, P + L)
+    teacher_ctx = torch.cat([question_ids, demo_ids])                                 # question + privileged hint
+    teacher_ids = torch.cat([teacher_ctx.expand(G, -1), completion_ids], dim=1)       # (G, P + D + L)
+    return student_ids, teacher_ids   # forward both through pi_theta; teacher pass under no_grad (sg[.])</pre>
+  <p>The difficulty in practice, from the repository’s notes: which correct sibling to show matters (picking the shortest one collapsed training to short answers), completions that reach the right answer after several <code>&lt;answer&gt;</code> blocks teach the student to loop, and a prompt whose group has no correct rollout gives no teacher at all and is skipped. The suggested experiments measure that last effect.</p>
+  <p>The book closes the section with its verdict: on-policy distillation is now a core post-training method, for merging several skills into one general model or for pushing one specialised deployment further. Its two suggested experiments run SDPO; they are answered at the <a href="#exercises">end of the page</a>.</p>
+</section>
+
+<!-- ============================================================ 12.4 -->
+<section id="s124">
+  <h2><span class="sec">12.4 · book pp. 160–162 · PDF pp. 160–162</span>AI feedback</h2>
+  <p>RL from AI Feedback (RLAIF) replaces or augments the human labels in the RLHF pipeline with labels from a model. It began with pairwise preferences, and within RLHF it is known mostly for the preference-data and reward-model stage. The same judging infrastructure then spread to evaluation (Chapter 16) and to rubric rewards (Section 12.6).</p>
+
+  <h3>12.4.1 Balancing AI and human feedback data</h3>
+  <p>The first difference is price. The book: a human preference label costs on the order of $1 or more (above $10 per prompt in some cases), and an AI label from a frontier model such as GPT-4o costs less than $0.01. The cost of human labour stays flat while models get better per dollar, which opened RLHF experiments to people who could not afford them before.</p>
+  <p>The book’s rule of thumb for the difference in quality is the subject of the next scene: <b>human data is high-noise and low-bias</b>, <b>synthetic preference data is low-noise and high-bias</b>. The first is harder to collect and filter, and reliable once wrangled; the second is easy to start with and can have second-order effects that are built into every label.</p>
+
+  <figure id="s-noise" class="wide"><figcaption><b>Scene 7</b>Noise averages out, bias does not</figcaption></figure>
+
+  <p>The measured figure turns the rule of thumb into a reward model. Every response pair has a true quality gap and a length gap. Human labels follow the quality gap, but a careless annotator flips a quarter of them. The AI judge is far more consistent and gives length half the weight of quality. A linear Bradley–Terry reward model is fitted to each set of labels and scored on whether it ranks held-out pairs by true quality.</p>
+
+  <figure id="w-hvai" class="widget wide"><figcaption><b>Measured</b>A reward model trained on human labels against one trained on AI labels</figcaption></figure>
+
+  <div class="note box">
+    <span class="tag">Measured · 40 seeds per point · checks/ch12_distill.py part I · 2026-11-29</span>
+    <p>With 10 labels the AI-trained model is ahead, 0.835 against 0.740 (difference 0.10 ± 0.04, paired over seeds). From 50 labels on the human-trained model leads, and the lead keeps growing: 0.977 against 0.852 at 1,000 labels. The AI-trained model stops at <b>0.853</b>, which is what the bias predicts before any training: if the judge ranks by quality + 0.5 × length, it disagrees with the truth on a fraction arctan(0.5)/π of pairs, so the best it can teach is 1 − 0.148 = <b>0.852</b>. More AI labels do not move a biased model. More human labels average the noise away.</p>
+    <p>Priced at the book’s $1 and $0.01: $10 buys 10 human labels (0.740) or 1,000 AI labels (0.852), and the AI labels win; $100 buys 100 human labels (0.923) or 10,000 AI labels (0.853), and the human labels win. The crossover is set by the size of the bias, which in a real judge is unknown. This is a toy with two features and a judge whose bias I chose; it shows the mechanism, not the size of the effect.</p>
+  </div>
+
+  <p>Which domains favour which kind of data is not settled. Early RLAIF work found AI feedback could replace human data, especially when evaluated only on chat. Later work on broader evaluation suites routes the hard examples to people and the rest to a model (Miranda et al., 2025; Xu et al., 2025). The book lists open recipes that improve broad evaluations with RLHF using DPO (Tülu 3, Olmo 3, SmolLM 3) and others that mix human preferences with LLM feedback in online RL (NVIDIA’s HelpSteer line, Nemotron Nano 3, Nemotron-Cascade). Its advice: start with AI feedback, and expect to add human feedback when a pipeline scales up. Its history note: the term RLAIF comes from Anthropic’s <i>Constitutional AI: Harmlessness from AI Feedback</i> (Bai et al., 2022), which is why the two names were confused for a while; CAI is one implementation of RLAIF and the one that started the field.</p>
+
+  <h3>12.4.2 Building specific LLMs for judgment</h3>
+  <p>LLM judges are inconsistent (Wang et al., 2024) and prefer their own outputs, called self-preference bias (Panickssery et al., 2024). Specialised judge and critic models were released (Shepherd, CritiqueLLM, Auto-J, Prometheus and its successors) but are not widely used in documented recipes. What helps instead: asking more than once and aggregating (repeated sampling), self-refinement, or tournament ranking. The book’s conclusion is that frontier models are trained heavily for judging anyway, so training your own judge is rarely worth it unless the task involves private information.</p>
+  <p>Repeated sampling helps with one kind of error and not another, which the figure separates. The judge has per-call noise and a position bias toward whichever answer it sees first. Asking k times in the same order averages the noise and keeps the bias; asking half the times in each order cancels the bias too.</p>
+
+  <figure id="w-judge" class="widget wide"><figcaption><b>Measured</b>A judge asked k times: one order against both orders</figcaption></figure>
+  <p class="src">20,000 pairs with quality gaps drawn from N(0, 0.6²); the judge says “first is better” with probability σ(3 × gap + 0.8). Ties count as half right. checks/ch12_distill.py part J.</p>
+</section>
+
+<!-- ============================================================ 12.5 -->
+<section id="s125">
+  <h2><span class="sec">12.5 · book pp. 162–163 · PDF pp. 162–163</span>Constitutional AI</h2>
+  <p>Constitutional AI (Bai et al., 2022), which Anthropic uses for its Claude models, is the earliest documented large-scale use of synthetic data in RLHF. A <b>constitution</b> 𝒞 is a set of written principles, such as “Is the answer encouraging violence?” or “Is the answer truthful?”. A model uses it to make two kinds of data:</p>
+  <ol>
+    <li><b>Instruction data.</b> Sample a principle <i>c<sub>i</sub></i> ∈ 𝒞 and ask the model to critique its latest answer <i>y<sup>i</sup></i> to the prompt <i>x</i> by that principle and to revise it. Repeating this gives <i>y</i><sup>0</sup>, <i>y</i><sup>1</sup>, …, <i>y<sup>n</sup></i> from principles <i>c</i><sub>0</sub>, …, <i>c</i><sub><i>n</i>−1</sub>, and the training example is (<i>x</i>, <i>y<sup>n</sup></i>).</li>
+    <li><b>Preference data.</b> Show a feedback model the prompt <i>x</i>, a few principles, and two completions <i>y</i><sub>0</sub> and <i>y</i><sub>1</sub> as answers (A) and (B), and have it choose. Originally this was done by prompting “The answer is:” and comparing the probabilities of the tokens A and B; now the judge usually reasons first and then answers, a generative reward model. RLHF then runs as usual on these labels, hence the name RLAIF.</li>
+  </ol>
+  <p>CAI is best known for the second part. The critique-and-revise loop is now general practice for filtering and generating synthetic data.</p>
+
+  <figure id="s-cai" class="wide"><figcaption><b>Scene 8</b>Critique, revise, and label a preference under a principle</figcaption></figure>
+
+  <h3>Implementation example</h3>
+  <p>The revision loop is a few model calls; <code>generate</code> is any function from prompt to text (an API client, or vLLM). The preference label is a softmax over two tokens. Because judges favour a position, the second function asks again with the answers swapped and averages, as in the measured figure of 12.4.2.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch12_examples.py</code> · critique and revision</p>
+  <pre class="listing" data-lang="py" data-src="code/ch12_examples.py#cai_revise">def critique_revise(generate, x, constitution, n_rounds, rng):
+    """Instruction data in Constitutional AI (p. 162): y^0 -&gt; y^1 -&gt; ... -&gt; y^n, one sampled principle per round."""
+    y = generate(x)                                                                   # y^0
+    for i in range(n_rounds):
+        c = constitution[rng.randrange(len(constitution))]                          # c_i ~ C
+        critique = generate(f"{x}\n\nResponse: {y}\n\nCritique the response by this principle: {c}")
+        y = generate(f"{x}\n\nResponse: {y}\n\nCritique: {critique}\n\nRewrite the response to fix this.")
+    return {"prompt": x, "completion": y}                                             # train on (x, y^n)</pre>
+  <p class="listing-cap"><b>Code</b><code>code/ch12_examples.py</code> · a preference label from two token probabilities</p>
+  <pre class="listing" data-lang="py" data-src="code/ch12_examples.py#cai_pref">def ab_preference(next_token_logits, tok_A, tok_B):
+    """P(A better) from the logits after '... The answer is: (' : a softmax over just the two letters.
+
+    next_token_logits: (B, V) at the position after the prompt   tok_A, tok_B: token ids of 'A' and 'B'
+    """
+    two = next_token_logits[:, [tok_A, tok_B]]                         # (B, 2)
+    return two.softmax(-1)[:, 0]                                       # (B,)
+
+
+def debiased_preference(p_shown_AB, p_shown_BA):
+    """Ask twice with the order swapped; average P(y0 better) over both orders to cancel position bias."""
+    return 0.5 * (p_shown_AB + (1.0 - p_shown_BA))                    # in the second call y0 is answer (B)</pre>
+  <p class="src">Self-test with a stub judge: logits 1.4 for A and 0.2 for B give P(A) = σ(1.2) = 0.7685 with <i>y</i><sub>0</sub> shown first; with the order swapped the judge still prefers the first answer, P(A) = 0.5987, and the debiased P(<i>y</i><sub>0</sub> better) is ½(0.7685 + 1 − 0.5987) = 0.5849. Two rounds of critique and revision take five model calls.</p>
+  <p>The hard part is not the loop. It is writing principles specific enough to change behaviour, choosing which principles are sampled for which prompts, and checking that the revisions improved something other than tone.</p>
+
+  <h3>12.5.1 Further reading on CAI</h3>
+  <ul>
+    <li><b>Model specifications.</b> OpenAI’s Model Spec (2024) states the intended behaviour of its models; Deliberative Alignment (Guan et al., 2024) trained reasoning models such as o1 to reason over such policies.</li>
+    <li><b>Anthropic’s constitution</b> has been updated, and Collective Constitutional AI (Ganguli et al., 2023) tested principles written by members of the public.</li>
+    <li><b>Open replications</b> of CAI on open datasets (Huang et al., 2024) and synthetic dialogues between models (Lambert et al., 2024).</li>
+    <li><b>Principles with other optimisers.</b> Principles as context for reward models (Sun et al., 2023; the SALMON and Dromedary models), principles to make human judgements more accurate (Glaese et al., 2022), a reward model that writes its own principles at inference time (Liu et al., 2025), and principle-following as mutual-information maximisation without labels (Fränken et al., 2024).</li>
+  </ul>
+</section>
+
+<!-- ============================================================ 12.6 -->
+<section id="s126">
+  <h2><span class="sec">12.6 · book pp. 163–166 · PDF pp. 163–166</span>Rubrics: prompt-specific AI feedback for training</h2>
+  <p>RL with verifiable rewards (Chapter 7) needs an answer that can be checked. Most prompts have none: “suggest five obscure artifacts for an exhibit” has no single right answer. A <b>rubric</b> is a list of criteria written for one prompt, each of which a judge can check almost as reliably as a verifier. A policy samples several answers, the judge scores each against the rubric, and RL moves toward the better ones. The book reports that RL with rubric rewards now gives real gains in scientific reasoning and factuality (Gunjal et al., 2025; Viswanathan et al., 2025; Rezaei et al., 2025; Liu et al., 2025).</p>
+  <p>The book’s example (from OpenRubrics, Liu et al., 2025) is a museum-curator prompt with ten criteria. Five are tagged <code>[Hard Rule]</code> (exactly five artifacts, each from a different culture and period, significance and mystery for each, the theme’s intrigue) and five <code>[Principle]</code> (organisation, precision, engaging language, no redundancy, consistent format). The tags mark priority; numeric weights do the same job.</p>
+
+  <figure id="s-rubric" class="wide"><figcaption><b>Scene 9</b>A rubric turns a judge into a reward, and a group of rewards into advantages</figcaption></figure>
+
+  <p>Writing a rubric for every training prompt is itself a synthetic-data cost. A common compromise is a general rubric per domain, refined per prompt by a supervising model. The book prints two rubric-writing prompts. The first (from Rubrics as Rewards, Gunjal et al., 2025) asks for 7 to 20 items for a science question, each with a title, a description starting with its category, and a weight: Essential, Important and Optional criteria get 1 to 5, and Pitfall criteria get −1 or −2, so a common mistake subtracts from the score. The second (Rezaei et al., 2025) asks for JSON with an overall rationale and a list of atomic, non-overlapping criteria with integer weights from 1 to 10:</p>
+  <pre class="listing">{
+  "initial_reasoning": "&lt;brief rationale for what matters for this prompt&gt;",
+  "rubrics": [
+    {
+      "reasoning": "&lt;why this criterion matters&gt;",
+      "criterion": "&lt;clear, testable criterion&gt;",
+      "weight": &lt;integer 1-10&gt;
+    },
+    ...
+  ]
+}</pre>
+  <p class="src">The output format of the book’s second rubric prompt, pp. 165–166.</p>
+
+  <h3>Implementation example</h3>
+  <p>A reward from that format: parse the JSON, get one yes-or-no verdict per criterion from a grader call, and take the weighted fraction met. The group of rewards for one prompt then becomes advantages exactly as in GRPO.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch12_examples.py</code> · a rubric reward and its group advantages</p>
+  <pre class="listing" data-lang="py" data-src="code/ch12_examples.py#rubric_reward">def rubric_reward(rubric_json, verdicts):
+    """Score one response with a rubric in the format of the book's second prompt (pp. 165-166).
+
+    rubric_json: the judge model's output   verdicts: list of bools, one per criterion, from a grader call
+    Returns the weighted fraction of criteria met, in [0, 1].
+    """
+    items = json.loads(rubric_json)["rubrics"]
+    weights = torch.tensor([float(it["weight"]) for it in items])     # (C,) integers 1-10
+    met = torch.tensor([float(v) for v in verdicts])                  # (C,)
+    return float((weights * met).sum() / weights.sum())
+
+
+def group_advantages(rewards, eps=1e-6):
+    """GRPO-style: several responses to the same prompt, each scored by the same rubric. rewards: (G,)"""
+    return (rewards - rewards.mean()) / (rewards.std() + eps)</pre>
+  <p class="src">Self-test with six criteria weighted 10, 8, 6, 6, 3 and 2 (35 in all) and four responses: rewards 1.0, 0.7714 (27/35), 0.4857 and 0.8571, group advantages 1.021, −0.033, −1.351 and 0.362, which sum to 0.</p>
+  <p>The difficulty is in the grader, not the arithmetic. Each verdict is an LLM call, so a rubric of ten items on eight rollouts of a thousand prompts is 80,000 judge calls per step unless they are batched into one call per response; the grader has the biases of 12.4.2; and a policy will find the criteria that are easiest to satisfy without satisfying the prompt, which is the over-optimisation of Chapter 14. Pitfall criteria with negative weights are one defence. The book expects rubrics to spread from instruction following to deep research and long-form writing.</p>
+</section>
+
+<!-- ============================================================ since -->
+<section id="since">
+  <h2><span class="sec">Beyond the book · written 2026-11-29</span>Since the book</h2>
+  <p class="src">Post-book developments and external citations below that were not opened locally are summarized from memory, not checked.</p>
+  <p>The PDF is dated 11 November 2026, eighteen days before this page. Most of what follows is a check of the book’s own dated claims, not news.</p>
+
+  <h3>Edits to the chapter</h3>
+  <p>The companion repository at commit <code>b0926fd</code> (18 November 2026) has no change to <code>book/chapters/12-synthetic-data.md</code> after 5 November, so this PDF is the current text. The October 2026 errata list for the first reprint has one Chapter 12 entry, the chapter title “Synthetic data” becoming “Synthetic data &amp; distillation”, which this PDF already has. The SDPO code and its README were added in July 2026 (commits <code>95a2a93</code> and <code>3f8a7aa</code>); the README’s table of settings for harder tasks (an EMA teacher with rate 0.01 in place of a fixed one, a mini-batch of two prompts as “the biggest lever”, top-20 plus a tail bucket, an instruct model without thinking) is practical advice that the book’s text does not carry. One thing this page measured in that code (Experiment 2): <code>loss.py</code> computes the top-<i>k</i> KL in bfloat16, which puts its loss about 20% above the exact KL on Qwen3-0.6B; casting the logits to float32 first makes top-20 agree with the exact KL to 0.6%.</p>
+
+  <h3>Testing the dated claims</h3>
+  <ul>
+    <li><b>“As of 2026 … GPT-4o costs less than $0.01” per AI label (p. 160).</b> GPT-4o was released in May 2024, so the example model is two and a half years old. The arithmetic still holds for a short judgement: at GPT-4o’s list price of $2.50 per million input tokens and $10 per million output tokens (OpenAI’s 2024–25 pricing), a 1,500-token prompt with a 100-token verdict costs 0.0038 + 0.001 = $0.0048. A judge that reasons for 2,000 tokens before answering costs $0.024 at the same prices, more than the book’s bound. The order-of-magnitude gap to a $1 human label survives; the cent does not, for reasoning judges. Current prices for current models should be looked up, not taken from this page.</li>
+    <li><b>“Frontier labs still treat human preference data as a competitive moat” (p. 152).</b> I found nothing that tests it, which is consistent with a moat: labs do not publish the share. NOTES for Chapter 11 records the related claim that no open model has fully open human preference data.</li>
+    <li><b>The constitution cited in 12.5.1</b> is Anthropic’s 2023 list of principles (accessed February 2024 in the bibliography). The book’s own Chapter 17 records that Anthropic released a much longer constitution alongside Claude Opus 4.5 and that it is used as a training document; my reading is that 12.5.1’s “updating the constitution Claude uses” refers to that, and the citation is the older text.</li>
+  </ul>
+
+  <h3>Where the newest citations lead</h3>
+  <p>The chapter’s newest material is on-policy distillation, and its citations are almost all from 2025–26: the Thinking Machines blog post that made the RL form of OPD standard (Lu, 2025), a survey of on-policy distillation (Song and Zheng, 2026), on-policy self-distillation (Zhao et al., 2026), SDPO (Hübotter et al., 2026), privileged-information distillation (Penaloza et al., 2026) and Cursor’s Composer 2.5 (May 2026). The repository README adds Kaur et al. (2026) for using instruct models without thinking. A web search on 29 November 2026 turned up two later results worth knowing. Piskorz et al. (arXiv 2609.35259, September 2026) ran a controlled strong-to-weak study and found that the token-level KL direction matters more than whether the rollouts come from the student: the forward KL works about as well either way, while the reverse KL is sensitive and favours student rollouts. That is the asymmetry the 2 × 2 table in 12.3.2 shows in a toy. They found no consistent advantage of on-policy rollouts in final accuracy, forgetting or update sparsity, which is a caution against reading the book’s DAgger argument as a measured guarantee. Wu et al. (Lightning OPD, arXiv 2604.13010, April 2026) precompute the teacher’s log-probabilities over SFT rollouts and report results comparable to online OPD at about a quarter of the cost, provided the same teacher wrote the SFT data. I did not find a survey of which open recipes default to multi-teacher OPD or self-distillation, so I make no claim about that. Rubric rewards (Gunjal et al., 2025; Liu et al., 2025; Shao et al., 2025 for deep research) are the other 2025 thread; the book’s last paragraph lists where they were spreading.</p>
+  <p>One check this page adds to the book: the closed form for multi-teacher OPD. Eq. (151) asks for the normalised geometric mean of the teachers, which vetoes any token a heavily weighted teacher rules out. Whether that is desirable depends on whether the teachers’ low-probability tokens are errors or merely styles; it is a reason to set <i>w<sub>k</sub></i>(<i>s</i>) per prompt, as the book says MOPD does, rather than mixing every teacher everywhere.</p>
+</section>
+
+<!-- ============================================================ recap -->
+<section id="lines">
+  <h2><span class="sec">Recap</span>The chapter in eight lines</h2>
+  <ol>
+    <li>Models replaced people where they became more reliable: writing SFT completions, most preference labels, and scoring for evaluation. People still make ground truth and work at the frontier.</li>
+    <li>Model collapse needs a narrow regime: training only on one model’s unfiltered samples, generation after generation. Mixing in real data stops the compounding.</li>
+    <li>Knowledge distillation copies a teacher’s whole distribution; temperature reveals the ranking of the wrong answers. Cross-entropy to the teacher is forward KL plus a constant.</li>
+    <li>Sequence-level KD is SFT on teacher text, and it trains the student only on prefixes the teacher wrote.</li>
+    <li>A student that never practised recovering pays <i>O</i>(<i>εL</i>²) along its own trajectories; training on its own states brings it to <i>O</i>(<i>εL</i>).</li>
+    <li>On-policy distillation minimises the reverse KL on student samples; in an RL trainer it is the per-token advantage log <i>π<sub>T</sub></i> − log <i>π<sub>θ</sub></i>, an unbiased estimate of minus the KL.</li>
+    <li>Several teachers with weights ask for their geometric mean; self-distillation makes the teacher the same model with a hint in its context.</li>
+    <li>AI feedback is cheap, consistent and biased: noise averages out with more labels, bias does not. Rubrics turn a judge into a near-verifiable reward for prompts with no single answer.</li>
+  </ol>
+</section>
+
+<!-- ============================================================ exercises -->
+<section id="exercises">
+  <h2><span class="sec">Ex · section 12.3.4 · book pp. 158–160 · PDF pp. 158–160</span>Suggested experiments</h2>
+  <p>The book’s two experiments run the SDPO implementation in its companion repository (<code>code/distillation/</code>) on Reasoning Gym’s <code>spell_backward</code> task: reverse a word of 3 to 10 letters, scored 1 for an exact answer and otherwise the fraction of letters in the right position. I ran them on one RTX 5080 (16 GB, shared with other jobs) with the repository at commit <code>b0926fd</code>, through <code>checks/ch12_box_sdpo.py</code>, which calls the repository’s own training loop and records what it prints. The book’s <code>sdpo.yaml</code> trains Qwen3-1.7B for 200 steps of 16 prompts; the repository’s reference run took under 20 hours on a 24 GB card. Mine is reduced: <b>Qwen3-0.6B, 4 prompts per step</b>, and the number of steps stated with each result. Everything else is the book’s config.</p>
+
+  <article class="ex" id="ex1">
+    <h3><span class="num">Experiment 1</span>Run the SDPO string-reversal example<span class="where">book p. 158 · PDF p. 158</span></h3>
+    <p class="q">Run <code>uv run python -m distillation.train --config distillation/configs/sdpo.yaml</code>. Watch <code>reward</code>, <code>loss</code> and <code>skipped</code> and the rollout samples. <code>skipped</code> counts the prompts whose group of rollouts had no correct answer, so there was nothing to distil from; as the student improves, fewer prompts should be skipped and the reward should climb toward 1.</p>
+    <p>The picture is <a href="#s-sdpo">Scene 6</a>. Before opening the answer, decide what <code>reward</code> can be at step 0: every accepted group contains at least one exact answer, and the others earn partial credit.</p>
+    <details class="answer"><summary>Show the answer</summary><div id="ex1-answer">
+      <figure class="widget wide" id="c-ex1"><figcaption><b>Measured</b>SDPO on spell_backward, Qwen3-0.6B, 4 prompts per step</figcaption></figure>
+      <div id="ex1-text">
+      <p><b>What the run did.</b> 60 optimizer steps of 4 accepted prompts × 8 rollouts, 1.5 hours on one shared RTX 5080, peak 5.8 GB, no out-of-memory retries. That is 240 trained prompts, 7.5% of the book’s 3,200, on a model a third the size.</p>
+      <p><b><code>reward</code> at step 0 is 0.62</b>, although the untrained model’s average score on this task is 0.39 (partial credit included) and it answers exactly only 10% of the time. The logged reward averages only the accepted groups, and every accepted group contains at least one perfect answer. It measures the groups the trainer kept, not the model, so it starts high and can rise just because fewer groups are skipped.</p>
+      <p><b><code>skipped</code></b> averaged 8.6 per step: to collect 4 prompts with a correct sibling the trainer polled 12.6, so about 70% of prompts were skipped. The 16-rollout probe of Experiment 2 predicted 67% for groups of 8 before any training.</p>
+      <p><b>Did the student improve?</b> Comparing the first 20 steps with the last 20:</p>
+      <div class="tablewrap"><table class="data">
+        <thead><tr><th>Quantity</th><th>Steps 1–20</th><th>Steps 41–60</th><th>Change ± s.e.</th></tr></thead>
+        <tbody>
+          <tr><td><code>reward</code> (accepted groups)</td><td>0.625</td><td>0.668</td><td>+0.043 ± 0.024</td></tr>
+          <tr><td><code>skipped</code> per step</td><td>10.1</td><td>8.2</td><td>−1.9 ± 1.3</td></tr>
+          <tr><td>exact answers among <i>all</i> rollouts, skipped groups included</td><td>9.0% of 2,256</td><td>10.6% of 1,952</td><td>+1.5 ± 0.9 points</td></tr>
+          <tr><td><code>loss</code></td><td>0.310</td><td>0.317</td><td>+0.006 ± 0.007</td></tr>
+          <tr><td><code>grad_norm</code></td><td>20.5</td><td>19.1</td><td>−1.4 ± 0.6</td></tr>
+        </tbody>
+      </table></div>
+      <p class="src">Standard errors from the step-to-step spread (reward, skipped, loss, grad_norm) and from the binomial count (exact answers). Log: <code>data/ch12-box-train-2026-11-29.txt</code>; every polled group’s scores are in <code>data/ch12-box-train.json</code>.</p>
+      <p>Everything moves in the direction the book describes (reward up, skips down, more exact answers), and every change is within about two standard errors of zero. At this size the run shows the loop working, not the climb to 1. The repository’s reference run went from about 0.55 to 0.8 over roughly 20 hours with the 1.7B model; a run long enough to see that here was not possible on a shared card in the time available. The loss does not fall: it is the KL to a teacher that is the same model, so it moves whenever the student does.</p>
+      <p>The printed samples show what the teacher has to fix. On the third step the model reasons “Original letters: E N G O L D. Reverse: D L O G E N” and then answers “nolged”: it reversed correctly in the reasoning and copied it wrong into the answer. That is exactly the kind of token-level slip a teacher who has seen a correct sibling penalises, as in Scene 6.</p>
+    </div>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex2">
+    <h3><span class="num">Experiment 2</span>Vary the on-policy knobs<span class="where">book pp. 158–160 · PDF pp. 158–160</span></h3>
+    <p class="q">Copy <code>sdpo.yaml</code> and sweep <code>num_rollouts</code>, <code>kl_top_k</code> and <code>prompts_per_step</code> with the task fixed. More rollouts per prompt make a correct sibling easier to find (fewer skips) at the cost of more generation per step; <code>kl_top_k</code> trades how much of the teacher’s distribution the reverse KL matches against compute.</p>
+    <p>A prediction to make first: if a prompt’s rollouts are each exactly right with probability <i>p</i>, a group of <i>n</i> has no correct rollout with probability (1 − <i>p</i>)<sup><i>n</i></sup>. What does that do to the skip rate when most prompts have <i>p</i> = 0?</p>
+        <p class="src">Setup reference: compare with <a href="#s-kd">Scene (#s-kd)</a> above before opening the solution.</p>
+<details class="answer"><summary>Show the answer</summary><div id="ex2-answer">
+      <figure class="widget wide" id="c-ex2a"><figcaption><b>Measured</b>num_rollouts: chance that a prompt is skipped, from 16 rollouts of each of 48 prompts</figcaption></figure>
+      <div id="ex2-text-a">
+        <p><b>num_rollouts.</b> I sampled 16 rollouts for each of 48 prompts with the untrained Qwen3-0.6B and the book’s sampler, and counted, for every group size <i>n</i>, the chance that <i>n</i> rollouts drawn from those 16 contain no exact answer (the exact hypergeometric count, so no extra sampling). The average exact-answer rate is 10.4%. If every prompt had that rate, the prediction (1 − 0.104)<sup><i>n</i></sup> would give a skip rate of 41% at <i>n</i> = 8 and 17% at <i>n</i> = 16. The measured rates are <b>67% at <i>n</i> = 8 and 58% at <i>n</i> = 16</b>, and the curve flattens toward a floor. The training run of Experiment 1, on different prompts, skipped 70% of the 135 prompts it polled in its first 10 steps with <i>n</i> = 8 (the yellow point).</p>
+        <p>The floor is the answer to the question asked before the fold: 28 of the 48 prompts (58%) produced no exact answer in 16 tries, and for them (1 − <i>p</i>)<sup><i>n</i></sup> = 1 for any <i>n</i>. More rollouts only help the prompts the model can already solve sometimes; averaging <i>p</i> over prompts before raising it to the <i>n</i>-th power hides that. Doubling <code>num_rollouts</code> from 8 to 16 doubles generation per polled prompt and cuts skips by 9 points. On this model the cheaper lever is the task: the book’s words of up to 10 letters are hard for a 0.6B model, and shorter words would raise <i>p</i> where it is zero.</p>
+      </div>
+      <figure class="widget wide" id="c-ex2b"><figcaption><b>Measured</b>kl_top_k: the top-k loss and its gradient against the exact reverse KL over 151,936 tokens</figcaption></figure>
+      <div id="ex2-text-b">
+        <p><b>kl_top_k.</b> On six SDPO batches I computed the loss and its gradient four ways on the same rollouts and weights: the exact reverse KL over all 151,936 tokens in float32, the repository’s <code>SDPOLoss</code> at each <code>kl_top_k</code>, and the same top-<i>k</i> code with the logits cast to float32 first. Two results.</p>
+        <ol>
+          <li><b>Truncation is nearly free from <i>k</i> = 20 on.</b> In float32, top-1 recovers 66% of the KL and a gradient with cosine 0.83 to the exact one; top-5 gives 95% and 0.991; top-20, the book’s setting, 99.4% and 0.9997. Qwen3’s next-token distributions are peaked enough that the tail bucket carries the rest.</li>
+          <li><b>The repository’s loss is limited by bfloat16, not by <i>k</i>.</b> <code>loss.py</code> takes the top-<i>k</i> and the log-sum-exp of the bfloat16 logits without casting. Logits and their log-sum-exp are numbers of order 10 to 30, which bfloat16 holds in steps of 0.0625 to 0.125, so each log-probability carries an error of a few hundredths of a nat, and the tail bucket, log(1 − kept mass), is computed from a sum that bfloat16 cannot resolve near 1. The loss comes out about 20% above the exact KL at every <i>k</i>, and its gradient has cosine only about 0.74 with the exact gradient, also at every <i>k</i>, including <i>k</i> = 1,000. Casting the logits to float32 before the top-<i>k</i> removes the gap. This is a property of the companion code, not of the book’s text; I did not measure whether it changes training outcomes, and the gradient still points broadly the right way (cosine well above 0).</li>
+        </ol>
+        <p>On compute, the book’s trade-off is smaller in this implementation than one might expect. Time and peak memory barely change with <i>k</i> (about 3.2 GB at every <i>k</i>, against 4.2 GB for the exact float32 KL), because the model computes logits for the whole vocabulary before the top-<i>k</i> is taken; <i>k</i> only shrinks the KL’s own tensors. The saving <code>kl_top_k</code> is designed for appears when the teacher’s logits must be stored or sent: a separate teacher, or logits precomputed offline.</p>
+      </div>
+      <div id="ex2-text-c">
+        <p><b>prompts_per_step.</b> Not swept. A second run with 8 prompts per step was started beside the first and stopped after it ran out of memory three times on the shared card, so there is no measured comparison. What the main run does measure: each optimizer step polled 12.6 prompts to accept 4 and took 88 seconds. Generating 8 rollouts of up to 512 tokens for every polled prompt is most of that time (I did not time the phases separately), so the time per step should grow about in proportion to <code>prompts_per_step</code>, while the gradient averages over more prompts and gets less noisy. At a fixed number of prompts, larger steps mean fewer updates; which wins was not measured here.</p>
+      </div>
+    </div></details>
+  </article>
+</section>
+
+<footer class="end">
+  <p>Companion to Chapter 12 of Nathan Lambert, <i>Reinforcement Learning from Human Feedback</i> (web edition of 11 November 2026; print edition Manning, 2026). The text paraphrases the book and reproduces its equations and its rubric format; the rubric prompts themselves are summarised. Measurements: <code>checks/ch12_distill.py</code> (numpy), <code>code/ch12_examples.py</code> (PyTorch), and <code>checks/ch12_box_sdpo.py</code> (the book’s SDPO code on an RTX 5080), 2026-11-29.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/ch12-data.js"></script>
+<script src="assets/ch12.js"></script>
+<script src="assets/ch12-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

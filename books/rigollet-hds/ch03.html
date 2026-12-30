@@ -1,0 +1,327 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>HDS notes Chapter 3 Companion</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>HDS notes</b> · Chapter 3</a>
+  <nav aria-label="Sections">
+    <a href="#model"><span>3</span>The model</a>
+    <a href="#oracle"><span>3.1</span>Oracle inequalities</a>
+    <a href="#nonpar"><span>3.2</span>Nonparametric regression</a>
+    <a href="#since"><span>+</span>Since the notes</a>
+    <a href="#recap"><span>≡</span>Recap</a>
+    <a href="#exercises"><span>3.3</span>Problems</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Rigollet, High-Dimensional Statistics, MIT 18.S997 lecture notes (Spring 2015, version of July 14, 2015) · Chapter 3 · book pp. 60–80 · PDF pp. 67–87</p>
+  <h1>Misspecified linear models: oracle inequalities and smooth regression</h1>
+  <p class="lede">Chapter 2 assumed the regression function was exactly linear. Chapter 3 drops that assumption and asks what least squares, BIC and the Lasso still guarantee when the truth lies outside every model they fit. The answer is an oracle inequality: up to a constant factor and a remainder term, the estimator does as well as the best member of its class, a member only someone who knew <i>f</i> could pick. The second half turns the bound into a rate. If <i>f</i> is smooth, a Fourier dictionary approximates it well, and the projection estimator, with its cut-off chosen from the smoothness β, reaches <i>n</i><sup>−2β/(2β+1)</sup> on a regular design; thresholding reaches the same rate up to a logarithm without knowing β. This page measures these statements on seeded models stated below.</p>
+  <p class="thesis"><span class="c-bad">MSE(<i>ϕ</i><sub>θ̂</sub>)</span> ≤ <i>C</i> inf<sub>θ∈<i>K</i></sub> <span class="c-t">MSE(<i>ϕ</i><sub>θ</sub>)</span> + <span class="c-r">φ<sub><i>n</i>,<i>M</i></sub>(<i>K</i>)</span>
+    <small>An oracle inequality (Definition 3.2, book p. 62): the risk of the estimator against the risk of the best dictionary combination in <i>K</i>, plus a remainder that shrinks with <i>n</i>. With <i>C</i> = 1 it is sometimes called exact.</small></p>
+  <p>Every scene can be played, stepped or scrubbed. <b>Play</b> runs it; <b>Next</b> and <b>Back</b> move one idea at a time. Colours follow the key of this book: <span class="c-t">the truth is teal</span> (<i>f</i>, θ*, and the oracle <i>ϕ</i><sub>θ̄</sub> drawn dashed), <span class="c-q">estimators are blue</span> (<i>ϕ</i><sub>θ̂</sub>, θ̂<sup>bic</sup>, θ̂<sup>𝓛</sup>), <span class="c-e">observations are pink</span> (<i>Y<sub>i</sub></i>, the coefficients <i>y<sub>j</sub></i>), <span class="c-pi">noise is rose</span> (ε, σ²<i>M</i>/<i>n</i>), <span class="c-r">a bound or rate is gold</span>, <span class="c-bad">the error actually made is red</span>, <span class="c-n">sizes and counts are green</span> (<i>n</i>, <i>M</i>, <i>k</i>), <span class="c-u">what you dial is lavender</span> (τ, the cut-off <i>M</i>), and <span class="c-a">yellow marks the item in focus</span>. Dictionaries and bases are white.</p>
+  <div class="note box"><span class="tag">The models used on this page</span><p>Chapter 3 uses no data set; its only figure, the Haar wavelet of Figure 3.1, is a diagram. Every experiment is a seeded model of this page, named where it is used: a near-step <span class="c-t"><i>f</i>(<i>x</i>) = 1.2 tanh(10(<i>x</i> − 0.45))</span> fitted by Legendre polynomials (<i>n</i> = 60, σ = 0.5); a trigonometric signal with six strong harmonics and a sawtooth tail on the regular design (<i>n</i> = 1024, σ = 0.5); a Rademacher dictionary for Maurey's argument (<i>n</i> = 100, <i>M</i> = 200); and two trigonometric sums of 4096 terms whose coefficients decay at nearly the slowest rate that smoothness β = 1 or 2 allows (σ = 0.5, <i>n</i> from 64 to 1,048,576). The numbers below come from <code>checks/ch03_misspec.py</code> (seed 20261210; Python 3, numpy 2.5.5, scipy 1.18.1, scikit-learn 1.9.1, on a MacBook with Apple silicon, 2026-12-25; log <code>data/ch03-misspec-2026-12-25.txt</code>), those about the listings from the self-test of <code>code/ch03_examples.py</code>. A "±" is one standard error of a mean over the samples.</p></div>
+  <ol class="roadmap">
+    <li><a href="#model"><span class="n">3</span><span>The model<small>Model (3.1), MSE against <i>f</i>, the four estimators of Chapter 2 on a dictionary</small></span></a></li>
+    <li><a href="#oracle"><span class="n">3.1</span><span>Oracle inequalities<small>Exact oracle inequality for least squares, sparse oracle inequalities for BIC and the Lasso, Maurey's argument</small></span></a></li>
+    <li><a href="#nonpar"><span class="n">3.2</span><span>Nonparametric regression<small>Fourier and Haar, Sobolev classes and ellipsoids, integrated squared error and the rate, adaptive estimation</small></span></a></li>
+    <li><a href="#exercises"><span class="n">3.3</span><span>Problem set<small>Problems 3.1–3.5 with worked answers</small></span></a></li>
+  </ol>
+</header>
+
+<section id="model">
+  <h2><span class="sec">3 · book p. 60 · PDF p. 67</span>The model</h2>
+  <p>Throughout the chapter the data follow the general regression model</p>
+  <p class="eq"><span class="c-e"><i>Y<sub>i</sub></i></span> = <span class="c-t"><i>f</i>(<i>X<sub>i</sub></i>)</span> + <span class="c-pi">ε<sub><i>i</i></sub></span>, &nbsp; <i>i</i> = 1, …, <span class="c-n"><i>n</i></span>, &nbsp; ε ∼ subG<sub><i>n</i></sub>(σ²),<span class="no">(3.1)</span></p>
+  <p>with no shape imposed on <i>f</i>. For fixed design, a function <i>g</i> is identified with its vector of values <i>g</i> = (<i>g</i>(<i>X</i><sub>1</sub>), …, <i>g</i>(<i>X<sub>n</sub></i>))<sup>⊤</sup>, and an estimator is judged by MSE(<i>f̂</i>) = (1/<i>n</i>)|<i>f̂</i> − <i>f</i>|²<sub>2</sub>. The risk is measured against <i>f</i>, not against a parameter, since there may be no true parameter at all. With nothing assumed about <i>f</i>, no estimator can be consistent for every <i>f</i>, so the chapter compares each estimator with the best it could have done inside its own class. The <a href="ch00.html#s-pythag">Introduction's Scene 6</a> drew that comparison for a straight line fitted to a sine; this chapter proves it for least squares, BIC and the Lasso and then makes the class grow with <i>n</i>.</p>
+</section>
+
+<section id="oracle">
+  <h2><span class="sec">3.1 · book pp. 61–69 · PDF pp. 68–76</span>Oracle inequalities</h2>
+
+  <h3 id="dict">Dictionaries and oracles</h3>
+  <p>An oracle is a quantity built from the unknown <i>f</i> but restricted to a given form: in effect the estimator of a family that has seen infinitely many observations. Instead of linear functions <i>x</i><sup>⊤</sup>θ, the notes fit combinations of a <b>dictionary</b> ℋ = {<i>ϕ</i><sub>1</sub>, …, <i>ϕ</i><sub><i>M</i></sub>} of functions,</p>
+  <p class="eq"><i>f</i> ≈ <i>ϕ</i><sub>θ</sub> := Σ<sub><i>j</i>=1</sub><sup><i>M</i></sup> θ<sub><i>j</i></sub><i>ϕ</i><sub><i>j</i></sub>,</p>
+  <p>and <i>X</i> need not live in ℝ<sup><i>d</i></sup> any more. Remark 3.1 recovers the linear model with <i>M</i> = <i>d</i> and <i>ϕ</i><sub><i>j</i></sub>(<i>X</i>) = <i>X</i><sup>(<i>j</i>)</sup>. The four estimators of Chapter 2 keep their form with <i>ϕ</i><sub>θ</sub>(<i>X<sub>i</sub></i>) in place of <i>X<sub>i</sub></i><sup>⊤</sup>θ: least squares θ̂<sup>ls</sup> (3.2), least squares constrained to <i>K</i> ⊂ ℝ<sup><i>M</i></sup>, BIC with penalty τ²|θ|<sub>0</sub> (3.3), and the Lasso with penalty 2τ|θ|<sub>1</sub> (3.4). Definition 3.2 names the oracle on <i>K</i>: <i>ϕ</i><sub>θ̄</sub> with <i>R</i>(<i>ϕ</i><sub>θ̄</sub>) ≤ <i>R</i>(<i>ϕ</i><sub>θ</sub>) for all θ ∈ <i>K</i>, and an oracle inequality is the bound on the hero line, in expectation or with probability 1 − δ.</p>
+  <figure id="s-oracle" class="wide"><figcaption><b>Scene 1</b>A near-step function, a polynomial dictionary, its oracle and the least squares fit</figcaption></figure>
+
+  <h3 id="ls">Oracle inequality for the least squares estimator</h3>
+  <div class="note box"><span class="tag">Theorem 3.3 · book p. 62</span><p>Under (3.1) with ε ∼ subG<sub><i>n</i></sub>(σ²), the least squares estimator satisfies, for a numerical constant <i>C</i> and with probability at least 1 − δ, MSE(<i>ϕ</i><sub>θ̂<sup>ls</sup></sub>) ≤ inf<sub>θ∈ℝ<sup><i>M</i></sup></sub> MSE(<i>ϕ</i><sub>θ</sub>) + <i>C</i>σ²(<i>M</i>/<i>n</i>) log(1/δ). The factor in front of the oracle risk is 1: the inequality is exact.</p></div>
+  <p>The proof is three lines. By definition |<i>Y</i> − <i>ϕ</i><sub>θ̂</sub>|² ≤ |<i>Y</i> − <i>ϕ</i><sub>θ̄</sub>|², where <i>ϕ</i><sub>θ̄</sub> is the orthogonal projection of <i>f</i> onto the span of the dictionary on the design; substituting <i>Y</i> = <i>f</i> + ε gives |<i>f</i> − <i>ϕ</i><sub>θ̂</sub>|² ≤ |<i>f</i> − <i>ϕ</i><sub>θ̄</sub>|² + 2ε<sup>⊤</sup>(<i>ϕ</i><sub>θ̂</sub> − <i>ϕ</i><sub>θ̄</sub>). Pythagoras turns the left minus the first right term into |<i>ϕ</i><sub>θ̂</sub> − <i>ϕ</i><sub>θ̄</sub>|², and the sup over a unit ball of an <i>M</i>-dimensional space, exactly as after (2.5) in Chapter 2, bounds that, once divided by <i>n</i>, by σ²<i>M</i>/<i>n</i> up to a constant and the log(1/δ) term. Problem 3.1 below asks for the version in expectation.</p>
+  <figure id="s-lsoracle" class="wide"><figcaption><b>Scene 2</b>Theorem 3.3 measured: approximation error plus σ²M/n, and the M that balances them</figcaption></figure>
+  <h4>Implementation example</h4>
+  <p class="listing-cap">Least squares over a dictionary and the chapter's risk (<code>code/ch03_examples.py</code>).</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03_examples.py#dictionary">def fit_dictionary(Phi, Y):
+    """Least squares over a dictionary, (3.2).
+    Phi[i, j] = phi_j(X_i), shape (n, M). Returns theta (M,) and the fitted
+    vector Phi @ theta (n,), the projection of Y onto the column span.
+    lstsq goes through an SVD, so a rank-deficient Phi is fine."""
+    theta, *_ = np.linalg.lstsq(Phi, Y, rcond=None)
+    return theta, Phi @ theta
+
+
+def mse(f_vec, g_vec):
+    """MSE(g) = |f - g|_2^2 / n on the design points.
+    The chapter's risk, measured against f, not theta*."""
+    return float(np.mean((f_vec - g_vec) ** 2))</pre>
+  <p>The hard part in practice is the dictionary, not the solver. A dictionary with nearly collinear columns, such as monomials of high degree, makes <code>Phi</code> badly conditioned. On the 60 points of Scene 1 with <i>M</i> = 16, the condition number is 5.6 for Legendre polynomials and 2.1 × 10<sup>11</sup> for the monomials that span the same space: the two fitted vectors agree to 2 × 10<sup>−7</sup>, but the largest coefficient is 1.03 in one basis and 6.7 × 10<sup>8</sup> in the other. That is harmless for the chapter, whose risk only involves <i>ϕ</i><sub>θ̂</sub>; it matters to anyone who reads the coefficients.</p>
+
+  <h3 id="bic">Sparse oracle inequality for the BIC estimator</h3>
+  <div class="note box"><span class="tag">Theorem 3.4 · book p. 63</span><p>Under (3.1) with ε ∼ subG<sub><i>n</i></sub>(σ²), the BIC estimator with τ² = 16σ² log(6e<i>M</i>)/(α<i>n</i>), α ∈ (0, 1), satisfies with probability at least 1 − δ</p>
+  <p class="eq">MSE(<i>ϕ</i><sub>θ̂<sup>bic</sup></sub>) ≤ inf<sub>θ∈ℝ<sup><i>M</i></sup></sub> { <span class="fr"><span>1 + α</span><span>1 − α</span></span> MSE(<i>ϕ</i><sub>θ</sub>) + <span class="fr"><span><i>C</i>σ²</span><span>α(1 − α)<i>n</i></span></span> |θ|<sub>0</sub> log(e<i>M</i>) }<br>+ <span class="fr"><span><i>C</i>σ²</span><span>α(1 − α)<i>n</i></span></span> log(1/δ).<span class="no">(3.5)</span></p></div>
+  <p>The proof starts as for Theorem 2.14: the BIC objective at θ̂<sup>bic</sup> is at most its value at any θ. Young's inequality 2<i>ab</i> ≤ (2/α)<i>a</i>² + (α/2)<i>b</i>² splits the noise term, and the triangle inequality puts the approximation error of θ back on the right with the factor (1 + α)/(1 − α), which is why this inequality is not exact. Read as a whole, it says that BIC <b>mimics the best trade-off</b> between how well a combination approximates <i>f</i> and how many dictionary elements it uses. If the linear model happens to be correct, the first term vanishes at θ* and Chapter 2's rate returns.</p>
+  <figure id="s-bic" class="wide"><figcaption><b>Scene 3</b>BIC on an orthonormal design is hard thresholding: its risk against the best sparsity trade-off</figcaption></figure>
+
+  <h3 id="lasso">Sparse oracle inequality for the Lasso</h3>
+  <p>For the Lasso the design must be incoherent. The design matrix is now Φ with Φ<sub><i>i</i>,<i>j</i></sub> = <i>ϕ</i><sub><i>j</i></sub>(<i>X<sub>i</sub></i>), and INC(<i>k</i>) asks |Φ<sup>⊤</sup>Φ/<i>n</i> − <i>I</i>|<sub>∞</sub> ≤ 1/(14<i>k</i>) (book p. 53).</p>
+  <div class="note box"><span class="tag">Theorem 3.5 · book pp. 64–65</span><p>If Φ satisfies INC(<i>k</i>), the Lasso with 2τ = 8σ√(2 log(2<i>M</i>)/<i>n</i>) + 8σ√(2 log(1/δ)/<i>n</i>) (3.6) satisfies the same inequality as Theorem 3.4 with the infimum taken over θ with |θ|<sub>0</sub> ≤ <i>k</i>, with probability at least 1 − δ.</p></div>
+  <p>The proof adds τ|θ̂<sup>𝓛</sup> − θ|<sub>1</sub> to both sides of the basic inequality (3.7), bounds the noise term by Hölder's inequality on an event of probability 1 − δ, and lands on 4<i>n</i>τ|θ̂<sup>𝓛</sup><sub><i>S</i></sub> − θ<sub><i>S</i></sub>|<sub>1</sub> (3.8), with <i>S</i> the support of θ. Either the Lasso already beats θ, or θ̂<sup>𝓛</sup> − θ lies in the cone of Chapter 2, where Cauchy–Schwarz and Lemma 2.17 bound |θ̂<sup>𝓛</sup><sub><i>S</i></sub> − θ<sub><i>S</i></sub>|<sub>1</sub> by the prediction norm. Young's inequality finishes it. On the regular design of Section 3.2 the condition ORT, Φ<sup>⊤</sup>Φ = <i>nI</i>, holds, so INC(<i>k</i>) holds for every <i>k</i>, and the two estimators become thresholding rules: BIC keeps <i>y<sub>j</sub></i> when <i>y<sub>j</sub></i>² &gt; τ², the Lasso sets <i>y<sub>j</sub></i> to 0 when |<i>y<sub>j</sub></i>| ≤ τ and moves it by τ towards 0 otherwise.</p>
+  <figure id="s-lasso" class="wide"><figcaption><b>Scene 4</b>Hard against soft thresholding: risk as a function of τ, and where the notes' τ land</figcaption></figure>
+
+  <h3 id="maurey">Maurey's argument</h3>
+  <p>Theorem 3.4 is useless when no sparse θ approximates <i>f</i>. Nobody believes in exactly sparse vectors; Zipf's law suggests coefficients that decay polynomially once sorted, as when |θ|<sub>1</sub> is small. For those the Lasso keeps its slow rate (Problem 3.2), and Maurey's argument, published by Pisier in 1981, shows that a small ℓ<sub>1</sub> norm already implies a good sparse approximation.</p>
+  <div class="note box"><span class="tag">Theorem 3.6 · book p. 66</span><p>If max<sub><i>j</i></sub> |<i>ϕ</i><sub><i>j</i></sub>|<sub>2</sub> ≤ <i>D</i>√<i>n</i>, then for every integer 1 ≤ <i>k</i> ≤ <i>M</i> and every <i>R</i> &gt; 0,</p>
+  <p class="eq">min<sub>|θ|<sub>0</sub> ≤ 2<i>k</i></sub> MSE(<i>ϕ</i><sub>θ</sub>) ≤ min<sub>|θ|<sub>1</sub> ≤ <i>R</i></sub> MSE(<i>ϕ</i><sub>θ</sub>) + <span class="c-r"><span class="fr"><span><i>D</i>²<i>R</i>²</span><span><i>k</i></span></span></span>.</p></div>
+  <p>The proof is probabilistic. Take the ℓ<sub>1</sub>-ball oracle θ̄, sort its coordinates, keep the <i>k</i> largest as θ<sup>(1)</sup>, and call the rest θ<sup>(2)</sup>. A random vector <i>U</i> equals <i>R</i> sign(θ<sub><i>j</i></sub>)<i>ϕ</i><sub><i>j</i></sub> with probability |θ<sub><i>j</i></sub><sup>(2)</sup>|/<i>R</i> and 0 otherwise, so 𝔼<i>U</i> = <i>ϕ</i><sub>θ<sup>(2)</sup></sub> and |<i>U</i>|<sub>2</sub> ≤ <i>RD</i>√<i>n</i>. The average <i>Ū</i> of <i>k</i> independent copies is a <i>k</i>-sparse combination whose variance is at most (<i>RD</i>√<i>n</i>)²/<i>k</i>. Some draw must do at least as well as the average, and θ<sup>(1)</sup> plus that draw has at most 2<i>k</i> nonzeros.</p>
+  <figure id="s-maurey" class="wide"><figcaption><b>Scene 5</b>Maurey's sampler: keep the head, replace the tail by k random atoms</figcaption></figure>
+  <div class="note box"><span class="tag">Corollary 3.7 · book p. 67</span><p>Under Theorem 3.4 with max<sub><i>j</i></sub> |<i>ϕ</i><sub><i>j</i></sub>|<sub>2</sub> ≤ √<i>n</i>, with probability at least 1 − δ,</p>
+  <p class="eq">MSE(<i>ϕ</i><sub>θ̂<sup>bic</sup></sub>) ≤ inf<sub>θ</sub> { 2 MSE(<i>ϕ</i><sub>θ</sub>) + <i>C</i> [ <span class="fr"><span>σ²|θ|<sub>0</sub> log(e<i>M</i>)</span><span><i>n</i></span></span><br>∧ σ|θ|<sub>1</sub>√(log(e<i>M</i>)/<i>n</i>) ] } + <i>C</i><span class="fr"><span>σ² log(1/δ)</span><span><i>n</i></span></span>.</p></div>
+  <p>Choosing α = 1/3 in Theorem 3.4 and applying Maurey to any θ′ leaves min<sub><i>k</i></sub> (|θ′|<sub>1</sub>²/<i>k</i> + <i>C</i>σ²<i>k</i> log(e<i>M</i>)/<i>n</i>) to control; the two terms balance at <i>k̄</i> = |θ′|<sub>1</sub>/(σ√(log(e<i>M</i>)/<i>n</i>)), and the cases 1 ≤ <i>k̄</i> ≤ <i>M</i> and <i>k̄</i> &gt; <i>M</i> give the bracket. The case <i>k̄</i> &lt; 1 needs one more line than the notes print. There <i>k</i> = 1 costs σ² log(e<i>M</i>)/<i>n</i>, which is larger than the claimed σ|θ′|<sub>1</sub>√(log(e<i>M</i>)/<i>n</i>). Draw instead a single atom with <i>R</i> = σ√(log(e<i>M</i>)/<i>n</i>) ≥ |θ′|<sub>1</sub>: it is 0 with probability 1 − |θ′|<sub>1</sub>/<i>R</i>, so its expected price is <i>R</i>²·|θ′|<sub>1</sub>/<i>R</i> = <i>R</i>|θ′|<sub>1</sub>, and its variance is at most <i>R</i>|θ′|<sub>1</sub> as well: both have the claimed size. The result holds for any estimator with an ℓ<sub>0</sub> oracle inequality, such as the Exponential Screening estimator of [RT11]. The argument is tied to squared Hilbert norms; other risks need heavier tools [Pis81, DDGS97].</p>
+  <figure id="s-cor37" class="wide"><figcaption><b>Scene 6</b>Corollary 3.7: the best k between Maurey's approximation and the price of k coefficients</figcaption></figure>
+  <h4>Implementation example</h4>
+  <p class="listing-cap">Maurey's argument as a randomized sparsifier (<code>code/ch03_examples.py</code>).</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03_examples.py#maurey">def maurey_sparsify(theta, Phi, k, rng):
+    """Theorem 3.6 as an algorithm: keep the k largest |theta_j|, then replace the tail by the average
+    of k atoms R sign(theta_j) phi_j drawn with probability |theta_j| / R (and 0 with the rest),
+    R = |theta|_1. The result has at most 2k nonzeros and E|phi_theta - phi_new|^2 / n &lt;= D^2 R^2 / k."""
+    R = np.abs(theta).sum()
+    order = np.argsort(-np.abs(theta))
+    head = np.zeros_like(theta); head[order[:k]] = theta[order[:k]]
+    tail = theta - head
+    p = np.append(np.abs(tail) / R, 1 - np.abs(tail).sum() / R)   # last entry: U = 0
+    picks = rng.choice(theta.size + 1, size=k, p=p)
+    new = head.copy()
+    for j in picks:
+        if j &lt; theta.size:
+            new[j] += R * np.sign(tail[j]) / k
+    return new</pre>
+  <p>The self-test (<code>data/ch03-examples-2026-12-25.txt</code>) runs it 4000 times with <i>k</i> = 6 on a Rademacher dictionary: the mean error 0.03868 ± 0.00050 matches the exact expectation 0.03832, below the bound 1/<i>k</i> = 0.1667, and no output has more than 12 nonzeros. On the vector of Scene 5, keeping the 2<i>k</i> largest coefficients or running orthogonal matching pursuit does far better. Truncation has no guarantee of its own, though: with 200 equal columns and θ<sub><i>j</i></sub> = 1/200, the 10 largest coefficients carry a twentieth of <i>ϕ</i><sub>θ</sub> and leave an MSE of 0.95² ≈ 0.90, while Theorem 3.6 with <i>k</i> = 5 promises 0.2. The value of the argument is that guarantee, which needs nothing about the dictionary except the column norms. Randomized rounding of this kind reappears in sketching and in the analysis of neural networks of finite width.</p>
+</section>
+
+<section id="nonpar">
+  <h2><span class="sec">3.2 · book pp. 69–79 · PDF pp. 76–86</span>Nonparametric regression</h2>
+  <p>So far the approximation error MSE(<i>ϕ</i><sub>θ</sub>) was left arbitrary. Under smoothness, and with a dictionary chosen to match, it can be bounded, and the oracle inequality becomes a rate. From here on <i>d</i> = 1, so <i>f</i> and <i>ϕ</i><sub><i>j</i></sub> map ℝ to ℝ.</p>
+
+  <h3 id="fourier">Fourier decomposition</h3>
+  <p>Nonparametric estimation grew up with orthonormal systems of L<sub>2</sub>([0, 1]): ∫<i>ϕ</i><sub><i>j</i></sub>² = 1 and ∫<i>ϕ</i><sub><i>j</i></sub><i>ϕ</i><sub><i>k</i></sub> = 0, possibly with <i>M</i> = ∞. The <b>Fourier coefficients</b> of <i>f</i> are θ*<sub><i>j</i></sub> = ∫<sub>0</sub><sup>1</sup> <i>f</i>(<i>x</i>)<i>ϕ</i><sub><i>j</i></sub>(<i>x</i>) d<i>x</i>, and the chapter assumes <i>f</i> = Σ<sub><i>j</i></sub> θ*<sub><i>j</i></sub><i>ϕ</i><sub><i>j</i></sub>. Example 3.8 is the trigonometric basis: <i>ϕ</i><sub>1</sub> ≡ 1, <i>ϕ</i><sub>2<i>k</i></sub>(<i>x</i>) = √2 cos(2π<i>kx</i>), <i>ϕ</i><sub>2<i>k</i>+1</sub>(<i>x</i>) = √2 sin(2π<i>kx</i>). The Introduction used the cosine half of a similar basis in <a href="ch00.html#s-nonpar">its Scene 9</a>; this basis is periodic, which is what the Sobolev classes below need.</p>
+  <figure id="s-fourier" class="wide"><figcaption><b>Scene 7</b>The trigonometric basis of Example 3.8 and the partial sums of a smooth periodic function</figcaption></figure>
+  <p>Example 3.9 builds <b>wavelets</b> from one mother function ψ: <i>ψ<sub>jk</sub></i>(<i>x</i>) = 2<sup><i>j</i>/2</sup>ψ(2<sup><i>j</i></sup><i>x</i> − <i>k</i>). For a suitable ψ these form an orthonormal system, sometimes a basis, with wavelet coefficients θ<sub><i>jk</i></sub> = ∫<i>g</i>ψ<sub><i>jk</i></sub>. The simplest is the Haar system, with ψ = 1 on [0, 1/2), −1 on [1/2, 1] and 0 elsewhere. On [0, 1] the functions that live inside the interval are the constant 1 and ψ<sub><i>jk</i></sub> for <i>j</i> ≥ 0, 0 ≤ <i>k</i> &lt; 2<sup><i>j</i></sup>; the notes' index set <i>j</i>, <i>k</i> ∈ ℤ describes the system on the whole line. The notes refer to Mallat's book [Mal09] for more.</p>
+  <figure id="s-haar" class="wide"><figcaption><b>Scene 8</b>Figure 3.1 redrawn: the Haar mother wavelet, its dilations and translations, and Haar approximations of the near-step function</figcaption></figure>
+
+  <h3 id="sobolev">Sobolev classes and ellipsoids</h3>
+  <div class="note box"><span class="tag">Definition 3.10 · book p. 71</span><p>For β ∈ {1, 2, …} and <i>L</i> &gt; 0, the Sobolev class <i>W</i>(β, <i>L</i>) is the set of <i>f</i> ∈ L<sub>2</sub>([0, 1]) with <i>f</i><sup>(β−1)</sup> absolutely continuous, ∫<sub>0</sub><sup>1</sup>[<i>f</i><sup>(β)</sup>]² ≤ <i>L</i>², and <i>f</i><sup>(<i>j</i>)</sup>(0) = <i>f</i><sup>(<i>j</i>)</sup>(1) for <i>j</i> = 0, …, β − 1.</p></div>
+  <p>Such an <i>f</i> equals its trigonometric series in L<sub>2</sub>, with θ* in ℓ<sub>2</sub>(ℕ). With the weights <i>a<sub>j</sub></i> = <i>j</i><sup>β</sup> for even <i>j</i> and (<i>j</i> − 1)<sup>β</sup> for odd <i>j</i> (3.9), smoothness becomes a condition on the coefficients.</p>
+  <div class="note box"><span class="tag">Theorem 3.11 · book p. 72</span><p>If <i>f</i> ∈ <i>W</i>(β, <i>L</i>), its trigonometric coefficients lie in the Sobolev ellipsoid Θ(β, <i>Q</i>) = {θ ∈ ℓ<sub>2</sub>(ℕ) : Σ<sub><i>j</i></sub> <i>a<sub>j</sub></i>²θ<sub><i>j</i></sub>² ≤ <i>Q</i>} with <i>Q</i> = <i>L</i>²/π<sup>2β</sup>.</p></div>
+  <p>The proof integrates by parts. Write <i>s<sub>k</sub></i>(<i>j</i>) for the Fourier coefficients of <i>f</i><sup>(<i>j</i>)</sup>. Periodicity kills the boundary terms, so <i>s</i><sub>2<i>k</i></sub>(β) = (2π<i>k</i>)<i>s</i><sub>2<i>k</i>+1</sub>(β − 1) and <i>s</i><sub>2<i>k</i>+1</sub>(β) = −(2π<i>k</i>)<i>s</i><sub>2<i>k</i></sub>(β − 1). Each derivative multiplies the energy of frequency <i>k</i> by (2π<i>k</i>)², and Parseval gives ∫(<i>f</i><sup>(β)</sup>)² = π<sup>2β</sup>Σ<sub><i>j</i></sub> <i>a<sub>j</sub></i>²θ<sub><i>j</i></sub>². From here on, smooth means coefficients in Θ(β, <i>Q</i>), for any real β. Proposition 3.12 adds that the ellipsoids shrink as β grows, and that β &gt; 1/2 forces <i>f</i> to be continuous (Problem 3.5).</p>
+  <figure id="s-sobolev" class="wide"><figcaption><b>Scene 9</b>Sobolev ellipsoids: nested slices, the weights a<sub>j</sub>, and Theorem 3.11 checked on a smooth periodic function</figcaption></figure>
+  <p>The trigonometric basis is also orthonormal for the empirical inner product ⟨<i>f</i>, <i>g</i>⟩ = (1/<i>n</i>)Σ<i>f</i>(<i>X<sub>i</sub></i>)<i>g</i>(<i>X<sub>i</sub></i>) when the design is regular.</p>
+  <div class="note box"><span class="tag">Lemma 3.13 · book p. 73</span><p>For the regular design <i>X<sub>i</sub></i> = (<i>i</i> − 1)/<i>n</i> and any <i>M</i> ≤ <i>n</i> − 1, the matrix Φ = {<i>ϕ</i><sub><i>j</i></sub>(<i>X<sub>i</sub></i>)} satisfies ORT: Φ<sup>⊤</sup>Φ = <i>nI<sub>M</sub></i>.</p></div>
+  <p>The proof writes each column as the real or imaginary part of (<i>e</i><sup>2π<i>i</i><i>k<sub>j</sub></i><i>s</i>/<i>n</i></sup>)<sub><i>s</i></sub> with <i>k<sub>j</sub></i> = ⌊<i>j</i>/2⌋ and uses that a geometric sum of <i>n</i>-th roots of unity vanishes unless the frequency is a multiple of <i>n</i>. With <i>M</i> ≤ <i>n</i> − 1 every 2<i>k<sub>j</sub></i> stays below <i>n</i>, so no two columns alias.</p>
+  <figure id="s-gram" class="wide"><figcaption><b>Scene 10</b>Lemma 3.13: the Gram matrix of the trigonometric design is the identity on a regular grid and not on a random one</figcaption></figure>
+
+  <h3 id="ise">Integrated squared error</h3>
+  <p>If θ ∈ Θ(β, <i>Q</i>) then <i>a<sub>j</sub></i>²θ<sub><i>j</i></sub>² → 0, so |θ<sub><i>j</i></sub>| = o(<i>j</i><sup>−β</sup>), and it makes sense to approximate <i>f</i> by its truncated series <i>ϕ</i><sup><i>M</i></sup><sub>θ*</sub> = Σ<sub><i>j</i>≤<i>M</i></sub> θ*<sub><i>j</i></sub><i>ϕ</i><sub><i>j</i></sub>. That truncation is the oracle for the L<sub>2</sub>([0, 1]) error: <i>f</i> seen through low-frequency harmonics only.</p>
+  <div class="note box"><span class="tag">Lemma 3.14 · book p. 75</span><p>For <i>M</i> ≥ 1 and <i>f</i> ∈ Θ(β, <i>Q</i>) with β &gt; 1/2, ‖<i>ϕ</i><sup><i>M</i></sup><sub>θ*</sub> − <i>f</i>‖²<sub>L<sub>2</sub></sub> = Σ<sub><i>j</i>&gt;<i>M</i></sub> θ*<sub><i>j</i></sub>² ≤ <i>QM</i><sup>−2β</sup> (3.10), and on the design, |<i>ϕ</i><sup><i>n</i>−1</sup><sub>θ*</sub> − <i>f</i>|²<sub>2</sub> ≤ 2<i>n</i>(Σ<sub><i>j</i>≥<i>n</i></sub> |θ*<sub><i>j</i></sub>|)² ≲ <i>Qn</i><sup>2−2β</sup> (3.11).</p></div>
+  <p>The first part is one line: Σ<sub><i>j</i>&gt;<i>M</i></sub> θ<sub><i>j</i></sub>² = Σ <i>a<sub>j</sub></i>²θ<sub><i>j</i></sub>²/<i>a<sub>j</sub></i>² ≤ <i>Q</i>/<i>a</i><sub><i>M</i>+1</sub>² ≤ <i>Q</i>/<i>M</i><sup>2β</sup>. The second needs |<i>ϕ</i><sub><i>j</i></sub>|<sub>2</sub> ≤ √(2<i>n</i>) on any design and Cauchy–Schwarz against Σ 1/<i>a<sub>j</sub></i>², which is finite because β &gt; 1/2.</p>
+  <p>The <b>projection estimator</b> is least squares on <i>ϕ</i><sub>1</sub>, …, <i>ϕ</i><sub><i>M</i></sub>. On the regular design Lemma 3.13 makes it θ̂<sub><i>j</i></sub> = (1/<i>n</i>)Σ<sub><i>i</i></sub> <i>Y<sub>i</sub>ϕ</i><sub><i>j</i></sub>(<i>X<sub>i</sub></i>) for <i>j</i> ≤ <i>M</i>. Theorem 3.3 gives its distance to the truncated series; Young's inequality and (3.11) control the frequencies the design cannot separate, which yields (3.12), and Lemma 3.14 adds the truncation. Two errors must be kept apart here. Theorem 3.3 speaks of the error on the design, (1/<i>n</i>)|·|²<sub>2</sub>, and Theorem 3.15 of the integrated error ‖·‖²<sub>L<sub>2</sub></sub>. For a combination of <i>ϕ</i><sub>1</sub>, …, <i>ϕ</i><sub><i>M</i></sub> the two are equal by Lemma 3.13, so the step from one to the other is made for the difference <i>ϕ</i><sup><i>M</i></sup><sub>θ̂</sub> − <i>ϕ</i><sup><i>M</i></sup><sub>θ*</sub>, not for <i>f</i> itself, which has frequencies beyond <i>M</i>.</p>
+  <div class="note box"><span class="tag">Theorem 3.15 · book p. 77</span><p>Fix β ≥ (1 + √5)/4 ≈ 0.81, <i>Q</i> &gt; 0, δ &gt; 0, and assume (3.1) with <i>f</i> ∈ Θ(β, <i>Q</i>) and σ² ≤ 1. With <i>M</i> = ⌈<i>n</i><sup>1/(2β+1)</sup>⌉ ≤ <i>n</i> − 1, the projection estimator on the trigonometric basis satisfies, with probability 1 − δ, ‖<i>ϕ</i><sub>θ̂<sup>ls</sup></sub> − <i>f</i>‖²<sub>L<sub>2</sub></sub> ≲ <span class="c-r"><i>n</i><sup>−2β/(2β+1)</sup></span> + σ² log(1/δ)/<i>n</i>, and 𝔼‖<i>ϕ</i><sub>θ̂<sup>ls</sup></sub> − <i>f</i>‖²<sub>L<sub>2</sub></sub> ≲ <span class="c-r"><i>n</i><sup>−2β/(2β+1)</sup></span>, with constants depending on β, <i>Q</i> and σ.</p></div>
+  <p>The proof collects <i>M</i><sup>−2β</sup> + <i>n</i><sup>1−2β</sup> + (<i>M</i> + σ² log(1/δ))/<i>n</i>; the choice of <i>M</i> balances the first and the third, and the condition on β is exactly 4β² − 2β − 1 ≥ 0, which makes <i>n</i><sup>1−2β</sup> ≤ <i>n</i><sup>−2β/(2β+1)</sup>. The notes add that this rate is optimal; the matching lower bound is <a href="ch05.html#exercises">Problem 5.5</a>, stated for β ≥ 5/3.</p>
+  <figure id="s-ise" class="wide"><figcaption><b>Scene 11</b>The projection estimator at three cut-offs, and the integrated squared error against M</figcaption></figure>
+  <figure id="s-rate" class="wide"><figcaption><b>Scene 12</b>The rate n<sup>−2β/(2β+1)</sup> measured for β = 1 and β = 2, from n = 64 to n = 1,048,576</figcaption></figure>
+  <h4>Implementation example</h4>
+  <p class="listing-cap">The projection estimator on the regular design, with the least squares coefficients computed by one FFT (<code>code/ch03_examples.py</code>).</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03_examples.py#projection">def trig_coefficients(Y):
+    """(1/n) Phi^T Y for the regular design X_i = (i-1)/n and phi_1..phi_{n-1} of Example 3.8
+    (phi_1 = 1, phi_2k = sqrt2 cos 2 pi k x, phi_2k+1 = sqrt2 sin 2 pi k x), by one real FFT.
+    Lemma 3.13 says Phi^T Phi = n I here, so these ARE the least squares coefficients."""
+    n = Y.shape[-1]
+    F = np.fft.rfft(Y, axis=-1)                    # F[k] = sum_s Y_s exp(-2 pi i k s / n)
+    out = np.empty(Y.shape[:-1] + (n - 1,))
+    out[..., 0] = F[..., 0].real / n
+    ne, no = len(range(1, n - 1, 2)), len(range(2, n - 1, 2))
+    out[..., 1::2] = math.sqrt(2) * F[..., 1:1 + ne].real / n       # cosine coefficients
+    out[..., 2::2] = -math.sqrt(2) * F[..., 1:1 + no].imag / n      # sine coefficients
+    return out
+
+
+def projection_estimator(Y, beta):
+    """Theorem 3.15: keep the first M = ceil(n^(1/(2 beta + 1))) coefficients. Needs beta."""
+    n = Y.shape[-1]
+    M = math.ceil(n ** (1 / (2 * beta + 1)) - 1e-9)    # the shift keeps exact powers exact: (2^20)^(1/5) = 16
+    theta = trig_coefficients(Y)
+    theta[M:] = 0.0
+    return theta, M</pre>
+  <p>Lemma 3.13 is what makes this fast: on the regular grid the least squares problem is diagonal, and its <i>n</i> − 1 coefficients are a real FFT, <i>O</i>(<i>n</i> log <i>n</i>) instead of a solve with an <i>n</i> × <i>M</i> matrix. The self-test checks the FFT route against (1/<i>n</i>)Φ<sup>⊤</sup><i>Y</i> to 1.3 × 10<sup>−15</sup>. The engineering difficulty is everything the regular design hides: on scattered points the Gram matrix is not the identity (Scene 10), and the estimator needs a real solve or a non-uniform FFT; an <i>f</i> with <i>f</i>(0) ≠ <i>f</i>(1) lies in no Θ(β, <i>Q</i>) with β ≥ 1/2, because its sine coefficients decay only like 1/<i>j</i>, however smooth it is inside; and <i>M</i> depends on β, which is rarely known.</p>
+
+  <h3 id="adapt">Adaptive estimation</h3>
+  <p>The rate of Theorem 3.15 needs β to set <i>M</i>. Adaptive estimation asks for one estimator that reaches <i>Cn</i><sup>−2β/(2β+1)</sup>, up to a logarithm, for every β at once. Under ORT the BIC and the Lasso over all <i>n</i> − 1 coefficients are thresholding estimators, computable in one pass, and INC(<i>k</i>) holds for every <i>k</i>.</p>
+  <div class="note box"><span class="tag">Corollary 3.16 · book p. 78</span><p>Under the assumptions of Theorem 3.15, with <i>n</i> − 1 ≥ ⌈<i>n</i><sup>1/(2β+1)</sup>⌉, the BIC and Lasso estimators over ℝ<sup><i>n</i>−1</sup> with the parameters (3.5) and (3.6) satisfy, with probability 1 − δ, ‖<i>ϕ</i><sup><i>n</i>−1</sup><sub>θ̂</sub> − <i>f</i>‖² ≲ <i>n</i><sup>−2β/(2β+1)</sup> + σ² log(1/δ)/<i>n</i>, and 𝔼‖<i>ϕ</i><sup><i>n</i>−1</sup><sub>θ̂</sub> − <i>f</i>‖² ≲ σ²(log <i>n</i>/<i>n</i>)<sup>2β/(2β+1)</sup>, with constants depending on β and <i>Q</i>.</p></div>
+  <p>The proof compares θ̂ with the truncated θ*<sub><i>M</i></sub> through the sparse oracle inequality, whose price is <i>R</i>(<i>M</i>) ∝ <i>M</i> log(e<i>n</i>) + log(1/δ), and only then picks <i>M</i> = ⌈(<i>n</i>/log <i>n</i>)<sup>1/(2β+1)</sup>⌉, inside the analysis, not inside the estimator. That is the whole trick: the estimator never sees β. The logarithm is the price, and the notes remark that a cleverer blockwise rule removes it [Tsy09, Chapter 3]; BIC and the Lasso can leave holes in the Fourier sequence, a freedom smooth functions do not need.</p>
+  <figure id="s-adapt" class="wide"><figcaption><b>Scene 13</b>Thresholding adapts to β; a projection estimator with the wrong β does not</figcaption></figure>
+  <h4>Implementation example</h4>
+  <p class="listing-cap">BIC and the Lasso under ORT as hard and soft thresholding, and the adaptive estimator (<code>code/ch03_examples.py</code>).</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03_examples.py#threshold">def bic_ort(y, tau):
+    """BIC (3.3) under ORT: min_theta |y - theta|^2 + tau^2 |theta|_0 splits by coordinate,
+    keep y_j iff y_j^2 &gt; tau^2. Hard thresholding at tau."""
+    return y * (np.abs(y) &gt; tau)
+
+
+def lasso_ort(y, tau):
+    """Lasso (3.4) under ORT: min_theta |y - theta|^2 + 2 tau |theta|_1 splits by coordinate,
+    soft thresholding at tau: shrink every kept coefficient by tau."""
+    return np.sign(y) * np.maximum(np.abs(y) - tau, 0.0)
+
+
+def adaptive_estimator(Y, sigma, kind="hard"):
+    """Corollary 3.16 in practice: threshold all n - 1 coefficients, no beta needed.
+    tau = sigma sqrt(2 log n / n) is the universal level; the notes' (3.5), (3.6) are larger."""
+    n = Y.shape[-1]
+    y = trig_coefficients(Y)
+    tau = sigma * math.sqrt(2 * math.log(n) / n)
+    return bic_ort(y, tau) if kind == "hard" else lasso_ort(y, tau)</pre>
+  <p>The self-test confirms both identities: scikit-learn's <code>Lasso</code> with α = τ on the 64-point trigonometric design returns soft thresholding to 2.8 × 10<sup>−17</sup> (it minimises (1/2<i>n</i>)|<i>Y</i> − Φ<i>w</i>|² + α|<i>w</i>|<sub>1</sub>, which is half the notes' (3.4)), and a brute-force search over all 128 supports at <i>n</i> = 8 returns hard thresholding. The constants in the notes' τ are chosen to make the proof work, and Scene 4 shows what they cost. The universal level σ√(2 log <i>n</i>/<i>n</i>) is a common default. Every one of these τ contains σ, so thresholding is adaptive to β but not to the noise level, which must be estimated, for example from the median absolute value of the highest-frequency coefficients.</p>
+  <div class="note book"><span class="tag">Slips in the 2015 notes, checked on the page images</span><p>Theorem 3.3 (book p. 62, PDF 69) writes the remainder as <i>C</i>σ²(<i>M</i>/<i>n</i>) log(1/δ), a product that tends to 0 as δ → 1; the argument it cites after (2.5), and Theorem 2.2, give σ²(<i>M</i> + log(1/δ))/<i>n</i>, which is the form Theorem 3.15's proof later uses. For δ ≤ 1/e the printed form is true and only weaker, since then <i>M</i> + log(1/δ) ≤ 2<i>M</i> log(1/δ). The same proof projects "onto the linear spam of <i>ϕ</i><sub>1</sub>, …, <i>ϕ</i><sub><i>n</i></sub>" where the span of <i>ϕ</i><sub>1</sub>, …, <i>ϕ</i><sub><i>M</i></sub> is meant. In the proof of Corollary 3.7 (book p. 68, PDF 75) the balancing point is printed as <i>k̄</i> = (|θ′|<sub>1</sub>/σ)√(log <i>M</i>/<i>n</i>); the minimiser of |θ′|<sub>1</sub>²/<i>k</i> + σ²<i>k</i> log(e<i>M</i>)/<i>n</i> is |θ′|<sub>1</sub>/(σ√(log(e<i>M</i>)/<i>n</i>)), the form the case analysis uses a few lines later. Case 2 there (<i>k̄</i> ≤ 1) ends at σ² log(e<i>M</i>)/<i>n</i>, which is above the ℓ<sub>1</sub> term of the statement; the corollary holds all the same, by the single draw described before Scene 6. In the proof of Lemma 3.14 (book p. 76, PDF 83), |<i>ϕ</i><sup><i>n</i>−1</sup><sub>θ*</sub> − <i>f</i>|<sub>2</sub> ≤ 2√(2<i>n</i>)Σ|θ*<sub><i>j</i></sub>| has a harmless extra factor 2: the bound |<i>ϕ</i><sub><i>j</i></sub>|<sub>2</sub> ≤ √(2<i>n</i>) gives √(2<i>n</i>)Σ|θ*<sub><i>j</i></sub>|, which is what (3.11) squares. Display (3.12) (book p. 77, PDF 84) ends "for any <i>t</i> ∈ (0, 1)" where α is meant. Corollary 3.16 (book p. 78, PDF 85) states the high-probability bound as <i>n</i><sup>−2β/(2β+1)</sup>, but its proof chooses <i>M</i> = ⌈(<i>n</i>/log <i>n</i>)<sup>1/(2β+1)</sup>⌉ and yields (log <i>n</i>/<i>n</i>)<sup>2β/(2β+1)</sup>, the rate of the expectation bound. The factor σ² in that expectation bound cannot stand with constants that depend on β and <i>Q</i> alone: as σ → 0 the right side vanishes, while the error stays at least Σ<sub><i>j</i>≥<i>n</i></sub> θ*<sub><i>j</i></sub>². Read the constant as depending on σ too, as in Theorem 3.15. Problem 3.1 (book p. 80, PDF 87) asks for "some constant <i>M</i> to be specified" where the constant is <i>C</i>; <i>M</i> is the dictionary size.</p></div>
+</section>
+
+<section id="since">
+  <h2><span class="sec">Beyond the notes · written 2026-12-10, revised 2026-12-25</span>Since the notes</h2>
+  <p>The oracle inequalities, Maurey's lemma and the Sobolev rates of this chapter are standard and unchanged. What moved is the regime people care about and the tools that compute exact risks. Where an item says "abstract read", the arXiv page was opened on 2026-12-25; the rest is from memory, not checked.</p>
+  <ul>
+    <li><b>Overparameterised and misspecified.</b> Theorem 3.3 says little once <i>M</i> ≥ <i>n</i>, where least squares can interpolate the data. Bartlett, Long, Lugosi and Tsigler, "Benign overfitting in linear regression" (arXiv 1906.11300), characterise when the minimum-norm interpolant still predicts nearly optimally, through two effective ranks of the covariance; their design is random and their linear model is assumed correct. Hastie, Montanari, Rosset and Tibshirani (arXiv 1903.08560) compute the limiting risk of the same estimator and have a section on a misspecified model, in which some of the features are not observed. Both papers were opened, not read in full.</li>
+    <li><b>Exact risks, not just rates.</b> Theorems 3.4 and 3.5 leave their constant <i>C</i> unnamed, and their τ is far from the best one in Scene 4. For designs with independent Gaussian entries and <i>n</i> and <i>M</i> growing in proportion, the convex Gaussian min-max theorem gives the exact limiting error of regularised M-estimators, the Lasso among them (Thrampoulidis, Abbasi and Hassibi, 2018; bibliographic record and summary read, arXiv 1601.06233).</li>
+    <li><b>Aggregation.</b> The Exponential Screening estimator the notes mention [RT11] belongs to a line of exponential-weights aggregates with sparse oracle inequalities: Dalalyan and Tsybakov, "Sparse regression learning by aggregation and Langevin Monte-Carlo" (2012, earlier than the notes; arXiv 0903.1223, abstract read), obtain one with leading constant 1, where Theorem 3.4 has (1 + α)/(1 − α). That it needs no incoherence of the design is from memory, not checked.</li>
+    <li><b>Adaptation in practice.</b> Wavelet thresholding at the universal level (Donoho and Johnstone, 1994, earlier than the notes; from memory, not checked) is the practical form of Corollary 3.16, and the notes point to Tsybakov's book [Tsy09, Chapter 3] for the blockwise rules that remove its logarithm. An expanded version of these notes, Rigollet and Hütter, <i>High-Dimensional Statistics</i> (arXiv 2310.19244, October 2023; abstract and table of contents read), keeps a chapter with this structure. Its text of the chapter was not compared, so some of the slips listed above may be corrected there.</li>
+  </ul>
+</section>
+
+<section id="recap">
+  <h2><span class="sec">Recap</span>What the pictures establish</h2>
+  <ul>
+    <li>For least squares on a dictionary, the MSE is the oracle's plus a stochastic term, exactly: on one sample 0.07362 = 0.03755 + 0.03607 (Scene 1). The oracle's part falls with <i>M</i>, the stochastic part grows, and for the near-step at <i>n</i> = 60 their sum is smallest at <i>M</i> = 7 (Scene 2).</li>
+    <li>On an orthonormal design BIC is hard thresholding and the Lasso is soft thresholding. On the signal of Scene 3 the universal τ keeps 8.0 coefficients on average, and hard thresholding then has 0.36 times the bracket of Theorem 3.4 as its risk; the notes' larger τ keep 3.5 (BIC) and 2.6 (Lasso) on average. Hard thresholding beats soft at the universal τ, and soft beats hard below τ ≈ 0.043 (Scene 4).</li>
+    <li>Maurey's random sparsifier stays below its bound <i>D</i>²<i>R</i>²/<i>k</i> on average, for every dictionary with columns of norm at most <i>D</i>√<i>n</i>. On the vector of Scene 5 simple truncation is far better, but truncation carries no such guarantee. Its trade-off over <i>k</i> gives the ℓ<sub>1</sub> rate σ|θ|<sub>1</sub>√(log(e<i>M</i>)/<i>n</i>) of Corollary 3.7 (Scene 6).</li>
+    <li>Smoothness is decay of Fourier coefficients: for <i>f</i> = exp(sin 2π<i>x</i>) the identity behind Theorem 3.11 held to a relative 1.3 × 10<sup>−16</sup> for β = 1, 2, 3 (Scene 9). On the regular design the Gram matrix of the first <i>n</i> − 1 trigonometric functions is the identity (Scene 10).</li>
+    <li>For two fixed functions and <i>n</i> from 64 to 1,048,576 the projection estimator's rescaled error <i>n</i><sup>2β/(2β+1)</sup>𝔼‖<i>ϕ</i><sub>θ̂</sub> − <i>f</i>‖² stayed between 0.37 and 0.68. The fitted slopes, −0.699 for β = 1 and −0.798 for β = 2, describe these functions over this range; the theorem's −2/3 and −4/5 are bounds for the whole class (Scene 12). Hard thresholding at the universal τ, without β, had at most 3.2 times the error of the projection that knows β. A projection built for the wrong β reached 28 times when it kept too few terms, and 3.8 times, still growing, when it kept too many (Scene 13).</li>
+  </ul>
+  <p>Next: <a href="ch04.html">Chapter 4, matrix estimation</a>.</p>
+</section>
+
+<section id="exercises">
+  <h2><span class="sec">3.3 · book p. 80 · PDF p. 87</span>Problem set</h2>
+  <p>The chapter ends with five problems, all proofs. The notes give no solutions; each answer below is worked from scratch, and where a problem claims an inequality the check script tests it numerically and the result is reported inside the fold.</p>
+
+  <article class="ex" id="ex3-1">
+    <h3><span class="num">Problem 3.1</span>An exact oracle inequality in expectation<span class="where">book p. 80 · PDF p. 87</span></h3>
+    <p class="q">Show that the least squares estimator θ̂<sup>ls</sup> of (3.2) satisfies the exact oracle inequality 𝔼 MSE(<i>ϕ</i><sub>θ̂<sup>ls</sup></sub>) ≤ inf<sub>θ∈ℝ<sup><i>M</i></sup></sub> MSE(<i>ϕ</i><sub>θ</sub>) + <i>C</i>σ²<i>M</i>/<i>n</i> for some constant <i>C</i> to be specified (the notes print "constant <i>M</i>"; see the slips above).</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>Setup.</b> Let Φ ∈ ℝ<sup><i>n</i>×<i>M</i></sup> have entries <i>ϕ</i><sub><i>j</i></sub>(<i>X<sub>i</sub></i>), let <i>V</i> be its column span, of dimension <i>r</i> ≤ <i>M</i>, and let <i>P</i> be the orthogonal projection onto <i>V</i>. Every least squares solution has the same fitted vector <i>ϕ</i><sub>θ̂<sup>ls</sup></sub> = <i>PY</i>, because minimising |<i>Y</i> − <i>v</i>|² over <i>v</i> ∈ <i>V</i> is a projection. Likewise inf<sub>θ</sub> |<i>f</i> − <i>ϕ</i><sub>θ</sub>|² = |<i>f</i> − <i>Pf</i>|², attained by the oracle <i>ϕ</i><sub>θ̄</sub> = <i>Pf</i>.</p>
+      <p><b>Pythagoras.</b> Write <i>f</i> − <i>PY</i> = (<i>f</i> − <i>Pf</i>) − <i>P</i>ε. The first vector is orthogonal to <i>V</i> and the second lies in <i>V</i>, so</p>
+      <p class="eq">|<i>f</i> − <i>ϕ</i><sub>θ̂<sup>ls</sup></sub>|²<sub>2</sub> = |<i>f</i> − <i>Pf</i>|²<sub>2</sub> + |<i>P</i>ε|²<sub>2</sub>.</p>
+      <p>This is an identity, for every realisation of the noise, and no inequality has been used yet. The notes' proof of Theorem 3.3 instead arrives at |<i>P</i>ε|² ≤ 2ε<sup>⊤</sup>(<i>ϕ</i><sub>θ̂</sub> − <i>ϕ</i><sub>θ̄</sub>), whose right side is 2ε<sup>⊤</sup><i>P</i>ε = 2|<i>P</i>ε|²: a factor 2 is lost there.</p>
+      <p><b>The noise term.</b> Take an orthonormal basis <i>u</i><sub>1</sub>, …, <i>u<sub>r</sub></i> of <i>V</i>. Then |<i>P</i>ε|² = Σ<sub><i>l</i>≤<i>r</i></sub> (<i>u<sub>l</sub></i><sup>⊤</sup>ε)². For ε ∼ subG<sub><i>n</i></sub>(σ²) each <i>u<sub>l</sub></i><sup>⊤</sup>ε is subG(σ²), and a subG(σ²) variable <i>Z</i> has 𝔼<i>Z</i>² ≤ σ²: expand 𝔼e<sup><i>sZ</i></sup> = 1 + <i>s</i>²𝔼<i>Z</i>²/2 + <i>o</i>(<i>s</i>²) (the linear term vanishes because 𝔼<i>Z</i> = 0) against e<sup>σ²<i>s</i>²/2</sup> = 1 + σ²<i>s</i>²/2 + <i>o</i>(<i>s</i>²) and let <i>s</i> → 0. Hence 𝔼|<i>P</i>ε|² ≤ σ²<i>r</i> ≤ σ²<i>M</i>.</p>
+      <p><b>Result.</b> Dividing by <i>n</i> and taking expectations,</p>
+      <p class="eq">𝔼 MSE(<i>ϕ</i><sub>θ̂<sup>ls</sup></sub>) = inf<sub>θ</sub> MSE(<i>ϕ</i><sub>θ</sub>) + 𝔼|<i>P</i>ε|²/<i>n</i> ≤ inf<sub>θ</sub> MSE(<i>ϕ</i><sub>θ</sub>) + σ²<i>M</i>/<i>n</i>,</p>
+      <p>so the constant is <i>C</i> = 1, and for Gaussian noise with a full-rank Φ the inequality is an equality. The route of Theorem 2.2, which bounds 𝔼 sup<sub><i>u</i></sub>(ε̃<sup>⊤</sup><i>u</i>)² through Lemma 1.4's moment bound 𝔼<i>Z</i>² ≤ 4σ² and keeps a factor 4 from (2.5), lands on <i>C</i> = 16; the projection identity avoids both losses.</p>
+      <p><b>Check.</b> <a href="#s-lsoracle">Scene 2</a> is the picture: the rose layer above each teal bar is σ²<i>M</i>/<i>n</i>, and the red dots, the measured means, sit on top of it. <code>checks/ch03_misspec.py</code> fits the Legendre dictionary to the near-step function with <i>n</i> = 60, σ = 0.5 and <i>M</i> = 1, …, 16, 20,000 samples each. The mean MSE matched oracle + σ²<i>M</i>/<i>n</i> within 4.5 standard errors at every <i>M</i>; at <i>M</i> = 6, oracle 0.0130 plus 0.25 · 6/60 = 0.0380 predicted, 0.0382 ± 0.0001 measured. For Gaussian noise the excess has the law of σ²χ²<sub><i>M</i></sub>/<i>n</i>; the share of samples below the exact 95% quantile of that law was 0.95 within its Monte Carlo error for every <i>M</i>. What the inequality means: misspecification costs nothing extra in the stochastic term. The estimator pays the oracle's approximation error, which no sample size removes, plus the same σ²<i>M</i>/<i>n</i> it would pay if the model were right.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex3-2">
+    <h3><span class="num">Problem 3.2</span>The Lasso's slow rate, misspecified<span class="where">book p. 80 · PDF p. 87</span></h3>
+    <p class="q">Assume ε ∼ subG<sub><i>n</i></sub>(σ²) and max<sub><i>j</i></sub> |<i>ϕ</i><sub><i>j</i></sub>|<sub>2</sub> ≤ √<i>n</i>. Show that for some τ the Lasso with parameter 2τ satisfies the exact oracle inequality MSE(<i>ϕ</i><sub>θ̂<sup>𝓛</sup></sub>) ≤ inf<sub>θ∈ℝ<sup><i>M</i></sup></sub> { MSE(<i>ϕ</i><sub>θ</sub>) + <i>C</i>σ|θ|<sub>1</sub>√(log <i>M</i>/<i>n</i>) } with probability at least 1 − <i>M</i><sup>−<i>c</i></sup>, for positive constants <i>C</i>, <i>c</i>.</p>
+    <p>The rate in the claim is the ℓ<sub>1</sub> line on the right of <a href="#s-cor37">Scene 6</a>, there for BIC.</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>Basic inequality.</b> θ̂ = θ̂<sup>𝓛</sup> minimises (1/<i>n</i>)|<i>Y</i> − Φθ|² + 2τ|θ|<sub>1</sub>, so for any fixed θ, |<i>Y</i> − Φθ̂|² + 2<i>n</i>τ|θ̂|<sub>1</sub> ≤ |<i>Y</i> − Φθ|² + 2<i>n</i>τ|θ|<sub>1</sub>. Substitute <i>Y</i> = <i>f</i> + ε and expand both squares; the |ε|² terms cancel and</p>
+      <p class="eq">|<i>f</i> − Φθ̂|² ≤ |<i>f</i> − Φθ|² + 2ε<sup>⊤</sup>Φ(θ̂ − θ) + 2<i>n</i>τ(|θ|<sub>1</sub> − |θ̂|<sub>1</sub>).</p>
+      <p>Nothing about <i>f</i> has been assumed: it need not be a combination of the dictionary.</p>
+      <p><b>The noise term.</b> Hölder's inequality gives 2ε<sup>⊤</sup>Φ(θ̂ − θ) ≤ 2|Φ<sup>⊤</sup>ε|<sub>∞</sub>|θ̂ − θ|<sub>1</sub>. Each <i>ϕ</i><sub><i>j</i></sub><sup>⊤</sup>ε is subG(σ²|<i>ϕ</i><sub><i>j</i></sub>|²) ⊂ subG(<i>n</i>σ²), so the maximum of 2<i>M</i> sub-Gaussians (Chapter 1) gives |Φ<sup>⊤</sup>ε|<sub>∞</sub> ≤ σ√(2<i>n</i> log(2<i>M</i>/δ)) with probability at least 1 − δ. On that event choose τ = σ√(2 log(2<i>M</i>/δ)/<i>n</i>), so that |Φ<sup>⊤</sup>ε|<sub>∞</sub> ≤ <i>n</i>τ.</p>
+      <p><b>Collecting terms.</b> On the event, using |θ̂ − θ|<sub>1</sub> ≤ |θ̂|<sub>1</sub> + |θ|<sub>1</sub>,</p>
+      <p class="eq">|<i>f</i> − Φθ̂|² ≤ |<i>f</i> − Φθ|² + 2<i>n</i>τ(|θ̂|<sub>1</sub> + |θ|<sub>1</sub>) + 2<i>n</i>τ|θ|<sub>1</sub> − 2<i>n</i>τ|θ̂|<sub>1</sub><br>= |<i>f</i> − Φθ|² + 4<i>n</i>τ|θ|<sub>1</sub>.</p>
+      <p>The |θ̂|<sub>1</sub> terms cancel, which is the reason for the factor 2 in the penalty. Dividing by <i>n</i>: MSE(<i>ϕ</i><sub>θ̂</sub>) ≤ MSE(<i>ϕ</i><sub>θ</sub>) + 4τ|θ|<sub>1</sub>, for every θ simultaneously, because the event does not depend on θ. Take the infimum.</p>
+      <p><b>Constants.</b> Put δ = <i>M</i><sup>−<i>c</i></sup>. Then log(2<i>M</i>/δ) = log 2 + (1 + <i>c</i>) log <i>M</i> ≤ (2 + <i>c</i>) log <i>M</i> for <i>M</i> ≥ 2, so 4τ ≤ 4σ√(2(2 + <i>c</i>))·√(log <i>M</i>/<i>n</i>) and <i>C</i> = 4√(2(2 + <i>c</i>)) works, with probability 1 − <i>M</i><sup>−<i>c</i></sup>. The leading constant in front of MSE(<i>ϕ</i><sub>θ</sub>) is 1: no incoherence is needed for this slow rate, unlike Theorem 3.5.</p>
+      <p><b>Check.</b> With a Rademacher dictionary (<i>n</i> = 100, <i>M</i> = 200, so |<i>ϕ</i><sub><i>j</i></sub>|<sub>2</sub> = √<i>n</i>), σ = 0.5, <i>c</i> = 1 and an <i>f</i> equal to a 30-term combination plus 0.4 sin(6<i>x</i>) on an even grid, τ = 0.2376. The event held in 400 of 400 samples, and on it the inequality held for every candidate θ tried (the 30-term combination, zero, and a Lasso fit at τ/2), with smallest margin 0.4744: the bound is far from tight, as slow-rate bounds usually are. scikit-learn's <code>Lasso</code> with α = τ solves the notes' (3.4).</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex3-3">
+    <h3><span class="num">Problem 3.3</span>Maurey's argument for weak ℓ<sub>q</sub> balls<span class="where">book p. 80 · PDF p. 87</span></h3>
+    <p class="q">For a dictionary with max<sub><i>j</i></sub> |<i>ϕ</i><sub><i>j</i></sub>|<sub>2</sub> ≤ √<i>n</i> and 1 ≤ <i>k</i> ≤ <i>M</i>, show that min<sub>|θ|<sub>0</sub>≤2<i>k</i></sub> MSE(<i>ϕ</i><sub>θ</sub>) ≤ min<sub>|θ|<sub><i>w</i>ℓ<sub><i>q</i></sub></sub>≤1</sub> MSE(<i>ϕ</i><sub>θ</sub>) + <i>C<sub>q</sub>D</i>²(<i>k</i><sup>1/<i>q̄</i></sup> − <i>M</i><sup>1/<i>q̄</i></sup>)²/<i>k</i>, where |θ|<sub><i>w</i>ℓ<sub><i>q</i></sub></sub> is the weak ℓ<sub><i>q</i></sub> norm, max<sub><i>j</i></sub> <i>j</i><sup>1/<i>q</i></sup>|θ|<sub>(<i>j</i>)</sub> over the sorted magnitudes |θ|<sub>(1)</sub> ≥ |θ|<sub>(2)</sub> ≥ … (Problem 2.4), and 1/<i>q</i> + 1/<i>q̄</i> = 1. Two remarks on the text: <i>D</i> is not defined in it, and the normalisation makes it the <i>D</i> = 1 of Theorem 3.6; and <i>q</i> &gt; 0 must differ from 1.</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>Setup.</b> The picture is <a href="#s-maurey">Scene 5</a>, with the tail bounded by the weak ℓ<sub><i>q</i></sub> condition instead of an ℓ<sub>1</sub> radius. By the definition, |θ|<sub><i>w</i>ℓ<sub><i>q</i></sub></sub> ≤ 1 means |θ|<sub>(<i>j</i>)</sub> ≤ <i>j</i><sup>−1/<i>q</i></sup>. The set is closed and bounded in ℝ<sup><i>M</i></sup> and MSE is continuous, so a minimiser θ̄ exists. The bound carries <i>D</i>² while the hypothesis is the case <i>D</i> = 1; the proof below works for max |<i>ϕ</i><sub><i>j</i></sub>|<sub>2</sub> ≤ <i>D</i>√<i>n</i>.</p>
+      <p><b>Maurey on the tail only.</b> Re-read the proof of Theorem 3.6. It never uses |θ̄|<sub>1</sub> ≤ <i>R</i> for the head: it keeps θ<sup>(1)</sup>, the <i>k</i> largest coordinates, untouched and samples only θ<sup>(2)</sup>, with <i>R</i> any number at least |θ<sup>(2)</sup>|<sub>1</sub>. Taking <i>R</i> = |θ<sup>(2)</sup>|<sub>1</sub> (if it is 0, θ̄ itself is <i>k</i>-sparse and there is nothing to prove), the same computation gives a θ with |θ|<sub>0</sub> ≤ 2<i>k</i> and</p>
+      <p class="eq">MSE(<i>ϕ</i><sub>θ</sub>) ≤ MSE(<i>ϕ</i><sub>θ̄</sub>) + <i>D</i>²|θ<sup>(2)</sup>|<sub>1</sub>²/<i>k</i>.</p>
+      <p><b>The tail of a weak ℓ<sub><i>q</i></sub> vector.</b> Since <i>x</i> ↦ <i>x</i><sup>−1/<i>q</i></sup> decreases, each term is at most the integral over the unit interval to its left:</p>
+      <p class="eq">|θ<sup>(2)</sup>|<sub>1</sub> ≤ Σ<sub><i>j</i>=<i>k</i>+1</sub><sup><i>M</i></sup> <i>j</i><sup>−1/<i>q</i></sup> ≤ ∫<sub><i>k</i></sub><sup><i>M</i></sup> <i>x</i><sup>−1/<i>q</i></sup> d<i>x</i> = <span class="fr"><span><i>k</i><sup>1−1/<i>q</i></sup> − <i>M</i><sup>1−1/<i>q</i></sup></span><span>1/<i>q</i> − 1</span></span>.</p>
+      <p>Here 1 − 1/<i>q</i> = 1/<i>q̄</i>, so |θ<sup>(2)</sup>|<sub>1</sub>² ≤ <i>C<sub>q</sub></i>(<i>k</i><sup>1/<i>q̄</i></sup> − <i>M</i><sup>1/<i>q̄</i></sup>)² with <i>C<sub>q</sub></i> = (<i>q</i>/(1 − <i>q</i>))². Combining with the previous display proves the claim.</p>
+      <p><b>What the formula means.</b> For <i>q</i> &lt; 1, 1/<i>q̄</i> is negative and the bound behaves like <i>C<sub>q</sub>D</i>²<i>k</i><sup>1−2/<i>q</i></sup>, faster than Theorem 3.6's 1/<i>k</i>, which is the point: weak ℓ<sub><i>q</i></sub> with <i>q</i> &lt; 1 is a stronger form of approximate sparsity than a small ℓ<sub>1</sub> norm. For <i>q</i> &gt; 1 the same computation holds with both differences changing sign, and the square absorbs it. At <i>q</i> = 1 the formula degenerates (<i>q̄</i> = ∞ makes it 0), and the integral gives log²(<i>M</i>/<i>k</i>)/<i>k</i> instead; read the problem with <i>q</i> ≠ 1.</p>
+      <p><b>Check.</b> For a Rademacher dictionary (<i>n</i> = 100, <i>M</i> = 200, <i>D</i> = 1) and θ with |θ|<sub>(<i>j</i>)</sub> = <i>j</i><sup>−1/<i>q</i></sup> exactly, the check computes Maurey's exact expected error on the tail and asserts exact ≤ |θ<sup>(2)</sup>|<sub>1</sub>²/<i>k</i> ≤ <i>C<sub>q</sub></i>(<i>k</i><sup>1/<i>q̄</i></sup> − <i>M</i><sup>1/<i>q̄</i></sup>)²/<i>k</i> for <i>q</i> = 0.5 and 0.8 and <i>k</i> = 2, 5, 10, 20, 50. At <i>q</i> = 0.5, <i>k</i> = 10 the chain reads 7.83 × 10<sup>−4</sup> ≤ 8.13 × 10<sup>−4</sup> ≤ 9.02 × 10<sup>−4</sup>, so the integral comparison is nearly tight.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex3-4">
+    <h3><span class="num">Problem 3.4</span>Two orthonormal systems<span class="where">book p. 80 · PDF p. 87</span></h3>
+    <p class="q">Show that the trigonometric basis and the Haar system indeed form orthonormal systems of L<sub>2</sub>([0, 1]).</p>
+    <p>The functions are drawn in <a href="#s-fourier">Scene 7</a> and <a href="#s-haar">Scene 8</a>. For the Haar system on [0, 1] take the constant 1 with the ψ<sub><i>jk</i></sub> that live inside the interval, as in the text above.</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>Trigonometric basis.</b> Use the product formulas cos <i>a</i> cos <i>b</i> = ½[cos(<i>a</i> − <i>b</i>) + cos(<i>a</i> + <i>b</i>)], sin <i>a</i> sin <i>b</i> = ½[cos(<i>a</i> − <i>b</i>) − cos(<i>a</i> + <i>b</i>)], sin <i>a</i> cos <i>b</i> = ½[sin(<i>a</i> + <i>b</i>) + sin(<i>a</i> − <i>b</i>)], and the fact that for an integer <i>m</i> ≠ 0, ∫<sub>0</sub><sup>1</sup> cos(2π<i>mx</i>) d<i>x</i> = ∫<sub>0</sub><sup>1</sup> sin(2π<i>mx</i>) d<i>x</i> = 0, because each integrates over |<i>m</i>| full periods. Then for <i>k</i>, <i>l</i> ≥ 1:</p>
+      <p class="eq left">∫ <i>ϕ</i><sub>2<i>k</i></sub><i>ϕ</i><sub>2<i>l</i></sub> = ∫ [cos 2π(<i>k</i> − <i>l</i>)<i>x</i> + cos 2π(<i>k</i> + <i>l</i>)<i>x</i>] = 𝟙(<i>k</i> = <i>l</i>),<br>
+      ∫ <i>ϕ</i><sub>2<i>k</i>+1</sub><i>ϕ</i><sub>2<i>l</i>+1</sub> = ∫ [cos 2π(<i>k</i> − <i>l</i>)<i>x</i> − cos 2π(<i>k</i> + <i>l</i>)<i>x</i>] = 𝟙(<i>k</i> = <i>l</i>),<br>
+      ∫ <i>ϕ</i><sub>2<i>k</i>+1</sub><i>ϕ</i><sub>2<i>l</i></sub> = ∫ [sin 2π(<i>k</i> + <i>l</i>)<i>x</i> + sin 2π(<i>k</i> − <i>l</i>)<i>x</i>] = 0,</p>
+      <p>where the factor 2 from √2·√2 cancels the ½, and <i>k</i> + <i>l</i> ≥ 2 is never 0. With <i>ϕ</i><sub>1</sub> ≡ 1, ∫<i>ϕ</i><sub>1</sub>² = 1 and ∫<i>ϕ</i><sub>1</sub><i>ϕ</i><sub><i>j</i></sub> = √2∫cos or √2∫sin of a nonzero frequency = 0. So the system is orthonormal. (That it is complete, a basis, is Fejér's or the Stone–Weierstrass theorem for periodic functions, and is not asked.)</p>
+      <p><b>Haar system.</b> Work with the functions supported in [0, 1]: <i>h</i><sub>0</sub> ≡ 1 and ψ<sub><i>jk</i></sub>(<i>x</i>) = 2<sup><i>j</i>/2</sup>ψ(2<sup><i>j</i></sup><i>x</i> − <i>k</i>) for <i>j</i> ≥ 0 and 0 ≤ <i>k</i> &lt; 2<sup><i>j</i></sup>. ψ<sub><i>jk</i></sub> is supported on the dyadic interval <i>I<sub>jk</sub></i> = [<i>k</i>2<sup>−<i>j</i></sup>, (<i>k</i> + 1)2<sup>−<i>j</i></sup>), equals +2<sup><i>j</i>/2</sup> on its left half and −2<sup><i>j</i>/2</sup> on its right half.</p>
+      <p><i>Norms.</i> ∫ψ<sub><i>jk</i></sub>² = 2<sup><i>j</i></sup>·|<i>I<sub>jk</sub></i>| = 2<sup><i>j</i></sup>·2<sup>−<i>j</i></sup> = 1, and ∫<i>h</i><sub>0</sub>² = 1. <i>Against the constant.</i> ∫ψ<sub><i>jk</i></sub> = 2<sup><i>j</i>/2</sup>(|left half| − |right half|) = 0. <i>Same level.</i> For <i>k</i> ≠ <i>k</i>′ the intervals <i>I<sub>jk</sub></i>, <i>I<sub>jk′</sub></i> are disjoint, so the product is 0. <i>Different levels.</i> Let <i>j</i> &lt; <i>j</i>′. Two dyadic intervals are either disjoint or nested; if disjoint the product vanishes. If <i>I<sub>j′k′</sub></i> ⊂ <i>I<sub>jk</sub></i>, then since <i>j</i>′ &gt; <i>j</i>, <i>I<sub>j′k′</sub></i> has length at most half of <i>I<sub>jk</sub></i> and lies inside one of its halves, where ψ<sub><i>jk</i></sub> is the constant ±2<sup><i>j</i>/2</sup>. So ∫ψ<sub><i>jk</i></sub>ψ<sub><i>j′k′</i></sub> = ±2<sup><i>j</i>/2</sup>∫ψ<sub><i>j′k′</i></sub> = 0. Hence the Haar system is orthonormal. The value of ψ at the single point 1, which the notes include in [1/2, 1], changes nothing in L<sub>2</sub>.</p>
+      <p><b>Check.</b> Haar functions up to level <i>J</i> are constant on intervals of length 2<sup>−(<i>J</i>+1)</sup>, so a midpoint rule on 2<sup><i>J</i>+1</sup> points computes their Gram matrix exactly. For <i>J</i> = 5 (64 functions) the check finds max|<i>G</i> − <i>I</i>| = 2.2 × 10<sup>−16</sup>. For <i>ϕ</i><sub>1</sub>, …, <i>ϕ</i><sub>201</sub> on 4096 equally spaced points, which is exact by the argument of Lemma 3.13, it finds 1.5 × 10<sup>−14</sup>. Both are rounding error. Orthonormality is what makes the coefficients of Scenes 7 and 8 independent of one another: adding a term never changes the ones already computed.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex3-5">
+    <h3><span class="num">Problem 3.5</span>Sobolev ellipsoids with β &gt; 1/2 contain only continuous functions<span class="where">book p. 80 · PDF p. 87</span></h3>
+    <p class="q">If <i>f</i> ∈ Θ(β, <i>Q</i>) for β &gt; 1/2 and <i>Q</i> &gt; 0, then <i>f</i> is continuous. This is Proposition 3.12(ii), whose proof the notes leave here.</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>Setup.</b> "<i>f</i> ∈ Θ(β, <i>Q</i>)" means <i>f</i> = Σ<sub><i>j</i></sub> θ<sub><i>j</i></sub><i>ϕ</i><sub><i>j</i></sub> in L<sub>2</sub> with Σ<sub><i>j</i></sub> <i>a<sub>j</sub></i>²θ<sub><i>j</i></sub>² ≤ <i>Q</i>. An element of L<sub>2</sub> is an equivalence class, so the claim is that <i>f</i> has a continuous representative.</p>
+      <p><b>Step 1: the coefficients are absolutely summable.</b> This is the computation behind (3.11). For <i>j</i> ≥ 2, <i>a<sub>j</sub></i> ≥ (<i>j</i> − 1)<sup>β</sup> &gt; 0, so by Cauchy–Schwarz</p>
+      <p class="eq">Σ<sub><i>j</i>≥2</sub> |θ<sub><i>j</i></sub>| = Σ<sub><i>j</i>≥2</sub> <i>a<sub>j</sub></i>|θ<sub><i>j</i></sub>| · <span class="fr"><span>1</span><span><i>a<sub>j</sub></i></span></span> ≤ (Σ <i>a<sub>j</sub></i>²θ<sub><i>j</i></sub>²)<sup>1/2</sup> (Σ<sub><i>j</i>≥2</sub> <i>a<sub>j</sub></i><sup>−2</sup>)<sup>1/2</sup><br>≤ √<i>Q</i> · (2Σ<sub><i>k</i>≥1</sub> (2<i>k</i>)<sup>−2β</sup>)<sup>1/2</sup>.</p>
+      <p>The last series is 2<sup>1−2β</sup>ζ(2β), finite exactly when 2β &gt; 1. So Σ|θ<sub><i>j</i></sub>| &lt; ∞.</p>
+      <p><b>Step 2: uniform convergence.</b> Each |<i>ϕ</i><sub><i>j</i></sub>(<i>x</i>)| ≤ √2, so the partial sums <i>S<sub>N</sub></i> = Σ<sub><i>j</i>≤<i>N</i></sub> θ<sub><i>j</i></sub><i>ϕ</i><sub><i>j</i></sub> satisfy sup<sub><i>x</i></sub> |<i>S<sub>N′</sub></i>(<i>x</i>) − <i>S<sub>N</sub></i>(<i>x</i>)| ≤ √2 Σ<sub><i>N</i>&lt;<i>j</i>≤<i>N′</i></sub> |θ<sub><i>j</i></sub>|, which goes to 0 as <i>N</i> → ∞ by step 1. By the Weierstrass M-test the series converges uniformly to some <i>g</i>, and <i>g</i> is continuous as a uniform limit of continuous (trigonometric) functions. It is even periodic, <i>g</i>(0) = <i>g</i>(1).</p>
+      <p><b>Step 3: <i>g</i> is <i>f</i>.</b> Uniform convergence on [0, 1] implies convergence in L<sub>2</sub>([0, 1]), and <i>S<sub>N</sub></i> → <i>f</i> in L<sub>2</sub> by assumption. Limits in L<sub>2</sub> are unique, so <i>f</i> = <i>g</i> almost everywhere, and <i>g</i> is the continuous representative.</p>
+      <p><b>What it means, and where it stops.</b> β &gt; 1/2 is sharp for this argument: with β ≤ 1/2 the sequence <i>a<sub>j</sub></i><sup>−2</sup> is not summable. The claim itself fails there. For β &lt; 1/2, Θ(β, <i>Q</i>) contains a small multiple of the sawtooth Σ<sub><i>k</i></sub> sin(2π<i>kx</i>)/<i>k</i>, which jumps at 0, since Σ (2<i>k</i>)<sup>2β</sup>/<i>k</i>² is finite. For β = 1/2 that sum diverges, but Σ<sub><i>k</i>≥2</sub> cos(2π<i>kx</i>)/(<i>k</i> log <i>k</i>) will do: Σ 2<i>k</i>/(<i>k</i> log <i>k</i>)² is finite, while a continuous function whose cosine coefficients are all nonnegative has a finite coefficient sum, and Σ 1/(<i>k</i> log <i>k</i>) is infinite. Part (i) of the proposition is simpler: for <i>j</i> ≥ 2, <i>a<sub>j</sub></i> ≥ 1, so <i>a<sub>j</sub></i>(β′) ≤ <i>a<sub>j</sub></i>(β) when β′ &lt; β, and <i>a</i><sub>1</sub> = 0 in both; hence Σ<i>a<sub>j</sub></i>(β′)²θ<sub><i>j</i></sub>² ≤ Σ<i>a<sub>j</sub></i>(β)²θ<sub><i>j</i></sub>² ≤ <i>Q</i>.</p>
+      <p><b>Check.</b> For the β = 1 function of Scenes 11 and 12, truncated at 400 terms, the check measures sup<sub><i>x</i></sub>|<i>S</i><sub>400</sub> − <i>S<sub>N</sub></i>| on 2001 points and asserts it is at most √2 Σ<sub><i>N</i>&lt;<i>j</i>≤400</sub>|θ<sub><i>j</i></sub>|, itself at most the Cauchy–Schwarz bound. At <i>N</i> = 10 the sup distance is 0.1637 against a bound of 0.5934; at <i>N</i> = 100, 0.0188 against 0.0942.</p>
+    </div></details>
+  </article>
+</section>
+
+<footer class="end">
+  <p>Companion to Chapter 3 of Philippe Rigollet, <i>18.S997 High Dimensional Statistics, Lecture Notes</i> (MIT OpenCourseWare, Spring 2015; title page "This version: July 14, 2015"). The text paraphrases the notes and redraws Figure 3.1; every other figure is a fresh computation on this page's seeded models. Measurements: <code>checks/ch03_misspec.py</code> writes <code>data/ch03-misspec.json</code>, its dated log and <code>assets/ch03-data.js</code>; the implementation examples are <code>code/ch03_examples.py</code> with the self-test log <code>data/ch03-examples-2026-12-25.txt</code>. Python 3, numpy 2.5.5, scipy 1.18.1, scikit-learn 1.9.1, MacBook with Apple silicon, 2026-12-25.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch03-data.js"></script>
+<script src="assets/ch03.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

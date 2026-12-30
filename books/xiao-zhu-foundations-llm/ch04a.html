@@ -1,0 +1,559 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Foundations of LLMs 4a</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+  .c-x { color: #58C4DD; } .c-y { color: #83C167; } .c-th { color: #5CD0B3; } .c-ref { color: #ECABC1; } .c-hh { color: #CAA3E8; }
+  .c-qq { color: #D147BD; } .c-kv { color: #FF862F; } .c-rw { color: #F0AC5F; } .c-loss { color: #FC6255; } .c-cur { color: #F4D345; }
+  .promptbox { font-family: var(--sans); font-size: 15px; line-height: 1.5; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; margin: 0 auto 1.05em; }
+  .promptbox .k { color: var(--dim); display: inline-block; min-width: 6.5em; font-size: 13px; }
+  .promptbox .in { color: #58C4DD; } .promptbox .out { color: #83C167; text-decoration: underline; text-underline-offset: 3px; }
+  table.data td.bad { color: var(--red); font-weight: 600; } table.data td.good { color: var(--green); }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>FoundLLM</b> · Chapter 4a</a>
+  <nav aria-label="Sections">
+    <a href="#s41"><span>4.1</span>Overview</a>
+    <a href="#s421"><span>4.2.1</span>SFT</a>
+    <a href="#s422"><span>4.2.2</span>Data</a>
+    <a href="#s423"><span>4.2.3</span>Less data</a>
+    <a href="#s424"><span>4.2.4</span>Generalise</a>
+    <a href="#s425"><span>4.2.5</span>Weak→strong</a>
+    <a href="#s43"><span>4.3</span>RLHF</a>
+    <a href="#s431"><span>4.3.1</span>RL basics</a>
+    <a href="#s432"><span>4.3.2</span>Reward model</a>
+    <a href="#s433"><span>4.3.3</span>PPO</a>
+    <a href="#since"><span>+</span>Since the book</a>
+    <a href="#lines"><span>≡</span>Recap</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Xiao &amp; Zhu, Foundations of Large Language Models (arXiv:2501.09223v2) · Chapter 4, Sections 4.1–4.3 · book pp. 155–186 · PDF pp. 162–193</p>
+  <h1>Alignment: instruction tuning and RLHF</h1>
+  <p class="lede">A pre-trained model continues text. Asked to summarise an article, it is as likely to keep writing the article. Alignment is the work that turns that continuation machine into something that does what it is asked, in the way people prefer. This half-chapter covers the two training methods behind nearly every chat model: supervised fine-tuning on written answers, and reinforcement learning from human feedback, where people only compare answers and a reward model and a policy-gradient method do the rest.</p>
+  <p class="thesis">∇<sub><i>θ</i></sub> <span style="font-size:1.2em">Σ</span><sub><i>t</i></sub> log <span class="c-th"><i>π<sub>θ</sub></i></span>(<span class="c-y"><i>y<sub>t</sub></i></span> | <span class="c-x"><b>x</b></span>, <span class="c-y"><b>y</b><sub>&lt;<i>t</i></sub></span>) · <span class="c-rw"><i>w<sub>t</sub></i></span>
+    <small>Both methods push up the log-probability of response tokens. Supervised fine-tuning uses weight w<sub>t</sub> = 1 on a response someone wrote. RLHF samples the response itself and uses w<sub>t</sub> = the advantage A<sub>t</sub>, which can be negative. Most of Section 4.3 is about computing that weight well.</small></p>
+  <p>Every scene can be played, stepped or scrubbed. <b>Play</b> runs it; <b>Next</b> and <b>Back</b> move one idea at a time, and the arrow keys do the same once a figure has focus. The colours are the book-wide key of this companion: <span class="c-x">the input or prompt <b>x</b> is blue</span>, <span class="c-y">output tokens <b>y</b> and generated text are green</span>, <span class="c-th">the model being trained, <i>π<sub>θ</sub></i>, and its distributions are teal</span>, <span class="c-ref">the frozen reference model <i>π</i><sub><i>θ</i>ref</sub> and any other helper model are rose</span>, <span class="c-hh">hidden states <b>h</b> are lavender</span>, <span class="c-rw">rewards, returns, values, advantages and human preferences are gold</span>, <span class="c-loss">a loss, a penalty and anything masked out or rejected is red</span>, and <span class="c-cur">yellow marks the token or step being worked on</span>. Every “Measured” chart comes from a script in <code>checks/</code>, named under the chart, with its log in <code>data/</code>.</p>
+  <ol class="roadmap">
+    <li><a href="#s40"><span class="n">4</span><span>Opening<small>What “alignment” means for an LLM, and why pre-training alone does not deliver it</small></span></a></li>
+    <li><a href="#s41"><span class="n">4.1</span><span>An overview of LLM alignment<small>Fine-tuning on labels, fine-tuning on a reward model, aligning at inference</small></span></a></li>
+    <li><a href="#s42"><span class="n">4.2</span><span>Instruction alignment<small>Following an instruction is not what next-token training teaches</small></span></a></li>
+    <li><a href="#s421"><span class="n">4.2.1</span><span>Supervised fine-tuning<small>The loss on the response only; a whole conversation in one pass, checked to 0 residual</small></span></a></li>
+    <li><a href="#s422"><span class="n">4.2.2</span><span>Fine-tuning data acquisition<small>Templates, crowdsourcing, and self-instruct run as code</small></span></a></li>
+    <li><a href="#s423"><span class="n">4.2.3</span><span>Fine-tuning with less data<small>1,000 examples, and the superficial alignment hypothesis</small></span></a></li>
+    <li><a href="#s424"><span class="n">4.2.4</span><span>Instruction generalization<small>New inputs for a known instruction, and new instructions</small></span></a></li>
+    <li><a href="#s425"><span class="n">4.2.5</span><span>Using weak models to improve strong models<small>Weak-to-strong fine-tuning, the gap recovered, and four more uses of a small model</small></span></a></li>
+    <li><a href="#s43"><span class="n">4.3</span><span>Human preference alignment: RLHF<small>Comparisons instead of answers</small></span></a></li>
+    <li><a href="#s431"><span class="n">4.3.1</span><span>Basics of reinforcement learning<small>An LLM as a policy; the policy gradient, baselines, advantages and the TD error, with every estimator’s variance measured exactly</small></span></a></li>
+    <li><a href="#s432"><span class="n">4.3.2</span><span>Training reward models<small>A scalar head on the last hidden state, and the Bradley–Terry loss</small></span></a></li>
+    <li><a href="#s433"><span class="n">4.3.3</span><span>Training LLMs<small>Importance ratios, clipping, the penalty, the four models of Fig. 4.9, and the whole pipeline run on a toy</small></span></a></li>
+    <li><a href="#since"><span class="n">+</span><span>Since the book<small>LoRA, synthetic data, how PPO-RLHF is really implemented, GRPO and verifiable rewards, reward over-optimisation</small></span></a></li>
+  </ol>
+  <div class="note next"><span class="tag">The book has no exercises</span><p>Xiao and Zhu set no problems, so this page has no exercise section. Its checks are the chapter’s equations verified by a second route, and one small RLHF pipeline, run on the laptop from supervised fine-tuning to PPO.</p></div>
+</header>
+
+<!-- ============================================================ opening -->
+<section id="s40">
+  <h2><span class="sec">Chapter 4 opening · book p. 155 · PDF p. 162</span>What alignment means here</h2>
+  <p>In older NLP, “alignment” meant linking words of a sentence to words of its translation. For LLMs it means making a model’s outputs match what its users intend: follow the instruction, be accurate, avoid harm, avoid the biases of the training text. A pre-trained model does none of this reliably, because it was trained only to continue text.</p>
+  <p>The authors raise one objection to their own subject. If pre-training data covered every task and represented human preferences well, pre-training alone might be enough. It does not and cannot, so alignment is a separate stage. The chapter studies two families of methods: <b>instruction alignment</b>, which is supervised fine-tuning on examples of good behaviour, and <b>human preference alignment</b>, which is reinforcement learning from people’s judgements. In practice the two are used together, in that order.</p>
+</section>
+
+<!-- ============================================================ 4.1 -->
+<section id="s41">
+  <h2><span class="sec">4.1 · book pp. 155–156 · PDF pp. 162–163</span>An overview of LLM alignment</h2>
+  <p>The book names three ways to align a model, distinguished by what supervision they need:</p>
+  <ul>
+    <li><b>Fine-tune on labelled data.</b> Supervised fine-tuning (SFT) trains further on instruction–response pairs. The dataset is small next to pre-training data and highly specialised. It works when the desired output is easy to write down.</li>
+    <li><b>Fine-tune on a reward model.</b> Much of what people want (tone, safety, what counts as helpful) is hard to write as a target answer and easier to judge. Train a <span class="c-rw">reward model</span> from human comparisons, then use it as a teacher in reinforcement learning. This is RLHF.</li>
+    <li><b>Align at inference.</b> Prompting changes behaviour without changing weights, and an LLM’s candidate outputs can be rescored by something that imitates human feedback, such as a reward model.</li>
+  </ul>
+
+  <figure id="s-pipeline" class="wide"><figcaption><b>Scene 1</b>Fig. 4.1: pre-train, then align</figcaption></figure>
+
+  <p>Prompting was Chapter 3 (this companion’s pages 3a–3c). The rest of this chapter is about the two fine-tuning stages.</p>
+</section>
+
+<!-- ============================================================ 4.2 -->
+<section id="s42">
+  <h2><span class="sec">4.2 · book p. 157 · PDF p. 164</span>Instruction alignment</h2>
+  <p>A prompt often consists of an instruction and a user input, and we want the model to carry out the instruction on the input. The book’s example:</p>
+  <div class="promptbox"><span class="k">Instruction</span> <span class="in">Summarize this text in three sentences.</span><br><span class="k">Input</span> <span class="in">Daylight Savings Time (DST) - the process of moving clocks forward by one hour in the summer - was started in Germany in 1916 ...</span><br><span class="k">Output</span> <span class="out">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</span></div>
+  <p>A model trained only for next-token prediction will often just continue the article, because in its training text that is what usually follows such a passage. <b>Instruction alignment</b> (or <b>instruction fine-tuning</b>) teaches it to respond to the instruction instead. The section covers the training objective, where the data comes from, how much of it is needed, how the skill generalises, and what to do when no stronger teacher exists.</p>
+</section>
+
+<!-- ============================================================ 4.2.1 -->
+<section id="s421">
+  <h2><span class="sec">4.2.1 · book pp. 157–161 · PDF pp. 164–168</span>Supervised fine-tuning</h2>
+  <p>The SFT data are pairs (<span class="c-x"><b>x</b></span>, <span class="c-y"><b>y</b></span>): <b>x</b> = <i>x</i><sub>0</sub> … <i>x<sub>m</sub></i> is the instruction plus the user input, <b>y</b> = <i>y</i><sub>1</sub> … <i>y<sub>n</sub></i> is the correct response. The book’s small example mixes four tasks: summarise an article, extract the figures from an earnings report, classify an e-mail as spam, suggest a fix for a slow computer. Starting from the pre-trained parameters <i>θ̂</i>, fine-tuning maximises the log-probability of the responses given their inputs:</p>
+  <p class="eq"><i>θ̃</i> = arg max<sub><i>θ̂</i><sup>+</sup></sub> <span style="font-size:1.2em">Σ</span><sub>(<b>x</b>, <b>y</b>) ∈ 𝒟</sub> log Pr<sub><i>θ̂</i><sup>+</sup></sub>(<span class="c-y"><b>y</b></span> | <span class="c-x"><b>x</b></span>)<span class="no">(4.1)</span></p>
+  <p class="eq">log Pr<sub><i>θ</i></sub>(<span class="c-y"><b>y</b></span> | <span class="c-x"><b>x</b></span>) = <span style="font-size:1.2em">Σ</span><sub><i>i</i>=1</sub><sup><i>n</i></sup> log Pr<sub><i>θ</i></sub>(<span class="c-y"><i>y<sub>i</sub></i></span> | <span class="c-x"><b>x</b></span>, <span class="c-y"><b>y</b><sub>&lt;<i>i</i></sub></span>)<span class="no">(4.2)</span></p>
+  <p>The + is a reminder that fine-tuning adjusts pre-trained parameters rather than starting from random ones; after (4.1) the book drops it and writes <i>θ</i>. Maximising (4.2) is minimising cross-entropy on the response tokens. The point that makes it implementable with ordinary language-model code is the chain rule on the concatenated sequence seq<sub><b>x</b>,<b>y</b></sub> = [<b>x</b>, <b>y</b>]:</p>
+  <p class="eq">log Pr<sub><i>θ</i></sub>(seq<sub><b>x</b>,<b>y</b></sub>) = <span class="c-loss">log Pr<sub><i>θ</i></sub>(<b>x</b>)</span> + log Pr<sub><i>θ</i></sub>(<b>y</b> | <b>x</b>)<span class="no">(4.3)</span></p>
+  <p>Run the model forward over [<b>x</b>, <b>y</b>] as usual, and in the loss <span class="c-loss">set the first term to 0</span>: count only the positions that predict response tokens. With that convention SFT is ordinary language-model training on seq<sub><b>x</b>,<b>y</b></sub> (4.4). The book’s Fig. 4.2 draws the forward pass and the backward pass; the scene runs both with numbers.</p>
+
+  <figure id="s-sft" class="wide"><figcaption><b>Scene 2</b>Fig. 4.2: one forward pass over [x, y], loss on y only</figcaption></figure>
+
+  <h3>Many rounds of conversation</h3>
+  <p>A chat model is trained on whole dialogues. With <i>K</i> rounds {<b>x</b><sup>1</sup>, <b>y</b><sup>1</sup>, …, <b>x</b><sup><i>K</i></sup>, <b>y</b><sup><i>K</i></sup>}, each response is conditioned on everything before it, and the goal is</p>
+  <p class="eq"><i>θ̃</i> = arg max<sub><i>θ</i></sub> <span style="font-size:1.2em">Σ</span><sub><i>k</i>=1</sub><sup><i>K</i></sup> log Pr<sub><i>θ</i></sub>(<span class="c-y"><b>y</b><sup><i>k</i></sup></span> | <b>x</b><sup>1</sup>, <b>y</b><sup>1</sup>, …, <b>x</b><sup><i>k</i></sup>)<span class="no">(4.5)</span></p>
+  <p>Computed literally, that is <i>K</i> forward passes over ever longer histories. The chain rule again gives one pass: write the conversation as one sequence, expand its log-probability into alternating user and response terms, and <span class="c-loss">set every user term to 0</span> (4.6). What remains is exactly (4.5), and (4.7) is ordinary maximum likelihood over a dataset of such sequences.</p>
+
+  <figure id="s-chat" class="wide"><figcaption><b>Scene 3</b>Fig. 4.3: a whole conversation in one pass</figcaption></figure>
+
+  <div class="note box">
+    <span class="tag">Checked · <code>checks/ch04a_identities.py</code>, block A · 2026-11-29</span>
+    <p>A two-layer causal Transformer with random weights, a three-round conversation of <span data-d="sft/tokens_one">22</span> tokens. Sum of the response log-probabilities from one masked pass (4.6): <span data-d="sft/one_pass" data-f="6">−34.749066270754</span>. Sum over three separate passes, one per round (4.5): the same, difference <span data-d="sft/residual" data-f="sci">0</span> in float64. The three passes read <span data-d="sft/tokens_k">45</span> tokens against <span data-d="sft/tokens_one">22</span>. The chain rule (4.3) on the first round alone agrees to 0 as well. For comparison, ordinary language-model training on every token of the same sequence would maximise −74.02, more than half of it from the user’s turns.</p>
+    <p class="src">Log: <code>data/ch04a-identities-2026-11-29.txt</code>. The identity cannot fail for an exactly causal model; what the check really tests is the code: the shift by one, the mask, and the causal attention. Break any of them and the two numbers part.</p>
+  </div>
+
+  <h3>Implementation example</h3>
+  <p>In practice nobody multiplies a loss by zero. The labels of the prompt positions are set to −100, the value PyTorch’s cross-entropy skips, and the loss averages over the remaining tokens. Hugging Face models and the TRL library use the same convention.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch04a_examples.py</code> · the SFT loss with label masking</p>
+  <pre class="listing" data-lang="py" data-src="code/ch04a_examples.py#sft_loss">def sft_example(prompt_ids, response_ids):
+    """One SFT example: the model reads [x, y], the loss counts only y (4.3)-(4.4), Fig. 4.2.
+
+    prompt_ids:   list[int], x = &lt;s&gt; + instruction + user input
+    response_ids: list[int], y = the response, ending in &lt;eos&gt;
+    """
+    input_ids = prompt_ids + response_ids
+    labels = [IGNORE] * len(prompt_ids) + response_ids   # "set to 0": no loss on x
+    return torch.tensor(input_ids), torch.tensor(labels)
+
+
+def sft_loss(model, input_ids, labels):
+    """input_ids, labels: (B, L). Returns the mean negative log-likelihood of the response tokens."""
+    logits = model(input_ids)                       # (B, L, V); position i predicts token i + 1
+    logits, targets = logits[:, :-1], labels[:, 1:]  # shift: compare prediction i with label i + 1
+    return F.cross_entropy(logits.reshape(-1, logits.shape[-1]), targets.reshape(-1),
+                           ignore_index=IGNORE)          # averages over the counted tokens only</pre>
+  <p class="listing-cap"><b>Code</b><code>code/ch04a_examples.py</code> · a conversation as one training sequence</p>
+  <pre class="listing" data-lang="py" data-src="code/ch04a_examples.py#chat_labels">def chat_example(turns, bos=1):
+    """A whole conversation as one sequence (4.6), Fig. 4.3.
+
+    turns: [("user", ids), ("assistant", ids), ...]; only assistant tokens are trained on.
+    Real chat templates also insert role markers such as &lt;|user|&gt;; they belong to the masked side.
+    """
+    input_ids, labels = [bos], [IGNORE]
+    for role, ids in turns:
+        input_ids += ids
+        labels += ids if role == "assistant" else [IGNORE] * len(ids)
+    return torch.tensor(input_ids), torch.tensor(labels)</pre>
+  <p class="src">Self-test (<code>data/ch04a-examples-2026-11-29.txt</code>): <code>sft_loss</code> matches the mean of −log Pr(<i>y<sub>i</sub></i> | <b>x</b>, <b>y</b><sub>&lt;<i>i</i></sub>) summed by hand over the four response tokens to 1 × 10<sup>−7</sup> (float32), and a two-round conversation gives the same response log-probability in one pass as in one pass per round.</p>
+  <p>The difficulty is not in these lines. It is in building <code>labels</code> correctly when a chat template wraps every turn in role markers and special tokens, when sequences are packed several to a row, and when a tokenizer merges the last character of the prompt with the first of the response. A mask that is off by one position silently trains the model to predict its own prompt or to skip the first word of its answer. Another choice hides in “averages over the remaining tokens”: averaging per token weights long responses more than averaging per sequence does.</p>
+
+  <h3>What makes SFT hard in practice</h3>
+  <p>The book lists three issues. <b>Data</b>: SFT needs labelled examples, and the quality of the fine-tuned model depends heavily on them. <b>Cost</b>: updating billions of parameters needs the same hardware as pre-training, which is why parameter-efficient methods (adapters, soft prompts, LoRA) are popular. <b>Forgetting</b>: fine-tuning hard on a narrow dataset can overfit and erase pre-trained knowledge; the usual remedies are a small learning rate, early stopping, regularisation, and mixing in data from many domains.</p>
+</section>
+
+<!-- ============================================================ 4.2.2 -->
+<section id="s422">
+  <h2><span class="sec">4.2.2 · book pp. 161–166 · PDF pp. 168–173</span>Fine-tuning data acquisition</h2>
+  <h3>Manually generated data</h3>
+  <p>Writing SFT data starts with a prompt template that states the task, with slots for the variable parts. The book’s example for English-to-Chinese translation:</p>
+  <div class="promptbox"><span class="k">Instruction</span> <span class="in">Translate the text from English to Chinese.</span><br><span class="k">User Input</span> <span class="in">{*text*}</span><br><span class="k">Output</span> <span class="out">{*translation*}</span></div>
+  <p>Filling the slots from any parallel corpus produces as many training pairs as the corpus has sentences: <b>x</b> = “Translate the text from English to Chinese.\n How’s the weather today?”, <b>y</b> = “今天天气怎么样?”. Since many people write templates differently, a common approach is to write templates for existing NLP benchmarks, which supply both the task descriptions and the examples, inside an annotation framework with guidelines and quality control. Other sources are question–answer websites and crowdsourcing, where users ask real questions and the answers are written or corrected by annotators. All of these try to make the data <b>diverse</b>, which repeatedly improves robustness and generalisation.</p>
+  <h3>Automatically generated data</h3>
+  <p>Human-written data are limited by the writers’ experience and carry their biases. The alternative is to let a capable LLM write the answers, or the questions too. <b>Self-instruct</b> (Wang et al., 2023b in the book’s bibliography) keeps a pool of tasks, starting from a few written by hand, and grows it by asking an LLM to invent new instructions from a few drawn at random, then to complete each new instruction with an input and an output. A filter throws away new instructions that are too similar to ones already in the pool. Fig. 4.4 is the loop.</p>
+
+  <figure id="s-selfinstruct" class="wide"><figcaption><b>Scene 4</b>Fig. 4.4: self-instruct, two rounds of the loop</figcaption></figure>
+
+  <p>For classification tasks the generated inputs tend to collapse onto one class. The fix is to choose the output first, with a prior over classes, and ask the model for an input that fits it: <b>input inversion</b> (Longpre et al., 2023). Synthetic data became standard in fine-tuning sets (the book cites InstructGPT, Alpaca and Vicuna), and the same bootstrapping, a seed set grown by the model itself, was used long before LLMs in parsing and machine translation.</p>
+  <h3>Implementation example</h3>
+  <p class="listing-cap"><b>Code</b><code>code/ch04a_examples.py</code> · the self-instruct loop with a similarity filter</p>
+  <pre class="listing" data-lang="py" data-src="code/ch04a_examples.py#self_instruct">def self_instruct(seed_tasks, llm, rounds=100, k=4, max_overlap=0.7):
+    """Self-instruct (Wang et al., 2023), Fig. 4.4.
+    llm(prompt) -&gt; text is any instruction-following model.
+
+    seed_tasks: [(instruction, sample)] written by hand. Returns the grown pool in the same form.
+    Wang et al. measure closeness with ROUGE-L; word overlap stands in for it here.
+    """
+    pool = list(seed_tasks)
+    words = lambda s: set(s.lower().split())
+    overlap = lambda a, b: len(words(a) &amp; words(b)) / max(1, min(len(words(a)), len(words(b))))
+    for r in range(rounds):
+        demos = [pool[(r * 7 + j * 3) % len(pool)] for j in range(k)]  # a few tasks from the pool
+        new = llm("You are provided several different instructions for performing some tasks. "
+                  "Please generate an instruction based on these.\n"
+                  + "".join(f"Task {j + 1}: {ins}\n" for j, (ins, _) in enumerate(demos))
+                  + "New Task:").strip()
+        sample = llm("You are provided with a set of input-output samples, each composed of an "
+                     "instruction, a user input, and an output. Please generate a new sample "
+                     "based on these.\n"
+                     + "".join(f"Sample {j + 1}: {ins}\n{smp}\n" for j, (ins, smp) in enumerate(demos[:2]))
+                     + f"New Sample: {new}\n").strip()
+        if new and sample and all(overlap(new, old) &lt; max_overlap for old, _ in pool):  # the filter
+            pool.append((new, sample))
+    return pool</pre>
+  <p class="src">Self-test: with a stub model that offers 18 candidates, six distinct and several near-repeats, the pool grows from 2 to 6; “Write a haiku about rain today.” (overlap 4/5 = 0.8 with “Write a haiku about rain.”) and “List three uses of a brick.” (5/6) are rejected.</p>
+  <p>The loop is the easy part. The hard part is the filter. Word overlap or ROUGE-L only catches near-copies; the real failures are subtler: a pool that drifts toward the generating model’s favourite topics, answers that are fluent and wrong, and test benchmarks leaking into the training data because the model has memorised them. Production pipelines add deduplication by embedding similarity, a separate model or reward model to grade answers, and decontamination against every evaluation set.</p>
+</section>
+
+<!-- ============================================================ 4.2.3 -->
+<section id="s423">
+  <h2><span class="sec">4.2.3 · book pp. 166–167 · PDF pp. 173–174</span>Fine-tuning with less data</h2>
+  <p>Instruction datasets grew large: the FLAN collection has 15 million samples from 1,836 tasks (Longpre et al., 2023). Training on all of it is expensive, and much of it is synthetic and noisy. Two remedies: update fewer parameters, or use fewer, better examples. Zhou et al. (2023a) fine-tuned LLaMA 65B on 1,000 carefully chosen examples (LIMA) and matched or beat models trained with much more instruction data. Others score examples with a strong model and keep the best, filter by heuristics, or keep the examples with the most influence on training.</p>
+
+  <figure id="s-lessdata" class="wide"><figcaption><b>Scene 5</b>Four instruction datasets on one logarithmic scale</figcaption></figure>
+
+  <p>The reading the book gives is the <b>superficial alignment hypothesis</b> (Zhou et al., 2023a): what a model knows and can do is learned in pre-training, and the instruction–response behaviour is already there with low probability. Fine-tuning only has to make it the likely behaviour, which takes little data. Hewitt et al. (2024) push the point further: fine-tuning on responses alone, with no instructions, already produces instruction following. In this sense instruction tuning is <b>sample efficient</b>, and the book notes the same goal in preference alignment, where reward models can sample preference data efficiently.</p>
+</section>
+
+<!-- ============================================================ 4.2.4 -->
+<section id="s424">
+  <h2><span class="sec">4.2.4 · book pp. 167–169 · PDF pp. 174–176</span>Instruction generalization</h2>
+  <p>Write the model as Pr(<b>y</b> | <b>c</b>, <b>z</b>) with instruction <b>c</b> and user input <b>z</b>, and a performance measure P(<b>c</b>, <b>z</b>, <b>y</b>). Generalisation has two directions. Within a task <b>c</b><sup>*</sup>, average performance on new inputs should be above some <i>ϵ</i>:</p>
+  <p class="eq"><span class="fr"><span>1</span><span>|𝒵|</span></span> <span style="font-size:1.2em">Σ</span><sub><b>z</b>′ ∈ 𝒵</sub> P(<b>c</b><sup>*</sup>, <b>z</b>′, <b>y</b>′) &gt; <i>ϵ</i><span class="no">(4.8)</span></p>
+  <p>Across tasks, the average over new instruction–input pairs should be:</p>
+  <p class="eq"><span class="fr"><span>1</span><span>|𝒟|</span></span> <span style="font-size:1.2em">Σ</span><sub>(<b>c</b>′, <b>z</b>′) ∈ 𝒟</sub> P(<b>c</b>′, <b>z</b>′, <b>y</b>′) &gt; <i>ϵ</i><span class="no">(4.9)</span></p>
+
+  <figure id="s-general" class="wide"><figcaption><b>Scene 6</b>Two directions of generalisation: new inputs (4.8) and new instructions (4.9)</figcaption></figure>
+
+  <p>Two strategies follow, and the book weighs both. <b>Scale and diversify</b>: early instruction datasets turned over 100 NLP tasks and a million samples into one format; later ones collect real user queries and demonstrations from the strongest models. But supervised data cannot easily express tone, style or subjective quality, and performance is bounded by the dataset, which is why preference alignment (Section 4.3) follows. <b>Rely on pre-training</b>: if pre-training already taught instruction–response mappings, little fine-tuning is needed, and models trained on large, diverse pre-training data generalise better out of distribution. A side effect the book reports: a model fine-tuned only on mathematics still writes a poem when asked (Hewitt, 2024). Instruction following is hard to remove once it is there.</p>
+</section>
+
+<!-- ============================================================ 4.2.5 -->
+<section id="s425">
+  <h2><span class="sec">4.2.5 · book pp. 169–172 · PDF pp. 176–179</span>Using weak models to improve strong models</h2>
+  <p>SFT assumes a supervisor better than the model. For the strongest models none may exist, and even experts struggle to check a long, complex answer. Can a weaker model supervise a stronger one? This is the <b>weak-to-strong generalization</b> problem (Burns et al., 2023), a stand-in for humans supervising systems smarter than themselves. The simplest version: let a <span class="c-ref">weak model Pr<sup><i>w</i></sup></span> label the inputs, <b>ŷ</b> = arg max<sub><b>y</b></sub> Pr<sup><i>w</i></sup>(<b>y</b> | <b>x</b>), and fine-tune the <span class="c-th">strong model Pr<sup><i>s</i></sup><sub><i>θ</i></sub></span> on those labels as in (4.1):</p>
+  <p class="eq"><i>θ̃</i> = arg max<sub><i>θ</i></sub> <span style="font-size:1.2em">Σ</span><sub><b>x</b> ∈ <i>X</i></sub> log <span class="c-th">Pr<sup><i>s</i></sup><sub><i>θ</i></sub></span>(<span class="c-ref"><b>ŷ</b></span> | <b>x</b>)<span class="no">(4.10)</span></p>
+  <p>The worry is that the strong model just imitates the weak model’s mistakes. To measure how much it does better, compare three test scores: the weak model’s P<sub>weak</sub>, the strong model trained on weak labels P<sub>weak→strong</sub>, and the strong model trained on ground truth P<sub>ceiling</sub>. The <b>performance gap recovered</b> is</p>
+  <p class="eq">PGR = max { 0, <span class="fr"><span>P<sub>weak→strong</sub> − P<sub>weak</sub></span><span>P<sub>ceiling</sub> − P<sub>weak</sub></span></span> }<span class="no">(4.11)</span></p>
+
+  <figure id="s-w2s" class="wide"><figcaption><b>Scene 7</b>The performance gap recovered, and the other ways a small model can help</figcaption></figure>
+
+  <p>The book cites a PGR around 0.8 on 22 NLP classification tasks for GPT-4 fine-tuned with GPT-2-level supervision (Burns et al., 2023), and adds that substantial weak-to-strong generalisation remains an open problem. Fig. 4.5 collects the other uses of a small model. Besides synthetic labels (a), its distribution can enter as a <b>distillation loss</b> (b):</p>
+  <p class="eq">Loss<sub>kd</sub> = KL( <span class="c-ref">Pr<sup><i>w</i></sup>(· | <b>x</b>)</span> ‖ <span class="c-th">Pr<sup><i>s</i></sup><sub><i>θ</i></sub>(· | <b>x</b>)</span> )<span class="no">(4.12)</span></p>
+  <p class="eq"><i>θ̃</i> = arg max<sub><i>θ</i></sub> <span style="font-size:1.2em">Σ</span><sub>(<b>x</b>, <b>y</b>) ∈ 𝒟</sub> log Pr<sup><i>s</i></sup><sub><i>θ</i></sub>(<b>y</b> | <b>x</b>) − <i>λ</i> · Loss<sub>kd</sub><span class="no">(4.13)</span></p>
+  <p>with <i>λ</i> lowered as the large model improves. A small model can also <b>select data</b> (c) by its likelihood or cross-entropy, be one of an <b>ensemble</b> (d) combined by voting, averaging or stacking, or act first in a <b>cascade</b> (e), passing only the inputs it handles badly to the large model.</p>
+  <h3>Implementation example</h3>
+  <p class="listing-cap"><b>Code</b><code>code/ch04a_examples.py</code> · PGR and the distillation objective (4.12)–(4.13)</p>
+  <pre class="listing" data-lang="py" data-src="code/ch04a_examples.py#weak_to_strong">def pgr(p_weak, p_weak_to_strong, p_ceiling):
+    """Performance gap recovered (4.11).
+    0 = no better than the weak supervisor, 1 = as good as the ceiling."""
+    return max(0.0, (p_weak_to_strong - p_weak) / (p_ceiling - p_weak))
+
+
+def kd_objective(student_logits, weak_logits, labels, lam=0.5):
+    """(4.12)-(4.13) as a loss to minimise: LM loss + lam * KL(Pr_weak || Pr_student),
+    per response token.
+
+    student_logits, weak_logits: (B, L, V) for the same input;
+    labels: (B, L) with IGNORE on the prompt.
+    """
+    keep = labels[:, 1:] != IGNORE                                # (B, L-1): response positions
+    s = F.log_softmax(student_logits[:, :-1], -1)[keep]             # (N, V) log Pr^s
+    w = F.log_softmax(weak_logits[:, :-1], -1)[keep]                # (N, V) log Pr^w
+    lm = F.nll_loss(s, labels[:, 1:][keep])
+    kd = (w.exp() * (w - s)).sum(-1).mean()           # KL(Pr^w || Pr^s): forward, mode-covering
+    return lm + lam * kd</pre>
+  <p class="src">Self-test: the gradient of the KD term with respect to the student’s logits is <i>λ</i>(Pr<sup><i>s</i></sup> − Pr<sup><i>w</i></sup>) per response token, divided by the number of tokens, to 2 × 10<sup>−8</sup>.</p>
+  <p>The direction of the KL matters and the book’s (4.12) picks the forward one, KL(teacher ‖ student): the student is penalised for putting little probability where the teacher puts much, so it spreads out to cover all of the teacher’s modes. Recent distillation of LLMs often prefers the reverse direction or computes it on the student’s own samples, which makes the student commit to one mode (Gu et al., 2024; Agarwal et al., 2024). With a weak teacher, a second difficulty dominates: its errors are systematic, and a student that fits them perfectly has learned nothing. Burns et al. found an auxiliary loss that lets the strong model disagree confidently with its teacher recovers more of the gap.</p>
+</section>
+
+<!-- ============================================================ 4.3 -->
+<section id="s43">
+  <h2><span class="sec">4.3 · book pp. 172–173 · PDF pp. 179–180</span>Human preference alignment: RLHF</h2>
+  <p>Some behaviour is hard to put in a dataset of answers. Asked how to break into a computer system, an aligned model should decline and explain the consequences; spelling out every such case, with the right nuance, is impractical, and people often cannot state their preferences, though they can recognise them. <b>Reinforcement learning from human feedback</b> (Christiano et al., 2017; Stiennon et al., 2020) uses that: people compare pairs of the model’s outputs, a reward model learns to predict their judgements, and the LLM is trained by reinforcement learning to produce outputs the reward model scores highly. Fig. 4.6 sets it beside SFT.</p>
+
+  <figure id="s-sftrl" class="wide"><figcaption><b>Scene 8</b>Fig. 4.6: a target for every token, or a score for a whole sampled answer</figcaption></figure>
+</section>
+
+<!-- ============================================================ 4.3.1 -->
+<section id="s431">
+  <h2><span class="sec">4.3.1 · book pp. 173–179 · PDF pp. 180–186</span>Basics of reinforcement learning</h2>
+  <p>An <b>agent</b> interacts with an <b>environment</b>: at each step it observes a <b>state</b> <i>s</i>, takes an <b>action</b> <i>a</i>, receives a <span class="c-rw"><b>reward</b></span> and a new state. For an LLM the agent is the model, the state at step <i>t</i> is the text so far (<b>x</b>, <b>y</b><sub>&lt;<i>t</i></sub>), the action is the next token <i>y<sub>t</sub></i>, and the <b>policy</b> is the model’s next-token distribution:</p>
+  <p class="eq"><span class="c-th"><i>π</i>(<i>a</i> | <i>s</i>)</span> = Pr(<span class="c-y"><i>y<sub>t</sub></i></span> | <span class="c-x"><b>x</b></span>, <span class="c-y"><b>y</b><sub>&lt;<i>t</i></sub></span>)<span class="no">(4.14)</span></p>
+  <p>The reward for taking <i>a</i> in <i>s</i> and arriving in <i>s</i>′ is <i>r</i>(<i>s</i>, <i>a</i>, <i>s</i>′), written <i>r<sub>t</sub></i>. The <b>state-value function</b> is the expected discounted return from a state, and the <b>action-value function</b> fixes the first action too:</p>
+  <p class="eq"><span class="c-rw"><i>V</i>(<i>s</i>)</span> = 𝔼[ <span style="font-size:1.2em">Σ</span><sub><i>t</i>=0</sub><sup>∞</sup> <i>γ<sup>t</sup> r<sub>t</sub></i> | <i>s</i><sub>0</sub> = <i>s</i>, <i>π</i> ] &nbsp;&nbsp;&nbsp; <span class="c-rw"><i>Q</i>(<i>s</i>, <i>a</i>)</span> = 𝔼[ <span style="font-size:1.2em">Σ</span><sub><i>t</i>=0</sub><sup>∞</sup> <i>γ<sup>t</sup> r<sub>t</sub></i> | <i>s</i><sub>0</sub> = <i>s</i>, <i>a</i><sub>0</sub> = <i>a</i>, <i>π</i> ]<span class="no">(4.15–4.16)</span></p>
+  <p>The goal is to maximise the <b>return</b> of a trajectory <i>τ</i> = {(<i>s</i><sub>1</sub>, <i>a</i><sub>1</sub>), …, (<i>s<sub>T</sub></i>, <i>a<sub>T</sub></i>)}, here undiscounted, in expectation over the trajectories the policy produces. The book calls <i>J</i>(<i>θ</i>) the <b>performance function</b>:</p>
+  <p class="eq"><span class="c-rw"><i>R</i>(<i>τ</i>)</span> = <span style="font-size:1.2em">Σ</span><sub><i>t</i>=1</sub><sup><i>T</i></sup> <i>r<sub>t</sub></i> &nbsp;&nbsp;&nbsp; <i>J</i>(<i>θ</i>) = 𝔼<sub><i>τ</i>∼𝒟</sub>[ <i>R</i>(<i>τ</i>) | <i>π<sub>θ</sub></i> ] = <span style="font-size:1.2em">Σ</span><sub><i>τ</i></sub> Pr<sub><i>θ</i></sub>(<i>τ</i>) <i>R</i>(<i>τ</i>)<span class="no">(4.17–4.18)</span></p>
+  <p>In RLHF the reward is <b>sparse</b>: the reward model scores the finished response, so <i>r<sub>t</sub></i> = 0 for <i>t</i> &lt; <i>T</i>.</p>
+
+  <figure id="s-mdp" class="wide"><figcaption><b>Scene 9</b>Fig. 4.7: an LLM as a policy, with states, actions, rewards and values</figcaption></figure>
+
+  <h3>The policy gradient</h3>
+  <p>The reward does not have to be differentiable. Move the gradient inside the sum and multiply and divide by Pr<sub><i>θ</i></sub>(<i>τ</i>):</p>
+  <p class="eq"><span class="fr"><span>∂<i>J</i>(<i>θ</i>)</span><span>∂<i>θ</i></span></span> = <span style="font-size:1.2em">Σ</span><sub><i>τ</i></sub> Pr<sub><i>θ</i></sub>(<i>τ</i>) <span class="fr"><span>∂ log Pr<sub><i>θ</i></sub>(<i>τ</i>)</span><span>∂<i>θ</i></span></span> <i>R</i>(<i>τ</i>)<span class="no">(4.20)</span></p>
+  <p>That is an expectation under the policy, so it can be estimated by averaging over sampled trajectories. A trajectory’s probability is the product of policy terms and dynamics terms, and the dynamics do not depend on <i>θ</i> (for an LLM they are deterministic: the next state is the text plus the chosen token). Only the policy terms survive (4.22–4.23):</p>
+  <p class="eq"><span class="fr"><span>∂<i>J</i>(<i>θ</i>)</span><span>∂<i>θ</i></span></span> ≈ <span class="fr"><span>1</span><span>|𝒟|</span></span> <span style="font-size:1.2em">Σ</span><sub><i>τ</i> ∈ 𝒟</sub> <span class="fr"><span>∂</span><span>∂<i>θ</i></span></span> ( <span style="font-size:1.2em">Σ</span><sub><i>t</i></sub> log <span class="c-th"><i>π<sub>θ</sub></i>(<i>a<sub>t</sub></i> | <i>s<sub>t</sub></i>)</span> ) <span class="c-rw">( <span style="font-size:1.2em">Σ</span><sub><i>t</i></sub> <i>r<sub>t</sub></i> )</span><span class="no">(4.24)</span></p>
+  <p>This is REINFORCE (Williams, 1992): raise the log-probability of every token of a sampled response in proportion to the response’s return. It is unbiased and very noisy. The book then lowers the noise in three moves, each of which leaves the expected gradient unchanged:</p>
+  <ol>
+    <li><b>Subtract a baseline</b> <i>b</i> from the return (4.25). The book’s example: rewards of 2 for good actions and −50 for poor ones give every sequence a low total, and centring the rewards around <i>b</i> makes the update stable.</li>
+    <li><b>Use only the reward-to-go.</b> The action at step <i>t</i> cannot change rewards already received, so the terms Σ<sub><i>k</i>&lt;<i>t</i></sub> <i>r<sub>k</sub></i> average to zero and can be dropped (4.26).</li>
+    <li><b>Use the value as the baseline.</b> With <i>b</i> = <i>V</i>(<i>s<sub>t</sub></i>), the weight becomes the <span class="c-rw"><b>advantage</b></span> <i>A</i>(<i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>) = Σ<sub><i>k</i>≥<i>t</i></sub> <i>r<sub>k</sub></i> − <i>V</i>(<i>s<sub>t</sub></i>) (4.27), how much better this token turned out than the state’s average (4.28). This is the <b>advantage actor–critic</b> (A2C) method: the actor is the policy, the critic estimates <i>V</i>.</li>
+  </ol>
+
+  <figure id="s-pg" class="wide"><figcaption><b>Scene 10</b>Four sampled answers, three ways to weight them</figcaption></figure>
+
+  <p>How much does each move buy? On a token MDP small enough to enumerate (three tokens, responses of length three, a policy that conditions on the whole prefix: 27 possible responses), the expected value and the variance of every estimator can be computed exactly, with no sampling.</p>
+
+  <figure id="w-variance" class="widget wide"><figcaption><b>Measured</b>Variance of one sample of each policy-gradient estimator, exact enumeration</figcaption></figure>
+
+  <p>Every estimator’s mean equals the true gradient (computed by autograd on <i>J</i>) to within 10<sup>−15</sup>; only the variance changes. Two results are worth stating. With rewards that average about +2, as RLHF reward models often do, the baseline alone cuts the variance by a factor of 27 on the dense problem. And with a <b>sparse</b> reward, as in RLHF, the reward-to-go of every token is the whole return, so move 2 changes nothing at all: its variance is exactly that of plain REINFORCE. What helps there is a baseline (a constant one cuts variance by 5× here, and a state-dependent one cuts it further).</p>
+
+  <h3>The TD error</h3>
+  <p>A2C seems to need two networks, one for <i>Q</i> and one for <i>V</i>, since <i>A</i>(<i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>) = <i>Q</i>(<i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>) − <i>V</i>(<i>s<sub>t</sub></i>) (4.29). Writing <i>Q</i>(<i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>) as <i>r<sub>t</sub></i> + <i>γV</i>(<i>s</i><sub><i>t</i>+1</sub>) removes the first:</p>
+  <p class="eq"><span class="c-rw"><i>A</i>(<i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>)</span> = <i>r<sub>t</sub></i> + <i>γ</i> <span class="c-rw"><i>V</i>(<i>s</i><sub><i>t</i>+1</sub>)</span> − <span class="c-rw"><i>V</i>(<i>s<sub>t</sub></i>)</span><span class="no">(4.31)</span></p>
+  <p>This is the <b>temporal-difference (TD) error</b>. Only a critic <i>V<sub>ω</sub></i> is needed, trained (footnote 3) by the squared error</p>
+  <p class="eq">𝓛<sub><i>v</i></sub>(<i>ω</i>) = <span class="fr"><span>1</span><span><i>M</i></span></span> <span style="font-size:1.2em">Σ</span> ( <i>r<sub>t</sub></i> + <i>γV<sub>ω</sub></i>(<i>s</i><sub><i>t</i>+1</sub>) − <i>V<sub>ω</sub></i>(<i>s<sub>t</sub></i>) )<sup>2</sup><span class="no">(4.32)</span></p>
+  <div class="note next">
+    <span class="tag">Why (4.30) is exact for an LLM</span>
+    <p>In general <i>Q</i>(<i>s</i>, <i>a</i>) = <i>r</i> + <i>γ</i> 𝔼[<i>V</i>(<i>s</i>′)], an average over where the environment sends you next. For a language model the next state is the text plus the chosen token, with no randomness, so <i>Q</i>(<i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>) = <i>r<sub>t</sub></i> + <i>γV</i>(<i>s</i><sub><i>t</i>+1</sub>) holds exactly. The book’s “can be defined as” is an identity here. The TD error is still noisier or biased in practice for the other reason: <i>V<sub>ω</sub></i> is a learned approximation. In the enumeration above, with the true <i>V</i>, the TD error is the estimator with the smallest variance of all five.</p>
+  </div>
+  <div class="note book">
+    <span class="tag">Checked against the book · p. 176</span>
+    <p><b>(4.21) and (4.24) disagree on the normaliser.</b> (4.21) divides by <i>m</i>, which is never defined; (4.24) and everything after divide by |𝒟|. They are meant to be the same number of sampled trajectories.</p>
+    <p><b>Why the average is allowed.</b> The text gets from (4.20) to (4.21) by “assuming every sequence in 𝒟 is equally probable, Pr<sub><i>θ</i></sub>(<i>τ</i>) = 1/|𝒟|”. Taken literally that would make Pr<sub><i>θ</i></sub>(<i>τ</i>) independent of <i>θ</i>, and its gradient zero. My reading of the intended step: 𝒟 is a set of trajectories <em>sampled from π<sub>θ</sub></em>, and the sample mean of ∂ log Pr<sub><i>θ</i></sub>(<i>τ</i>)/∂<i>θ</i> · <i>R</i>(<i>τ</i>) is an unbiased estimate of (4.20). That is why the samples must be drawn from the current policy, and why reusing old samples needs the importance weights of Section 4.3.3.</p>
+  </div>
+
+  <p>Now the same comparison on a policy being trained. In the toy pipeline described in Section 4.3.3 (a small policy network, a learned reward model, responses of five tokens), four versions of the plain policy-gradient update were run for 40 batches from the same fine-tuned start, on the same prompts, five seeds each.</p>
+
+  <figure id="w-e1" class="widget wide"><figcaption><b>Measured</b>Learning with four weightings of the same policy gradient</figcaption></figure>
+  <div id="t-e1"></div>
+
+  <h3>Implementation example</h3>
+  <p>The advantage of every token of a batch, from per-token rewards and a value model, in one backward loop. The parameter <code>lam</code> interpolates between the two advantages of this section; <i>λ</i> = 0 is the book’s TD error.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch04a_examples.py</code> · advantages from rewards and values</p>
+  <pre class="listing" data-lang="py" data-src="code/ch04a_examples.py#advantages">def advantages(rewards, values, lam=0.0, gamma=1.0):
+    """Per-token advantages for one batch of responses.
+    rewards, values: (B, T); values[:, t] = V(s_t).
+
+    lam = 0 gives the book's TD error r_t + gamma V(s_t+1) - V(s_t) (4.31);
+    lam = 1 gives the reward-to-go minus V(s_t) (4.27). In between is GAE (Schulman et al., 2016).
+    """
+    B, T = rewards.shape
+    adv = torch.zeros_like(rewards)
+    running = torch.zeros(B)
+    for t in reversed(range(T)):
+        v_next = values[:, t + 1] if t + 1 &lt; T else torch.zeros(B)  # V(s_{T+1}) = 0: the response is over
+        delta = rewards[:, t] + gamma * v_next - values[:, t]           # TD error
+        running = delta + gamma * lam * running
+        adv[:, t] = running
+    returns = adv + values                                    # regression targets for V, (4.32)
+    return adv, returns</pre>
+  <p class="src">Self-test: on a two-response batch, <code>lam=0</code> reproduces <i>r<sub>t</sub></i> + <i>V</i>(<i>s</i><sub><i>t</i>+1</sub>) − <i>V</i>(<i>s<sub>t</sub></i>) and <code>lam=1</code> reproduces the reward-to-go minus <i>V</i>(<i>s<sub>t</sub></i>) exactly; the returns equal the reward-to-go.</p>
+  <p>Everything hard about this function is in its inputs. <code>values</code> comes from a second network as large as the policy, which has to be trained alongside it and is wrong early in training; <code>rewards</code> must line up token by token with the policy’s log-probabilities, which breaks easily with padding and with responses of different lengths. Libraries pass a mask of the real response tokens through every one of these steps for that reason.</p>
+</section>
+
+<!-- ============================================================ 4.3.2 -->
+<section id="s432">
+  <h2><span class="sec">4.3.2 · book pp. 179–182 · PDF pp. 186–189</span>Training reward models</h2>
+  <p>A reward model maps an input and a complete output to one number, <span class="c-rw"><i>r</i></span> = Reward(<b>x</b>, <b>y</b>) (4.33), written <i>r</i>(<b>x</b>, <b>y</b>). Since <b>x</b> and <b>y</b> are complete texts, it scores only at the end: zero at every position of <b>y</b> but the last. The simple construction of Fig. 4.8 starts from a pre-trained LLM, runs it over [<b>x</b>, <b>y</b>], takes the top layer’s representation at the last position, and maps it to a scalar:</p>
+  <p class="eq"><span class="c-rw"><i>r</i>(<b>x</b>, <b>y</b>)</span> = <span class="c-hh"><b>h</b><sub>last</sub></span> <b>W</b><sub><i>r</i></sub>, &nbsp;&nbsp; <b>W</b><sub><i>r</i></sub> ∈ ℝ<sup><i>d</i>×1</sup><span class="no">(4.34)</span></p>
+  <p>Human feedback can be a <b>pairwise comparison</b>, a <b>rating</b> on a scale, or a <b>listwise ranking</b>. The book uses pairs: two outputs drawn from the candidates {<b>y</b><sub>1</sub>, …, <b>y</b><sub><i>N</i></sub>}, and an annotator says <span class="c-rw"><b>y</b><sub><i>a</i></sub> ≻ <b>y</b><sub><i>b</i></sub></span> or the reverse. The <b>Bradley–Terry model</b> (1952) turns two scores into a preference probability:</p>
+  <p class="eq left">Pr(<b>y</b><sub><i>a</i></sub> ≻ <b>y</b><sub><i>b</i></sub> | <b>x</b>) = <span class="fr"><span><i>e</i><sup><i>r</i>(<b>x</b>, <b>y</b><sub><i>a</i></sub>)</sup></span><span><i>e</i><sup><i>r</i>(<b>x</b>, <b>y</b><sub><i>a</i></sub>)</sup> + <i>e</i><sup><i>r</i>(<b>x</b>, <b>y</b><sub><i>b</i></sub>)</sup></span></span> = Sigmoid( <i>r</i>(<b>x</b>, <b>y</b><sub><i>a</i></sub>) − <i>r</i>(<b>x</b>, <b>y</b><sub><i>b</i></sub>) )<span class="no">(4.35)</span></p>
+  <p class="eq"><span class="c-loss">𝓛<sub><i>r</i></sub>(<i>ϕ</i>)</span> = − <span class="fr"><span>1</span><span>|𝒟<sub><i>r</i></sub>|</span></span> <span style="font-size:1.2em">Σ</span><sub>(<b>x</b>, <b>y</b><sub><i>a</i></sub>, <b>y</b><sub><i>b</i></sub>) ∈ 𝒟<sub><i>r</i></sub></sub> log Pr<sub><i>ϕ</i></sub>(<b>y</b><sub><i>a</i></sub> ≻ <b>y</b><sub><i>b</i></sub> | <b>x</b>), &nbsp;&nbsp; <i>ϕ̂</i> = arg min<sub><i>ϕ</i></sub> 𝓛<sub><i>r</i></sub>(<i>ϕ</i>)<span class="no">(4.36–4.38)</span></p>
+
+  <figure id="s-rm" class="wide"><figcaption><b>Scene 11</b>Fig. 4.8 and (4.35): score two answers, compare, learn from the difference</figcaption></figure>
+
+  <figure id="w-bt" class="widget wide"><figcaption><b>Explore</b>The Bradley–Terry loss as a function of the score difference</figcaption></figure>
+
+  <p>The reward model is trained on comparisons and used as a scorer of single answers. The book notes the benefit: any ranking loss can train it and the RL step does not change. The cost, visible in the explorer: only differences are learned, so the scale and the zero of the reward are not pinned down by the data, and every use of the reward model has to cope with that.</p>
+  <h3>Implementation example</h3>
+  <p>A reward model is the policy’s architecture with the vocabulary head swapped for <b>W</b><sub><i>r</i></sub>. The only care needed is to read <b>h</b><sub>last</sub> at the last <em>real</em> token of each padded sequence.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch04a_examples.py</code> · the reward model of Fig. 4.8 and the Bradley–Terry loss</p>
+  <pre class="listing" data-lang="py" data-src="code/ch04a_examples.py#reward_model">class RewardModel(torch.nn.Module):
+    """r(x, y) = h_last W_r (4.34), Fig. 4.8: an LLM body, its last hidden state,
+    and one linear map to a scalar."""
+
+    def __init__(self, body):
+        super().__init__()
+        self.body = body                                # e.g. the SFT model without its LM head
+        self.w_r = torch.nn.Linear(body.head.in_features, 1, bias=False)
+
+    def forward(self, ids, lengths):
+        """ids: (B, L) right-padded [x, y]; lengths: (B,) real lengths. Returns (B,) rewards."""
+        _, h = self.body(ids, return_hidden=True)         # (B, L, d)
+        h_last = h[torch.arange(ids.shape[0]), lengths - 1]  # the &lt;eos&gt; position of each sequence
+        return self.w_r(h_last).squeeze(-1)
+
+
+def bradley_terry_loss(r_chosen, r_rejected):
+    """(4.36)-(4.37): -log Sigmoid(r(x, y_a) - r(x, y_b)), averaged over the preference pairs."""
+    return -F.logsigmoid(r_chosen - r_rejected).mean()  # logsigmoid: no overflow for large differences</pre>
+  <p class="src">Self-test: the three forms of (4.35) agree, adding 7 to both rewards leaves the loss unchanged, and the model, trained for 150 steps on pairs where the preferred response contains a particular token, ranks 1,000 held-out pairs correctly (accuracy 1.000).</p>
+  <p>Practice adds details the book leaves out. Reward models are usually trained for a single epoch, because they overfit preference data quickly (Lambert, 2026, Ch. 5). The comparisons are noisy: InstructGPT’s labellers agreed with each other on about 73% of comparisons (Ouyang et al., 2022), which caps the accuracy any reward model can reach on held-out labels. And a reward model is only trusted near the outputs it was trained on, which is the problem of the next section.</p>
+  <div class="note box">
+    <span class="tag">Measured · the toy reward model used below · <code>checks/ch04a_rlhf.py</code></span>
+    <p>1,500 pairs of responses from a fine-tuned policy, labelled by Bradley–Terry on a hidden “true” reward. A deliberately weak reward model, linear in the token counts (it sees which tokens appear but not their order), trained with (4.37). It agrees with fresh human labels on <span data-d="setup/rm_acc" data-f="pct1">67.1%</span> of held-out pairs; the true reward itself agrees on only <span data-d="setup/bayes_acc" data-f="pct1">74.1%</span>, because the labels are noisy and a quarter of the pairs are ties decided by a coin. On pairs whose true rewards differ, it orders them correctly <span data-d="setup/rm_order" data-f="pct1">82.9%</span> of the time.</p>
+  </div>
+</section>
+
+<!-- ============================================================ 4.3.3 -->
+<section id="s433">
+  <h2><span class="sec">4.3.3 · book pp. 182–186 · PDF pp. 189–193</span>Training LLMs</h2>
+  <p>With a reward model in hand, the policy is trained with A2C. A trajectory is scored by the <b>utility</b></p>
+  <p class="eq"><i>U</i>(<i>τ</i>; <i>θ</i>) = <span style="font-size:1.2em">Σ</span><sub><i>t</i>=1</sub><sup><i>T</i></sup> log <span class="c-th"><i>π<sub>θ</sub></i>(<i>a<sub>t</sub></i> | <i>s<sub>t</sub></i>)</span> <span class="c-rw"><i>A</i>(<i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>)</span><span class="no">(4.39)</span></p>
+  <p>with <i>A</i> estimated by the TD error and <i>V</i> trained against the reward model, and the loss is 𝓛(<i>θ</i>) = −𝔼[<i>U</i>] (4.40–4.41). In language-model notation (4.42–4.44) the expectation is over prompts <b>x</b> from an input-only dataset and responses <b>y</b> ∼ <i>π<sub>θ</sub></i>(· | <b>x</b>) sampled from the policy itself: RLHF needs prompts, not answers.</p>
+  <h3>Importance sampling</h3>
+  <p>Sampling is the expensive part, and (4.20) wants fresh samples from the current policy after every update. The book’s footnote 4 shows how to reuse samples from a fixed policy <span class="c-ref"><i>π</i><sub><i>θ</i>ref</sub></span>: weight each by the ratio of probabilities,</p>
+  <p class="eq"><i>J</i>(<i>θ</i>) = 𝔼<sub><i>τ</i>∼<i>π<sub>θ</sub></i></sub>[ <i>R</i>(<i>τ</i>) ] = 𝔼<sub><i>τ</i>∼<i>π</i><sub><i>θ</i>ref</sub></sub>[ <span class="fr"><span>Pr<sub><i>θ</i></sub>(<i>τ</i>)</span><span>Pr<sub><i>θ</i>ref</sub>(<i>τ</i>)</span></span> <i>R</i>(<i>τ</i>) ]<span class="no">(4.46–4.47)</span></p>
+  <p>This <b>surrogate objective</b> has, at <i>θ</i> = <i>θ</i><sub>ref</sub>, exactly the policy gradient (4.48). Per token, the log-probability in (4.39) is replaced by the <b>ratio function</b>:</p>
+  <p class="eq"><i>U</i>(<i>τ</i>; <i>θ</i>) = <span style="font-size:1.2em">Σ</span><sub><i>t</i>=1</sub><sup><i>T</i></sup> <span class="fr"><span><span class="c-th"><i>π<sub>θ</sub></i>(<i>a<sub>t</sub></i> | <i>s<sub>t</sub></i>)</span></span><span><span class="c-ref"><i>π</i><sub><i>θ</i>ref</sub>(<i>a<sub>t</sub></i> | <i>s<sub>t</sub></i>)</span></span></span> <span class="c-rw"><i>A</i>(<i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>)</span><span class="no">(4.45)</span></p>
+  <p>A ratio above 1 means the current policy favours the token more than the sampling policy did. Both identities check out exactly on the enumerable MDP: (4.46) = (4.47) to 0, and the gradients of the sequence surrogate and of the per-token form (4.45), at <i>θ</i> = <i>θ</i><sub>ref</sub>, match the policy gradient to 3 × 10<sup>−17</sup>. The catch is the variance. One importance-weighted sample is worth less and less as the policy moves away from the one that produced it:</p>
+
+  <figure id="w-is" class="widget wide"><figcaption><b>Measured</b>What one reused sample is worth as the policy moves away</figcaption></figure>
+
+  <h3>Clipping</h3>
+  <p>To keep the weights in check, the clipped surrogate bounds the ratio to [1 − <i>ϵ</i>, 1 + <i>ϵ</i>]:</p>
+  <p class="eq left"><i>U</i><sub>clip</sub>(<i>τ</i>; <i>θ</i>) = <span style="font-size:1.2em">Σ</span><sub><i>t</i></sub> Clip( <span class="fr"><span><i>π<sub>θ</sub></i>(<i>a<sub>t</sub></i> | <i>s<sub>t</sub></i>)</span><span><i>π</i><sub><i>θ</i>ref</sub>(<i>a<sub>t</sub></i> | <i>s<sub>t</sub></i>)</span></span> ) <i>A</i>(<i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>)<span class="no">(4.49)</span><br>
+    Clip(ratio) = min( ratio, bound(ratio, 1 − <i>ϵ</i>, 1 + <i>ϵ</i>) ) &nbsp;<span class="c-loss">(as printed)</span><span class="no">(4.50)</span></p>
+
+  <figure id="w-clip" class="widget wide"><figcaption><b>Explore</b>The clipped objective of one token, as printed and as in the PPO paper</figcaption></figure>
+
+  <div class="note book">
+    <span class="tag">Checked against the book · p. 184 · <code>checks/ch04a_identities.py</code> block D, <code>checks/ch04a_rlhf.py</code> E4</span>
+    <p><b>The minimum is taken in the wrong place.</b> (4.50) takes the minimum of the ratio and its clipped value, then (4.49) multiplies by <i>A</i>. Schulman et al. (2017) take the minimum of the two <em>products</em>: min(ratio · <i>A</i>, clip(ratio) · <i>A</i>). For <i>A</i> &gt; 0 the two are identical. For <i>A</i> &lt; 0 they differ on both sides of the band, and the printed form gets both sides backwards: when the ratio has already fallen below 1 − <i>ϵ</i> it keeps pushing it down, without limit, and when a bad token’s ratio has grown above 1 + <i>ϵ</i> it stops pulling it back. The PPO form is a pessimistic bound: it clips gains, never losses. Block D tabulates both at <i>ϵ</i> = 0.2 and they differ exactly at the ratios outside [0.8, 1.2] with <i>A</i> &lt; 0.</p>
+    <p>In the toy pipeline, with 8 epochs per batch so that clipping is active, the printed form let <span data-d="e4/book/end/far/0" data-f="pct1">12.2%</span> of token ratios fall outside [0.5, 2] during the updates against <span data-d="e4/ppo/end/far/0" data-f="pct1">9.0%</span> for PPO’s, drifted further from the reference (KL <span data-d="e4/book/end/kl/0" data-f="2">5.66</span> against <span data-d="e4/ppo/end/kl/0" data-f="2">4.90</span>), and ended with a true reward lower by <span data-d="e4_paired/0" data-f="neg2">0.30</span> ± <span data-d="e4_paired/1" data-f="2">0.07</span> (paired over 5 seeds, last 20 batches). The code on this page uses the PPO form.</p>
+  </div>
+
+  <h3>A penalty for moving far</h3>
+  <p>A <b>trust region</b> (Schulman et al., 2015) keeps each update in a neighbourhood where the model behaves predictably. PPO’s version adds a penalty on the divergence from the reference policy, written for one sequence as the difference of log-probabilities, summed over tokens:</p>
+  <p class="eq"><span class="c-loss">Penalty</span> = log <i>π<sub>θ</sub></i>(<i>τ</i>) − log <i>π</i><sub><i>θ</i>ref</sub>(<i>τ</i>) ≈ <span style="font-size:1.2em">Σ</span><sub><i>t</i></sub> log <i>π<sub>θ</sub></i>(<i>a<sub>t</sub></i> | <i>s<sub>t</sub></i>) − <span style="font-size:1.2em">Σ</span><sub><i>t</i></sub> log <i>π</i><sub><i>θ</i>ref</sub>(<i>a<sub>t</sub></i> | <i>s<sub>t</sub></i>)<span class="no">(4.51–4.52)</span></p>
+  <p class="eq"><i>U</i><sub>ppo-clip</sub>(<i>τ</i>; <i>θ</i>) = <i>U</i><sub>clip</sub>(<i>τ</i>; <i>θ</i>) − <i>β</i> <span class="c-loss">Penalty</span><span class="no">(4.53)</span></p>
+  <p>This is <b>proximal policy optimization</b> (PPO). In language-model notation the objective is (4.54)–(4.56), with ratios <i>π<sub>θ</sub></i>(<i>y<sub>t</sub></i> | <b>x</b>, <b>y</b><sub>&lt;<i>t</i></sub>) / <i>π</i><sub><i>θ</i>ref</sub>(<i>y<sub>t</sub></i> | <b>x</b>, <b>y</b><sub>&lt;<i>t</i></sub>) and advantages <i>A</i>(<b>x</b>, <b>y</b><sub>&lt;<i>t</i></sub>, <i>y<sub>t</sub></i>). The average of the penalty over responses sampled from <i>π<sub>θ</sub></i> is the KL divergence KL(<i>π<sub>θ</sub></i> ‖ <i>π</i><sub><i>θ</i>ref</sub>), which is how it should be read.</p>
+  <div class="note book">
+    <span class="tag">Checked against the book · pp. 184–186 · <code>checks/ch04a_identities.py</code> block E, <code>checks/ch04a_rlhf.py</code> E3</span>
+    <p><b>Differentiated as written, the penalty does nothing.</b> The gradient of log <i>π<sub>θ</sub></i>(<b>y</b> | <b>x</b>) − log <i>π</i><sub><i>θ</i>ref</sub>(<b>y</b> | <b>x</b>) with respect to <i>θ</i> is the gradient of log <i>π<sub>θ</sub></i>(<b>y</b> | <b>x</b>) alone: the reference model drops out. Averaged over responses sampled from the policy, that is 𝔼[∇ log <i>π<sub>θ</sub></i>] = 0. On the enumerable MDP the exact expected gradient of the penalty used as a loss term is <span data-d="kl/loss" data-f="sci">2.8 × 10⁻¹⁷</span>, while the gradient of the KL it estimates has entries up to <span data-d="kl/grad_kl" data-f="2">0.18</span>.</p>
+    <p>Two implementations do give a pull toward the reference. Treating the per-token log-ratio as part of the <em>reward</em>, so that it enters through the advantage like any other reward (Ziegler et al., 2019; Stiennon et al., 2020), gives exactly the gradient of −<i>β</i> KL: residual <span data-d="kl/reward_tok" data-f="sci">1.7 × 10⁻¹⁶</span>. GRPO’s estimator <i>k</i><sub>3</sub> = <i>ρ</i> − log <i>ρ</i> − 1 with <i>ρ</i> = <i>π</i><sub>ref</sub>/<i>π<sub>θ</sub></i>, placed in the loss, gives the gradient of a different divergence, KL(<i>π</i><sub>ref</sub> ‖ <i>π<sub>θ</sub></i>) per state, residual <span data-d="kl/k3_vs_rev" data-f="sci">1.1 × 10⁻¹⁶</span>: also a pull toward the reference (cosine <span data-d="kl/k3_cos" data-f="2">0.96</span> with the first), not the same one. Tang and Munos (2025) discuss these pitfalls in detail.</p>
+    <p>In the toy pipeline with <i>β</i> = 0.05, the penalty as a loss term ended with KL <span data-d="e3/end/kl/0" data-f="2">6.84</span> and true reward <span data-d="e3/end/true/0" data-f="2">1.00</span>: the same as no penalty at all (KL <span data-d="e2/0.0/end/kl/0" data-f="2">6.84</span>, true <span data-d="e2/0.0/end/true/0" data-f="2">1.00</span>). The same <i>β</i> in the reward held the KL to <span data-d="e2/0.05/end/kl/0" data-f="2">4.93</span> and kept a true reward of <span data-d="e2/0.05/end/true/0" data-f="2">2.00</span>.</p>
+    <p><b>Two policies called <i>θ</i><sub>ref</sub>.</b> In (4.45)–(4.50) <i>θ</i><sub>ref</sub> is the policy that sampled the batch; it is replaced by the current policy every batch. In the penalty (4.51)–(4.56) and in the bullet list of four models it is the frozen starting model. Fig. 4.9 labels the ratio’s denominator <i>θ</i><sub>old</sub> and the reference model “Fixed”. PPO-RLHF code keeps both: <i>π</i><sub>old</sub> for the ratio, <i>π</i><sub>ref</sub> for the penalty. Separately, the PPO paper offers the clip and a KL penalty as alternatives; RLHF uses both, the KL against <i>π</i><sub>ref</sub> rather than <i>π</i><sub>old</sub>. A smaller slip on p. 183: the ratio is called a “log-probability ratio”; it is a ratio of probabilities, whose logarithm is a difference of log-probabilities.</p>
+  </div>
+
+  <h3>Four models, and the order to train them</h3>
+  <p>RLHF needs four Transformer decoders: the <span class="c-rw">reward model <i>r<sub>ϕ</sub></i></span>, the <span class="c-rw">value model <i>V<sub>ω</sub></i></span> (usually the same architecture as the reward model), the frozen <span class="c-ref">reference model <i>π</i><sub><i>θ</i>ref</sub></span>, and the <span class="c-th">policy <i>π<sub>θ</sub></i></span> being trained. Initialise the reward and value models from a pre-trained LLM and the reference and policy from the SFT model; train the reward model on preference data; then train value model and policy together, the value by squared error, the policy by the PPO loss. Fig. 4.9 draws it; the scene runs one step of it with numbers.</p>
+
+  <figure id="s-ppo" class="wide"><figcaption><b>Scene 12</b>Fig. 4.9: one PPO step of RLHF, token by token</figcaption></figure>
+
+  <h3>The pipeline, run end to end</h3>
+  <p>To see the whole of Fig. 4.9 work, and fail, I built a toy small enough to run in three minutes on a laptop. Four prompts, six tokens, responses of five tokens. A hidden “human” scores a response by the number of tokens that are helpful for its prompt (two of the six are, for each prompt) minus the number of tokens that repeat the one before; the best responses alternate between the two helpful tokens and score 5. A small policy network is fine-tuned on careless demonstrations (true reward <span data-d="setup/sft_R" data-f="2">1.76</span>, against a predicted 1.75); the weak reward model above is trained on its comparisons; then PPO trains the policy against the reward model, with the value model and the TD advantage of the book, the PPO clip, and the penalty inside the reward at five strengths <i>β</i>.</p>
+
+  <figure id="w-rlhf" class="widget wide"><figcaption><b>Measured</b>Toy RLHF: what the reward model sees, and what the human would say</figcaption></figure>
+
+  <p>The reward model cannot see repetition, so its favourite response for every prompt is one helpful token five times, which the hidden human scores 1. Without a penalty PPO finds that response: the reward-model score rises all the way while the true reward peaks at <span data-d="e2/0.0/peak/0" data-f="2">2.29</span> after <span data-d="e2/0.0/peak/1">13</span> batches and then falls to <span data-d="e2/0.0/end/true/0" data-f="2">1.00</span>, below the fine-tuned model it started from. This is <b>reward over-optimisation</b>. The penalty limits how far the policy can move from the reference, and with it how far it can exploit the reward model: <i>β</i> = 0.2 ends highest, at <span data-d="e2/0.2/end/true/0" data-f="2">2.85</span>, with the optimum inside the range tried (0.1 and 0.5 both end lower) and still rising slowly at batch 200. Plotted against the KL from the reference, every run traces the same rise-and-fall curve; a larger <i>β</i> simply stops earlier on it.</p>
+  <p class="src">Log: <code>data/ch04a-rlhf-2026-11-29.txt</code>. Five seeds per setting; all settings share the fine-tuned model and the reward model. The toy exaggerates: a linear reward model is far weaker than an LLM-based one, so exploitation is quick and total. The shape, proxy up and true reward up then down, is what Gao et al. (2023) measured on real models.</p>
+
+  <h3>Implementation example</h3>
+  <p>The core of a PPO-RLHF update, in the form most libraries use: the penalty spread over tokens as reward, the TD or GAE advantage from the previous listing, and the clipped loss with the minimum over products.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch04a_examples.py</code> · per-token rewards, the clipped policy loss, and the value loss</p>
+  <pre class="listing" data-lang="py" data-src="code/ch04a_examples.py#ppo_loss">def rlhf_rewards(score, logp_old, logp_ref, beta):
+    """Per-token rewards as RLHF code builds them: -beta * (log pi_old - log pi_ref) on
+    every token, plus the reward model's score on the last one.
+    score: (B,); logp_*: (B, T) of the sampled tokens."""
+    rewards = -beta * (logp_old - logp_ref)  # the penalty (4.56), spread over tokens, as reward
+    rewards[:, -1] += score                           # the reward model speaks once, at the end
+    return rewards
+
+
+def ppo_policy_loss(logp, logp_old, adv, eps=0.2):
+    """Clipped surrogate per token, (4.49) in the form of Schulman et al. (2017).
+    All tensors (B, T).
+
+    logp: log pi_theta(y_t | x, y_&lt;t) under the model being trained (has gradients);
+    logp_old: the same under the policy that sampled the batch (no gradients);
+    adv: detached advantages.
+    """
+    ratio = torch.exp(logp - logp_old)                        # the ratio function
+    unclipped = ratio * adv
+    clipped = torch.clamp(ratio, 1 - eps, 1 + eps) * adv
+    return -torch.min(unclipped, clipped).mean()        # min of the products, not of the ratios
+
+
+def value_loss(v_pred, returns):
+    """(4.32): squared error between V_omega(s_t) and its target. Both (B, T)."""
+    return 0.5 * ((v_pred - returns) ** 2).mean()</pre>
+  <p class="src">Self-test: the slope of the clipped objective in the ratio, read back through autograd, matches block D of the identity check at <i>A</i> = ±1 and ratios 0.5, 1 and 1.5; <code>rlhf_rewards</code> with <i>β</i> = 0.1, log-ratios 0.5 and −1.0 and a score of 0.8 gives [−0.05, 0.9].</p>
+  <p>These dozen lines are a small part of a PPO-RLHF system. Each update needs generations from the policy (an inference engine, often a separate one such as vLLM, kept in sync with the trained weights), forward passes of four models of LLM size, and backward passes of two of them. Most of the reported difficulty is in details around the loss: whitening advantages, clipping the value loss too, how to treat responses cut off at the length limit, how to average over tokens of different lengths, learning-rate warm-up for the critic. Huang et al. (2024) list dozens of such details needed to reproduce published results.</p>
+</section>
+
+<!-- ============================================================ since -->
+<section id="since">
+  <h2><span class="sec">Beyond the book · written 2026-11</span>Since the book</h2>
+  <p>The book’s text is from 2025 and the methods of this half-chapter are still the foundation of post-training. What changed is which variants are used and what RL is used for.</p>
+
+  <h3>Fine-tuning a few parameters</h3>
+  <p>The book mentions parameter-efficient fine-tuning in passing. <b>LoRA</b> (Hu et al., 2021) freezes the pre-trained weights and learns a low-rank update <b>W</b> + <b>BA</b> for chosen matrices, with <b>B</b> ∈ ℝ<sup><i>d</i>×<i>r</i></sup>, <b>A</b> ∈ ℝ<sup><i>r</i>×<i>d</i></sup> and <i>r</i> of 8 to 64; <b>QLoRA</b> (Dettmers et al., 2023) does the same over 4-bit quantised base weights, so a 65B model can be fine-tuned on one 48 GB GPU. They are the default for SFT outside large labs (Hugging Face <code>peft</code>), and LoRA is also used for RL fine-tuning. Full fine-tuning remains what frontier labs do.</p>
+
+  <h3>Synthetic data, mostly from stronger models</h3>
+  <p>Self-instruct’s idea won, with stronger teachers. Most open instruction sets are now generated or rewritten by frontier models and filtered by other models: Alpaca (Taori et al., 2023) applied self-instruct with an OpenAI model, UltraChat (Ding et al., 2023) simulated whole dialogues, Magpie (Xu et al., 2024) extracts queries from an aligned model by giving it only the chat template, and the Tülu 3 recipe (Lambert et al., 2024) mixes curated human data with synthetic data targeted at skills, decontaminated against benchmarks. Chat templates with system, user and assistant roles are universal, and SFT trainers compute the loss on the assistant tokens only, as in Scene 3.</p>
+
+  <h3>How PPO-RLHF is actually implemented</h3>
+  <p>The production recipe since InstructGPT (Ouyang et al., 2022) differs from the book’s description in the ways flagged above: the KL to the frozen SFT model is a per-token term of the reward (Ziegler et al., 2019; Stiennon et al., 2020), the advantage is <b>GAE</b> (Schulman et al., 2016) with <i>γ</i> = 1 and <i>λ</i> around 0.95, the ratio is taken against the policy that sampled the batch, and the reward model is normalised so that reference responses score 0. Huang et al. (2024) give a reproducible account. Lambert’s <i>Reinforcement Learning from Human Feedback</i> (online book, version of 11 November 2026, Ch. 6) is the best current reference and writes its code examples in the style used on this page.</p>
+
+  <h3>Dropping the critic: RLOO and GRPO</h3>
+  <p>The value model is as large as the policy and hard to train with a reward that arrives only at the end. Two critic-free methods replaced it in most new work. <b>RLOO</b> (Ahmadian et al., 2024) samples <i>k</i> responses per prompt and uses as each one’s baseline the mean reward of the other <i>k</i> − 1. <b>GRPO</b> (Shao et al., 2024) uses the group mean and divides by the group’s standard deviation, keeps PPO’s clipped ratio, and moves the KL into the loss with the <i>k</i><sub>3</sub> estimator checked above. Both are the baseline of (4.25), estimated per prompt from samples instead of by a network. Later analyses changed details again: Dr. GRPO (Liu et al., 2025) removes the standard-deviation and length normalisations as sources of bias, and DAPO (Yu et al., 2025) clips the ratio asymmetrically and drops the KL term entirely for long reasoning runs.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch04a_examples.py</code> · GRPO: group-relative advantages and the k3 penalty</p>
+  <pre class="listing" data-lang="py" data-src="code/ch04a_examples.py#grpo">def grpo_advantages(rewards, eps=1e-6):
+    """GRPO (Shao et al., 2024): rewards (P, G) for G sampled responses to each of P prompts.
+    Each response's advantage is its reward standardised within its own group; no value model."""
+    mean, std = rewards.mean(1, keepdim=True), rewards.std(1, keepdim=True)
+    return (rewards - mean) / (std + eps)       # (P, G), applied to every token of the response
+
+
+def k3_penalty(logp, logp_ref):
+    """Per-token k3 estimate of the KL, used as a term of the loss:
+    rho - log rho - 1 with rho = pi_ref / pi_theta. Always &gt;= 0, zero where the two agree;
+    its gradient pulls pi_theta toward pi_ref (block E of the check)."""
+    log_rho = logp_ref - logp
+    return torch.exp(log_rho) - log_rho - 1
+
+
+def grpo_loss(logp, logp_old, logp_ref, adv, mask, eps=0.2, beta=0.04):
+    """logp*, mask: (N, T) for N = P * G responses; adv: (N,).
+    Clipped surrogate + beta * k3, per token."""
+    ratio = torch.exp(logp - logp_old)
+    a = adv[:, None]                               # one advantage for every token of a response
+    surrogate = torch.min(ratio * a, torch.clamp(ratio, 1 - eps, 1 + eps) * a)
+    per_token = -surrogate + beta * k3_penalty(logp, logp_ref)
+    return ((per_token * mask).sum(1) / mask.sum(1)).mean()  # mean over tokens, then over responses</pre>
+  <p class="src">Self-test: advantages of a group of four with rewards [1, 0, 0, 1] are ±0.866 and sum to 0; the k3 penalty is 0 where the policy equals the reference and positive elsewhere.</p>
+
+  <h3>Verifiable rewards and reasoning models</h3>
+  <p>The largest change is what the reward is. For mathematics and code a program can check the answer, so the reward model is replaced by a verifier and there is nothing to over-optimise in the sense of Section 4.3.3. <b>RL with verifiable rewards</b> (RLVR; named in Tülu 3, Lambert et al., 2024) applied at large scale with GRPO produced DeepSeek-R1 (DeepSeek-AI, 2025), whose long chains of thought emerged from RL on correctness alone; OpenAI described o1 (2024) as trained with large-scale RL to reason in a chain of thought. My reading of the published recipes of 2025–2026 is that post-training of frontier models is now SFT, then preference optimisation (often DPO, the next page), then long RL runs on verifiable tasks, with learned reward models kept for open-ended chat. The book’s v3–v4 add a chapter on reasoning that this companion does not cover (it follows v2).</p>
+
+  <h3>Reward over-optimisation is measured, and managed</h3>
+  <p>Gao, Schulman and Hilton (2023) trained policies against proxy reward models of several sizes and scored them with a much larger “gold” reward model: gold reward rises and then falls as the KL from the reference grows, with a peak that moves out as the proxy grows. The toy above shows the same shape. Ensembles of reward models (Coste et al., 2024), refreshing the reward model during RL, and the KL penalty itself are the usual defences. With verifiable rewards the corresponding failure is hacking the checker, such as code that special-cases the unit tests (Baker et al., 2025).</p>
+  <p class="src">Each claim above names its source. Where I describe what “most” systems do, that is my reading of the public recipes cited, not a survey.</p>
+</section>
+
+<!-- ============================================================ recap -->
+<section id="lines">
+  <h2><span class="sec">Recap</span>The half-chapter in eight lines</h2>
+  <ol>
+    <li>Alignment makes a model do what users intend. Pre-training cannot cover it, so it is a stage of its own: SFT, then RLHF, then prompting at inference.</li>
+    <li>SFT maximises log Pr(<b>y</b> | <b>x</b>): ordinary next-token training on [<b>x</b>, <b>y</b>] with the loss of the prompt tokens masked; a whole conversation trains in one pass.</li>
+    <li>SFT data are written from templates, collected, or generated by a model (self-instruct); few good examples can be enough, because pre-training already holds the skill.</li>
+    <li>Weak-to-strong fine-tuning asks how much of the gap a strong model trained on a weak model’s labels can recover (PGR).</li>
+    <li>RLHF treats the LLM as a policy over tokens, with a reward model’s score at the end of each response.</li>
+    <li>The policy gradient weights each token’s log-probability by a return; a baseline, reward-to-go and a value function lower its variance without changing its mean. The TD error needs only a critic.</li>
+    <li>The reward model is an LLM with a scalar head, trained on comparisons with the Bradley–Terry loss; it learns differences only.</li>
+    <li>PPO reuses samples through clipped importance ratios and keeps the policy near the reference with a KL penalty; without that penalty a policy exploits the reward model and true quality falls.</li>
+  </ol>
+</section>
+
+<footer class="end">
+  <p>Companion to Chapter 4, Sections 4.1–4.3, of Tong Xiao and Jingbo Zhu, <i>Foundations of Large Language Models</i>, arXiv:2501.09223v2 (June 2025), CC BY-NC 4.0. The text paraphrases the book; figures are redrawn. Checks: <code>checks/ch04a_identities.py</code> and <code>checks/ch04a_rlhf.py</code>, torch 2.15.0 on a laptop CPU, 2026-11-29; examples: <code>code/ch04a_examples.py</code>. The next page covers Sections 4.4–4.5: better reward models, DPO and inference-time alignment.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/ch04a-data.js"></script>
+<script src="assets/ch04a.js"></script>
+<script src="assets/ch04a-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

@@ -1,0 +1,21 @@
+=== Chapter 7 Implementation Examples Self-Test ===
+Environment: Apple M3 Max (arm64), JAX 0.12.1, 8 virtual XLA CPU devices
+
+[1] Roofline Pareto (8x TPU v5e, bf16, S=8192):
+    MHA B=16: HBM=133.41 GB (fits=False), step=20.59 ms, thr=777.2 tok/s
+    GQA B=64: HBM=108.57 GB (fits=True), step=16.76 ms, thr=3819.7 tok/s
+
+[2] Real 8-device JAX shard_map (Z=2 batch-KV, Y=4 head-KV, TP=8 > K=4):
+    Max |decode - prefill| output error : 9.537e-06
+    Max |K_cache - ref_K| error         : 0.000e+00
+    Max |V_cache - ref_V| error         : 0.000e+00
+
+[3] Speculative Sampling Exactness (200,000 draws):
+    Analytical alpha = sum min(p,q) = 0.8200, empirical = 0.8202 (SE = 0.0009)
+    Total variation distance TV(emp, p) = 0.00147
+
+[4] PagedAttention + Prefix Cache (block_size=16):
+    Req 1 (69 tok): blocks=5, hit=0, prefill=69, internal waste=11 slots
+    Req 2 (61 tok): blocks=4, hit=48, prefill=13, internal waste=3 slots
+
+ALL CHAPTER 7 EXAMPLE SELF-TESTS PASSED.

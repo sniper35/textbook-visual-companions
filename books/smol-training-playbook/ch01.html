@@ -1,0 +1,584 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>Ch 1 · Training Compass and Ablation Discipline · Smol Playbook</title>
+  <meta name="claude:viewport-fit-sides" content="cover">
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+  <link rel="stylesheet" href="../../engine/companion.css">
+  <style>
+    .tablewrap.mid { max-width: 58rem; margin-inline: auto; }
+    .widget label { flex: 1 1 180px; min-width: 0; }
+    .widget label > span { white-space: nowrap; }
+    .widget input[type="range"] { width: auto; min-width: 0; flex: 1; }
+    .widget .seg button[aria-pressed="true"] { background: var(--blue); border-color: var(--blue); color: #04222b; font-weight: 600; }
+    p.eq { font-family: var(--serif); font-size: 1.06rem; text-align: center; margin-block: 0.7em; white-space: nowrap; overflow-x: auto; color: #f4f1e8; }
+    p.listing-cap { font-family: var(--sans); font-size: 12.5px; color: var(--muted); margin-block: 22px 6px; max-width: 52rem; margin-inline: auto; }
+    .c-base { color: var(--blue); }
+    .c-cand { color: var(--teal); }
+    .c-lr { color: var(--gold); }
+    .c-loss { color: #FF862F; }
+    .c-spike { color: var(--red); }
+    .c-ok { color: var(--green); }
+    .c-data { color: var(--purple); }
+    .c-hi { color: var(--yellow); }
+    table.data.prose td { white-space: normal; vertical-align: top; }
+    table.data.prose th { white-space: normal; }
+  </style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>Smol Playbook</b> · Ch 1</a>
+  <nav aria-label="Sections">
+    <a href="#s1"><span>1</span>Intro</a>
+    <a href="#s2"><span>2</span>Compass</a>
+    <a href="#s3"><span>3</span>Derisking</a>
+    <a href="#s4"><span>4</span>1B Setup</a>
+    <a href="#s5"><span>5</span>Evals</a>
+    <a href="#s6"><span>6</span>Cost</a>
+    <a href="#since">Since</a>
+    <a href="#selfchecks">Checks</a>
+  </nav>
+</div></div>
+
+<main id="top">
+  <header class="hero">
+    <p class="eyebrow">Allal et al. · <a href="index.html">The Smol Training Playbook</a> (Hugging Face, Oct. 2025) · Ch 1 · pp. 1–21 (PDF pp. 1–21)</p>
+    <h1>Training Compass and Ablation Discipline</h1>
+    <p class="lede">Published model reports make large-scale training look linear, as though every hyperparameter and dataset choice were obvious before the first job launched. This opening chapter strips away the hindsight. It asks whether you should train at all, how to turn a goal into falsifiable ablations, how to tell real capability gains from benchmark noise, and why SmolLM3 spent 161,280 GPU-hours on experiments and debugging before finishing a 276,480 GPU-hour main run.</p>
+    <p class="thesis"><i>C</i> ≈ 6<i>ND</i> &nbsp;·&nbsp; <i>z</i> = Δ / SE(<i>n</i>, ρ)<small>Compute cost scales linearly with parameters and tokens; experimental certainty scales with effect size divided by noise.</small></p>
+    <p>Chapter colour key: <span class="c-base">baseline and main run are blue</span>, <span class="c-cand">candidate changes and CF signal are teal</span>, <span class="c-lr">compute budgets and learning rate are gold</span>, <span class="c-loss">training loss and throughput are orange</span>, <span class="c-spike">noise, bugs, and source discrepancies are red</span>, <span class="c-ok">reliable signal and passing gates are green</span>, <span class="c-data">data mixtures and sample sizes are purple</span>, and <span class="c-hi">active markers and cutoffs are yellow</span>.</p>
+    <ol class="roadmap">
+      <li><a href="#s1"><span class="n">1</span><span>Introduction: beyond polished papers<small>pp. 1–2 · the four playbook pillars and SmolLM3’s 11T-token arc</small></span></a></li>
+      <li><a href="#s2"><span class="n">2</span><span>Training compass: why, what, and how<small>pp. 3–9 · exit gates, iteration cadence, and Hugging Face’s lineage</small></span></a></li>
+      <li><a href="#s3"><span class="n">3</span><span>Baselines, derisking, and frameworks<small>pp. 9–13 · the 2025 architecture landscape and one-variable discipline</small></span></a></li>
+      <li><a href="#s4"><span class="n">4</span><span>The 1B ablation setup and parameter accounting<small>pp. 13–18 · nanotron YAML anatomy, cosine LR, and exact Llama counts</small></span></a></li>
+      <li><a href="#s5"><span class="n">5</span><span>Evaluations: signal, formulations, and noise floors<small>pp. 18–20 · CF normalization, benchmark suite, and paired power</small></span></a></li>
+      <li><a href="#s6"><span class="n">6</span><span>Cost estimation and rules of engagement<small>pp. 20–21 · SmolLM3’s 437,760 GPU-hours, 6ND sizing, and paranoia rules</small></span></a></li>
+      <li><a href="#selfchecks"><span class="n">Ex</span><span>Companion self-checks<small>3 worked problems on parameter budgets, sizing, and eval power</small></span></a></li>
+    </ol>
+  </header>
+
+  <section id="s1">
+    <h2><span class="sec">1 · pp. 1–2 (PDF pp. 1–2)</span>Introduction: Beyond Polished Papers</h2>
+    <p>Open any frontier LLM technical report and the story reads like a clean proof: a deliberate architecture, a balanced dataset, a smooth loss curve, and strong benchmarks. What papers omit are the late-night dataloader bugs, silent parallelism mismatches, failed ablations, and mid-run restarts that determine whether compute buys capability or burns morale. Allal et al. (Oct. 30, 2025) wrote <em>The Smol Training Playbook</em> to document the real sequence behind <strong>SmolLM3</strong>, a 3B-parameter multilingual hybrid-reasoning model trained on roughly 11 trillion tokens (Stage 1: 8T, Stage 2: 2T, Stage 3: 1.1T; pp. 2, 199).</p>
+    <p>The playbook caps Hugging Face’s four-part open training series alongside FineWeb (data curation), the Ultra Scale Playbook (distributed GPU engineering), and the Evaluation Guidebook (benchmark design). Rather than dumping a flat recipe, it splits the engineering problem into four standalone pillars: Introduction and Training Compass (pp. 1–9), Pretraining (pp. 10–113), Post-training (pp. 114–157), and Infrastructure (pp. 158–205).</p>
+    <figure id="s-roadmap" class="wide"><figcaption><b>Scene 1</b>Playbook structure by page share, illustrative SmolLM3 loss arc, and billed GPU-hour split (pp. 2, 20).</figcaption></figure>
+    <div class="note box">
+      <span class="tag">Execution environment</span>
+      <p>SmolLM3 ran on 384 NVIDIA H100 GPUs (48 nodes). No multi-GPU cluster or remote Linux <code>box</code> server runs were executed for this companion. All parameter checks, Monte Carlo power simulations, cloze normalization tests, cost calculations, and a tiny 2-layer SwiGLU sanity timing run locally on Apple M3 Max arm64 CPU via <code>.venv/bin/python</code> (Python 3.13.9, NumPy 2.5.5, PyTorch 2.15.0 CPU).</p>
+    </div>
+  </section>
+
+  <section id="s2">
+    <h2><span class="sec">2 · pp. 3–9 (PDF pp. 3–9)</span>Training Compass: Why, What, and How</h2>
+    <p>Machine learning teams optimize loss functions instinctively, which hides a harder strategic question: <em>should you train this model from scratch at all?</em> Open-weight families already cover general chat, code, math, multilinguality, and long context under permissive licenses. Before budgeting GPUs, the playbook enforces a three-step exit gate (pp. 4–6): test whether prompting and tool use on an existing open model satisfy the product; if not, test whether post-training or continual pretraining closes the gap.</p>
+    <p>Only when both fail does pretraining from scratch make sense, and the playbook sorts legitimate projects into three categories (pp. 6–8). <strong>Research</strong> runs ask a falsifiable question (such as scaling Muon past 10B parameters, testing pure reinforcement learning in DeepSeek-R1, training on synthetic textbooks, or measuring openly licensed text in Common Pile v0.1). <strong>Production</strong> runs face domain specificity (such as DNA vocabularies or legal corpora), strict latency or hardware constraints (drones, on-prem FPGAs), or governance rules requiring audited training data. <strong>Strategic open-source</strong> releases fill concrete ecosystem gaps, as Hugging Face did from Bloom (175B) through StarCoder (15B), StarCoder2 (3B/7B/15B), SmolLM (135M/360M/1.7B), SmolLM2, and SmolLM3 (3B), alongside Zephyr, Open-R1, OlympicCoder, SmolVLM, and SmolVLA (p. 8).</p>
+    <figure id="s-compass" class="wide"><figcaption><b>Scene 2</b>Decision flowchart, 3B dense compute gap between 1T continual and 11T scratch training, and four weak motives (pp. 5–7).</figcaption></figure>
+    <p>The compass also separates <em>planning</em> from <em>validation</em> (p. 9). Once the why fixes your constraints (on-device deployment demands a small model, multilinguality demands a larger tokenizer vocabulary, extreme context favors hybrid attention), planning maps each constraint onto candidate choices. Validation then tests only the choices that could move your target metric or cut training cost: perfect ablations on irrelevant knobs waste as much compute as sloppy ablations on crucial ones.</p>
+    <p>On page 9, the authors highlight two compounding advantages shared by strong labs such as Qwen and DeepSeek: <strong>iteration speed</strong> and <strong>data obsession</strong>. Pretraining is a craft learned by executing runs end to end. A small core team of two to three engineers who ship a model every quarter executes four learning cycles per year, versus one cycle for an annual release cadence. Over two years, that yields eight feedback loops instead of two, sharpening intuition faster than extra headcount ever can.</p>
+  </section>
+
+  <section id="s3">
+    <h2><span class="sec">3 · pp. 9–13 (PDF pp. 9–13)</span>Baselines, Derisking, and Frameworks</h2>
+    <p>Pure reasoning is notoriously unreliable in LLM training (p. 10). Adding arXiv papers sounds like an obvious win because they store dense scientific knowledge, yet Shao et al. (2024) found that heavy academic prose can hurt smaller general-purpose models whose evaluation tasks look closer to diverse web text. Because hypotheses fail in non-obvious ways, decisions rely on fast, high-signal empirical ablations built on top of a proven baseline rather than a blank slate.</p>
+    <p>The playbook gives four criteria for choosing a starting point (p. 10): it must match your deployment constraints, have been proven at multi-trillion-token scale, carry well-documented hyperparameters, and run smoothly in both your training and inference frameworks. Table 1 reproduces the 2025 baseline options listed on page 11, and Scene 3 plots every single configuration on a log-log plane of total versus active parameters alongside the quarterly iteration curve.</p>
+    <figure id="s-cadence" class="wide"><figcaption><b>Scene 3</b>All 32 baseline configurations from p. 11 plotted by total versus active parameters, paired with quarterly versus annual iteration loops (p. 9).</figcaption></figure>
+    <div class="tablewrap mid">
+      <table class="data prose">
+        <thead>
+          <tr><th>Type</th><th>Model family (p. 11)</th><th>Sizes listed</th><th>Active vs total note</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Dense</td><td>Llama 3.1, Llama 3.2</td><td>8B, 70B; 1B, 3B</td><td>All parameters active per token</td></tr>
+          <tr><td>Dense</td><td>Qwen3, Gemma3, SmolLM2/3</td><td>0.6B–32B; 12B, 27B; 135M–3B</td><td>SmolLM3 targets 3B on-device</td></tr>
+          <tr><td>MoE</td><td>Qwen3 MoE, GPT-OSS</td><td>30B-A3B, 235B-A22B*; 21B-A3B, 117B-A5B</td><td>Sparse routing cuts FLOPs/token</td></tr>
+          <tr><td>MoE</td><td>Kimi Moonlight, Kimi-k2, DeepSeek V3</td><td>16B-A3B; 1T-A32B; 671B-A37B</td><td>Kimi-k2 activates 3.2% of weights</td></tr>
+          <tr><td>Hybrid</td><td>Zamba2, Falcon-H1</td><td>1.2B, 2.7B, 7B; 0.5B–34B</td><td>Mixes attention with SSM/linear blocks</td></tr>
+          <tr><td>MoE + Hybrid</td><td>Qwen3-Next, MiniMax-01</td><td>80B-A3B; 456B-A46B</td><td>Combines sparsity and hybrid layers</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="src">Source: Allal et al. (2025), baseline landscape table on p. 11. Active counts come from each model’s suffix (<code>-A*B</code>). *The table on p. 11 prints <code>235B-A122B</code>, a misprint: pp. 59–60 of the same book list Qwen3-235B-A22B, 22B active, and Scene 3 plots 22B.</p>
+    <p>Once a baseline is locked, modification follows <strong>derisking</strong>: never adopt a change unless testing proves it either improves target capability or delivers a clear systems win (faster inference, lower memory, better stability) without unacceptable degradation (p. 11). Test one change at a time, promote wins to become the new baseline, and run leave-one-out checks if budget permits. Before spending GPU-hours on any idea, apply the two-question filter on page 12: does it help our use case, or does it optimise our training? If neither answer is clearly yes, skip it.</p>
+    <figure id="s-derisk" class="wide"><figcaption><b>Scene 4</b>Illustrative one-variable derisking sequence showing the arXiv intuition trap, baseline promotion, and confounded bundling (pp. 10–12).</figcaption></figure>
+    <p>Framework selection balances extensibility, stability, and throughput (pp. 12–13). Table 2 summarizes the four options. Note that the Chromium PDF export clips the rightmost column of the table on p. 12, so only lines-of-code figures printed explicitly in body text (DeepSpeed’s 194k lines on p. 13, attributed to Liang et al., 2025) are quoted here.</p>
+    <div class="tablewrap mid">
+      <table class="data prose">
+        <thead>
+          <tr><th>Framework</th><th>Features &amp; maturity (pp. 12–13)</th><th>Notable runs</th><th>Trade-off</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Megatron-LM</td><td>Extensive, long battle-tested</td><td>Kimi-K2, Nemotron</td><td>High 3D-parallelism complexity</td></tr>
+          <tr><td>DeepSpeed</td><td>Extensive, pioneer of ZeRO</td><td>BLOOM, GLM</td><td>194k total lines; hard to debug</td></tr>
+          <tr><td>TorchTitan</td><td>Compact, modular, actively growing</td><td>PyTorch team; forked by Thinking Machines Lab</td><td>Newer and less battle-tested</td></tr>
+          <tr><td>Nanotron</td><td>Minimal, built from scratch by HF</td><td>StarCoder, SmolLM family</td><td>Full flexibility; MoE support still in progress</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="src">Source: Allal et al. (2025), pp. 12–13. The rightmost column of the p. 12 table is clipped in the PDF export; DeepSpeed’s 194k line count appears in prose on p. 13.</p>
+  </section>
+
+  <section id="s4">
+    <h2><span class="sec">4 · pp. 13–18 (PDF pp. 13–18)</span>The 1B Ablation Setup and Parameter Accounting</h2>
+    <p>Ablations extrapolate best when run as close to the final model as your budget allows (p. 13). Two strategies dominate in practice: train the <em>exact</em> target size on far fewer tokens (SmolLM3 ablated its 3B model on 100B tokens instead of 11T), or train a smaller <em>proxy</em> architecture (Kimi K2 developed a 1T MoE / 32B active model using ablations on a 3B MoE / 0.5B active proxy). Negative results transfer reliably: a change that hurts at small scale is almost never worth risking at 100× the cost, whereas positive wins still require enough tokens to separate trend from noise.</p>
+    <p>For the playbook’s chapter-by-chapter experiments, the authors use a Llama 3.2-style 1B dense transformer run on a single node of 8×H100 GPUs in <code>nanotron</code> at roughly 42,000 tokens per second per GPU (p. 13). Scene 5 walks through the exact YAML configuration printed on p. 15 alongside its cosine learning-rate envelope, fixed data mixture, and global batch-size arithmetic.</p>
+    <figure id="s-config" class="wide"><figcaption><b>Scene 5</b>The p. 15 nanotron 1B ablation YAML, cosine LR schedule, fixed 70/20/10 data mix, and token-count reconciliation (pp. 13, 15).</figcaption></figure>
+    <p>Modifying attention or tying embeddings shifts parameter counts dramatically, so fair ablations track exact budgets (pp. 16–18). For a bias-free Llama-style dense transformer with hidden width <i>d</i>, layers <i>L</i>, query heads <i>n</i><sub>h</sub>, KV heads <i>n</i><sub>kv</sub>, SwiGLU intermediate width <i>d</i><sub>ff</sub>, and vocabulary <i>V</i>, total parameters split cleanly into four terms (with head dimension <i>d</i><sub>head</sub> = <i>d</i> / <i>n</i><sub>h</sub> and <i>d</i><sub>kv</sub> = <i>n</i><sub>kv</sub> <i>d</i><sub>head</sub>):</p>
+    <p class="eq"><i>P</i><sub>emb</sub> = <i>t</i> · <i>V</i> · <i>d</i> &nbsp;(<i>t</i> = 1 tied, 2 untied)</p>
+    <p class="eq"><i>P</i><sub>attn</sub> = <i>L</i> · (2<i>d</i><sup>2</sup> + 2<i>d</i> · <i>d</i><sub>kv</sub>)</p>
+    <p class="eq"><i>P</i><sub>ffn</sub> = <i>L</i> · 3<i>d</i> · <i>d</i><sub>ff</sub></p>
+    <p class="eq"><i>P</i><sub>norm</sub> = (2<i>L</i> + 1) · <i>d</i></p>
+    <p>Scene 6 visualizes every term directly from <code>checks/ch01_checks.py</code>, verified to zero residual against <code>transformers.LlamaForCausalLM</code> on PyTorch’s <code>meta</code> device. SwiGLU feed-forward projections (gate, up, down) consume 805.3M parameters at <i>L</i> = 16, dominating attention (151.0M–268.4M depending on GQA vs MHA) and tied embeddings (262.1M–262.7M), while RMSNorm accounts for under 0.01%.</p>
+    <figure id="s-params" class="wide"><figcaption><b>Scene 6</b>Exact stacked parameter budgets across the three 1B configurations in Ch 1 plus untied and iso-parameter 12-layer variants (pp. 16–18, 39).</figcaption></figure>
+    <div class="note book">
+      <span class="tag">Source check · verified discrepancies on pp. 13, 15–18</span>
+      <p>Three minor inconsistencies appear across the 1B baseline pages when checked on the rendered PNGs and in Python:</p>
+      <p><strong>1. Token budget (pp. 13 vs 15):</strong> Prose on p. 13 specifies 45B tokens in roughly 1.5 days at 42k tok/s/GPU on 8×H100s (arithmetic check: 8 × 42,000 × 1.5 × 86,400 = 43.55B tokens). The YAML on p. 15 sets <code>dp=8, batch_acc=16, mbs=3, seq=4096</code>, yielding exact GBS = 1,572,864 tokens (comment rounds to 1.5M), and <code>train_steps=20000</code>, which runs <strong>31.46B tokens</strong> (26.0 h, comment rounds to 30B). Hitting 45B tokens requires 28,610 steps (37.2 h).</p>
+      <p><strong>2. KV head count &amp; vocab (pp. 15, 16, 17):</strong> The p. 15 YAML uses <code>num_key_value_heads=8</code> (GQA-4; 1,235,814,400 tied / 1,498,482,688 untied at <i>V</i> = 128,256). The p. 16 Python helper defaults to <code>num_key_value_heads=4</code> (GQA-8; 1,219,037,184 tied / 1,481,705,472 untied, closest to the “1.2B” / “1.46B” figures cited later on pp. 39–40). The p. 17 interactive calculator defaults to MHA (32 KV heads) and <i>V</i> = 128,000, giving 1,335,953,408 (1.34B as printed).</p>
+      <p><strong>3. Final RMSNorm formula text (p. 18):</strong> Under “LAYER NORMS,” the widget displays <code>68 K</code> and prints the formula <code>16 × 2048 × 2</code> (= 65,536). The exact count including the final RMSNorm is <code>(2 × 16 + 1) × 2048 = 67,584</code>, which rounds to 68 K.</p>
+    </div>
+    <h3>Implementation example: exact dense parameter counter</h3>
+    <p>Using <code>torch.device("meta")</code> cross-checks closed-form counts against Hugging Face’s <code>LlamaForCausalLM</code> instantaneously with zero gigabytes allocated. The region below comes straight from <code>code/ch01_examples.py</code>.</p>
+    <p class="listing-cap">Listing 1 · <code>books/smol-training-playbook/code/ch01_examples.py#param_count</code></p>
+    <pre class="listing" data-lang="py" data-src="code/ch01_examples.py#param_count">def param_count(
+    hidden_size: int = 2048,
+    num_hidden_layers: int = 16,
+    num_attention_heads: int = 32,
+    num_key_value_heads: int = 8,
+    intermediate_size: int = 8192,
+    vocab_size: int = 128256,
+    tie_word_embeddings: bool = True,
+) -&gt; dict[str, int | str | float]:
+    """Exact Llama-style dense transformer parameter breakdown (no biases).
+
+    Matches LlamaForCausalLM(config).parameters() with RMSNorm in each layer
+    plus one final RMSNorm before the language-modeling head.
+    """
+    vals = (
+        hidden_size,
+        num_hidden_layers,
+        num_attention_heads,
+        num_key_value_heads,
+        intermediate_size,
+        vocab_size,
+    )
+    if any(v &lt;= 0 for v in vals):
+        raise ValueError("All architectural dimensions must be positive integers.")
+    if hidden_size % num_attention_heads != 0:
+        raise ValueError("hidden_size must be divisible by num_attention_heads.")
+    if num_attention_heads % num_key_value_heads != 0:
+        raise ValueError("num_attention_heads must be divisible by num_key_value_heads.")
+
+    d = hidden_size
+    head_dim = d // num_attention_heads
+    kv_dim = num_key_value_heads * head_dim
+
+    embeddings = vocab_size * d * (1 if tie_word_embeddings else 2)
+    q_proj = d * d
+    k_proj = d * kv_dim
+    v_proj = d * kv_dim
+    o_proj = d * d
+    attn_per_layer = q_proj + k_proj + v_proj + o_proj
+    ffn_per_layer = 3 * d * intermediate_size  # SwiGLU: gate, up, down
+    norms_per_layer = 2 * d  # input_layernorm + post_attention_layernorm
+    final_norm = d
+
+    attention = num_hidden_layers * attn_per_layer
+    ffn = num_hidden_layers * ffn_per_layer
+    norms = num_hidden_layers * norms_per_layer + final_norm
+    total = embeddings + attention + ffn + norms
+    per_layer = attn_per_layer + ffn_per_layer + norms_per_layer
+
+    if num_key_value_heads == num_attention_heads:
+        attn_kind = "MHA"
+    elif num_key_value_heads == 1:
+        attn_kind = "MQA"
+    else:
+        attn_kind = f"GQA-{num_attention_heads // num_key_value_heads}"
+
+    return {
+        "embeddings": embeddings,
+        "attention": attention,
+        "ffn": ffn,
+        "norms": norms,
+        "total": total,
+        "params_per_layer": per_layer,
+        "attention_type": attn_kind,
+        "total_b": total / 1e9,
+    }</pre>
+    <p>Running <code>ch01_examples.py</code> confirms <code>1,235,814,400</code> (p. 15 GQA-4), <code>1,219,037,184</code> (p. 16 GQA-8), and <code>1,335,953,408</code> (p. 17 MHA), matching the <code>meta</code> model to the single parameter across all eight tested configurations in <code>data/ch01-checks-2026-12-21.txt</code>. The main engineering pitfall when scripting sweeps is forgetting that <code>tie_word_embeddings=True</code> shares the embedding matrix with <code>lm_head</code>, and that switching between GQA and MHA or dropping layers alters compute per token alongside parameter count.</p>
+  </section>
+
+  <section id="s5">
+    <h2><span class="sec">5 · pp. 18–20 (PDF pp. 18–20)</span>Evaluations: Signal, Formulations, and Noise Floors</h2>
+    <p>Training loss is the first diagnostic, yet loss alone cannot run every ablation (p. 18). Wikipedia yields lower next-token loss than diverse web pages without building a stronger general assistant; changing the tokenizer changes the segmentation so cross-entropy values are no longer directly comparable; reasoning and math gains can vanish inside average token loss; and downstream accuracy can keep improving after pretraining loss plateaus (Liu et al., 2022). For many architecture choices, though, the playbook notes that loss tracks downstream performance well enough to decide on its own (Y. Chen et al., 2025).</p>
+    <p>Following FineTasks and FineWeb2, reliable ablation benchmarks satisfy four properties (p. 18): <strong>monotonicity</strong> (scores climb smoothly with training tokens), <strong>low noise</strong> (small variance across random seeds), <strong>above-random performance</strong> (early signal well above guessing), and <strong>ranking consistency</strong> (a winner early in training remains ahead later). The playbook compares three formulations: <strong>multiple-choice format (MCF)</strong> shows options prefixed by A/B/C/D, <strong>cloze formulation (CF)</strong> scores the conditional log-likelihood of each answer string without printing the letters, and <strong>free-form generation (FG)</strong> grades greedy decoded outputs. Because small early checkpoints struggle to follow the MCF letter interface, the playbook uses CF during 1B ablations and introduces MCF later in the main run once models clear chance (p. 19).</p>
+    <figure id="s-cf-norm" class="wide"><figcaption><b>Scene 7</b>Cloze character-length normalization versus raw sum and token mean, plus illustrative early MCF versus CF curves (p. 19).</figcaption></figure>
+    <p>For CF scoring, LightEval selects the choice maximizing log-probability divided by <em>character count</em> (p. 19). In our synthetic demonstration, <code>"cat"</code> (3 chars, 1 token, sum −1.90) beats <code>"domestic feline mammal"</code> (22 chars, 4 tokens, sum −8.10) under both raw sum and token mean (−1.900 vs −2.025), whereas character normalization flips to the better-fitting longer choice (−0.368 vs −0.633 per character). Over 5,000 seeded equal-entropy trials in <code>ch01_checks.py</code>, raw sum picks the shorter 6-char string 99.68% of the time versus an 18-char string, while character normalization scores 49.58% (within binomial noise of 50%).</p>
+    <div class="tablewrap mid">
+      <table class="data prose">
+        <thead>
+          <tr><th>Benchmark</th><th>Domain</th><th>Task type</th><th>Full <i>N</i></th><th>1B abl. <i>n</i></th><th>Single SE (<i>p</i>=0.5)</th><th>Unp. Δ SE</th><th>Pair Δ SE (ρ=0.80)</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>MMLU</td><td>Knowledge</td><td>Multiple choice</td><td>14,000</td><td>1,000</td><td>1.58 pp</td><td>2.24 pp</td><td>1.00 pp</td></tr>
+          <tr><td>ARC</td><td>Science &amp; reasoning</td><td>Multiple choice</td><td>7,000</td><td>1,000</td><td>1.58 pp</td><td>2.24 pp</td><td>1.00 pp</td></tr>
+          <tr><td>HellaSwag</td><td>Commonsense</td><td>Multiple choice</td><td>10,000</td><td>1,000</td><td>1.58 pp</td><td>2.24 pp</td><td>1.00 pp</td></tr>
+          <tr><td>WinoGrande</td><td>Commonsense</td><td>Binary choice</td><td>1,700</td><td>1,000</td><td>1.58 pp</td><td>2.24 pp</td><td>1.00 pp</td></tr>
+          <tr><td>CommonSenseQA</td><td>Commonsense</td><td>Multiple choice</td><td>1,100</td><td>1,000</td><td>1.58 pp</td><td>2.24 pp</td><td>1.00 pp</td></tr>
+          <tr><td>OpenBookQA</td><td>Science</td><td>Multiple choice</td><td>500</td><td>500</td><td>2.24 pp</td><td>3.16 pp</td><td>1.41 pp</td></tr>
+          <tr><td>PIQA</td><td>Physical</td><td>Binary choice</td><td>1,800</td><td>1,000</td><td>1.58 pp</td><td>2.24 pp</td><td>1.00 pp</td></tr>
+          <tr><td>GSM8K</td><td>Math</td><td>Free-form gen.</td><td>1,300</td><td>omitted (3B: 1,300)</td><td>1.39 pp</td><td>1.96 pp</td><td>0.88 pp</td></tr>
+          <tr><td>HumanEval</td><td>Code</td><td>Free-form gen.</td><td>164</td><td>omitted (3B: 164)</td><td>3.90 pp</td><td>5.52 pp</td><td>2.47 pp</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="src">Source: benchmark definitions from Allal et al. (2025), p. 19; binomial SEs computed in <code>checks/ch01_checks.py</code> at worst-case <i>p</i> = 0.50. SIQA was dropped as too noisy; RULER is added for long-context ablations. OpenBookQA has 500 items total, below the 1,000-item subsample cap. GSM8K and HumanEval were omitted from 1B ablations and run in full at 3B.</p>
+    <p>Evaluating on 1,000 items cuts runtime but widens sampling noise. Under two-sided binomial comparison at accuracy <i>p</i><sub>0</sub> and gain Δ = <i>p</i><sub>1</sub> − <i>p</i><sub>0</sub>, variance of the difference between two runs with item-level outcome correlation ρ is:</p>
+    <p class="eq"><i>v</i><sub>0</sub> = <i>p</i><sub>0</sub>(1 − <i>p</i><sub>0</sub>), &nbsp;<i>v</i><sub>1</sub> = <i>p</i><sub>1</sub>(1 − <i>p</i><sub>1</sub>)</p>
+    <p class="eq">Var(Δ̂) = [<i>v</i><sub>0</sub> + <i>v</i><sub>1</sub> − 2ρ √(<i>v</i><sub>0</sub><i>v</i><sub>1</sub>)] / <i>n</i></p>
+    <p>When runs are evaluated independently (ρ = 0), the variance of the difference is twice that of a single checkpoint, so the SE grows by √2. Scoring identical prompts and keeping per-item correctness vectors lets McNemar-style paired testing exploit ρ &gt; 0, collapsing noise without training a single extra token. Note that this normal approximation assumes large enough discordant counts (<i>n</i><sub>01</sub> + <i>n</i><sub>10</sub>); on tiny subsets like HumanEval with very small Δ, prefer exact McNemar p-values. The ρ = 0.80 used in Table 3 and Scene 8 is an assumed value chosen for illustration; the playbook reports no item-level correlation, so estimate ρ from your own saved outcomes.</p>
+    <figure id="s-eval-noise" class="wide"><figcaption><b>Scene 8</b>Worst-case 95% confidence half-widths across the p. 19 suite versus a 2.0 pp gain, verified by 25,000 seeded Monte Carlo trials.</figcaption></figure>
+    <figure id="w-eval-signal" class="widget wide"></figure>
+    <p>Notice the ablation symmetry highlighted on p. 20: for <strong>architecture ablations</strong>, hold the data mixture fixed (FineWeb-Edu, FineMath, Stack-Edu-Python); for <strong>data ablations</strong>, hold the architecture fixed and vary only the mixture weights.</p>
+    <h3>Implementation example: cloze scoring and paired statistical power</h3>
+    <p class="listing-cap">Listing 2 · <code>books/smol-training-playbook/code/ch01_examples.py#cf_score</code></p>
+    <pre class="listing" data-lang="py" data-src="code/ch01_examples.py#cf_score">def score_cloze_choices(
+    choices: list[str],
+    token_logprobs: list[list[float]],
+) -&gt; dict[str, int | list[float]]:
+    """Compare raw sum, token-mean, and char-normalized log-likelihood (p. 19).
+
+    The playbook normalizes sequence log-probability by character length so
+    longer answer strings are not systematically penalized.
+    """
+    if len(choices) != len(token_logprobs) or not choices:
+        raise ValueError("choices and token_logprobs must be non-empty and aligned.")
+    raw_sums: list[float] = []
+    tok_means: list[float] = []
+    char_norms: list[float] = []
+    for text, lps in zip(choices, token_logprobs):
+        if len(text) == 0 or len(lps) == 0:
+            raise ValueError("Each choice needs non-empty text and token log-probs.")
+        s = float(sum(lps))
+        raw_sums.append(s)
+        tok_means.append(s / len(lps))
+        char_norms.append(s / len(text))
+    return {
+        "raw_sums": raw_sums,
+        "tok_means": tok_means,
+        "char_norms": char_norms,
+        "pick_raw": int(np.argmax(raw_sums)),
+        "pick_tok": int(np.argmax(tok_means)),
+        "pick_char": int(np.argmax(char_norms)),
+    }</pre>
+    <p class="listing-cap">Listing 3 · <code>books/smol-training-playbook/code/ch01_examples.py#eval_power</code></p>
+    <pre class="listing" data-lang="py" data-src="code/ch01_examples.py#eval_power">def eval_power(
+    p0: float,
+    delta: float,
+    n: int,
+    rho: float = 0.0,
+    alpha: float = 0.05,
+) -&gt; dict[str, float]:
+    """Two-sided normal approximation for detecting gain delta on n items.
+
+    When rho &gt; 0, paired item-level evaluation reduces difference variance:
+      var_diff = v0 + v1 - 2 * rho * sqrt(v0 * v1)
+    where v0 = p0*(1-p0) and v1 = p1*(1-p1). rho = 0 recovers independent runs.
+    """
+    p1 = p0 + delta
+    if not all(math.isfinite(float(x)) for x in (p0, delta, n, rho, alpha)):
+        raise ValueError("p0, delta, n, rho, and alpha must be finite numbers.")
+    if not (0.0 &lt; p0 &lt; 1.0) or not (0.0 &lt; p1 &lt; 1.0):
+        raise ValueError("p0 and p0 + delta must lie strictly inside (0, 1).")
+    if n &lt;= 0:
+        raise ValueError("Sample size n must be positive.")
+    if not (-1.0 &lt;= rho &lt;= 1.0):
+        raise ValueError("Correlation rho must lie in [-1, 1].")
+    if not (0.0 &lt; alpha &lt; 1.0):
+        raise ValueError("Significance level alpha must lie strictly inside (0, 1).")
+
+    v0 = p0 * (1.0 - p0)
+    v1 = p1 * (1.0 - p1)
+    denom = math.sqrt(v0 * v1)
+    rho_min = (max(0.0, p0 + p1 - 1.0) - p0 * p1) / denom
+    rho_max = (min(p0, p1) - p0 * p1) / denom
+    if rho &lt; rho_min - 1e-12 or rho &gt; rho_max + 1e-12:
+        raise ValueError(
+            f"Correlation rho={rho:.4f} violates Frechet-Hoeffding bounds "
+            f"[{rho_min:.4f}, {rho_max:.4f}] for p0={p0}, p1={p1}."
+        )
+    rho_eff = min(rho_max, max(rho_min, rho))
+    var_diff = max(0.0, v0 + v1 - 2.0 * rho_eff * denom)
+    se_null = math.sqrt(max(0.0, 2.0 * v0 * (1.0 - rho_eff)) / n)
+    se_alt = math.sqrt(var_diff / n)
+    z_crit = NORM.inv_cdf(1.0 - alpha / 2.0)
+
+    if se_alt == 0.0:
+        power = 1.0 if abs(delta) &gt; 0.0 else alpha
+        z_mean = math.inf if delta &gt; 0.0 else (-math.inf if delta &lt; 0.0 else 0.0)
+    else:
+        thresh = z_crit * se_null
+        power = (1.0 - NORM.cdf((thresh - delta) / se_alt)) + NORM.cdf(
+            (-thresh - delta) / se_alt
+        )
+        z_mean = delta / se_alt
+
+    # Standard asymptotic n for 80 percent power (two-sided, using se_alt).
+    z_beta = NORM.inv_cdf(0.80)
+    if abs(delta) == 0.0:
+        n_for_80 = math.inf
+    else:
+        n_for_80 = ((z_crit * math.sqrt(max(0.0, 2.0 * v0 * (1.0 - rho_eff)))
+                     + z_beta * math.sqrt(var_diff)) / abs(delta)) ** 2
+
+    return {
+        "p0": p0,
+        "p1": p1,
+        "delta": delta,
+        "n": float(n),
+        "rho": rho_eff,
+        "rho_min": rho_min,
+        "rho_max": rho_max,
+        "alpha": alpha,
+        "se_null": se_null,
+        "se_alt": se_alt,
+        "z_crit": z_crit,
+        "z_mean": z_mean,
+        "power": power,
+        "n_for_80": n_for_80,
+    }</pre>
+    <p>In production evaluation pipelines (such as LightEval), the subtle failure mode is silently mixing unnormalized and normalized scores, dropping prompt templates during a library upgrade, or comparing aggregate percentages without saving item-level pass/fail arrays for paired bootstrap checks. Our 4,000-resample paired bootstrap in <code>checks/ch01_checks.py</code> yielded SE 1.048 pp versus analytical sample paired SE 1.041 pp on a synthetic 1,000-item draw.</p>
+  </section>
+
+  <section id="s6">
+    <h2><span class="sec">6 · pp. 20–21 (PDF pp. 20–21)</span>Cost Estimation and Rules of Engagement</h2>
+    <p>Teams routinely budget only the headline pretraining run and treat ablations as rounding error. SmolLM3’s actual compute ledger on page 20 exposes why that assumption breaks schedules. Table 4 reproduces all four rows and checks every product (<code>GPUs × days × 24</code>) exactly.</p>
+    <div class="tablewrap mid">
+      <table class="data prose">
+        <thead>
+          <tr><th>Phase (p. 20)</th><th>GPUs</th><th>Days</th><th>GPU-hours</th><th>Share of total</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Main pretraining run</td><td>384</td><td>30</td><td>276,480</td><td>63.2%</td></tr>
+          <tr><td>Ablations (pretraining)</td><td>192</td><td>15</td><td>69,120</td><td>15.8%</td></tr>
+          <tr><td>Ablations (mid-training)</td><td>192</td><td>10</td><td>46,080</td><td>10.5%</td></tr>
+          <tr><td>Training reset &amp; debugging</td><td>384 / 192</td><td>3 / 4</td><td>46,080</td><td>10.5%</td></tr>
+          <tr><td><strong>Total cost</strong></td><td></td><td></td><td><strong>437,760</strong></td><td><strong>100.0%</strong></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="src">Source: Allal et al. (2025), p. 20. Verification: <code>384×30×24 = 276,480</code>; <code>192×15×24 = 69,120</code>; <code>192×10×24 = 46,080</code>; <code>(384×3 + 192×4)×24 = 46,080</code>. Overhead (161,280 GPU-h) equals 58.3% of the main run.</p>
+    <div class="note book">
+      <span class="tag">Source check · p. 20 prose vs table and p. 199 sizing baseline</span>
+      <p><strong>1. Pretraining ablation days (p. 20):</strong> The table reports <strong>15 days</strong> at 192 GPUs (69,120 GPU-hours), whereas the prose paragraph directly below states <strong>20 days</strong> on pretraining ablations. At 192 GPUs, 20 days would total 92,160 GPU-hours (+23,040 GPU-h, pushing total spend to 460,800 GPU-hours).</p>
+      <p><strong>2. Achievable vs theoretical peak (pp. 160, 199):</strong> Applying <i>C</i> ≈ 6<i>ND</i> to <i>N</i> = 3B and <i>D</i> = 11T gives 1.98 × 10<sup>23</sup> FLOPs (note Stage 1+2+3 sums to 11.1T, or 1.998 × 10<sup>23</sup>). On p. 199, SmolLM3 divides by 720 TFLOPS × 30% MFU = 216 TFLOPS/GPU over 4 weeks (2,419,200 s) to get 378.9 GPUs (~379, securing 384). Crucially, 720 TFLOPS is the achieved BF16 GEMM benchmark (~73% of H100’s 990 TFLOPS datasheet peak on p. 160). Using 990 TFLOPS × 30% instead under-sizes the cluster at 275.6 GPUs. Conversely, dividing 1.98 × 10<sup>23</sup> FLOPs by the billed 276,480 GPU-hours yields 198.9 TFLOPS/GPU realized (20.1% of 990 TF, 27.6% of 720 TF), reflecting real downtime and restarts.</p>
+    </div>
+    <figure id="s-cost" class="wide"><figcaption><b>Scene 9</b>SmolLM3 GPU-hour breakdown with the p. 20 discrepancy marked, 4-week H100 sizing baselines, and local M3 Max CPU sanity benchmark.</figcaption></figure>
+    <p>Note the hypothesis behind <i>C</i> ≈ 6<i>ND</i>: it approximates dense standard transformer forward plus backward matrix-multiply cost (roughly 2<i>N</i> forward and 4<i>N</i> backward FLOPs per token). It excludes quadratic <i>O</i>(<i>S</i><sup>2</sup>) attention overhead at extreme context lengths, sparse MoE routing, checkpoint reloads, and cluster downtime, which must be budgeted through realistic MFU and explicit reserve margins.</p>
+    <figure id="w-ablation-budget" class="widget wide"></figure>
+    <h3>Implementation example: 6ND cluster sizing and reserve estimator</h3>
+    <p class="listing-cap">Listing 4 · <code>books/smol-training-playbook/code/ch01_examples.py#cost_estimator</code></p>
+    <pre class="listing" data-lang="py" data-src="code/ch01_examples.py#cost_estimator">def cost_estimator(
+    params_b: float,
+    tokens_t: float,
+    mfu: float = 0.30,
+    peak_tflops: float = 720.0,
+    num_gpus: int = 384,
+    usd_per_gpu_hr: float = 2.0,
+    reserve_frac: float = 0.0,
+) -&gt; dict[str, float]:
+    """Estimate dense transformer FLOPs (C = 6ND), GPU-hours, days, and cost.
+
+    peak_tflops defaults to 720 TFLOPS (the playbook's p. 199 BF16 reference);
+    pass 990.0 to use the H100 datasheet theoretical peak listed on p. 160.
+    """
+    if not all(
+        math.isfinite(float(x))
+        for x in (params_b, tokens_t, mfu, peak_tflops, num_gpus, usd_per_gpu_hr, reserve_frac)
+    ):
+        raise ValueError("All cost_estimator inputs must be finite numbers.")
+    if params_b &lt;= 0.0 or tokens_t &lt;= 0.0:
+        raise ValueError("params_b and tokens_t must be positive.")
+    if not (0.0 &lt; mfu &lt;= 1.0):
+        raise ValueError("mfu must lie in (0, 1].")
+    if peak_tflops &lt;= 0.0:
+        raise ValueError("peak_tflops must be positive.")
+    if num_gpus &lt;= 0:
+        raise ValueError("num_gpus must be a positive integer.")
+    if usd_per_gpu_hr &lt; 0.0:
+        raise ValueError("usd_per_gpu_hr cannot be negative.")
+    if reserve_frac &lt; 0.0:
+        raise ValueError("reserve_frac cannot be negative.")
+
+    flops = 6.0 * (params_b * 1e9) * (tokens_t * 1e12)
+    eff_flops_per_sec = peak_tflops * 1e12 * mfu
+    gpu_seconds = flops / eff_flops_per_sec
+    gpu_hours_main = gpu_seconds / 3600.0
+    gpu_hours_reserve = gpu_hours_main * reserve_frac
+    gpu_hours_total = gpu_hours_main + gpu_hours_reserve
+    days_main = gpu_hours_main / (num_gpus * 24.0)
+    days_total = gpu_hours_total / (num_gpus * 24.0)
+    gpus_for_4w = gpu_hours_main / (28.0 * 24.0)
+    cost_usd_total = gpu_hours_total * usd_per_gpu_hr
+
+    return {
+        "flops": flops,
+        "eff_tflops": eff_flops_per_sec / 1e12,
+        "gpu_hours_main": gpu_hours_main,
+        "gpu_hours_reserve": gpu_hours_reserve,
+        "gpu_hours_total": gpu_hours_total,
+        "days_main": days_main,
+        "days_total": days_total,
+        "gpus_for_4w": gpus_for_4w,
+        "cost_usd_total": cost_usd_total,
+    }</pre>
+    <p>On Apple M3 Max arm64 CPU (4 threads, PyTorch 2.15.0), our 492,160-parameter 2-layer SwiGLU sanity check ran forward, backward, and AdamW steps (<i>B</i> = 4, <i>S</i> = 128) in a median of 6.37 ms (IQR 6.25–6.64 ms, 79,761 tok/s, 235.5 GFLOP/s 6<i>ND</i>-equivalent), roughly 917× slower per device than a single H100 sustaining 216 TFLOPS. That single ratio explains why micro-scale CPU checks verify shapes, gradients, and arithmetic, while real 1B/3B ablations require GPU clusters.</p>
+    <h3>Rules of engagement: be paranoid (p. 21)</h3>
+    <div class="tablewrap mid">
+      <table class="data prose">
+        <thead>
+          <tr><th>Rule (p. 21)</th><th>Operational check</th><th>Failure mode prevented</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Validate your eval suite</td><td>Reproduce published reference scores; manually inspect generative prompts and parsers (e.g., GSM8K)</td><td>Making architecture decisions on broken regex extraction</td></tr>
+          <tr><td>Test every change</td><td>Run smoke tests and unit suites even for tiny commits or dependency upgrades</td><td>Silent kernel, tokenizer, or loss regressions</td></tr>
+          <tr><td>Change one thing at a time</td><td>Hold data, seeds, hyperparameters, and code fixed across each ablation pair</td><td>Confounded results where a win hides a bug</td></tr>
+          <tr><td>Train long and evaluate wide</td><td>Avoid cutting tokens or shrinking benchmark counts below the noise floor</td><td>Chasing random fluctuations that vanish at scale</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="since">
+    <h2><span class="sec">Beyond the book · reviewed Dec. 2026</span>Since the book</h2>
+    <p>Because <em>The Smol Training Playbook</em> was published on Oct. 30, 2025, its core methodology remains current: proxy-scale ablations, cloze-formulation early evaluations, explicit reserve budgeting for experiments and restarts, and <i>C</i> ≈ 6<i>ND</i> sizing still anchor open-weight training workflows. Newer 2026 model releases and framework updates after October 2025 have not been re-audited in this companion (from memory, not checked, sparse MoE and hybrid linear-attention defaults have expanded further, making active-parameter accounting even more central than dense <i>N</i>).</p>
+  </section>
+
+  <section id="recap">
+    <h2><span class="sec">Recap</span>What the Pictures Establish</h2>
+    <p><strong>1. Exit gates save entire runs.</strong> Prompting and fine-tuning (~1T tokens) sit an order of magnitude below from-scratch pretraining (~11T tokens) at fixed dense <i>N</i> (Scene 2). Scratch runs require a concrete research question, production constraint, or ecosystem gap.</p>
+    <p><strong>2. Track exact parameters and budgets.</strong> Under bias-free Llama-style dense blocks, SwiGLU FFN dominates parameter count (65% of the p. 15 1.24B model). Remember that p. 13 prose (45B tokens) and p. 15 YAML (31.46B tokens at 20,000 steps) differ, and that KV head count and vocabulary size differ across pp. 15–17 (Scene 6).</p>
+    <p><strong>3. Measure discriminative power before trusting ablations.</strong> Raw log-prob sums bias heavily toward short answers (99.68% on equal-entropy synthetic strings); character normalization removes that bias (49.58%). Under large-sample binomial/McNemar approximations, independent 1,000-item runs carry ±4.38 pp 95% intervals at <i>p</i> = 0.50; paired item-level evaluation (ρ &gt; 0) collapses variance dramatically (Scene 8).</p>
+    <p><strong>4. Budget experiments and use realistic peaks.</strong> SmolLM3’s ablations and debugging cost 161,280 GPU-hours (58.3% of the 276,480 GPU-h main run; note the p. 20 table prints 15 days vs prose 20 days). Applying <i>C</i> ≈ 6<i>ND</i> for dense standard attention requires pairing MFU with realistic achieved GEMM throughput (720 TF on p. 199, not 990 TF datasheet peak on p. 160) plus explicit downtime margins (Scene 9).</p>
+  </section>
+
+  <section id="selfchecks">
+    <h2><span class="sec">Companion self-checks · original problems</span>Test Your Mastery</h2>
+    <p>The playbook contains no numbered exercise sets (<code>exerciseCount = 0</code>). The three original problems below test the exact parameter, sizing, and statistical-power derivations from this chapter. Attempt each before opening its worked answer.</p>
+
+    <article class="ex" id="ex1">
+      <h3><span class="num">Self-Check 1</span><span>Iso-parameter untied depth compensation</span><span class="where">Uses <a href="#s-params">Scene 6</a> formulas</span></h3>
+      <p class="q">Consider a bias-free Llama-style dense ablation model with hidden size <i>d</i> = 1536, <i>L</i> = 24 layers, <i>n</i><sub>h</sub> = 24 query heads, <i>n</i><sub>kv</sub> = 6 KV heads (GQA-4), SwiGLU width <i>d</i><sub>ff</sub> = 6144, vocabulary <i>V</i> = 128,256, and tied embeddings. Compute: (a) the exact parameter count split into embeddings, attention, SwiGLU FFN, and RMSNorm (including the final norm); (b) the exact increase in parameters and percent jump if embeddings are untied at <i>L</i> = 24; and (c) the integer layer count <i>L</i>′ that keeps the untied model closest in parameter count to the tied 24-layer baseline, stating the residual gap in millions and percent.</p>
+      <details class="answer"><summary>Show the answer</summary><div>
+        <p><strong>Setup.</strong> Use the exact bias-free Llama-style parameter formulas from Section 4, remembering that SwiGLU uses three matrices (gate, up, down) and each layer has two RMSNorm vectors plus one final RMSNorm vector before the output projection. First compute the attention KV dimension:</p>
+        <p class="eq"><i>d</i><sub>head</sub> = 1536 / 24 = 64</p>
+        <p class="eq"><i>d</i><sub>kv</sub> = 6 × 64 = 384</p>
+        <p><strong>Part (a): tied 24-layer baseline.</strong> Multiply each component directly:</p>
+        <p class="eq"><i>P</i><sub>emb</sub> = 128,256 × 1536 = 197,001,216</p>
+        <p class="eq"><i>P</i><sub>attn,1</sub> = 2(1536<sup>2</sup>) + 2(1536)(384) = 5,898,240</p>
+        <p class="eq"><i>P</i><sub>attn</sub> = 24 × 5,898,240 = 141,557,760</p>
+        <p class="eq"><i>P</i><sub>ffn,1</sub> = 3 × 1536 × 6144 = 28,311,552</p>
+        <p class="eq"><i>P</i><sub>ffn</sub> = 24 × 28,311,552 = 679,477,248</p>
+        <p class="eq"><i>P</i><sub>norm</sub> = (2 × 24 + 1) × 1536 = 75,264</p>
+        <p>Summing all four components yields <strong>1,018,111,488 parameters</strong> (1.0181B). Notice the SwiGLU FFN holds 66.7% of the entire model, embeddings hold 19.4%, GQA-4 attention holds 13.9%, and RMSNorm holds just 0.007%. Checking against <code>transformers.LlamaForCausalLM</code> on PyTorch’s <code>meta</code> device gives zero residual (<code>data/ch01-checks-2026-12-21.txt</code>).</p>
+        <p><strong>Part (b): untied 24-layer model.</strong> Untying adds one second <i>V</i> × <i>d</i> output head matrix, increasing total parameters by exactly <code>197,001,216</code> to <strong>1,215,112,704 parameters</strong> (1.2151B). Relative to the tied baseline, that is a <strong>+19.35%</strong> jump solely from duplicating the vocabulary projection, slightly less than the +21.26% (262,668,288 on 1,235,814,400) that untying costs the <i>d</i> = 2048, <i>L</i> = 16 baseline. The embedding-to-body ratio scales as <i>V</i> / (<i>L</i><i>d</i>), and <i>L</i><i>d</i> = 36,864 here against 32,768 there.</p>
+        <p><strong>Part (c): iso-budget depth <i>L</i>′.</strong> Each removed transformer layer saves:</p>
+        <p class="eq"><i>P</i><sub>layer</sub> = 5,898,240 + 28,311,552 + 3,072</p>
+        <p class="eq"><i>P</i><sub>layer</sub> = 34,212,864</p>
+        <p>Dividing the untied embedding overhead by the per-layer cost gives <code>197,001,216 / 34,212,864 = 5.758</code> layers. Testing the two neighboring integer depths around <code>24 − 5.758 = 18.242</code> compares <i>L</i>′ = 18 against <i>L</i>′ = 19:</p>
+        <div class="tablewrap">
+          <table class="data">
+            <thead><tr><th>Config</th><th>Total params</th><th>Diff vs tied L=24</th><th>% diff</th></tr></thead>
+            <tbody>
+              <tr><td>Tied, L = 24 (target)</td><td>1,018,111,488</td><td>0</td><td>0.00%</td></tr>
+              <tr><td>Untied, L = 24</td><td>1,215,112,704</td><td>+197.00M</td><td>+19.35%</td></tr>
+              <tr><td>Untied, L = 19</td><td>1,044,048,384</td><td>+25.94M</td><td>+2.55%</td></tr>
+              <tr><td>Untied, L = 18 (closest)</td><td>1,009,835,520</td><td>−8.28M</td><td>−0.81%</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Therefore <strong><i>L</i>′ = 18 layers</strong> is the closest iso-parameter untied architecture, landing <strong>8.28M parameters (−0.81%)</strong> below the tied 24-layer target. In practice, remember that cutting 6 layers (25% of depth) reduces both forward FLOPs per token and representational depth while boosting embedding capacity, so an ablation comparing tied 24L against untied 18L tests a genuine depth-versus-head trade-off rather than a pure optimization change. As in p. 39, running untied 24L alongside tied 24L and untied 18L isolates both effects.</p>
+      </div></details>
+    </article>
+
+    <article class="ex" id="ex2">
+      <h3><span class="num">Self-Check 2</span><span>Cluster sizing trap and ablation reserve cost</span><span class="where">Uses <a href="#w-ablation-budget">Budget widget</a></span></h3>
+      <p class="q">A team plans to train a 7B-parameter dense transformer on 2.5T tokens in 21 calendar days on 8-GPU H100 nodes, assuming 32% MFU and budgeting a 45% reserve on top of the main run for ablations and debugging at $2.50 per GPU-hour. Compute: (a) total FLOPs <i>C</i> ≈ 6<i>ND</i>; (b) exact and node-rounded GPU counts (multiples of 8) using the playbook’s 720 TFLOPS achieved BF16 baseline (p. 199), plus resulting main-run wall-clock days; (c) the under-sized GPU count if the team mistakenly plugs in the 990 TFLOPS theoretical peak (p. 160), and how many extra calendar days that cluster actually takes when real throughput stays at 32% of 720 TFLOPS; and (d) total GPU-hours and dollar cost including the 45% reserve.</p>
+      <details class="answer"><summary>Show the answer</summary><div>
+        <p><strong>Setup.</strong> Use the dense transformer FLOP approximation <i>C</i> ≈ 6<i>ND</i> (ignoring small quadratic attention terms, routing, and checkpoint downtime) and convert 21 days to <code>21 × 24 = 504</code> hours (<code>1,814,400</code> seconds).</p>
+        <p><strong>Part (a): total compute.</strong></p>
+        <p class="eq"><i>C</i> = 6 × (7 × 10<sup>9</sup>) × (2.5 × 10<sup>12</sup>)</p>
+        <p class="eq"><i>C</i> = 1.05 × 10<sup>23</sup> FLOPs</p>
+        <p><strong>Part (b): sizing with 720 TFLOPS baseline (p. 199).</strong> At 32% MFU, effective per-GPU throughput is <code>720 × 0.32 = 230.4</code> TFLOPS/s. Total main-run GPU-hours are:</p>
+        <p class="eq"><i>H</i><sub>main</sub> = (1.05 × 10<sup>23</sup>) / (230.4 × 10<sup>12</sup> × 3600)</p>
+        <p class="eq"><i>H</i><sub>main</sub> = 126,591.4 GPU-h</p>
+        <p>Dividing by 504 hours gives <code>251.17</code> GPUs. Rounding up to whole 8-GPU nodes gives <strong>32 nodes (256 GPUs)</strong>, which completes the main run in <code>126,591.4 / (256 × 24) = 20.60</code> calendar days (0.40 days ahead of target, before accounting for unexpected restarts).</p>
+        <p><strong>Part (c): theoretical-peak mistake (990 TFLOPS, p. 160).</strong> Plugging in <code>990 × 0.32 = 316.8</code> TFLOPS/s yields <code>182.67</code> exact GPUs, which rounds up to <strong>23 nodes (184 GPUs)</strong>. If the hardware actually delivers 230.4 TFLOPS/s (the p. 199 baseline), those 184 GPUs require:</p>
+        <p class="eq"><i>T</i><sub>actual</sub> = 126,591.4 / (184 × 24) = 28.67 days</p>
+        <p>That mistake causes a <strong>+7.67-day schedule slip</strong> (36.5% past the 21-day deadline), because <code>990 / 720 = 1.375</code> masks a 37.5% throughput gap between datasheet peak and real BF16 GEMM speed.</p>
+        <p><strong>Part (d): ablation reserve and total cost.</strong> Notice that total billed GPU-hours depend on <i>H</i><sub>main</sub> (not node count, assuming cluster stops once training completes):</p>
+        <div class="tablewrap">
+          <table class="data">
+            <thead><tr><th>Budget item</th><th>GPU-hours</th><th>Cost ($2.50/h)</th></tr></thead>
+            <tbody>
+              <tr><td>Main run (100%)</td><td>126,591.4</td><td>$316,479</td></tr>
+              <tr><td>Ablations + debug reserve (45%)</td><td>56,966.1</td><td>$142,415</td></tr>
+              <tr><td><strong>Total budgeted</strong></td><td><strong>183,557.6</strong></td><td><strong>$458,894</strong></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>All numbers match <code>checks/ch01_checks.py</code> (exact unrounded total <code>$458,893.95</code>). Notice that SmolLM3’s actual reserve (58.3% of main run, Table 4) was even higher than 45%, so teams launching a fresh architecture without a proven recipe should treat 45% as a conservative lower bound rather than a padded ceiling. Also remember that renting 256 GPUs for a fixed 30-day reservation rather than stopping at 20.60 days would bill idle hours if ablations cannot backfill the remaining cluster capacity.</p>
+      </div></details>
+    </article>
+
+    <article class="ex" id="ex3">
+      <h3><span class="num">Self-Check 3</span><span>Detecting a 2.5 pp gain: HumanEval vs paired 1,000-item eval</span><span class="where">Uses <a href="#w-eval-signal">Power widget</a></span></h3>
+      <p class="q">Two ablation variants have true accuracies <i>p</i><sub>0</sub> = 0.55 and <i>p</i><sub>1</sub> = 0.575 (a genuine gain of Δ = +2.5 percentage points). Using the two-sided normal approximation at α = 0.05 (<i>z</i><sub>0.975</sub> = 1.95996, <i>z</i><sub>0.80</sub> = 0.84162): (a) compute the alternative standard error, signal-to-noise ratio <i>z</i> = Δ / SE<sub>alt</sub>, and statistical power for an unpaired evaluation on <i>n</i> = 164 items (HumanEval size) versus <i>n</i> = 1,000 items (playbook subsample); (b) compute the paired standard error and power at <i>n</i> = 1,000 when item-level correlation is ρ = 0.75; and (c) find the minimum sample size <i>n</i>* required for 80% power under both unpaired and ρ = 0.75 paired testing.</p>
+      <details class="answer"><summary>Show the answer</summary><div>
+        <p><strong>Setup.</strong> Compute the single-run Bernoulli variances first. Under the null (<i>H</i><sub>0</sub>: <i>p</i><sub>1</sub> = <i>p</i><sub>0</sub> = 0.55), both runs have variance <i>v</i><sub>0</sub> = 0.55 × 0.45 = 0.2475. Under the alternative (<i>p</i><sub>1</sub> = 0.575), <i>v</i><sub>1</sub> = 0.575 × 0.425 = 0.244375, and √(<i>v</i><sub>0</sub><i>v</i><sub>1</sub>) = 0.2459325. The critical rejection cutoff is <code>±1.95996 × SE_null</code>.</p>
+        <p><strong>Part (a): unpaired evaluation (ρ = 0).</strong> Here <code>v_0 + v_1 = 0.491875</code> and <code>2v_0 = 0.495</code>:</p>
+        <p class="eq"><i>n</i> = 164: &nbsp;SE<sub>alt</sub> = √(0.491875 / 164) = 5.48 pp</p>
+        <p class="eq"><i>z</i> = 2.5 / 5.48 = 0.456, &nbsp;power = <strong>7.3%</strong></p>
+        <p class="eq"><i>n</i> = 1000: &nbsp;SE<sub>alt</sub> = √(0.491875 / 1000) = 2.22 pp</p>
+        <p class="eq"><i>z</i> = 2.5 / 2.22 = 1.127, &nbsp;power = <strong>20.2%</strong></p>
+        <p>On HumanEval alone, a real +2.5 pp improvement barely clears the 5% false-positive rate (7.3% power): more than 92% of experiments miss the gain or show the wrong sign. Even at <i>n</i> = 1,000 unpaired, four out of five real +2.5 pp improvements go undetected.</p>
+        <p><strong>Part (b): paired evaluation (ρ = 0.75, <i>n</i> = 1,000).</strong> Subtracting the covariance term shrinks the numerator by roughly 4×:</p>
+        <p class="eq"><i>v</i><sub>diff</sub> = 0.491875 − 1.5 × 0.2459325 = 0.122976</p>
+        <p class="eq">SE<sub>alt</sub> = √(0.122976 / 1000) = <strong>1.11 pp</strong></p>
+        <p class="eq"><i>z</i> = 2.5 / 1.11 = <strong>2.254</strong>, &nbsp;power = <strong>61.3%</strong></p>
+        <p>At identical model compute and zero extra prompts, keeping per-item pass/fail vectors lifts detection power from 20.2% to <strong>61.3%</strong> (more than triple). Note that the two-sided power formula adds the tiny opposite-sign tail probability, which is negligible here (&lt; 0.01%).</p>
+        <p><strong>Part (c): sample size <i>n</i>* for 80% power.</strong> Solve <code>(z_crit √(2v_0(1−ρ)) + z_beta √v_diff)² / Δ²</code> and round up to the next integer:</p>
+        <div class="tablewrap">
+          <table class="data">
+            <thead><tr><th>Design</th><th><i>n</i></th><th>SE<sub>alt</sub></th><th>Power</th><th><i>n</i>* (80% power)</th></tr></thead>
+            <tbody>
+              <tr><td>Unpaired (ρ = 0)</td><td>164</td><td>5.48 pp</td><td>7.3%</td><td>6,205</td></tr>
+              <tr><td>Unpaired (ρ = 0)</td><td>1,000</td><td>2.22 pp</td><td>20.2%</td><td>6,205</td></tr>
+              <tr><td>Paired (ρ = 0.75)</td><td>1,000</td><td>1.11 pp</td><td>61.3%</td><td>1,552</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Unpaired testing needs <strong>6,205 items</strong> (almost all of ARC or 44% of MMLU), whereas paired evaluation at ρ = 0.75 needs just <strong>1,552 items</strong> (a 4.0× reduction in evaluation cost, right in line with <code>1 / (1 − ρ) = 4</code>). Because these asymptotic formulas assume independent items and large discordant counts, real benchmarks with clustered subject templates or shared document contexts carry slightly higher effective variance; always report paired bootstrap intervals directly on the saved item outcomes. Exact check matches <code>data/ch01-checks-2026-12-21.txt</code>.</p>
+      </div></details>
+    </article>
+  </section>
+
+  <footer class="end">
+    <p>Source: Loubna Ben Allal et al., <em>The Smol Training Playbook: The Secrets to Building World-Class LLMs</em> (Hugging Face, Oct. 30, 2025), pp. 1–21 (PDF pp. 1–21, offset 0; cross-references pp. 39–40, 160, and 199 verified on single-page PNG renders). Generated data: <code>assets/ch01-data.js</code>. Runnable scripts and logs: <code>code/ch01_examples.py</code>, <code>checks/ch01_checks.py</code>, <code>data/ch01-examples-2026-12-21.txt</code>, and <code>data/ch01-checks-2026-12-21.txt</code>. Executed locally on Apple M3 Max arm64 CPU (no multi-GPU H100 cluster runs).</p>
+  </footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch01-data.js"></script>
+<script src="assets/ch01.js"></script>
+<script src="assets/ch01-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

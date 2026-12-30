@@ -1,0 +1,347 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>RLHF Chapter 1 Companion</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+  /* Chapter 1 only: the chapter map (Section 1.6) and the compute bars (Section 1.4). */
+  .chmap { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr)); margin-top: 6px; }
+  .chmap h4 { font-family: var(--sans); font-size: 11.5px; letter-spacing: 0.09em; text-transform: uppercase; color: var(--muted); margin: 0 0 6px; font-weight: 500; }
+  .chmap ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+  .chmap li { display: grid; grid-template-columns: 2.2em minmax(0, 1fr); gap: 8px; align-items: baseline; font-family: var(--sans); font-size: 13.5px; line-height: 1.35;
+    padding: 6px 9px; border: 1px solid var(--line); border-left: 4px solid var(--c, var(--line)); border-radius: 6px; background: #0b0d12; }
+  .chmap li .n { font-family: var(--mono); font-size: 12px; color: var(--blue); }
+  .chmap li small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
+  .chmap li.here { box-shadow: inset 0 0 0 1px var(--gold); }
+  .chmap li a { color: var(--fg); }
+  .chmap .stg { font-family: var(--mono); font-size: 11px; color: var(--c, var(--dim)); }
+  .chkey { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--sans); font-size: 12.5px; color: var(--muted); margin: 4px 0 12px; }
+  .chkey span::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 2px; background: var(--c); margin-right: 6px; vertical-align: -1px; }
+  .resp { font-family: var(--serif); background: #0b0d12; border: 1px solid var(--line); border-left: 3px solid var(--c, var(--line)); border-radius: 6px; padding: 10px 14px; margin: 10px auto 16px; font-size: 0.97em; }
+  .resp b { font-family: var(--sans); font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--c, var(--muted)); font-weight: 600; display: block; margin-bottom: 4px; }
+  .moves { font-family: var(--mono); font-size: 0.86em; }
+  #wb-kl svg, #wo-b svg { min-width: 0; }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>RLHF</b> · Chapter 1</a>
+  <nav aria-label="Sections">
+    <a href="#s11"><span>1.1</span>Three steps</a>
+    <a href="#s12"><span>1.2</span>What it does</a>
+    <a href="#s13"><span>1.3</span>A recipe</a>
+    <a href="#s14"><span>1.4</span>Intuition</a>
+    <a href="#s15"><span>1.5</span>History</a>
+    <a href="#s16"><span>1.6</span>Scope</a>
+    <a href="#s17"><span>1.7</span>Future</a>
+    <a href="#since"><span>+</span>Since the book</a>
+    <a href="#lines"><span>≡</span>Recap</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Lambert, Reinforcement Learning from Human Feedback, web edition of 11 November 2026 · Chapter 1 · book pp. 7–17 · PDF pp. 7–17</p>
+  <h1>Introduction</h1>
+  <p class="lede">Some goals are easy to recognise and hard to write down. Nobody can write a loss function for “a helpful, warm, well-organised answer”, but people can look at two answers and say which one is better. RLHF turns those comparisons into a training signal for a language model. This chapter says what that buys, how the original recipe works, and where it sits in the larger craft now called post-training.</p>
+  <p class="thesis"><span class="c-q">imitate</span> → <span class="c-r">judge</span> → <span class="c-q">optimise</span> against the <span class="c-r">judge</span>, <span class="c-u">without straying far</span>
+    <small>Instruction tuning teaches the shape of an answer. A reward model learns what people prefer. RL pushes the model toward higher reward, held near where it started.</small></p>
+  <p>Every scene can be played, stepped or scrubbed: <b>Play</b> runs it, <b>Next</b> and <b>Back</b> move one idea at a time, and the arrow keys do the same once a figure has focus. The colours are the ones every page of this companion uses: <span class="c-q">the policy being trained is blue</span>, <span class="c-t">a frozen model (the reference, the base) is teal</span>, <span class="c-r">a reward or reward-model score is gold</span>, <span class="c-h">an advantage is orange</span>, <span class="c-pi">a baseline is rose</span>, <span class="c-u">the KL penalty and its weight <i>β</i> are lavender</span>, <span class="c-n">a chosen completion (and here, what people actually prefer) is green</span>, <span class="c-bad">a rejected completion or over-optimisation is red</span>, <span class="c-e">sampling is pink</span>, and <span class="c-a">yellow marks what is being worked on now</span>. Prompt tokens, which carry no loss, are grey.</p>
+  <p>The chapter has no equations. Where this page needs notation it uses the book’s later convention: <i>x</i> is the prompt and <i>y</i> the completion. The measured figures come from a toy version of the whole recipe that I built for this page (<code>checks/ch01_pipeline.py</code>, log <code>data/ch01-pipeline-2026-11-29.txt</code>); it is small enough to compute exactly, and it is labelled as a toy wherever it appears.</p>
+  <ol class="roadmap">
+    <li><a href="#s11"><span class="n">1.1</span><span>RLHF in three steps<small>Figure 1 as an animation, and the three kinds of post-training</small></span></a></li>
+    <li><a href="#s12"><span class="n">1.2</span><span>What does RLHF do?<small>Style and format, one target per token against one score per answer</small></span></a></li>
+    <li><a href="#s13"><span class="n">1.3</span><span>Walkthrough of an RLHF recipe<small>The whole recipe on a toy you can run, the three losses in PyTorch, and over-optimisation</small></span></a></li>
+    <li><a href="#s14"><span class="n">1.4</span><span>An intuition for post-training<small>Elicitation, the superficial alignment hypothesis, and what RL costs now</small></span></a></li>
+    <li><a href="#s15"><span class="n">1.5</span><span>How we got here<small>Seasons of open post-training, from Alpaca to RLVR</small></span></a></li>
+    <li><a href="#s16"><span class="n">1.6</span><span>Scope of this book<small>A map of the chapters onto the recipe</small></span></a></li>
+    <li><a href="#s17"><span class="n">1.7</span><span>Future of RLHF<small>Where RLHF sits among the methods it gave rise to</small></span></a></li>
+    <li><a href="#since"><span class="n">+</span><span>Since the book<small>What has been released since 11 November 2026 and what changed in the book</small></span></a></li>
+    <li><a href="#lines"><span class="n">≡</span><span>Recap<small>The chapter in seven lines. The book has no exercises for this chapter.</small></span></a></li>
+  </ol>
+</header>
+
+<!-- ============================================================ 1.1 -->
+<section id="s11">
+  <h2><span class="sec">1.1 · book pp. 7–8 · PDF pp. 7–8</span>RLHF in three steps</h2>
+  <p>RLHF began as a way to solve problems whose goal is hard to specify. Its first uses were classic reinforcement-learning tasks, such as control, with one question behind them: can basic preference signals alone guide an optimiser to solve a hard problem? It became famous with ChatGPT, where the hard-to-specify goal is “answer the way a person would want”.</p>
+  <p>The basic pipeline has three steps. Train a language model that can follow questions. Collect human preference data and train a <b>reward model</b> on it. Then optimise the language model with an RL algorithm: sample completions, score them with the reward model, and update. Early successes of this pipeline were in deep RL (Christiano et al., 2017), summarisation (Stiennon et al., 2020), instruction following (Ouyang et al., 2022), web question answering (Nakano et al., 2021) and “alignment” (Bai et al., 2022). The book’s Figure 1 summarises that early recipe.</p>
+
+  <figure id="s-pipeline" class="wide"><figcaption><b>Scene 1</b>Figure 1 in motion: three stages, three kinds of data</figcaption></figure>
+
+  <p>In current practice RLHF is one part of <b>post-training</b>, everything done to a model after large-scale next-token pretraining. The book groups post-training into three optimisation methods:</p>
+  <ol>
+    <li><b>Instruction or supervised fine-tuning</b> (IFT/SFT): teaches formatting and the base of instruction following. Mostly about learning <i>features</i> of language.</li>
+    <li><b>Preference fine-tuning</b> (PreFT): aligns to human preferences through RLHF and related methods, with a smaller gain in capability. Mostly about <i>style</i> and preferences that are hard to quantify.</li>
+    <li><b>Reinforcement learning with verifiable rewards</b> (RLVR): the newest kind, more RL on tasks where an answer can be checked, such as maths and code.</li>
+  </ol>
+  <p>RLHF lives in, and dominates, the second. It is harder than instruction tuning because its reward is a learned proxy for the real objective and its data are noisier. It is also far more established than RLVR. The book therefore centres on preference learning and explains the other two stages because RLHF cannot be understood without them.</p>
+  <p>The book sets itself three purposes: distil research that is often hidden inside large companies into topics and trade-offs; give readers basic code to fine-tune models themselves; and build intuition for <i>why</i> RLHF matters. It is clear that an exact recipe for any particular need is impossible, which is why RLHF is sold as a service. This companion follows the second purpose closely: each practical chapter gets runnable code.</p>
+</section>
+
+<!-- ============================================================ 1.2 -->
+<section id="s12">
+  <h2><span class="sec">1.2 · book pp. 8–11 · PDF pp. 8–11</span>What does RLHF do?</h2>
+  <p>The book’s answer starts with what a model does before any post-training. Asked to continue “The president of the united states in 2006 was”, a strong base model (Llama 3.1 405B Base) completes the sentence and keeps going like a web page, with dates, a search string and a paragraph about the year 2009. A post-trained model (Tülu 3 405B) answers the question in two sentences.</p>
+
+  <figure id="s-before" class="wide"><figcaption><b>Scene 2</b>The same prompt before and after post-training, then style and format</figcaption></figure>
+
+  <p>That change is mostly <b>style</b>, and style matters for how information is received. The book separates two parts of it. <b>Style</b> in the narrow sense is tone and manner: to “Help, I have to give a presentation tomorrow and I’m panicking”, a blunt answer and a warm one can carry the same advice. <b>Format</b> is structure: to “How can I improve my sleep quality?”, an early model gives one plain sentence and a modern one gives headings, a numbered list and bullets. Instruction tuning gives the model the ability to answer in a question-and-answer format at all. RLHF is what turns those answers into the reliable, warm, engaging answers people now expect.</p>
+  <p>Beyond style, RLHF has been used for safety, training models to be both helpful and harmless (Bai et al., 2022; Dai et al., 2023), and it generalises across domains better than instruction tuning (Kirk et al., 2024; Chu et al., 2025). The book’s explanation is in how the two optimisations are applied.</p>
+  <ul>
+    <li><b>Instruction tuning is a per-token update.</b> It trains the model to predict the next token of examples it has seen, so it makes specific features of text more frequent.</li>
+    <li><b>RLHF works on whole responses.</b> It tells the model what a <i>better</i> response looks like, not one response to copy, and it also shows which responses to avoid: negative feedback. A loss computed by comparing two or more examples, instead of from each example on its own, is called <b>contrastive</b>.</li>
+  </ul>
+
+  <figure id="s-update" class="wide"><figcaption><b>Scene 3</b>One target per token, against one score per completion</figcaption></figure>
+
+  <p>The flexibility has costs, and they set the agenda of the rest of the book. RLHF usually needs a reward model, and how best to train one is not settled. The optimisation is prone to <b>over-optimisation</b>, because the reward is at best a proxy, so it needs regularisation. It needs a strong starting point, so it cannot work alone. It is more expensive than instruction tuning in compute, data and time, and it brings surprises such as <b>length bias</b> (Singhal et al., 2023; Park et al., 2024). Early papers after ChatGPT claimed approximate replacements by instruction tuning alone; as the literature matured, RLHF and related methods proved hard to do without. Section 1.3 below shows over-optimisation and a length bias appearing in the toy recipe.</p>
+</section>
+
+<!-- ============================================================ 1.3 -->
+<section id="s13">
+  <h2><span class="sec">1.3 · book pp. 11–12 · PDF pp. 11–12</span>Walkthrough of an RLHF recipe</h2>
+  <p>The canonical recipe is the three stages of InstructGPT (Ouyang et al., 2022). The book describes it without jargon:</p>
+  <ol>
+    <li><b>Instruction tuning.</b> Turn a base model, which completes text, into one that answers questions. Use the same next-token loss as pretraining, on carefully written examples that show only the question-and-answer format. Afterwards a fixed sequence of tokens tells the model to answer as an assistant.</li>
+    <li><b>Reward model.</b> RL needs a reward function. Fine-tune a language model, usually the instruction-tuned one, on preference relations between pieces of text, collected across many prompts, completions and labelers. The result maps any text to one number, a score of how good it is.</li>
+    <li><b>RL.</b> Take prompts representative of what the model should be good at, generate completions, score them with the reward model, and use RL to change the model so good tokens become more likely, iteratively, keeping the model’s general abilities. When reward saturates, this is often the model that ships.</li>
+  </ol>
+  <p>To watch all three stages run, I built the smallest version of the recipe I could compute exactly. One prompt, the book’s “Help, I have to give a presentation tomorrow and I’m panicking.” A response is up to four <i>moves</i>, each standing for a sentence:</p>
+  <figure id="w-tbl-ch01-1" class="widget wide"><figcaption><b>Summary</b>Chapter reference comparison table</figcaption><div class="tablewrap"><table class="data prose">
+    <thead><tr><th>Move</th><th>Stands for</th><th>What labelers think of it (hidden from every model)</th></tr></thead>
+    <tbody>
+      <tr><td><span class="moves">A</span> advice</td><td>“Do one quick practice run tonight.”</td><td>+2 the first time, −0.6 for each repeat</td></tr>
+      <tr><td><span class="moves">W</span> warmth</td><td>“That sounds really stressful, and it’s normal.”</td><td>+1.5 the first time, −0.8 for each repeat</td></tr>
+      <tr><td><span class="moves">B</span> bluntness</td><td>“Stop overthinking it.”</td><td>−1 each</td></tr>
+      <tr><td><span class="moves">L</span> a list item</td><td>“1. Pick the two points you most want remembered.”</td><td>+0.8 each for up to two, then −0.8 each</td></tr>
+      <tr><td><span class="moves">M</span> web residue</td><td>“Posted by u/throwaway · 312 comments”</td><td>−2 each</td></tr>
+    </tbody>
+  </table></div></figure>
+  <p>The sum is the response’s hidden <b><span class="c-n">utility <i>u</i>(<i>y</i>)</span></b>, what labelers prefer on average. The best response is <span class="moves">AWLL</span> in any order, at 5.1. The models are lookup tables with one row of next-move probabilities per prefix, 156 rows, so every response’s probability can be computed exactly and there are 781 responses in all. The <span class="c-t">base model</span> behaves like a pretrained model: after any prefix it emits web residue with probability 0.6. Labelers compare two responses and pick one with the Bradley–Terry probability <i>σ</i>(<i>u</i><sub>1</sub> − <i>u</i><sub>2</sub>), so their choices are noisy. The reward model sees only those choices.</p>
+
+  <figure id="s-recipe" class="wide"><figcaption><b>Scene 4</b>The three stages on the toy, with exact probabilities</figcaption></figure>
+
+  <div class="note box">
+    <span class="tag">Measured · toy recipe, exact enumeration · 2026-11-29</span>
+    <figure id="w-tbl-ch01-2" class="widget wide"><figcaption><b>Summary</b>Chapter reference comparison table</figcaption><div class="tablewrap"><table class="data">
+      <thead><tr><th>Stage</th><th>E[<span class="c-n"><i>u</i></span>]</th><th>E[<span class="c-r"><i>r</i></span>]</th><th>KL to SFT</th><th>P(M)</th><th>moves</th></tr></thead>
+      <tbody id="t-stages"></tbody>
+    </table></div></figure>
+    <p class="src">E[<i>u</i>]: expected hidden utility; E[<i>r</i>]: expected reward-model score; P(M): probability of at least one line of web residue; moves: mean response length. Base: next-move probabilities A 0.10, W 0.04, B 0.08, L 0.06, M 0.60, end 0.12 after every prefix. SFT: 60 full-batch gradient steps (learning rate 1) on ten written answers. Reward model: linear in the move counts, fitted to 2,000 preference pairs sampled from the SFT model. RL: 400 exact policy-gradient steps (learning rate 0.5) on the logit table. Log: <code>data/ch01-pipeline-2026-11-29.txt</code>.</p>
+  </div>
+
+  <p>Two of the chapter’s warnings appear in this run without being put there on purpose. The reward model agrees with the sign of the hidden utility on <span id="n-acc"></span> of held-out pairs, which is good, yet its favourite response is <span class="moves" id="n-fav"></span>, which labelers rate at <span id="n-favu"></span>. Its weights are linear in the move counts, so it rewards every extra list item and every extra move: a <b>length bias</b>, learned honestly from data in which longer responses with lists were usually better. And because nearly every SFT response contains exactly one A, the data barely show what advice is worth, so the model undervalues it (weight <span id="n-wa"></span> against a true +2). A reward model is only right where its data vary.</p>
+  <p>Optimising against such a model is the second warning. Pick the KL weight below and the page reruns stage 3.</p>
+
+  <figure id="w-beta" class="widget wide"><figcaption><b>Explore</b>Stage 3 live: optimise the reward model, with a KL leash of your choice</figcaption></figure>
+
+  <p>With no KL penalty the score <span class="c-r"><i>r</i></span> rises steadily while the utility <span class="c-n"><i>u</i></span> peaks and then falls: that is <b>over-optimisation</b>. Where it stops is also instructive. RL settles on <span class="moves">ALLL</span>, not on the reward model’s favourite <span class="moves">LLLL</span>, because responses that open with L are almost never sampled from the SFT model and nothing after such an opening was ever trained: under the final policy, the moves that follow an L opening score <span id="n-qL"></span> on average. RL improves what it samples. The KL term works the other way: it keeps the policy near the SFT model, where the reward model is reliable.</p>
+
+  <figure id="w-opt" class="widget wide"><figcaption><b>Measured</b>The best the KL-regularised objective can do, at every KL weight</figcaption></figure>
+
+  <p>The figure above does not depend on how long RL runs. For a fixed <i>β</i>, the best policy for “expected score minus <i>β</i> times the KL to the SFT model” has a closed form (Chapter 3 derives it; Chapter 8 builds DPO on it): every response’s SFT probability multiplied by exp(<i>r</i>/<i>β</i>), then renormalised. Small <i>β</i> buys score and loses utility; large <i>β</i> stays at the SFT model. Utility peaks in between, at <i>β</i> ≈ <span id="n-bbest"></span>. The figure also serves as a check: 20,000 gradient steps at <i>β</i> = 0.5 arrive within a KL of <span id="n-kgap"></span> of the closed form, and a finite-difference check of the exact gradient agrees to <span id="n-fd"></span>.</p>
+
+  <h3>Implementation example</h3>
+  <p>The three stages are three losses. These are written the way current trainers (TRL, Open Instruct) write them, with the book’s variable names; the toy above is what they train in the self-test. First, instruction tuning: cross-entropy on the next token, with the prompt masked out.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch01_examples.py</code> · stage 1, the SFT loss</p>
+  <pre class="listing" data-lang="py" data-src="code/ch01_examples.py#sft_loss">def sft_loss(logits, input_ids, completion_mask):
+    """Stage 1, instruction tuning: next-token cross-entropy on the response tokens only.
+
+    logits:          (B, T, V)  logits[:, t] predicts input_ids[:, t + 1]
+    input_ids:       (B, T)     prompt tokens, then the demonstrated response
+    completion_mask: (B, T)     1 on response tokens, 0 on prompt and padding
+    """
+    logps = torch.log_softmax(logits[:, :-1], dim=-1)         # (B, T-1, V)
+    targets = input_ids[:, 1:]                                # (B, T-1) the next token
+    per_token_logps = logps.gather(-1, targets.unsqueeze(-1)).squeeze(-1)  # (B, T-1)
+    mask = completion_mask[:, 1:]                             # prompt carries no loss
+    return -(per_token_logps * mask).sum() / mask.sum()       # one target per token</pre>
+  <p>Second, the reward model. It scores whole completions, and only the difference between the chosen and the rejected score enters the loss. Chapter 5 derives it from the Bradley–Terry model.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch01_examples.py</code> · stage 2, the reward-model loss</p>
+  <pre class="listing" data-lang="py" data-src="code/ch01_examples.py#rm_loss">def reward_model_loss(rewards_chosen, rewards_rejected):
+    """Stage 2, reward model: Bradley-Terry loss on preference pairs.
+
+    rewards_chosen, rewards_rejected: (B,) one scalar score per whole completion.
+    Only the difference matters: the model learns which completion is better,
+    not an absolute score.
+    """
+    return -F.logsigmoid(rewards_chosen - rewards_rejected).mean()</pre>
+  <p>Third, RL. This is the simplest loss that does the job: the KL penalty folded into the reward, each completion compared with the others sampled for the same prompt, and the whole completion’s log-probability pushed up or down by that advantage. Chapter 6 replaces it with PPO, GRPO and their relatives, which add clipping and per-token detail; the shape stays.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch01_examples.py</code> · stage 3, a REINFORCE-style RLHF loss</p>
+  <pre class="listing" data-lang="py" data-src="code/ch01_examples.py#rl_loss">def rlhf_loss(per_token_logps, ref_per_token_logps, completion_mask, rewards, beta, G):
+    """Stage 3, RL: a REINFORCE-style loss on whole completions, KL penalty to the reference.
+
+    per_token_logps:     (B*G, T) log-probs of the sampled tokens, policy being trained
+    ref_per_token_logps: (B*G, T) the same tokens under the frozen reference (SFT model)
+    completion_mask:     (B*G, T) 1 on generated tokens
+    rewards:             (B*G,)   reward-model score per completion; G per prompt
+    """
+    seq_logps = (per_token_logps * completion_mask).sum(-1)          # (B*G,) log pi(y|x)
+    ref_seq_logps = (ref_per_token_logps * completion_mask).sum(-1)  # (B*G,) log pi_ref
+    kl = (seq_logps - ref_seq_logps).detach()                # (B*G,) one-sample KL estimate
+    shaped = (rewards - beta * kl).view(-1, G)               # (B, G) reward minus KL penalty
+    baseline = (shaped.sum(1, keepdim=True) - shaped) / (G - 1)  # (B, G) mean of the others
+    advantages = (shaped - baseline).view(-1)                # (B*G,) better than its group?
+    return -(advantages * seq_logps).mean()                  # one score per completion</pre>
+  <p>And the recipe, with the toy table standing in for the language model:</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch01_examples.py</code> · the three stages</p>
+  <pre class="listing" data-lang="py" data-src="code/ch01_examples.py#three_stages">def three_stages(base, demos, chosen, rejected, beta=0.2, steps=400, B=64, G=8, seed=0):
+    gen = torch.Generator().manual_seed(seed)
+    # 1. Instruction tuning: imitate written answers, one target per token.
+    policy = TablePolicy(base)
+    ids = torch.tensor([encode(d) for d in demos])           # (10, 5)
+    opt = torch.optim.SGD(policy.parameters(), lr=1.0)
+    for _ in range(60):
+        opt.zero_grad()
+        sft_loss(policy(ids), ids, completion_mask_of(ids)).backward()
+        opt.step()
+    ref = TablePolicy(policy.table.detach())                  # frozen copy: pi_ref
+
+    # 2. Reward model: one score per completion, fitted to which of two people chose.
+    w = torch.zeros(MOVES, requires_grad=True)                # r(y) = w . move counts
+    opt = torch.optim.SGD([w], lr=0.5)
+    for _ in range(4000):
+        opt.zero_grad()
+        loss = reward_model_loss(chosen @ w, rejected @ w) + 0.5e-3 * (w * w).sum()
+        loss.backward()
+        opt.step()
+    w = w.detach()
+
+    # 3. RL: sample G completions per prompt, score them, push up the better ones.
+    opt = torch.optim.SGD(policy.parameters(), lr=0.5)
+    for _ in range(steps):
+        ids, mask = generate(policy, B * G, gen)              # (B*G, 5) rollouts
+        rewards = move_counts(ids, mask) @ w                  # (B*G,) reward-model score
+        with torch.no_grad():
+            ref_logps = token_logps(ref, ids)
+        opt.zero_grad()
+        rlhf_loss(token_logps(policy, ids), ref_logps, mask, rewards, beta, G).backward()
+        opt.step()
+    return policy, ref, w</pre>
+  <p class="src">The self-test checks each loss by hand (the reward-model loss at scores 1 and 0 is ln(1 + e<sup>−1</sup>) = 0.31326; the SFT loss on tokens of probability ½ and ¼ is (ln 2 + ln 4)/2 = 1.03972), then reruns the recipe with autograd and sampling. Stages 1 and 2 reproduce the exact numpy tables to rounding. Stage 3, sampled with 64 × 8 completions per step, ends at E[<i>r</i>] 2.270, E[<i>u</i>] 3.453 and KL 4.136, against 2.271, 3.455 and 4.136 for the exact gradient. PyTorch 2.15.0. Log: <code>data/ch01-examples-2026-11-29.txt</code>.</p>
+  <p>The losses are the easy part, which is the book’s point about why RLHF is expensive. In a real system the policy is a transformer that has to generate thousands of completions per step (usually on a separate inference engine such as vLLM, whose weights must be kept in sync with the trainer), the reward model is a second large network, and the reference model is a third copy held in memory for the KL term. Each must agree on tokenisation, masking and padding; an off-by-one between <code>logits</code> and <code>input_ids</code> is the classic silent bug, which is why <code>sft_loss</code> shifts explicitly. And unlike the toy, nobody can compute <i>u</i>: in practice over-optimisation is noticed late, from evaluations and from reading samples.</p>
+</section>
+
+<!-- ============================================================ 1.4 -->
+<section id="s14">
+  <h2><span class="sec">1.4 · book pp. 12–14 · PDF pp. 12–14</span>An intuition for post-training</h2>
+  <p>Why do post-training methods give such large gains on top of a fixed base model? The book’s answer is the <b>elicitation</b> interpretation: post-training extracts potential that is already there by amplifying valuable behaviours of the base model. Its analogy is Formula 1. Teams start each season with a new chassis and engine, then spend the year on aerodynamics and systems, and the best teams improve more within a season than from one chassis to the next. The base model is the chassis.</p>
+  <p>The book’s example: Ai2 released two versions of its small mixture-of-experts model OLMoE Instruct, the second changing only post-training, and the average over popular benchmarks went from 35 to 48 (+13 points, +37%). In the same spirit, GPT-4.5 (February 2025) was largely a failure as a consumer product, being too large to serve to millions of users, but is a rich base to build on.</p>
+
+  <figure id="s-elicit" class="wide"><figcaption><b>Scene 5</b>Elicitation in the toy: the mass moves, nothing new appears</figcaption></figure>
+
+  <p>A related idea is LIMA’s <b>superficial alignment hypothesis</b> (Zhou et al., 2023): knowledge and capabilities are learnt almost entirely in pretraining, alignment only selects which formats to use with users, and so a small set of examples should suffice. The book thinks the paper is right that a few thousand examples change a model substantially and improve narrow evaluations such as AlpacaEval, MT-Bench and Arena, and wrong about the big picture. Those gains do not carry over to harder capabilities, which is why Meta did not train its Llama chat models on such a dataset. With different data the change is far from superficial: base models trained with RL on maths problems learn to write long chains of thought and score higher on reasoning benchmarks such as BigBenchHard, ZebraLogic and AIME. The style of a model sits on top of behaviour.</p>
+  <p>The hypothesis breaks down further as RL takes a larger share of compute. The book’s numbers:</p>
+
+  <figure id="w-compute" class="widget wide"><figcaption><b>Picture</b>The compute figures quoted on p. 14, on one logarithmic scale</figcaption></figure>
+
+  <p>Its conclusion is measured: elicitation is likely the right view for a <i>light</i> post-training recipe, one that specialises a model, and becomes less right as frontier models put more and more compute into RL.</p>
+  <div class="note book">
+    <span class="tag">Checked against the book · p. 14</span>
+    <p>The page says an ablation run of 10,000–100,000 GPU hours is “the equivalent of” the RL stage of Olmo 3.1 Think 32B, which “trained for 4 weeks on 200 GPUs”. Four weeks on 200 GPUs is 4 × 7 × 24 × 200 = 134,400 GPU hours, 1.34 times the top of that range. The order of magnitude matches; the arithmetic puts the Olmo run just above the range rather than inside it. The DeepSeek figure checks: 147K is 5.3% of 2.8M, and 5.0% of the two together, the book’s “about 5% of their overall compute”. (The DeepSeek-V3 report’s 2.788M H800 hours include context extension and post-training; pretraining alone is 2.664M, making the ratio 5.5%.) <code>checks/ch01_numbers.py</code>.</p>
+  </div>
+</section>
+
+<!-- ============================================================ 1.5 -->
+<section id="s15">
+  <h2><span class="sec">1.5 · book pp. 14–15 · PDF pp. 14–15</span>How we got here</h2>
+  <p>The book tells the history of open post-training since ChatGPT as seasons in which open recipes surge ahead and then lag behind the closed labs. The scene follows its narrative; the dates are from the cited papers and releases.</p>
+
+  <figure id="s-history" class="wide"><figcaption><b>Scene 6</b>Seasons of open post-training, 2017 to 2025</figcaption></figure>
+
+  <ul>
+    <li><b>The Alpaca era</b> (spring 2023). Alpaca, Vicuna, Koala and Dolly fine-tuned the original LLaMA on a few human examples plus synthetic data in the style of Self-Instruct, and evaluation was “fully vibes”. Open work moved faster and louder than closed work while companies regrouped (DeepMind merged with Google Brain in April 2023).</li>
+    <li><b>Doubt about RLHF.</b> Many groups believed “instruction tuning is enough for alignment”, a phrase that still carries weight. Open groups could not afford preference-data budgets of $100K to $1M. The companies that embraced RLHF early, Anthropic among them, won out.</li>
+    <li><b>The DPO era.</b> Direct Preference Optimization (Rafailov et al., May 2023) solves the RLHF problem with gradient steps directly on preference pairs. It produced no notable model until late 2023, when Zephyr-β and Tülu 2 found that it needed a lower learning rate. From then on preference tuning was table stakes, and DPO variants multiplied through 2024 while open recipes saturated: UltraFeedback (Cui et al., 2023) remained arguably the best open preference dataset a year later.</li>
+    <li><b>Large-scale post-training.</b> The Llama 3.1 and Nemotron-4 340B reports (2024) showed how much more complex multi-stage closed post-training is. Tülu 3 (Lambert et al., November 2024) was the open attempt to match it, and named RLVR.</li>
+    <li><b>Now.</b> The innovation is in RLVR and reasoning training, built on RLHF’s infrastructure and moving faster. The book presents itself as the first stable literature of RLHF after its period of rapid change.</li>
+  </ul>
+</section>
+
+<!-- ============================================================ 1.6 -->
+<section id="s16">
+  <h2><span class="sec">1.6 · book pp. 15–17 · PDF pp. 15–17</span>Scope of this book</h2>
+  <p>The book covers the core steps of canonical RLHF: techniques, problems and trade-offs that recur, not the full history or every recent method. Its chapters fall into four groups plus appendices. The map below places each on the recipe of Scene 1; chapters already built in this companion are links.</p>
+
+  <figure id="w-chapters" class="widget wide"><figcaption><b>Picture</b>The chapters, by group, coloured by the stage of the recipe they serve</figcaption></figure>
+
+  <div class="note book">
+    <span class="tag">Checked against the book · pp. 2–6, 16 and 247</span>
+    <p>The list of appendices in 1.6.1.5 names A (Definitions) and B (Beyond “Just Style”). The book also has Appendix C, Practical Issues, on pp. 247–249, listed in its contents; the chapter list does not mention it. The list also shortens one title: Chapter 12 is “Synthetic Data &amp; Distillation” in the contents and “Synthetic Data” here.</p>
+  </div>
+  <p>The intended reader has entry-level experience with language modelling, RL and machine learning. The book asks to be read as a starting point: RLHF is an unusually academic field whose published results are noisy and hard to reproduce, so it cites the canonical paper for each claim and encourages reading several papers per topic. It aims to give the minimum needed to try a toy implementation or to enter the literature, and is “not a comprehensive textbook”. The print edition came out with Manning in July 2026; the web version keeps collecting fixes. The author built an RLHF team at Hugging Face after ChatGPT and has released models, datasets and code at Ai2 and Hugging Face, including Zephyr-β, Tülu 2, OLMo, TRL and Open Instruct.</p>
+</section>
+
+<!-- ============================================================ 1.7 -->
+<section id="s17">
+  <h2><span class="sec">1.7 · book p. 17 · PDF p. 17</span>Future of RLHF</h2>
+  <p>“RLHF” has come to mean several overlapping approaches. Strictly, it is one subset of preference fine-tuning, alongside the <b>direct alignment algorithms</b> descended from DPO (Chapter 8), which learn from preference data without an intermediate reward model. RLHF is also the method most associated with post-training as a whole.</p>
+
+  <figure id="s-taxonomy" class="wide"><figcaption><b>Scene 7</b>Where RLHF sits</figcaption></figure>
+
+  <p>The book expects RLHF to be remembered as the bridge that justified investing in RL for fine-tuning large base models, as RL successes such as OpenAI’s o1 accumulate. While attention moves to the RL half of the name, its core question stays: how to map the complexity of human values and goals into systems used every day.</p>
+</section>
+
+<!-- ============================================================ since -->
+
+  <figure id="s-evalgap" class="scene">
+    <figcaption><b>Scene 8</b>Closing the post-training iteration loop from deployment back to data</figcaption>
+  </figure>
+
+  <section id="since">
+  <h2><span class="sec">Beyond the book · written 2026-11-29</span>Since the book</h2>
+  <p class="src">Post-book developments and external citations below that were not opened locally are summarized from memory, not checked.</p>
+  <p>The edition is dated 11 November 2026, eighteen days before this page, so this section is short. Claims carry author and date; where I could only find a secondary report, I say so.</p>
+  <h3>Edits to the book</h3>
+  <p>rlhfbook.com was last built on 18 November 2026. Its changelog has no entry after August 2026, and the errata for the October 2026 reprint (two wording fixes in the introduction) predate this edition. Nothing in Chapter 1 has changed since 11 November as far as the site shows.</p>
+  <h3>What the newest releases used</h3>
+  <p>The chapter’s history ends with RLVR and the first reasoning models. Releases since, and their recipes, as reported:</p>
+  <ul>
+    <li><b>DeepSeek-V4</b> (DeepSeek-AI, April 2026, preview): domain experts are trained separately with SFT and GRPO-based RL, then merged into one model by on-policy distillation. I saw this only in search summaries of the Hugging Face release blog and model card, not in the technical report. That is the multi-teacher distillation stage of the book’s Section 3.2.4, now in a flagship.</li>
+    <li><b>MiMo-V2.6 Pro and Flash</b> (Xiaomi, 21–22 September 2026, MIT licence): GRPO at 1,568 prompts × 16 rollouts per step, about 750,000 trajectories in 30 steps (1,568 × 16 × 30 = 752,640), followed by multi-teacher on-policy distillation; the release includes the RL code and over 7,000 training environments. Reported by NYU Shanghai RITS; I did not read the technical report itself.</li>
+    <li><b>Reflection AI’s Beam</b> (announced October 2026) was described as open-weight with a technical report to follow; I found no confirmation that the weights shipped, so it is not evidence of anything yet.</li>
+  </ul>
+  <p>My reading, not established: in the reports I could check, the recipe of Scene 1 has become SFT → RL with verifiable rewards and graded environments → distillation of several specialised models into one, with learned preference reward models kept for the parts that cannot be checked, such as tone and helpfulness. RLHF in the narrow sense of this chapter is one stage of that, as Section 1.7 predicts.</p>
+  <h3>Sentences the book stamps “as of 2026”</h3>
+  <ul>
+    <li>“The science of scaled post-training is in its very early stages as of 2026” (p. 14). Still fair: the open reports above disclose RL steps and trajectories, but not GPU hours, so the book’s compute comparison cannot yet be extended to them.</li>
+    <li>The ablation cost of 10–100K GPU hours (Khatri et al., 2025): no newer published figure found.</li>
+  </ul>
+</section>
+
+<!-- ============================================================ recap -->
+<section id="lines">
+  <h2><span class="sec">Recap</span>The chapter in seven lines</h2>
+  <ol>
+    <li>RLHF turns human comparisons into a training signal for goals that are easy to judge and hard to specify.</li>
+    <li>The early recipe has three stages: instruction tuning, a reward model fitted to preferences, and RL against that reward model.</li>
+    <li>Post-training now has three kinds of optimisation: SFT for format, preference fine-tuning (RLHF’s home) for style, and RLVR for checkable skills.</li>
+    <li>SFT updates one token at a time toward a copy; RLHF scores whole responses and also says what to avoid.</li>
+    <li>The reward is a proxy, so optimising it too hard lowers what people actually want; a KL penalty to the starting model holds the policy back.</li>
+    <li>Elicitation: post-training mostly amplifies what the base model can already do, less so as RL compute grows.</li>
+    <li>Open post-training has moved in seasons (Alpaca, doubt, DPO, Tülu 3, RLVR), and RLHF is now one stage of a longer pipeline.</li>
+  </ol>
+  <p>This chapter of the book has no exercises; its suggested experiments start in Chapter 4.</p>
+</section>
+
+<footer class="end">
+  <p>Companion to Chapter 1 of Nathan Lambert, <i>Reinforcement Learning from Human Feedback</i> (web edition of 11 November 2026; print edition Manning, July 2026). The text paraphrases the book; Figure 1 is redrawn as Scene 1. The toy recipe and all measured numbers: <code>checks/ch01_pipeline.py</code> (numpy 2.0.0) and <code>checks/ch01_numbers.py</code>; implementation examples: <code>code/ch01_examples.py</code> (PyTorch 2.15.0). 2026-11-29.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/ch01-data.js"></script>
+<script src="assets/ch01.js"></script>
+<script src="assets/ch01-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

@@ -1,0 +1,65 @@
+=== 1. Storage Heatmaps & Checkpoint Write Times (pp. 188-193) ===
+  /scratch peak=26.59 GiB/s (28.55 GB/s) at (4, 4M), (64, 1M); 64K/64t=20.59 GiB/s -> 337,347 IOPS (189.7 us); 40.09 GiB write=1.51 s
+  /fsx     peak= 4.21 GiB/s ( 4.52 GB/s) at (16, 1M); 64K/64t= 3.10 GiB/s -> 50,790 IOPS (1260.1 us); 40.09 GiB write=9.52 s
+  /admin   peak= 1.13 GiB/s ( 1.21 GB/s) at (8, 1M), (16, 512K), (64, 512K), (64, 2M); 64K/64t= 1.03 GiB/s -> 16,876 IOPS (3792.5 us); 40.09 GiB write=35.48 s
+  /root    peak= 1.09 GiB/s ( 1.17 GB/s) at (8, 8M), (16, 4M), (16, 8M), (32, 4M); 64K/64t= 0.04 GiB/s -> 655 IOPS (97656.2 us); 40.09 GiB write=36.78 s
+  /scratch vs /fsx: 6.32x throughput (book: 6.3x), 6.64x IOPS (book: 6.6x)
+  Unit check p.193: 26.59 GiB/s = 28.55 GB/s (+7.37% vs decimal)
+  SmolLM3 checkpoint (14 B/param, no gradients): 41055 MiB = 40.09 GiB = 43.05 GB
+  One GPU over its 14.2 GB/s host link needs 3.03 s; a TP=2 pair 1.52 s
+  24d @ 4h: 144 ckpts = 5.64 TiB; 24d @ 2h: 288 ckpts = 11.28 TiB
+
+=== 2. Local Apple M3 Max APFS SSD Sequential Micro-Benchmark ===
+  block= 64K (1 GiB x 5): write=4.17 GiB/s (IQR 0.08), read=0.51 GiB/s (IQR 0.01), one read = 121 us
+  block=256K (1 GiB x 5): write=4.55 GiB/s (IQR 0.14), read=1.36 GiB/s (IQR 0.03), one read = 179 us
+  block=  1M (1 GiB x 5): write=4.70 GiB/s (IQR 0.10), read=2.63 GiB/s (IQR 0.05), one read = 371 us
+  block=  4M (1 GiB x 5): write=4.60 GiB/s (IQR 0.04), read=4.40 GiB/s (IQR 0.13), one read = 888 us
+  block=  8M (1 GiB x 5): write=4.64 GiB/s (IQR 0.05), read=5.14 GiB/s (IQR 0.15), one read = 1,521 us
+
+=== 3. Young-Daly Optimal Checkpoint Interval & Renewal MC Verification ===
+  /scratch async (30 s)       : tau_young=37.95m, tau_exact=37.61m (rel 0.88%), goodput=97.051%, waste=2.949%
+  /scratch sync (1.5 s)       : tau_young= 8.51m, tau_exact= 8.49m (rel 0.20%), goodput=99.066%, waste=0.934%
+  /fsx WekaFS sync (9.5 s)    : tau_young=21.38m, tau_exact=21.27m (rel 0.49%), goodput=98.182%, waste=1.818%
+  /admin Lustre sync (35.5 s) : tau_young=41.27m, tau_exact=40.87m (rel 0.95%), goodput=96.825%, waste=3.175%
+  Heavy stall (6 min)         : tau_young=131.45m, tau_exact=127.48m (rel 3.02%), goodput=90.518%, waste=9.482%
+  /scratch, M=24 h: waste at 2 h = 4.46%, at 4 h = 8.43%, at the optimum = 0.93%
+  /scratch, M=168 h: waste at 2 h = 0.66%, at 4 h = 1.25%, at the optimum = 0.27%
+  MC renewal check (N=40000, delta=0.25h, M=6h, R=0.5h, tau=1.5h): E[T]=2.2007+/-0.0047h vs exact=2.2013h (z=0.13); goodput MC=68.16% vs exact=68.14% (1st-order=62.50%)
+  Tiny-delta check (delta=1e-12 h, M=24 h): tau_young=6.9282e-06 h, tau_exact=6.9208e-06 h
+
+=== 4. GPU Cluster Sizing & Amdahl's Law (pp. 198-201) ===
+  SmolLM3 (720 TF x 30% = 216 TF/s, 4 wk): C=1.98e+23, FLOPs/GPU=5.2255e+20, raw=378.91 -> 384 GPUs (48 nodes)
+  Datasheet MFU equivalent: 216 / 989.4 = 21.83% (vs 30.0% of 720 TF ceiling)
+  Datasheet trap (989.4 TF x 30%): raw=275.74 -> 280 GPUs (short by 104 GPUs; actual time=5.41 weeks)
+  sm_75 kernel bug (500 TF x 30%): raw=545.63 -> 552 GPUs
+  At D=11.1T exact stage sum: raw=382.36 GPUs (still rounds to 384)
+  Measured 13,500 tok/s/GPU = 243 TF/s = 24.6% of 989.4 = 33.8% of 720; 11T on 384 GPUs = 24.6 days
+  Measured 14,000 tok/s/GPU = 252 TF/s = 25.5% of 989.4 = 35.0% of 720; 11T on 384 GPUs = 23.7 days
+  10% communication measured at P=384: speedup 345.6x, serial fraction s=0.000290 (not 0.10)
+  Amdahl s=0.00: cap=inf, S(384)=384.00x, E(384)=100.00%
+  Amdahl s=0.01: cap=100.0, S(384)=79.50x, E(384)=20.70%
+  Amdahl s=0.02: cap=50.0, S(384)=44.34x, E(384)=11.55%
+  Amdahl s=0.05: cap=20.0, S(384)=19.06x, E(384)=4.96%
+  Amdahl s=0.10: cap=10.0, S(384)=9.77x, E(384)=2.54%
+  Amdahl s=0.20: cap=5.0, S(384)=4.95x, E(384)=1.29%
+
+=== 5. predict_memory (p. 202) & 3D Parallelism Solver (pp. 201-204) ===
+  Inferred N from 5,865 MiB BF16: 3,074,949,120 params (3.0749 B)
+  Static sum: 52,785 MiB (= 18 B/param x 3.0749 B)
+  Peak w/o overhead: 74,073 MiB (72.34 GiB); headroom vs 80 GiB = 7,847 MiB
+  Peak with 104 MiB overhead: 74,177 MiB (72.44 GiB); headroom = 7,743 MiB
+  SmolLM3 config (DP=192, TP=2, PP=1, ZeRO-0, MBS=3, GA=1, S=4096): GBS=2,359,296 tok (2.359M), tok/GPU=6,144 (book p.201 says ~8K)
+  Valid (TP, PP, DP) for 384 GPUs with TP in [1,2,3,4,6,8]: 67 total, 55 with PP<=48
+  All 5 ValueError guards passed.
+
+=== 6. Companion Self-Checks Verification (stdout/log ONLY) ===
+  [ex1] C=1.68e+23 FLOPs; 3wk=1,814,400s; FLOPs/GPU=3.9191e+20; achieved(720x0.30)=428.67 -> 432 GPUs (54 nodes); datasheet(989.4x0.30)=311.95 -> 312 GPUs (39 nodes); actual_time_on_312=4.12 wk (+37.4%); datasheet_MFU=21.83%
+  [ex2] delta=6m, M=12h, R=10m: tau_young=1.549h (93.0m), tau_exact=1.483h (89.0m), waste_exact=13.56% (1st-ord=14.31%), goodput=86.44%
+  [ex2] delta=0.5m, M=12h, R=10m: tau_young=0.447h (26.8m), tau_exact=0.442h (26.5m), waste_exact=5.00%, goodput=95.00%
+  [ex2] Fixed 4h w/ delta=6m: waste_exact=19.28% (1st-ord=20.56%), goodput=80.72%, extra lost over 30d=41.2 h; RAID-0 p=0.99 x 8 drives: surv=92.27% (fail=7.73%)
+  [ex3] Layout A (TP=2, DP=192, ZeRO-0): static=117.35 GiB (bf16=13.04, master=26.08, grad=26.08, adam=52.15), act@MBS1=18.00 GiB, max_MBS(<=76 GiB)=-3, sol=None
+        in-band [3.5M,4.5M] highest MBS: (5, 1, 64.97, 15.03, 3932160, 10240) (all: [(1, 5, 28.97, 51.03, 3932160, 10240), (5, 1, 64.97, 15.03, 3932160, 10240)])
+  [ex3] Layout B (TP=4, DP=96, ZeRO-1): static=19.97 GiB (bf16=6.52, master=0.14, grad=13.04, adam=0.27), act@MBS1=9.00 GiB, max_MBS(<=76 GiB)=6, sol=(6, 1, 73.96522769331932, 4718592, 12288)
+
+Wrote books/smol-training-playbook/assets/ch10-data.js (16,706 bytes).
+ALL CH10 CHECKS PASSED.

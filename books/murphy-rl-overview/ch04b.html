@@ -1,0 +1,417 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Murphy RL Chapter 4b Companion: World Models and Predictive Representations</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+  .k-state { color: #58C4DD; } .k-act { color: #FF862F; } .k-rew { color: #F0AC5F; } .k-val { color: #83C167; } .k-pol { color: #5CD0B3; }
+  .eq.parts { white-space: normal; } .eq.parts > span { display: inline-block; white-space: nowrap; margin: 0 0.12em; }   /* long equations break between parts on a narrow screen */
+  .k-adv { color: #E07BD2; } .k-model { color: #CAA3E8; } .k-off { color: #ECABC1; }
+  .widget .scroll svg { min-width: 0; }   /* the charts of this page are drawn as wide as their box */
+  #wg-map { display: flex; align-items: center; justify-content: center; }
+  #t-arms td { white-space: nowrap; }
+  @media (max-width: 560px) { #t-sys table { font-size: 11.5px; } #t-sys th, #t-sys td { padding-left: 3px; padding-right: 3px; white-space: normal !important; }  #w-targets table, #t-arms table { font-size: 12px; } #w-targets th, #w-targets td, #t-arms th, #t-arms td { padding-left: 4px; padding-right: 4px; white-space: normal; } }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>Murphy RL</b> · Chapter 4b</a>
+  <nav aria-label="Sections">
+    <a href="#s44"><span>4.4</span>World models</a>
+    <a href="#s45"><span>4.5</span>Predictive representations</a>
+    <a href="#since"><span>+</span>Since the book</a>
+    <a href="#recap"><span>+</span>Recap</a>
+    <a href="#exercises"><span>?</span>Self-checks</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Murphy, Reinforcement Learning: An Overview (arXiv 2412.05265v5, December 2025) · Chapter 4, Sections 4.4 and 4.5 · pp. 97–120 (PDF pages are the same)</p>
+  <h1>World models and predictive representations</h1>
+  <p class="lede">A world model is trained to predict something. The survey names dozens of systems, and sorts them by what that something is: pixels, rewards, values, the best action, or the model’s own next code. This page asks what each choice makes the model remember, what it lets it forget, and how such a model goes wrong. Everything is worked out on problems so small that the exact answer is known. The second half predicts further ahead than one step.</p>
+  <p class="thesis">A model keeps what its training target needs.<small>Whatever the target does not need may be lost. Whether that is a saving or a mistake depends on what you will ask later.</small></p>
+  <p>Colours, as in the whole book: <span class="k-state">states, observations and codes</span>, <span class="k-act">actions</span>, <span class="k-rew">rewards</span>, <span class="k-val">values</span>, <span class="k-pol">the learned policy</span>, <span class="k-adv">errors and losses</span>, <span class="k-model">the model and its predictions</span>. Red marks a failure, yellow what a step is about.</p>
+  <ol class="roadmap">
+    <li><a href="#s44"><span class="n">4.4</span><span>World models<small>What to predict, the collapse of self-prediction, mismatched objectives, compounding errors, exploration</small></span></a></li>
+    <li><a href="#s45"><span class="n">4.5</span><span>Beyond one-step models<small>General value functions, successor representations and features, policy improvement across tasks</small></span></a></li>
+    <li><a href="#exercises"><span class="n">?</span><span>Five self-checks<small>An off-by-one in the successor matrix, a lagging predictor, a bug in a return, a tight bound, a theorem in four lines</small></span></a></li>
+  </ol>
+</header>
+
+<!-- ============================================================ 4.4 -->
+<section id="s44">
+  <h2><span class="sec">4.4 · pp. 97–111</span>World models</h2>
+  <p>How a model is used for planning is the subject of <a href="ch04a.html">the previous page</a>: search at decision time, or training a policy on imagined data. Here the model itself is the subject. The survey sorts models by their training target, and abbreviates the targets.</p>
+  <div class="tablewrap"><table class="data prose"><thead><tr><th>Target</th><th>The code <i>z</i> = ϕ(<i>h</i>) of a history <i>h</i> must be enough to say</th><th>Condition</th></tr></thead><tbody>
+    <tr><td>OP, observation</td><td>the distribution of the next observation</td><td><i>p</i>*(<i>o</i>′ | <i>h</i>, <i>a</i>) = <i>D</i>(<i>o</i>′ | ϕ(<i>h</i>), <i>a</i>) (4.28)</td></tr>
+    <tr><td>RP, reward</td><td>the mean reward</td><td>E[<i>r</i> | <i>h</i>, <i>a</i>] = E<sub><i>R</i></sub>[<i>r</i> | ϕ(<i>h</i>), <i>a</i>] (4.30)</td></tr>
+    <tr><td>VP, value</td><td>the optimal action values</td><td>ϕ(<i>h</i>) = ϕ(<i>h</i>′) implies <i>Q</i>*(<i>h</i>, <i>a</i>) = <i>Q</i>*(<i>h</i>′, <i>a</i>)</td></tr>
+    <tr><td>PP, policy</td><td>what a good policy would do</td><td>the target is, for example, the result of a tree search</td></tr>
+    <tr><td>ZP, own code</td><td>the distribution of the next code <i>z</i>′</td><td>(4.31) asks for its mean only, which the survey calls EZP</td></tr>
+  </tbody></table></div>
+  <p>One more condition matters when the agent cannot store its whole history. The code must be updatable from itself: ϕ(<i>h</i>′) = <i>U</i>(ϕ(<i>h</i>), <i>a</i>, <i>o</i>′), equation (4.29), called <b>Rec</b>. We take one small problem and compute, for each target, the coarsest code that satisfies it, once without and once with (4.29). Coarsest means: this much the target guarantees, and no more. A finer code may do better by luck.</p>
+
+  <figure id="s-corridor" class="wide"><figcaption><b>Scene 1</b>A corridor with two signs and a lamp</figcaption></figure>
+  <figure id="s-targets" class="wide"><figcaption><b>Scene 2</b>Seven targets and what each one keeps</figcaption></figure>
+  <p>Read the table of codes as a list of permissions. Alone, each of RP, VP, PP and OP permits forgetting the signs or mixing up LL and RR, and an agent that carries only the coarsest code earns 0.50. With (4.29) added, <i>every</i> code that satisfies RP, VP or PP earns the full 0.62. Two histories with the same code at time 1 and the same lamp then have the same code at the junction, and so the same best action there. For OP, (4.29) changes nothing: the signs are lost for good, since no later observation depends on them. That is one reason why practical generative models also predict the reward.</p>
+  <p>The two conditions ZP and RP together drop the lamp and still support everything the task needs. That they suffice for <i>Q</i>* is no accident of this example: the survey quotes a proof by Ni et al. (2024). The survey’s <b>bisimulation</b> is the same idea for states: equal rewards and matching next states. “Matching” has to mean the same chance of landing in each class of equivalent states. The survey’s short form asks for nearly equal chances of the same next states, which would keep LL with a dark lamp and LL with a lit lamp apart.</p>
+  <figure id="s-carry" class="wide"><figcaption><b>Scene 3</b>The right value and nothing to act on</figcaption></figure>
+  <figure id="w-targets" class="widget wide"><figcaption><b>Explore</b>The same table for other signs and another way out</figcaption></figure>
+  <p>Set the first sign to 0.50 and the second to 0.95: the first sign is noise, and codes disappear from the table. Set both to 0.50 and no target loses anything, because there is nothing to know.</p>
+
+  <h3>4.4.1 Models that predict observations</h3>
+  <p>The simplest generative model is a conditional density of the next observation given the present one and the action. With images it is a video model with actions as an extra input. The survey lists its drawbacks: it spends capacity on irrelevant detail, sampling can be slow, and the look of the world may shift between training and use.</p>
+  <p><b>Latent variables</b> make imagining cheaper. The model is a hidden Markov model with actions, equation (4.20): a latent transition <span class="k-model"><i>M</i>(<i>z</i>′ | <i>z</i>, <i>a</i>)</span>, a decoder <i>D</i>(<i>o</i> | <i>z</i>), a reward <span class="k-rew"><i>R</i></span> and a policy <span class="k-pol">π(<i>a</i> | <i>z</i>)</span>. The best known family is <b>Dreamer</b>. It splits the state into a deterministic memory <i>h<sub>t</sub></i>, updated by a recurrent network, and a random part <i>z<sub>t</sub></i> for each step. The loss, with weights β, is</p>
+  <p class="eq parts"><span>E<sub><i>q</i></sub>[ ∑<sub><i>t</i></sub> β<sub><i>o</i></sub> <span class="k-adv"><i>L<sup>o</sup></i></span> + β<sub><i>z</i></sub> <span class="k-adv"><i>L<sup>z</sup></i></span> ],</span> <span><i>L<sup>o</sup></i> = −ln <i>D</i>(<i>o<sub>t</sub></i> | <i>z<sub>t</sub></i>, <i>h<sub>t</sub></i>),</span> <span><i>L<sup>z</sup></i> = KL(<i>E</i>(<i>z<sub>t</sub></i> | <i>h<sub>t</sub></i>, <i>o<sub>t</sub></i>) || <i>P</i>(<i>z<sub>t</sub></i> | <i>h<sub>t</sub></i>))</span> <span><span class="no">(4.21) to (4.24)</span></span></p>
+  <figure id="s-dreamer" class="wide"><figcaption><b>Scene 4</b>One step of the Dreamer loss, in numbers</figcaption></figure>
+  <p class="listing-cap"><b>Code</b><code>code/ch04b_examples.py</code> · the two terms for a discrete latent</p>
+  <pre class="listing" data-lang="py" data-src="code/ch04b_examples.py#latentloss">def latent_loss(prior, post, like):
+    """One step of (4.21) with both weights 1, for a discrete latent z.
+    prior P(z | h), post E(z | h, o), like D(o | z) at the observation that was seen."""
+    recon = -(post * torch.log(like)).sum()                             # (4.23): explain what was seen
+    kl = (torch.xlogy(post, post) - torch.xlogy(post, prior)).sum()     # (4.24): what the prior missed
+    return recon, kl</pre>
+  <p>With both weights equal to 1 the sum is the negative evidence lower bound, which is why it touches the true surprise at the exact posterior. The policy and the critic are then trained on imagined codes, with the λ-return as the target. DreamerV2 made the latents categorical and balanced the two sides of the KL term. DreamerV3 compresses the scale of rewards, values and decoded observations with symlog(<i>x</i>) = sign(<i>x</i>) ln(|<i>x</i>| + 1), so that one set of hyperparameters fits many domains.</p>
+  <div class="note book">
+    <span class="tag">Time indices · pp. 98 and 100</span>
+    <p>The left side of (4.20) is the probability of <i>o</i><sub><i>t</i>+1</sub> to <i>o<sub>T</sub></i> given <i>z<sub>t</sub></i>. The product on the right runs over <i>D</i>(<i>o<sub>i</sub></i> | <i>z<sub>i</sub></i>) for <i>i</i> = <i>t</i> to <i>T</i> − 1, so it contains <i>o<sub>t</sub></i> and not <i>o<sub>T</sub></i>. The rewards slip in the same way: the left side has <i>r</i><sub><i>t</i>+1</sub> to <i>r<sub>T</sub></i>, the factors <i>R</i>(<i>r<sub>i</sub></i> | <i>z</i><sub><i>i</i>+1</sub>, <i>a<sub>i</sub></i>) have <i>r<sub>t</sub></i> to <i>r</i><sub><i>T</i>−1</sub>. Either side can be changed. On the right, write <i>o</i><sub><i>i</i>+1</sub> given <i>z</i><sub><i>i</i>+1</sub>, and <i>r</i><sub><i>i</i>+1</sub>. Or start and end the two lists on the left one step earlier.</p>
+    <p>In the λ-return (4.27) the bootstrap value is printed as <i>V</i>(<i>h<sub>t</sub></i>), the value of the state where the reward is still to come. It must be <i>V</i>(<i>h</i><sub><i>t</i>+1</sub>): <i>G</i><sup>λ</sup><sub><i>t</i></sub> = <i>r<sub>t</sub></i> + γ((1 − λ)<i>V</i>(<i>h</i><sub><i>t</i>+1</sub>) + λ<i>G</i><sup>λ</sup><sub><i>t</i>+1</sub>). On a random four-state chain the corrected form returns the exact <i>V</i>, and the printed one misses it by up to 0.41. The version of the DreamerV3 paper that we opened prints the same index. Self-check 3 shows what a critic learns from it.</p>
+  </div>
+
+  <h3>4.4.2 Models that predict something else</h3>
+  <p>Table 4.2 of the survey sorts systems by loss. The table below merges it with Table 4.1 and the text.</p>
+  <div class="tablewrap mid" id="t-sys"><table class="data prose"><thead><tr><th>System</th><th>What the model predicts</th><th>What it is trained on</th><th>What it is used for</th></tr></thead><tbody>
+    <tr><td>PlaNet; Dreamer V1 to V3</td><td>next latent, and from it observation and reward</td><td>OP, with the KL term between posterior and prior</td><td>PlaNet: planning at decision time (CEM). Dreamer: actor and critic trained on imagined latent rollouts</td></tr>
+    <tr><td>DreamerV4</td><td>next latent video frame given the action, by diffusion with a transformer</td><td>offline, on 2,500 hours of Minecraft play with actions and without rewards</td><td>a policy cloned from data, then tuned in imagination</td></tr>
+    <tr><td>IRIS, Delta-IRIS</td><td>discrete codes of the next frame; Delta-IRIS only the change between frames</td><td>OP: a VQ-VAE for the codes, then a transformer on them</td><td>actor-critic on imagined rollouts, decoded to images because the policy sees images</td></tr>
+    <tr><td>Diamond</td><td>next image, by diffusion</td><td>OP</td><td>background planning; the policy sees observables</td></tr>
+    <tr><td>TDM</td><td>next low-dimensional state, by a transformer</td><td>OP</td><td>planning at decision time (random shooting)</td></tr>
+    <tr><td>MuZero</td><td>rewards, values and the policy, from a latent state</td><td>RP, VP, PP</td><td>tree search</td></tr>
+    <tr><td>EfficientZero</td><td>the same, and its own next latent</td><td>RP, VP, PP, ZP</td><td>tree search</td></tr>
+    <tr><td>TD-MPC, TD-MPC2</td><td>own next latent, reward, <i>Q</i></td><td>RP, VP, ZP with a stop-gradient on the target</td><td>trajectory optimisation at decision time, started from a learned policy prior</td></tr>
+    <tr><td>Minimalist (Ni et al.)</td><td>value and own next latent</td><td>VP, ZP</td><td>only as an auxiliary loss beside a model-free learner</td></tr>
+    <tr><td>DreamingV2</td><td>value and own next latent</td><td>VP, ZP: Dreamer with the generative loss replaced by self-prediction</td><td>background planning</td></tr>
+    <tr><td>AIS</td><td>value, own next latent and observation</td><td>VP, ZP, OP</td><td>background planning</td></tr>
+    <tr><td>Denoised MDP</td><td>a part of the observation</td><td>partial OP, through an information bottleneck</td><td>background planning</td></tr>
+    <tr><td>BYOL-Explore</td><td>own next latent, value</td><td>ZP and VP, with a slow target copy for the value; observation loss optional (Figure 4.9)</td><td>its prediction error is a bonus for exploration</td></tr>
+    <tr><td>Imagination-augmented agents</td><td>future states and rewards</td><td>states and rewards</td><td>its hidden states are extra input to a policy</td></tr>
+  </tbody></table></div>
+  <p>Three ideas from this list need no picture. A <b>partial world model</b> predicts only a function of the observation. A <b>code world model</b> is a program for <i>p</i>(<i>s</i>′ | <i>s</i>, <i>a</i>), and Chapter 6 returns to it. And the encoder may be pretrained on other data, as DinoWM does with DINOv2 features. The survey reports that this sometimes helps and sometimes loses to training from scratch.</p>
+  <div class="note book">
+    <span class="tag">Where SPR belongs · p. 97</span>
+    <p>Table 4.1 lists SPR under observation prediction and exploration. The text on p. 105 names it, correctly, among the methods that predict their own next code, and the paper’s abstract says the same: “trains an agent to predict its own latent state representations multiple steps into the future”. It is an auxiliary loss there and no exploration bonus.</p>
+  </div>
+
+  <h3>4.4.2.1 The objective mismatch</h3>
+  <p>A model that represents the world exactly serves every target at once. A small model has to choose, and likelihood favours what can be predicted well.</p>
+  <figure id="s-mismatch" class="wide"><figcaption><b>Scene 5</b>The better model by likelihood is the worse one for the game</figcaption></figure>
+  <p>This is the survey’s example of the model that spends itself on background pixels, reduced to two bits. The nats are exact: <i>H</i>(0.98) + ln 2 = 0.791 and ln 2 + <i>H</i>(0.8) = 1.194. A model that looked at both bits would reach 0.598 and win under both criteria. The mismatch comes from the limited model, and the last step shows that the cure has a price of its own.</p>
+
+  <h3>4.4.2.6 to 4.4.2.9 Self-prediction and its collapse</h3>
+  <p>Rewards may be rare and pixels expensive. Predicting one’s own next code is dense feedback at a low price. The trouble is that the target is made by the network that is being trained:</p>
+  <p class="eq parts"><span><i>L</i> = || <span class="k-model"><i>M</i><sub>θ</sub></span>(<i>E</i><sub>ϕ</sub>(<i>h</i>), <i>a</i>) − sg(<i>E</i><sub>ϕ̄</sub>(<i>h</i>′)) ||<sup>2</sup>,</span> <span>ϕ̄ ← ρϕ + (1 − ρ)ϕ̄</span> <span><span class="no">(4.32), (4.33)</span></span></p>
+  <p>Without the stop-gradient sg there is a solution that needs no learning: map every history to the same code. The error is then 0. This is <b>representational collapse</b>.</p>
+  <figure id="s-collapse" class="wide"><figcaption><b>Scene 6</b>Six rooms, two numbers each, trained in two ways</figcaption></figure>
+  <p>The left picture can be derived. Hold the predictor at its best value. The loss is then a sum of squares in the codes Φ, so doubling Φ multiplies it by four, and for such a function the gradient satisfies Φ · ∇<i>L</i> = 2<i>L</i>. Hence, following the gradient,</p>
+  <p class="eq parts"><span><span class="fr"><span>d</span><span>d<i>t</i></span></span> |Φ|<sup>2</sup> = −2 Φ · ∇<i>L</i></span> <span>= −4<i>L</i></span></p>
+  <p>The code shrinks as long as there is any error. It can stop only where the loss is 0, and there the next code is known for sure from the present one. But from every room the walker may stay or move. So neighbours have the same code, and with them all six rooms.</p>
+  <figure id="s-why" class="wide"><figcaption><b>Scene 7</b>A right angle keeps the code from shrinking</figcaption></figure>
+  <p>For codes with several numbers the same argument gives a matrix. With the stop-gradient and the best predictor, Φ<sup>T</sup>(Φ<i>M</i> − <i>P</i>Φ) = 0 by least squares, so Φ<sup>T</sup> dΦ/d<i>t</i> = 0, and</p>
+  <p class="eq parts"><span><span class="fr"><span>d</span><span>d<i>t</i></span></span> (Φ<sup>T</sup>Φ) = 0.</span></p>
+  <p>Neither the size nor the angles between the columns can change. This holds for any transition matrix and any weights on the states (we tried 200 random ones). It is the result of Tang et al. (2023), extended by Ni et al. (2024), whom the survey cites. With finite steps it holds only nearly: the largest relative change of Φ<sup>T</sup>Φ over 20 starts was 0.7 percent with step size 0.2 and 0.07 percent with 0.02. For a symmetric <i>P</i> with positive eigenvalues, as here, a code at rest whose columns are independent spans eigenvectors of <i>P</i>, and in 196 of our 200 runs the code ended in the span of the constant and the slowest mode. The other four were held up at or near other eigenvectors.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch04b_examples.py</code> · one training step; the whole difference is <code>detach()</code></p>
+  <pre class="listing" data-lang="py" data-src="code/ch04b_examples.py#selfpred">def self_prediction_step(phi, M, x, x2, lr_phi, lr_M, stop=True, phi_bar=None):
+    """One gradient step on || M z - z' ||^2 for a linear encoder. Rows of x are one-hot states."""
+    z = x @ phi
+    target = x2 @ (phi if phi_bar is None else phi_bar)     # phi_bar: a slow copy of phi, or None
+    if stop:
+        target = target.detach()                            # sg(...) of (4.32)
+    loss = (z @ M - target).pow(2).sum(1).mean()
+    g_phi, g_M = torch.autograd.grad(loss, (phi, M))
+    with torch.no_grad():
+        phi -= lr_phi * g_phi
+        M -= lr_M * g_M                                     # lr_M &gt;&gt; lr_phi: the predictor leads
+    return loss.item()</pre>
+  <p>Now remove the assumption. In practice the predictor is trained by gradient steps as well, and it may lag behind.</p>
+  <figure id="w-predictor" class="widget wide"><figcaption><b>Measured</b>How often self-prediction collapses although the target is behind a stop-gradient</figcaption></figure>
+  <div class="note box">
+    <span class="tag">Measured · six rooms, 10,000 steps, two batches of 100 random starts</span>
+    <p>A run counts as collapsed when the spread of the six codes has fallen below 1 percent of its first value. With a stop-gradient and equal step sizes 18 and 14 of 100 runs collapse. With a predictor 30 times slower than the encoder it is 73 and 78, with one 10 times faster 0 and 0. With a <b>slow copy</b> of the encoder as the target fewer runs have collapsed after the same number of steps, 40 and 29 at a ratio of 0.03. At this ratio it seems to delay the collapse and not to prevent it: after 30,000 steps 74 runs of the first batch are gone. So the stop-gradient alone is no guarantee. The proof needs the fast predictor too, and so does the linear theory in the papers.</p>
+    <div class="tablewrap" id="t-arms"><table class="data"><thead><tr><th>Predictor solved exactly</th><th>spread kept</th><th>2nd / 1st<br>singular value</th><th><i>R</i><sup>2</sup> for a value function</th></tr></thead><tbody>
+      <tr><td>gradient through the target</td><td>0.00, 0.00</td><td>0.00, 0.00</td><td>0.00, 0.00</td></tr>
+      <tr><td>stop-gradient</td><td>0.83, 0.80</td><td>0.55, 0.53</td><td>0.88, 0.88</td></tr>
+      <tr><td>slow copy, ρ = 0.01</td><td>0.82, 0.78</td><td>0.55, 0.53</td><td>0.88, 0.88</td></tr>
+      <tr><td>through the target, plus reconstruction</td><td>0.15, 0.15</td><td>0.40, 0.38</td><td>0.55, 0.66</td></tr>
+      <tr><td>through the target, plus reward</td><td>0.13, 0.12</td><td>0.03, 0.03</td><td>0.75, 0.75</td></tr>
+      <tr><td>stop-gradient, plus reward</td><td>0.82, 0.87</td><td>0.64, 0.65</td><td>0.74, 0.76</td></tr>
+    </tbody></table></div>
+    <p>Each cell holds the medians of the two batches. The last column asks how well a linear function of the two numbers reproduces the value of a reward in the last room. <b>A second loss also prevents total collapse</b>, in a different way: it holds on to what it needs. With the reward loss the two numbers are almost copies of each other, a single feature. With reconstruction both survive at a small size, and which directions survive varies much between starts (the middle 80 percent of the runs range from −0.26 to 0.95 in the first batch). The spread in these two rows was still falling slowly when we trained three times as long.</p>
+  </div>
+  <p>The other family of cures rewards the code for being informative, equation (4.34): prediction error minus λ times the information in <i>z<sub>t</sub></i> and <i>z</i><sub><i>t</i>+1</sub>. <b>VICReg</b> asks for variance in each feature and no correlation between features. <b>Barlow Twins</b> pushes a cross-correlation matrix to the identity. The survey adds a warning: these are upper bounds on the information, while maximising it safely would need a lower bound. The <b>CTRL</b> game measures the size of a code by <i>R</i>(<b>Z</b>) = log det of its covariance, which falls without limit when features become copies. For two features of variance 1 it is 0 when they are uncorrelated and −3.92 at a correlation of 0.99. The <b>JEPA</b> family uses either cure, and I-JEPA and V-JEPA hide parts of the input so that the task is not too easy.</p>
+  <div class="note book">
+    <span class="tag">Small slips around self-prediction · pp. 104, 105, 106 and 109</span>
+    <p>In (4.32) the action is printed inside the encoder, <i>E</i><sub>ϕ</sub>(<b>h</b>, <i>a</i>). As in (4.31) it belongs to the model: <i>M</i><sub>θ</sub>(<i>E</i><sub>ϕ</sub>(<b>h</b>), <i>a</i>).</p>
+    <p>Below (4.37) the text says that <i>minimising</i> the rate log det <i>C</i>(<b>Z</b>) decorrelates the features and keeps their variance. That is what <i>maximising</i> does, as the sentence before (4.37) and equation (4.39) have it.</p>
+    <p>BYOL is “bootstrap your own latent”, as p. 105 says; p. 109 has “Build Your Own Latents”. That paper is about images and has no value loss. The value loss belongs to BYOL-Explore, which Figure 4.9 shows.</p>
+  </div>
+
+  <h3>4.4.2.12 TD-MPC2</h3>
+  <p>TD-MPC2 is a compact example of the whole list. An encoder, a latent model, a reward head, a <i>Q</i> head and a policy prior are trained on short replayed sequences. The loss is the self-prediction error with a stop-gradient plus cross-entropies for reward and value, equation (4.43), where the sum over a sequence weighs later steps by λ<sup><i>t</i></sup>. Nothing is ever decoded. At run time the policy prior proposes actions to a trajectory optimiser that searches in the latent space.</p>
+  <div class="note book">
+    <span class="tag">The sign of the entropy · p. 109</span>
+    <p>The policy objective (4.45) is printed as αQ − βH, and the text calls it the SAC objective. SAC rewards entropy: the policy maximises αQ + βH, or minimises the negative of that. With two actions worth 1 and 0 and α = β = 1, maximising <i>Q</i> + <i>H</i> gives the better action a chance of 0.731, the softmax. Maximising the printed <i>Q</i> − <i>H</i> gives 1, no exploration at all, and minimising it gives 0.269, a preference for the worse action. The TD-MPC2 paper prints the same formula, as an objective to maximise.</p>
+  </div>
+
+  <h3>4.4.3 Models trained to help planning</h3>
+  <p>One may also skip the separate model loss and train the model through the planner. <b>Value iteration networks</b> and <b>TreeQN</b> unroll a small planner as layers of a network. The model is then whatever makes the resulting <i>Q</i> satisfy Bellman’s equation, which is Scene 5’s second criterion taken to its end. Later work differentiates through the fixed point of the planner without unrolling it.</p>
+  <div class="note book">
+    <span class="tag">A maximum, not its argument · p. 110</span>
+    <p>The value in the constraint is printed as <i>V</i>(<i>s</i>) = argmax over <i>a</i>(0:<i>K</i>) of the expected <i>K</i>-step return. The value is the maximum itself. The argmax is the plan.</p>
+  </div>
+
+  <h3>4.4.4 Model errors and rollouts</h3>
+  <p>A one-step model is used by feeding it its own output. Small errors then add up.</p>
+  <figure id="s-compound" class="wide"><figcaption><b>Scene 8</b>The same small error, repeated</figcaption></figure>
+  <p>The survey’s advice follows from this picture. Start rollouts from states that were really visited, and from many of them. Keep them short, as <b>MBPO</b> does, and let the critic judge the rest. How short depends on which of the two is worse:</p>
+  <p class="eq parts"><span><i>V̂<sub>k</sub></i>(<i>s</i>) = E<sub><span class="k-model">model</span></sub>[ ∑<sub><i>j</i>=0</sub><sup><i>k</i>−1</sup> γ<sup><i>j</i></sup> <span class="k-rew"><i>r<sub>j</sub></i></span></span> <span>+ γ<sup><i>k</i></sup> <span class="k-val"><i>V̂</i></span>(<i>s<sub>k</sub></i>) | <i>s</i><sub>0</sub> = <i>s</i> ]</span></p>
+  <figure id="w-rollout" class="widget wide"><figcaption><b>Explore</b>A wrong model, a noisy critic, and the best length of a rollout</figcaption></figure>
+  <p>The world is a line of twelve cells where a step succeeds with chance 0.6, and reaching or staying in the last cell pays 1, with γ = 0.9. The critic is the exact value plus independent noise in every cell. The error shown is exact, averaged over all cells and all noise. With a model that believes 0.8 and noise of size 1, three model steps are best: the error is 0.683, against 1.000 for the critic alone and 0.905 for 30 steps. The noise fades with <i>k</i> for two reasons, the factor γ<sup><i>k</i></sup> and the averaging over many end cells. A critic that is wrong by the same amount everywhere would lose only the first.</p>
+  <p>Other answers in the survey: predict a whole trajectory at once instead of single steps. Carry the uncertainty along, as <b>PILCO</b> does with Gaussian processes, or optimise the policy for the worst model in an uncertainty set. Train model and policy on one common lower bound (<b>Mismatched No More</b>). Or use the model-based policy only where the agent is confident that it is better, and a model-free one elsewhere (<b>Unified RL</b>).</p>
+
+  <h3>4.4.5 Exploration for the model’s sake</h3>
+  <p>A model is only as good as its data. One approach is to act by a model sampled from the posterior (<a href="ch07a.html">Chapter 7</a>). In the setting without rewards, the agent looks for transitions that teach it something, and the question is how to recognise them.</p>
+  <figure id="s-screen" class="wide"><figcaption><b>Scene 9</b>Surprise and disagreement</figcaption></figure>
+  <p class="listing-cap"><b>Code</b><code>code/ch04b_examples.py</code> · both bonuses from the counts of an ensemble</p>
+  <pre class="listing" data-lang="py" data-src="code/ch04b_examples.py#disagree">def bonuses(counts):
+    """counts [K, S, A, S']: transition counts of K ensemble members, each with its own prior.
+    Returns two exploration bonuses for every (s, a)."""
+    p = counts / counts.sum(-1, keepdims=True)
+    entropy = lambda q: -(q * np.log(q + 1e-12)).sum(-1)
+    surprise = entropy(p.mean(0))                           # how unpredictable is the next state?
+    disagreement = surprise - entropy(p).mean(0)            # how much of that is our ignorance?
+    return surprise, disagreement</pre>
+  <figure id="w-explore" class="widget wide"><figcaption><b>Measured</b>Three ways to collect data for a model, 200 runs each</figcaption></figure>
+  <div class="note box">
+    <span class="tag">Measured · 14 states, 2 actions, two batches of 100 runs</span>
+    <p>The error is the distance between learned and true next-state distribution, averaged over all 28 pairs of state and action. After 800 steps it is 0.076 for disagreement, 0.111 (standard error 0.002) for random moves and 0.243 (0.003) for surprise. The order is the same in both batches. Early on it is not: at 25 steps the surprise seeker is ahead with 0.651 against 0.660, and at 50 steps the two are close. Both bonuses begin alike, since at first everything is unknown.</p>
+    <p>We gave the screen away by making it pure noise. In a world without noise both bonuses fall to 0 with experience, and we would expect a smaller difference.</p>
+  </div>
+  <p>BYOL-Explore uses the self-prediction error as its bonus. That error is computed on codes and not on pixels, so noise that the encoder ignores does not count. Whether an encoder does ignore it is an empirical matter, which we did not test.</p>
+</section>
+
+<!-- ============================================================ 4.5 -->
+<section id="s45">
+  <h2><span class="sec">4.5 · pp. 111–119</span>Beyond one-step models: predictive representations</h2>
+  <p>To answer “will it rain within the hour?” with a one-step model, one would simulate every second of the hour. A <b>predictive representation</b> learns the answer directly, summed over time. It lies between a one-step model and a value function, and it inherits virtues and faults from both.</p>
+  <p>In this section the survey switches to Sutton and Barto’s convention, where the signal arrives with the next state. We follow it here: <i>R</i>(<i>s</i>′) is the reward for arriving in <i>s</i>′.</p>
+
+  <h3>4.5.1 General value functions</h3>
+  <p class="eq parts"><span><i>V</i><sup>π,<i>C</i>,γ</sup>(<i>s</i>) = E[ ∑<sub><i>t</i>=0</sub><sup>∞</sup> γ<sup><i>t</i></sup> <span class="k-rew"><i>C</i>(<i>s</i><sub><i>t</i>+1</sub>)</span></span> <span>| <i>s</i><sub>0</sub> = <i>s</i>, <i>a</i><sub>0:∞</sub> ~ π ]</span> <span><span class="no">(4.46)</span></span></p>
+  <p>The signal <i>C</i> is called the <b>cumulant</b>. A question has three parts: what is summed, under which policy, over which horizon.</p>
+  <figure id="s-gvf" class="wide"><figcaption><b>Scene 10</b>Questions to a random walker</figcaption></figure>
+  <p>If the cumulant is the observation vector itself, one predicts one’s own sensors at several time scales, which has been called <b>nexting</b>. Such predictions serve as auxiliary tasks or as extra inputs to a policy, and the questions themselves can be learned by an outer loop that rewards useful ones.</p>
+
+  <h3>4.5.2 The successor representation</h3>
+  <p class="eq parts"><span><span class="k-model"><i>M</i><sup>π</sup>(<i>s</i>, <i>s̃</i>)</span> = E[ ∑<sub><i>t</i>=0</sub><sup>∞</sup> γ<sup><i>t</i></sup> I(<i>s</i><sub><i>t</i>+1</sub> = <i>s̃</i>) | <i>s</i><sub>0</sub> = <i>s</i> ],</span> <span><b>M</b><sup>π</sup> = <b>T</b><sup>π</sup>(<b>I</b> − γ<b>T</b><sup>π</sup>)<sup>−1</sup></span> <span><span class="no">(4.47), (4.49)</span></span></p>
+  <figure id="s-sr" class="wide"><figcaption><b>Scene 11</b>Three states, by hand</figcaption></figure>
+  <p>The columns of <b>M</b> are value functions, one for each target cell, so they obey Bellman’s equation and can be learned by TD:</p>
+  <p class="eq parts"><span><i>M</i>(<i>s</i>, <i>s̃</i>) ← <i>M</i>(<i>s</i>, <i>s̃</i>)</span> <span>+ η <span class="k-adv">( I(<i>s</i>′ = <i>s̃</i>) + γ<i>M</i>(<i>s</i>′, <i>s̃</i>) − <i>M</i>(<i>s</i>, <i>s̃</i>) )</span></span> <span><span class="no">(4.52)</span></span></p>
+  <p class="listing-cap"><b>Code</b><code>code/ch04b_examples.py</code> · the exact matrix, and the TD rule for a whole row</p>
+  <pre class="listing" data-lang="py" data-src="code/ch04b_examples.py#sr">def successor(P, gamma):
+    """Equation (4.49): M[s, s'] = expected discounted visits to s' from the next step on."""
+    return P @ np.linalg.inv(np.eye(len(P)) - gamma * P)
+
+
+def sr_td(M, s, s2, gamma, eta):
+    """Equation (4.52) for all target states at once: a whole row of TD errors from one move."""
+    M[s] += eta * (np.eye(len(M))[s2] + gamma * M[s2] - M[s])</pre>
+  <p>Any reward then gives a value function by one product, <i>V</i> = <b>M</b><i>R</i>, equation (4.54). With the action as a second index, <i>M</i>(<i>s</i>, <i>a</i>, <i>s̃</i>), the product is a <i>Q</i>-function, and one can act on it.</p>
+  <figure id="s-reuse" class="wide"><figcaption><b>Scene 12</b>One matrix, many rewards, and one policy</figcaption></figure>
+  <figure id="s-stale" class="wide"><figcaption><b>Scene 13</b>When the world changes and not the reward</figcaption></figure>
+  <p>The two changes can be put into one experiment. A random walker learns in three ways at the same time from the same moves: TD on <i>V</i>, TD on <b>M</b> with a table of the rewards seen last in each cell, and a one-step model that remembers where each move led last time.</p>
+  <figure id="w-reval" class="widget wide"><figcaption><b>Measured</b>The goal moves (gold line), later a wall appears (red line)</figcaption></figure>
+  <div class="note box">
+    <span class="tag">Measured · step size 0.05, two batches of 40 walks</span>
+    <p><b>The goal moves.</b> 1,000 moves later the error is 0.583 (standard error 0.005) for TD on <i>V</i> and 0.079 (0.003) for the SR, which is where it stood before the change. The SR has nothing to relearn. It only has to pass the old and the new goal to learn of the change.</p>
+    <p><b>The wall appears.</b> 1,000 moves later the SR and TD on <i>V</i> both stand at 0.558 (0.009). With fixed rewards and the same step size, <b>M</b> times the remembered rewards performs the same update as <i>V</i>, and what <i>V</i> still kept of the old goal has almost faded by then. The one-step model is at 0.121 (0.030). It corrects a blocked move at the first bump, and solves its equations again. After only 100 moves it is no better than the others (0.714 against 0.687): as long as it has not tried a blocked move, it plans in the old maze.</p>
+    <p><b>M</b> has 22 × 22 entries to learn, <i>V</i> has 22. In this deterministic maze the model needs one visit to each of 88 moves. With random moves it would have to estimate chances, and in a large world solving its equations can become the expensive part.</p>
+  </div>
+  <div class="note book">
+    <span class="tag">The action version and Figure 4.10 · pp. 113 and 114</span>
+    <p>In (4.56) the term for the next state is printed as γ<i>M</i><sup>π</sup>(<i>s</i>′, <i>a</i>, <i>s̃</i>), with the old action. After the first step the policy chooses, so it is <i>M</i><sup>π</sup>(<i>s</i>′, <i>a</i>′, <i>s̃</i>), as in (4.57).</p>
+    <p>Figure 4.10 shows this maze with a goal that ends the episode. For the best policy and γ = 0.9, panel (c) is right (the powers 1, 0.9, 0.81 and so on), and so is panel (f) along the path from <i>s</i><sub>13</sub>, to the printed digits. The 0.00 in the 14 cells off the path are not values of the best policy: <i>s</i><sub>4</sub>, beside the goal, is worth 1.00. Panels (b) and (e), for the random policy, do not fit γ = 0.9. The 22 numbers in (b) add up to 43.4, and with γ = 0.9 a row of <b>M</b> cannot exceed 1/(1 − γ) = 10. For any γ, (4.54) applied to the printed row gives −4.25, while (e) shows −1.92. We compute, for γ = 0.9 and equal chances for the four moves, <i>M</i>(<i>s</i><sub>13</sub>, <i>s</i><sub>14</sub>) = 1.16 (printed 5.97), <i>M</i>(<i>s</i><sub>13</sub>, <i>s</i><sub>12</sub>) = 0.08 (0.16) and <i>V</i>(<i>s</i><sub>13</sub>) = −0.96. A likely reason is that the panels were learned from few samples; the caption does not say. Its message, that nearby states get more, is right.</p>
+  </div>
+
+  <h3>4.5.3 Successor features</h3>
+  <p>A table over states does not scale. Replace the indicator by a feature vector ϕ(<i>s</i>) and sum that:</p>
+  <p class="eq parts"><span><span class="k-model">ψ<sup>π</sup>(<i>s</i>, <i>a</i>)</span> = E[ ∑<sub><i>t</i>=0</sub><sup>∞</sup> γ<sup><i>t</i></sup> ϕ(<i>s</i><sub><i>t</i>+1</sub>) | <i>s</i>, <i>a</i>, then π ],</span> <span>and if <span class="k-rew"><i>R</i></span> = ϕ<sup>T</sup><b>w</b>, then <span class="k-val"><i>Q</i><sup>π,<b>w</b></sup>(<i>s</i>, <i>a</i>)</span> = ψ<sup>π</sup>(<i>s</i>, <i>a</i>)<sup>T</sup><b>w</b></span> <span><span class="no">(4.67), (4.70)</span></span></p>
+  <p>The vector <b>w</b> describes a task and ψ describes a behaviour, independently of each other. The linearity in <b>w</b> is an assumption about the rewards that the features can express. Several behaviours can then be judged for a new task at once, and combined:</p>
+  <p class="eq parts"><span><i>a</i>*(<i>s</i>; <b>w</b>) = argmax<sub><i>a</i></sub> max<sub><i>i</i></sub></span> <span><span class="k-model">ψ<sup>π<sub><i>i</i></sub></sup>(<i>s</i>, <i>a</i>)</span><sup>T</sup><b>w</b></span> <span><span class="no">(4.71)</span></span></p>
+  <figure id="s-gpi" class="wide"><figcaption><b>Scene 14</b>Two old policies meet a new task</figcaption></figure>
+  <p class="listing-cap"><b>Code</b><code>code/ch04b_examples.py</code> · successor features by iteration, and generalized policy improvement</p>
+  <pre class="listing" data-lang="py" data-src="code/ch04b_examples.py#gpi">def successor_features(nxt, phi, pi, gamma, sweeps=400):
+    """psi[s, a, d] by iterating (4.68). nxt[s, a]: next state. phi[s, a, d]: features met on the way."""
+    psi = np.zeros(phi.shape)
+    for _ in range(sweeps):
+        psi = phi + gamma * psi[nxt, pi[nxt]]
+    return psi
+
+
+def gpi(psis, w):
+    """Equation (4.71): judge every action by the best of the old policies, then act greedily."""
+    Q = np.max([psi @ w for psi in psis], axis=0)           # [S, A]
+    return np.argmax(Q &gt; Q.max(1, keepdims=True) - 1e-9, axis=1)</pre>
+  <p>The <b>GPI theorem</b>: if the ψ are exact and the reward is linear in ϕ, the new policy is at least as good as each old one, in every state. It says nothing about the distance to the best policy. The survey states it for a <b>w</b> in the span of the training tasks. That condition is not needed for this guarantee, as the proof in Self-check 5 shows. In a floor with a third kind of item that neither old task paid for, the guarantee held for 41 weight vectors, 40 of them random. What the training tasks decide is how <i>good</i> the library is for the new one.</p>
+  <figure id="w-gpi" class="widget wide"><figcaption><b>Explore</b>GPI for every direction of the task vector</figcaption></figure>
+  <p>Of the 72 directions, GPI is optimal from the start in 64 and better than both old policies in 34. It falls short in 8 neighbouring directions where both kinds are wanted. None of these values depends on ties, as long as an old policy stays where it is once nothing is left to gain: we tried 22 rules for its other ties, and for GPI every choice among equally good moves.</p>
+  <p>Variations in one line each. The <b>option keyboard</b> lets <b>w</b> depend on the state, for tasks such as “avoid now, collect later”. <b>Universal successor feature approximators</b> feed a policy code into one network ψ<sub>θ</sub>(<i>s</i>, <i>a</i>, <b>z</b><sub><b>w</b></sub>), and the maximum runs over that code. The features can be learned by fitting rewards, equation (4.73), by reconstruction, or by making tasks and the features met on the way informative about each other.</p>
+  <div class="note book">
+    <span class="tag">One step too early · p. 115</span>
+    <p>Equation (4.61) gives the matrix of successor features as (<b>I</b> − γ<b>T</b>)<sup>−1</sup><b>Φ</b>. That sum starts with the features of the present state. By the definition (4.60) and the recursion (4.62), which start with the next state, it is <b>T</b>(<b>I</b> − γ<b>T</b>)<sup>−1</sup><b>Φ</b>, in analogy to (4.49), which is printed correctly. The printed matrix equals <b>Φ</b> plus γ times the right one. In a random example it violates (4.62) by up to 1.22.</p>
+  </div>
+
+  <h3>4.5.4 Successor measures</h3>
+  <p>Multiply a row of <b>M</b> by 1 − γ and it sums to 1. It is a distribution over states, the <b>successor measure</b> μ<sup>π</sup>(<i>s̃</i> | <i>s</i>): walk with π, stop after each move with chance 1 − γ, and report where you are. In our maze 400,000 such walks from the yellow cell of Scene 12 ended in that cell in 14.4 percent of the cases, and 0.1 · <i>M</i> = 14.3 percent.</p>
+  <p>It is an occupancy and not a chance of getting there. From the yellow cell the corner at the top right has μ = 0.0055. The chance to have passed it before stopping is 0.0194, and without stopping it is reached for sure.</p>
+  <p>As a density μ also makes sense for continuous states, and one can sample from it. Values become averages, <i>V</i>(<i>s</i>) = E<sub>μ</sub>[<i>R</i>(<i>s̃</i>)]/(1 − γ). It satisfies</p>
+  <p class="eq parts"><span>μ<sup>π</sup>(<i>s̃</i> | <i>s</i>, <i>a</i>) = (1 − γ) <i>T</i>(<i>s̃</i> | <i>s</i>, <i>a</i>)</span> <span>+ γ ∑<sub><i>s</i>′</sub> <i>T</i>(<i>s</i>′ | <i>s</i>, <i>a</i>) ∑<sub><i>a</i>′</sub> π(<i>a</i>′ | <i>s</i>′) μ<sup>π</sup>(<i>s̃</i> | <i>s</i>′, <i>a</i>′)</span></p>
+  <p>and that is a recipe for training targets. Take a real transition to <i>s</i>′. With chance 1 − γ the target is <i>s</i>′ itself. Otherwise draw <i>a</i>′ from the policy and take a sample from your own current model at (<i>s</i>′, <i>a</i>′). Then fit any generative model to these targets by maximum likelihood. Such <b>geometric horizon models</b> jump over many steps in one sample. <b>Geometric policy composition</b> chains a few of them, one for each policy in a sequence, to value plans made of policies.</p>
+  <div class="note book">
+    <span class="tag">Which state is which · pp. 118 and 119</span>
+    <p>In (4.86) the first term is printed (1 − γ)<i>T</i>(<i>s</i>′ | <i>s</i>, <i>a</i>); it must be the target state, <i>T</i>(<i>s̃</i> | <i>s</i>, <i>a</i>), as in (4.85). In (4.89) the two are exchanged: the first term should have <i>s̃</i>, and the factor inside the sum over <i>s</i>′ should be <i>T</i>(<i>s</i>′ | <i>s</i>, <i>a</i>). With this correction, displayed above, the exact μ of a random example is a fixed point to 10<sup>−16</sup>. The sampling recipe that the survey gives in words is correct.</p>
+    <p>The cross-entropy loss (4.88) is printed without its minus sign.</p>
+  </div>
+
+  <h3>4.5.5 Options and the slow directions</h3>
+  <p>An <b>option</b> is an action that lasts several steps (<a href="ch07b.html">Chapter 7</a>). Which ones are worth having before any reward is known? The survey points to the eigenvectors of <b>M</b>.</p>
+  <figure id="s-slow" class="wide"><figcaption><b>Scene 15</b>The pattern that fades last</figcaption></figure>
+  <p>The Laplacian is <b>L</b> = <b>D</b><sup>−1/2</sup>(<b>D</b> − <b>A</b>)<b>D</b><sup>−1/2</sup>, equation (4.90), with <b>A</b> the neighbours and <b>D</b> their number. In our maze every cell has four moves, so <b>D</b> = 4<b>I</b> and the eigenvectors of <b>L</b> and <b>M</b> are the same. On a graph with unequal degrees they correspond up to a factor <b>D</b><sup>1/2</sup>. All of this is for a random walk, whose <b>M</b> does not depend on a clever policy. That is the sense in which the survey calls it universal.</p>
+</section>
+
+<section id="since">
+  <h2><span class="sec">Since the book · written 22 December 2026</span>What has changed</h2>
+  <p>Version 5 of the survey is still the newest on arXiv (page opened on 22 December 2026). The definitions and theorems of this page are unchanged. We read the abstracts of the following three papers of 2026 and not the papers, so the claims are the authors’.</p>
+  <p>Maes and others, <a href="https://arxiv.org/abs/2603.19312">LeWorldModel</a> (March 2026), train a JEPA world model from pixels end to end with two loss terms, the prediction of the next code and a regulariser that asks for Gaussian codes. This is the second cure of Section 4.4.2.8, without a slow copy of the encoder. Gögl and Yau, <a href="https://arxiv.org/abs/2603.20111">Var-JEPA</a> (March 2026), argue that the usual JEPA design mirrors the encoder and prior of a latent variable model, and they optimise an evidence lower bound instead of heuristics against collapse. Our Scene 4 shows the bound that they return to. Shrirao and others, <a href="https://arxiv.org/abs/2604.00686">Full-gradient successor features</a> (April 2026), do the opposite of Scene 7 on purpose: they differentiate through the bootstrapped target of ψ. That is possible there because ϕ is given and holds the scale, while in self-prediction nothing does. The last sentence is our reading.</p>
+</section>
+
+<section id="recap">
+  <h2><span class="sec">Recap</span>What to carry into the next page</h2>
+  <ul>
+    <li>A code keeps what its target needs. In the corridor, RP, VP, PP and OP each permit a carried code that has lost what the junction needs. ZP and RP together keep the belief and drop the lamp.</li>
+    <li>A code that satisfies VP is enough to act when it is computed from the whole history. Carried from step to step it may fail (0.50 instead of 0.62), unless it can also be updated from itself, which is condition (4.29).</li>
+    <li>Likelihood prefers what is easy to predict. A limited model can win by likelihood and lose the game, and a model chosen for one game can fail in the next.</li>
+    <li>Self-prediction with gradients through the target makes |Φ|<sup>2</sup> fall at the rate 4<i>L</i>. In our six rooms it ends with one code for all. With a stop-gradient <i>and</i> an optimal predictor, Φ<sup>T</sup>Φ is conserved in continuous time (linear encoder). With a lagging predictor our runs collapsed in spite of the stop-gradient, up to 78 of 100.</li>
+    <li>If the one-step error is at most ε in every state, the <i>k</i>-step distributions differ by at most <i>k</i>ε. The best rollout length balances the model’s error against the critic’s.</li>
+    <li>Prediction error rewards noise. Disagreement between models rewards ignorance.</li>
+    <li><b>M</b> = <b>T</b>(<b>I</b> − γ<b>T</b>)<sup>−1</sup> answers every reward for one policy in one world. A new reward costs a product, a new wall costs relearning.</li>
+    <li>GPI is at least as good as every old policy if ψ is exact and the reward is linear in the features. It need not be optimal: 2.442 against 2.655 in Scene 14.</li>
+  </ul>
+</section>
+
+<!-- ============================================================ self-checks -->
+<section id="exercises">
+  <h2><span class="sec">Self-checks</span>Five questions of our own</h2>
+  <p>The survey has no exercises; these are the companion’s own. All five can be done on paper.</p>
+
+  <article class="ex" id="sc1">
+    <h3><span class="num">Self-check 1</span>A successor matrix by hand<span class="where">Section 4.5.2, p. 113</span></h3>
+    <p class="q">From state A the policy stays in A or moves to B, with chance ½ each. B leads to B. Let γ = ½. (a) Compute <b>M</b> and the values for the rewards <i>R</i> = (0, 1) and <i>R</i> = (3, 1) on arrival in (A, B). (b) A colleague uses (<b>I</b> − γ<b>T</b>)<sup>−1</sup><i>R</i>. For which rewards does she get the right values? (c) The door to B is locked, and A now leads to A. What does the old <b>M</b> say, and what is true? Compare <a href="#s-sr">Scene 11</a> and <a href="#s-stale">Scene 13</a>.</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>(a) Use the recursion, not the inverse.</b> The row of B: every step arrives in B, so <i>M</i>(B, B) = 1 + ½ + ¼ + … = 2 and <i>M</i>(B, A) = 0. The row of A, for arrivals in A: with chance ½ the first step arrives in A, and then the count goes on from A,</p>
+      <p class="eq"><i>x</i> = ½(1 + ½<i>x</i>), so <i>x</i> = 2/3</p>
+      <p>Rows sum to 1/(1 − γ) = 2, so <i>M</i>(A, B) = 4/3. Check with the recursion: ½(½ · 4/3) + ½(1 + ½ · 2) = 1/3 + 1 = 4/3.</p>
+      <p>For <i>R</i> = (0, 1) the values are (4/3, 2). For <i>R</i> = (3, 1) they are (3 · 2/3 + 4/3, 2) = (10/3, 2).</p>
+      <p><b>(b) The colleague’s matrix</b> is [[4/3, 2/3], [0, 2]]. It counts the present state as an arrival and discounts all later ones by one step more. In general</p>
+      <p class="eq">(<b>I</b> − γ<b>T</b>)<sup>−1</sup> = <b>I</b> + γ<b>M</b></p>
+      <p>so she computes <i>R</i> + γ<i>V</i>. This is the value for rewards that are paid for <i>being</i> in a state, which is another convention and not an error in itself. It gives her the values of (a) only if <i>R</i> + γ<i>V</i> = <i>V</i>, that is <i>V</i> = <i>R</i>/(1 − γ). Together with <i>V</i> = <b>T</b>(<i>R</i> + γ<i>V</i>) this means <b>T</b><i>R</i> = <i>R</i>. In our example that forces equal rewards in A and B. So a test with a constant reward passes, and any other fails. Test with a reward that differs between states.</p>
+      <p><b>(c) After the lock</b> the walk from A stays in A for ever. For <i>R</i> = (0, 1) the true value of A is 0. The old matrix still says 4/3. Nothing in <b>M</b> shows which of its entries depended on the door, since each is a sum over all paths. A one-step model has one row to correct. This is the SR’s weak side: it is quick with new rewards and slow with new dynamics.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="sc2">
+    <h3><span class="num">Self-check 2</span>Is the stop-gradient enough?<span class="where">Section 4.4.2.7, pp. 104–105</span></h3>
+    <p class="q">Two states <i>x</i> = ±1, equally likely. The next state is the same with a chance such that E[<i>x</i>′<i>x</i>] = 0.9. The code is <i>z</i> = <i>fx</i> with one number <i>f</i>, the predictor is <i>ẑ</i>′ = <i>mz</i>. (a) Write the loss and the gradient for <i>f</i>, with and without a stop-gradient. (b) With the best <i>m</i>, what happens to <i>f</i> in each case? (c) Now let <i>m</i> be stuck at 1.2, then at 0.5, with the stop-gradient in place. Compare <a href="#s-why">Scene 7</a>.</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>(a) The loss.</b> Since <i>x</i><sup>2</sup> = 1 in both states,</p>
+      <p class="eq"><i>L</i> = E[(<i>mfx</i> − <i>fx</i>′)<sup>2</sup>] = <i>f</i><sup>2</sup>(<i>m</i><sup>2</sup> − 1.8<i>m</i> + 1)</p>
+      <p>Through both sides the slope is 2<i>f</i>(<i>m</i><sup>2</sup> − 1.8<i>m</i> + 1). With a stop-gradient the target counts as a constant <i>f̄x</i>′, and only the first <i>f</i> is varied. The slope is 2<i>m</i>(<i>mf</i> − 0.9<i>f̄</i>), and with <i>f̄</i> = <i>f</i> this is 2<i>fm</i>(<i>m</i> − 0.9).</p>
+      <p><b>(b) The best predictor</b> minimises the bracket: <i>m</i> = 0.9. Then the full slope is 2<i>f</i>(1 − 0.81) = 0.38<i>f</i>. Gradient descent with step 0.1 multiplies <i>f</i> by 0.962 each time, and after 200 steps <i>f</i> has fallen from 1 to 0.0004. With the stop-gradient the slope is 2<i>f</i> · 0.9 · (0.9 − 0.9) = 0. The code does not move at all. In one dimension there is nothing to turn, so “kept” means “kept exactly”.</p>
+      <p><b>(c) A stuck predictor.</b> At <i>m</i> = 1.2 the slope is 2<i>f</i> · 1.2 · 0.3 = 0.72<i>f</i>, the factor per step is 0.928, and after 200 steps <i>f</i> is 3 · 10<sup>−7</sup>. The code has collapsed with the stop-gradient in place. The reason is visible: the prediction overshoots, and the encoder can reduce it only by making the code smaller. At <i>m</i> = 0.5 the slope is 2<i>f</i> · 0.5 · (−0.4) = −0.4<i>f</i>, the factor is 1.04, and the code grows without limit, to about 2,500 after 200 steps.</p>
+      <p><b>What follows.</b> The stop-gradient removes the pull toward 0 that comes from the target. What holds the size is the right angle between error and code, and that is a property of the <i>best</i> predictor. In practice both can be monitored: log the singular values of a batch of codes. If the smallest ones fall toward 0 while the loss looks better and better, the loss is improving for the wrong reason.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="sc3">
+    <h3><span class="num">Self-check 3</span>Find the bug<span class="where">Section 4.4.1.3, p. 100</span></h3>
+    <p class="q">This function computes the critic’s targets for an imagined rollout, following (4.27) as printed. With λ = 0.95 the training curves look plausible. Take a rollout of three steps with rewards 0, 0, 1 and then the end, with γ = 0.9. The right values are 0.81, 0.9 and 1. (a) What are the targets if the critic is already right, for λ = 0? (b) Where does the critic settle if it is trained to these targets, for λ = 0, 0.5 and 0.95? (c) Repair the line.</p>
+    <p class="listing-cap"><b>Code</b><code>code/ch04b_examples.py</code> · as printed</p>
+    <pre class="listing" data-lang="py" data-src="code/ch04b_examples.py#returnbug">def lambda_returns(r, v, gamma, lam):
+    """r[t], t = 0 .. T-1, and v[t] = V(s_t), t = 0 .. T. As printed in (4.27)."""
+    G = v[-1]
+    out = [0.0] * len(r)
+    for t in reversed(range(len(r))):
+        G = r[t] + gamma * ((1 - lam) * v[t] + lam * G)
+        out[t] = G
+    return out</pre>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>(a)</b> For λ = 0 the line is <code>G = r[t] + gamma * v[t]</code>. With the right critic the targets are 0.9 · 0.81 = 0.729, 0.9 · 0.9 = 0.81 and 1 + 0.9 · 1 = 1.9. The first two are too low, the last is nearly twice too high. A right critic is pushed away from the truth, which no correct target would do.</p>
+      <p><b>(b) Look for the resting point</b> <i>v</i> = target. The state before the reward, for λ = 0:</p>
+      <p class="eq"><i>v</i> = 1 + 0.9<i>v</i>, so <i>v</i> = 10</p>
+      <p>The state is treated as its own successor, as if the reward 1 were paid at every step for ever: 1/(1 − γ) = 10. In the two earlier states the reward is 0, so <i>v</i> = 0.9<i>v</i> and <i>v</i> = 0. No information travels backwards at all. The critic settles at (0, 0, 10).</p>
+      <p>For general λ the last state has <i>v</i> = 1 + 0.9(1 − λ)<i>v</i>, since the return after the end is 0. This gives 1/(1 − 0.9(1 − λ)): 1.818 for λ = 0.5 and 1.047 for λ = 0.95. For the other states one works backwards in the same way and finds (1.217, 1.488, 1.818) and (0.839, 0.937, 1.047).</p>
+      <p>With λ = 0.95 all three values are wrong by only 4 or 5 percent, and with λ = 1 the wrong term disappears. That is why the bug hides. It would show at once in a sweep over λ, where small values should be more biased toward the critic and not explode.</p>
+      <p><b>(c) The repair</b> is <code>v[t + 1]</code>. The caller passes the values of <i>T</i> + 1 states for <i>T</i> rewards, so the index exists. With it all three values come out right for every λ if the critic is right.</p>
+      <p><b>The test to keep:</b> feed a function that computes targets with exact values. Whatever λ is, it must return them on average. This takes three lines and needs no training.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="sc4">
+    <h3><span class="num">Self-check 4</span>How bad can a rollout get?<span class="where">Section 4.4.4.1, p. 110</span></h3>
+    <p class="q">The model’s next-state distribution differs from the true one by at most ε in every state, measured by half the summed absolute differences. (a) Show that after <i>k</i> steps the difference is at most <i>k</i>ε. (b) Find a world and a model that come close to the bound. (c) Rewards lie between 0 and 1. How wrong can the discounted value be? Compare <a href="#s-compound">Scene 8</a>.</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>(a)</b> Let <i>p</i> and <i>q</i> be the distributions after <i>k</i> steps in the world and in the model, <i>P</i> and <i>Q</i> the two transition matrices, and |·| the distance. Insert a mixed term, the model’s cloud moved by the true world:</p>
+      <p class="eq">|<i>pP</i> − <i>qQ</i>| ≤ |<i>pP</i> − <i>qP</i>| + |<i>qP</i> − <i>qQ</i>|</p>
+      <p>In the first term both clouds are moved by the same <i>P</i>. A transition matrix spreads differences or cancels them and cannot enlarge their sum, so this term is at most |<i>p</i> − <i>q</i>|. The second term is an average over states drawn from <i>q</i> of the one-step errors, each at most ε. So every step adds at most ε, and the start contributes 0.</p>
+      <p><b>(b) Avoid the cancelling.</b> Let the world stay on a road for sure. The model believes that with chance ε per step it slips off, and that nobody returns. After <i>k</i> steps the model has probability 1 − (1 − ε)<sup><i>k</i></sup> off the road and the world has 0. For ε = 0.02 this is 0.096 after 5 steps and 0.183 after 10, where the bound says 0.1 and 0.2. Errors that cannot be undone compound almost fully. In Scene 8 the errors were partly blurred away, and the distance after 10 steps was 0.360 where the bound says 1.</p>
+      <p><b>(c)</b> If two distributions differ by <i>d</i>, the means of a function with values in [0, 1] differ by at most <i>d</i>. So the reward at step <i>k</i> is wrong by at most <i>k</i>ε, and</p>
+      <p class="eq">|error of the value| ≤ ∑<sub><i>k</i></sub> γ<sup><i>k</i></sup> <i>k</i>ε = γε/(1 − γ)<sup>2</sup></p>
+      <p>For γ = 0.99 and ε = 0.001 that is already 9.9, on a scale where the largest possible value is 100. The square is the price of trusting one-step errors over a long horizon. Such bounds are usually pessimistic, but they say which lever is strong. Halving ε halves the bound. Halving the horizon 1/(1 − γ) divides it by about four.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="sc5">
+    <h3><span class="num">Self-check 5</span>Why GPI cannot hurt<span class="where">Section 4.5.3.1, p. 116</span></h3>
+    <p class="q">Let <i>Q<sub>i</sub></i> be the exact action values of old policies π<sub><i>i</i></sub> for the new reward, and let π be greedy for <i>Q</i><sub>max</sub>(<i>s</i>, <i>a</i>) = max<sub><i>i</i></sub> <i>Q<sub>i</sub></i>(<i>s</i>, <i>a</i>). (a) Prove <i>Q</i><sup>π</sup> ≥ <i>Q</i><sub>max</sub>. (b) Where does the proof use the training tasks? (c) How can π be better than every old policy, and why is it not always optimal? Use <a href="#s-gpi">Scene 14</a>.</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>(a)</b> Let <i>B</i> be the Bellman operator of the new policy, (<i>BQ</i>)(<i>s</i>, <i>a</i>) = <i>R</i>(<i>s</i>, <i>a</i>) + γE[<i>Q</i>(<i>s</i>′, π(<i>s</i>′))]. Apply it to <i>Q</i><sub>max</sub>. Since π is greedy for <i>Q</i><sub>max</sub>, for every <i>i</i></p>
+      <p class="eq parts"><span><i>Q</i><sub>max</sub>(<i>s</i>′, π(<i>s</i>′)) = max<sub><i>b</i></sub> <i>Q</i><sub>max</sub>(<i>s</i>′, <i>b</i>)</span> <span>≥ <i>Q</i><sub>max</sub>(<i>s</i>′, π<sub><i>i</i></sub>(<i>s</i>′))</span> <span>≥ <i>Q<sub>i</sub></i>(<i>s</i>′, π<sub><i>i</i></sub>(<i>s</i>′))</span></p>
+      <p>Put this into <i>B</i>. The right side becomes the Bellman equation of π<sub><i>i</i></sub>, so <i>BQ</i><sub>max</sub> ≥ <i>Q<sub>i</sub></i> for every <i>i</i>, and hence <i>BQ</i><sub>max</sub> ≥ <i>Q</i><sub>max</sub>. <i>B</i> is monotone: applied to a larger function it gives a larger one. Apply it again and again, and the sequence rises to its fixed point <i>Q</i><sup>π</sup>. So <i>Q</i><sup>π</sup> ≥ <i>Q</i><sub>max</sub> in every state and for every action.</p>
+      <p><b>(b) Nowhere.</b> The proof needs exact <i>Q<sub>i</sub></i> for the new reward. Successor features deliver them for any <b>w</b>, because <i>Q<sub>i</sub></i> = ψ<sub><i>i</i></sub><sup>T</sup><b>w</b> is an identity in <b>w</b>. It does not matter for which tasks the policies were trained, or whether they were trained at all. If ψ is only approximate, errors enter, and the guarantee weakens by an amount that grows with them.</p>
+      <p><b>(c) Better than all.</b> The maximum is taken anew in every state. In Scene 14, with both kinds paying 1, the first step goes down to the apple beside the start. From there the milk policy is the better guide to the first bottle. The last two items are then equally far, and the order in which they are taken does not change the value. The combination collects all four items for 2.442, where the old policies earn 1.81 and 1.431.</p>
+      <p><b>Not optimal.</b> Each ψ<sub><i>i</i></sub> tells what happens if π<sub><i>i</i></sub> is followed <i>for ever after</i>. After the first apple GPI compares “the second apple, then nothing” (0.9) with “both bottles, then nothing” (0.9<sup>2</sup> + 0.9<sup>7</sup> = 1.288) and leaves for the milk. No old policy knows the plan “second apple and then the bottles”, which is worth 1.839. One could now compute the ψ of the GPI policy itself, add it to the library and improve again. That is policy iteration, with a better start.</p>
+    </div></details>
+  </article>
+</section>
+
+<footer class="end">
+  <p>Companion to Sections 4.4 and 4.5 of Kevin P. Murphy, <i>Reinforcement Learning: An Overview</i>, arXiv 2412.05265v5 (December 2025), pp. 97–120. Sections 4.1 to 4.3 are on <a href="ch04a.html">the previous page</a>. The text paraphrases the survey. The corridor, the two-bit game, the six rooms, the line walks, the screen world and the floor with items are ours; the maze is the survey’s Figure 4.10. Every number comes from <code>checks/ch04b_checks.py</code> (log: <code>data/ch04b-checks-2026-12-22.txt</code>) or <code>code/ch04b_examples.py</code> (log: <code>data/ch04b-examples-2026-12-22.txt</code>). Beyond the survey we opened Ni et al. (2024) and Tang et al. (2023) in part, for the statements about collapse, the TD-MPC2 and DreamerV3 papers for one formula each, and the abstracts of SPR and BYOL. See also PML 2, Chapter 35.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch04b-data.js"></script>
+<script src="assets/ch04b.js"></script>
+<script src="assets/ch04b-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

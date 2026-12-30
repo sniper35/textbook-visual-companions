@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Ch 2x5 · Worked Exercises 2C.11-2C.20 (Grassmann Intersection Bounds, Triple Intersections, Hyperplane Cuts, 3-Subspace Inclusion-Exclusion Failure & Exact 1/3 Formula): Axler LADR 4e Companion</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+.c-bd { color: #29ABCA; }
+.c-te { color: #49A88F; }
+.c-ge { color: #C78D46; }
+.w-auto-body { display: grid; gap: 12px; }
+.w-auto-body .controls label { display: inline-flex; gap: 8px; align-items: center; margin-right: 14px; flex-wrap: wrap; }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="index.html"><b>LADR 4e</b> · Ch 2x5 · Exercises 2C.11-2C.20</a>
+  <nav aria-label="Sections">
+    <a href="#s-overview"><span>2C.11-20</span>Overview & Tools</a>
+    <a href="#exercises"><span>Ex</span>2C.11-2C.20</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Chapter 2 Exercises 2C.11-2C.20 · Section 2C · Book pp. 49-50 · PDF pp. 63-64</p>
+  <h1>Worked Exercises 2C.11-2C.20: Subspace Intersection Bounds in C^6, R^8 & R^9, Triple-Subspace Intersections, Cutting Out U by n - m Hyperplanes, Dimension Subadditivity, 1D Direct Decompositions, Refuting Naive 3-Subspace Inclusion-Exclusion, and the Exact 1/3 Symmetric Sum Formula</h1>
+  <p class="lede">Complete rigorous proofs, finite-set cardinality analogies (Book p. 48), minimal counterexamples, and interactive multi-subspace Grassmann calculators for Exercises 2C.11 through 2C.20 (Book pp. 49-50, PDF pp. 63-64), completing Chapter 2 of Sheldon Axler's Linear Algebra Done Right (4th ed.).</p>
+  <p class="thesis">Verified Results Across Exercises 2C.11-2C.20 (Book pp. 49-50 · PDF pp. 63-64): &nbsp; <span class="c-n">2C.11-2C.13 Grassmann Bounds in <b>C</b><sup>6</sup> (<code>dim &ge; 2</code>), <b>R</b><sup>8</sup> (<code>U &oplus; W</code>) &amp; <b>R</b><sup>9</sup> (<code>dim &ge; 1</code>)</span>, &nbsp; <span class="c-u">2C.14-2C.15 Triple Intersection <code>dim(V<sub>1</sub>&cap;V<sub>2</sub>&cap;V<sub>3</sub>) &ge; &Sigma;dim V<sub>k</sub> &minus; 2 dim V</code> | 2C.16 Intersection of <code>n &minus; m</code> Hyperplanes</span>, &nbsp; and &nbsp; <span class="c-bad">2C.19 Naive 3-Subspace Inclusion-Exclusion fails (<code>2 &ne; 3</code> in <b>F</b><sup>2</sup>)</span> vs <span class="c-n">2C.20 Exact <code>1/3</code>-Averaged Identity</span></p>
+  <p class="src">Colour key: <span class="c-q">vector <i>v</i> &isin; <i>V</i>, domain basis &amp; coordinates &#8499;(<i>v</i>) (blue)</span> · <span class="c-t">codomain vector <i>w</i> &isin; <i>W</i>, image <i>Tv</i> &amp; range <i>T</i> (teal)</span> · <span class="c-r">linear map / operator <i>T</i> &amp; matrix &#8499;(<i>T</i>) (gold)</span> · <span class="c-n">scalar in <b>F</b>, norm, inner product, dim &amp; rank (green)</span> · <span class="c-u">subspace <i>U</i>, sum <i>U</i><sub>1</sub> + <i>U</i><sub>2</sub>, eigenspace &amp; projection <i>P<sub>U</sub>v</i> (purple)</span> · <span class="c-e">eigenvalue &lambda;, singular value <i>s<sub>k</sub></i> &amp; polynomial zero (pink)</span> · <span class="c-h">polynomial <i>p</i>(<i>z</i>) &amp; operator polynomial <i>p</i>(<i>T</i>) (orange)</span> · <span class="c-pi">functional &phi; &isin; <i>V</i>&prime;, dual/adjoint <i>T</i>&prime;, <i>T</i><sup>&lowast;</sup> &amp; form (maroon)</span> · <span class="c-bad">null <i>T</i>, dependent vector, residual &amp; failed hypothesis (red)</span>.</p>
+</header>
+
+<section id="s-overview">
+  <h2><span class="sec">Exercises 2C.11-2C.20 · Section 2C · Book pp. 49-50 · PDF pp. 63-64</span>Mastering Grassmann's sum formula (2.43), hyperplane intersections, and the boundary where set-union analogies break and repair for three subspaces</h2>
+  <p>Exercises <code>2C.11-2C.20</code> (Book pp. 49-50, PDF pp. 63-64; return to <a href="ch02.html#s2c">Ch 2 Section 2C</a>) explore every consequence of Theorem 2.43 (<code>dim(V<sub>1</sub> + V<sub>2</sub>) = dim V<sub>1</sub> + dim V<sub>2</sub> &minus; dim(V<sub>1</sub> &cap; V<sub>2</sub>)</code>) and Book p. 48's finite-set dictionary: bounding pairwise intersections and proving direct sums in <b>C</b><sup>6</sup>, <b>R</b><sup>8</sup>, and <b>R</b><sup>9</sup> (<code>2C.11-2C.13</code>), iterating 2.43 twice to force nontrivial triple intersections when <code>dim V<sub>1</sub> + dim V<sub>2</sub> + dim V<sub>3</sub> &gt; 2 dim V</code> (<code>2C.14-2C.15</code>), representing any <i>m</i>-dimensional subspace as an intersection of <code>n &minus; m</code> hyperplanes of dimension <code>n &minus; 1</code> (<code>2C.16</code>), proving dimension subadditivity and 1-dimensional direct decompositions (<code>2C.17-2C.18</code>), and contrasting the failure of naive 3-set inclusion-exclusion on three lines in <b>F</b><sup>2</sup> (<code>2C.19</code>) with the true symmetric <code>1/3</code>-averaged three-subspace identity (<code>2C.20</code>).</p>
+  <details class="scene-fold answer"><summary>Show Scene 1 (it gives away answers to 2C.11 to 2C.13)</summary><div>
+    <figure id="s-2c11-2c13-pairwise-grassmann" class="scene"><figcaption><b>Scene 1</b>2C.11-2C.13: the bound <span class="keep">dim(U ∩ W) ≥ dim U + dim W − dim V</span> in C<sup>6</sup>, R<sup>8</sup> and R<sup>9</sup></figcaption></figure>
+  </div></details>
+  <details class="scene-fold answer"><summary>Show Scene 2 (it gives away answers to 2C.14 and 2C.15)</summary><div>
+    <figure id="s-2c14-2c15-triple-intersections" class="scene"><figcaption><b>Scene 2</b>2C.14-2C.15: applying Grassmann's bound twice gives <span class="keep">dim(V<sub>1</sub> ∩ V<sub>2</sub> ∩ V<sub>3</sub>) ≥ d<sub>1</sub> + d<sub>2</sub> + d<sub>3</sub> − 2 dim V</span></figcaption></figure>
+  </div></details>
+  <details class="scene-fold answer"><summary>Show Scene 3 (it gives away answers to 2C.16)</summary><div>
+    <figure id="s-2c16-hyperplane-intersection" class="scene"><figcaption><b>Scene 3</b>2C.16: U equals the intersection of <span class="keep">n − m</span> hyperplanes built from an extended basis</figcaption></figure>
+  </div></details>
+  <details class="scene-fold answer"><summary>Show Scene 4 (it gives away answers to 2C.17 and 2C.18)</summary><div>
+    <figure id="s-2c17-2c18-subadditivity-1d-decomp" class="scene"><figcaption><b>Scene 4</b>2C.17-2C.18: concatenated bases give <span class="keep">dim(V<sub>1</sub> + ⋯ + V<sub>m</sub>) ≤</span> sum <span class="keep">dim V<sub>k</sub></span>; a basis splits V into lines</figcaption></figure>
+  </div></details>
+  <details class="scene-fold answer"><summary>Show Scene 5 (it gives away answers to 2C.19 and 2C.20)</summary><div>
+    <figure id="s-2c19-2c20-three-subspace-formulas" class="scene"><figcaption><b>Scene 5</b>2C.19-2C.20: three lines in F<sup>2</sup> break naive inclusion-exclusion (2 ≠ 3), but a 1/3-averaged formula holds</figcaption></figure>
+  </div></details>
+  <details class="scene-fold answer wide"><summary>Show Widget 1 (it gives away answers to 2C.11 to 2C.15)</summary><div>
+    <figure id="w-2c11-2c15-multi-intersection-calc" class="widget wide"><figcaption><b>2C.11-2C.15 Bound Solver</b>Exercises 2C.11-2C.15: Interactive Pairwise &amp; Triple Subspace Intersection Dimension Lower-Bound Calculator</figcaption><div class="w-auto-body"></div></figure>
+  </div></details>
+  <details class="scene-fold answer wide"><summary>Show Widget 2 (it gives away answers to 2C.16 to 2C.18)</summary><div>
+    <figure id="w-2c16-2c18-hyperplane-and-1d-lab" class="widget wide"><figcaption><b>2C.16-2C.18 Hyperplane Cuts</b>Exercises 2C.16-2C.18: Interactive Hyperplane Intersection Constructor <span class="keep">(cap<sub>j=1</sub><sup>n−m</sup> H<sub>j</sub> = U)</span> &amp; 1D Direct Decomposition</figcaption><div class="w-auto-body"></div></figure>
+  </div></details>
+  <details class="scene-fold answer wide"><summary>Show Widget 3 (it gives away answers to 2C.19 and 2C.20)</summary><div>
+    <figure id="w-2c19-2c20-three-subspace-explorer" class="widget wide"><figcaption><b>2C.19 vs 2C.20 Formula Lab</b>Exercises 2C.19 &amp; 2C.20: Live Comparison of Naive 3-Way Inclusion-Exclusion vs the Exact 1/3-Averaged Identity</figcaption><div class="w-auto-body"></div></figure>
+  </div></details>
+  <details class="scene-fold answer wide"><summary>Show the table of solutions</summary><div>
+    <figure id="w-ch02x5-table" class="widget wide"><figcaption><b>Summary</b>Verified Solutions Matrix for Section 2C Exercises 2C.11-2C.20</figcaption><div class="tablewrap"><table class="data"><thead><tr><th>Exercises</th><th>Mathematical Scope</th><th>Verified Bound / Counterexample / Exact Identity</th></tr></thead><tbody id="ch02x5-summary-tbody"></tbody></table></div></figure>
+  </div></details>
+</section>
+
+<section id="exercises">
+  <h2><span class="sec">Worked Exercises 2C.11-2C.20 · Book pp. 49-50 · PDF pp. 63-64</span>Complete Worked Proofs and Solutions for Exercises 2C.11-2C.20</h2>
+  <article class="ex" id="ex-2c-11">
+    <h3><b>Exercise 2C.11</b>Proving Two Four-Dimensional Subspaces U, W of C^6 Share Two Non-Collinear Vectors (Book p. 49 · PDF p. 63)</h3>
+    <p>Suppose <i>U</i> and <i>W</i> are both four-dimensional subspaces of <b>C</b><sup>6</sup>. Prove that there exist two vectors in <code>U &cap; W</code> such that neither of these vectors is a scalar multiple of the other.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-2c11-2c13-pairwise-grassmann">Scene 1</a>, <a href="#w-2c11-2c15-multi-intersection-calc">Widget 1</a>.</p><p><b>1. Bounding <code>dim(U &cap; W)</code> From Below via Theorem 2.43 and Theorem 2.37:</b> Both <code>U &cap; W</code> and <code>U + W</code> are subspaces of the finite-dimensional vector space <b>C</b><sup>6</sup> (<code>dim C^6 = 6</code>, Example 2.36). By Theorem 2.37 applied to <code>U + W &sube; <b>C</b><sup>6</sup></code>, we have <code>dim(U + W) &le; dim <b>C</b><sup>6</sup> = 6</code>. Now apply Grassmann's dimension-of-a-sum formula (Theorem 2.43):<br><code>dim(U + W) = dim U + dim W &minus; dim(U &cap; W) = 4 + 4 &minus; dim(U &cap; W) = 8 &minus; dim(U &cap; W)</code>.<br>Rearranging and substituting <code>dim(U + W) &le; 6</code> yields:<br><b><code>dim(U &cap; W) = 8 &minus; dim(U + W) &ge; 8 &minus; 6 = 2</code></b>.</p>
+      <p><b>2. Extracting Two Linearly Independent Vectors From a Basis of <code>U &cap; W</code>:</b> Because <code>U &cap; W</code> is finite-dimensional (Theorem 2.25) with <code>dim(U &cap; W) = m &ge; 2</code>, Corollary 2.31 and Definition 2.35 provide a basis <code>v<sub>1</sub>, v<sub>2</sub>, &hellip;, v<sub>m</sub></code> of <code>U &cap; W</code> of length <code>m &ge; 2</code>. Removing <code>v<sub>3</sub>, &hellip;, v<sub>m</sub></code> (if <code>m &gt; 2</code>) leaves a length-2 sublist <code>v<sub>1</sub>, v<sub>2</sub></code> in <code>U &cap; W</code> that remains linearly independent (Book p. 33). By Example 2.16(d) / Exercise <code>2A.4(b)</code>, a length-2 list <code>v<sub>1</sub>, v<sub>2</sub></code> is linearly independent if and only if neither of <code>v<sub>1</sub>, v<sub>2</sub></code> is a scalar multiple of the other. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-2c-12">
+    <h3><b>Exercise 2C.12</b>Proving R^8 = U (+) W Whenever dim U = 3, dim W = 5, and U + W = R^8 (Book p. 49 · PDF p. 63)</h3>
+    <p>Suppose that <i>U</i> and <i>W</i> are subspaces of <b>R</b><sup>8</sup> such that <code>dim U = 3</code>, <code>dim W = 5</code>, and <code>U + W = <b>R</b><sup>8</sup></code>. Prove that <code><b>R</b><sup>8</sup> = U &oplus; W</code>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-2c11-2c13-pairwise-grassmann">Scene 1</a>, <a href="#w-2c11-2c15-multi-intersection-calc">Widget 1</a>.</p><p><b>1. Computing <code>dim(U &cap; W) = 0</code> via Theorem 2.43:</b> By Example 2.36, <code>dim <b>R</b><sup>8</sup> = 8</code>, so the hypothesis <code>U + W = <b>R</b><sup>8</sup></code> implies <code>dim(U + W) = 8</code>. Applying Theorem 2.43 (dimension of a sum) to the subspaces <i>U</i> and <i>W</i> of <b>R</b><sup>8</sup> gives:<br><code>dim(U + W) = dim U + dim W &minus; dim(U &cap; W)</code><br><code>8 = 3 + 5 &minus; dim(U &cap; W) = 8 &minus; dim(U &cap; W)</code>.<br>Subtracting <code>8</code> yields <b><code>dim(U &cap; W) = 0</code></b>.</p>
+      <p><b>2. Concluding <code>U &cap; W = {0}</code> and Invoking Theorem 1.46:</b> By Definition 2.35, a 0-dimensional vector space has a basis of length <code>0</code>, namely the empty list <code>()</code>, whose span is <code>span(()) = {0}</code> (Definition 2.4); equivalently, if <code>U &cap; W</code> contained any nonzero vector <i>v</i>, the length-1 independent list <i>v</i> (<code>2A.4a</code>) would force <code>dim(U &cap; W) &ge; 1</code> by Theorem 2.22. Therefore <code>U &cap; W = {0}</code>. By Theorem 1.46 (the two-subspace direct-sum criterion: <code>U + W</code> is a direct sum if and only if <code>U &cap; W = {0}</code>), <code>U + W</code> is a direct sum, so <code><b>R</b><sup>8</sup> = U + W = U &oplus; W</code>. <i>(Set analogy on Book p. 48: if <code>#S_1 = 3</code>, <code>#S_2 = 5</code>, and <code>#(S_1 U S_2) = 8</code>, then <code>#(S_1 cap S_2) = 3 + 5 - 8 = 0</code>, so <code>S_1 cap S_2</code> is empty.)</i> &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-2c-13">
+    <h3><b>Exercise 2C.13</b>Proving Two Five-Dimensional Subspaces U, W of R^9 Satisfy U cap W ≠ {0} (Book p. 49 · PDF p. 63)</h3>
+    <p>Suppose <i>U</i> and <i>W</i> are both five-dimensional subspaces of <b>R</b><sup>9</sup>. Prove that <code>U &cap; W &ne; {0}</code>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-2c11-2c13-pairwise-grassmann">Scene 1</a>, <a href="#w-2c11-2c15-multi-intersection-calc">Widget 1</a>.</p><p><b>1. Bounding <code>dim(U + W) &le; 9</code> and Applying Theorem 2.43:</b> Because <i>U</i> and <i>W</i> are subspaces of <b>R</b><sup>9</sup>, their sum <code>U + W</code> is a subspace of <b>R</b><sup>9</sup> (Result 1.40). Since <code>dim <b>R</b><sup>9</sup> = 9</code> (Example 2.36), Theorem 2.37 yields:<br><code>dim(U + W) &le; dim <b>R</b><sup>9</sup> = 9</code>.<br>Applying Theorem 2.43 (dimension of a sum) gives:<br><code>dim(U &cap; W) = dim U + dim W &minus; dim(U + W) = 5 + 5 &minus; dim(U + W) = 10 &minus; dim(U + W) &ge; 10 &minus; 9 = 1</code>.</p>
+      <p><b>2. Deducing <code>U &cap; W &ne; {0}</code>:</b> Suppose for contradiction that <code>U &cap; W = {0}</code>. Because the empty list <code>()</code> is a basis of <code>{0}</code> (<code>span(()) = {0}</code> and <code>()</code> is linearly independent), <code>dim {0} = 0</code>, which contradicts <code>dim(U &cap; W) &ge; 1</code>. (Directly: any basis of <code>U &cap; W</code> has length <code>dim(U &cap; W) &ge; 1</code>, so its first vector <code>v<sub>1</sub> &isin; U &cap; W</code> is nonzero by Example 2.18.) Thus <code>U &cap; W &ne; {0}</code>. <i>(Set analogy on Book p. 48: two 5-element subsets of a 9-element set satisfy <code>#(S_1 cap S_2) = 5 + 5 - #(S_1 U S_2) >= 10 - 9 = 1</code>, the pigeonhole principle.)</i> &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-2c-14">
+    <h3><b>Exercise 2C.14</b>Proving Three Seven-Dimensional Subspaces V_1, V_2, V_3 of a Ten-Dimensional Space Satisfy V_1 cap V_2 cap V_3 ≠ {0} (Book p. 49 · PDF p. 63)</h3>
+    <p>Suppose <i>V</i> is a ten-dimensional vector space and <code>V<sub>1</sub>, V<sub>2</sub>, V<sub>3</sub></code> are subspaces of <i>V</i> with <code>dim V<sub>1</sub> = dim V<sub>2</sub> = dim V<sub>3</sub> = 7</code>. Prove that <code>V<sub>1</sub> &cap; V<sub>2</sub> &cap; V<sub>3</sub> &ne; {0}</code>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-2c14-2c15-triple-intersections">Scene 2</a>, <a href="#w-2c11-2c15-multi-intersection-calc">Widget 1</a>.</p><p><b>1. Step 1: Bounding the Pairwise Intersection <code>dim(V<sub>1</sub> &cap; V<sub>2</sub>) &ge; 4</code>:</b> Because <code>V<sub>1</sub> + V<sub>2</sub></code> is a subspace of <i>V</i> (<code>dim V = 10</code>), Theorem 2.37 gives <code>dim(V<sub>1</sub> + V<sub>2</sub>) &le; dim V = 10</code>. Applying Theorem 2.43 to <code>V<sub>1</sub></code> and <code>V<sub>2</sub></code> yields:<br><code>dim(V<sub>1</sub> &cap; V<sub>2</sub>) = dim V<sub>1</sub> + dim V<sub>2</sub> &minus; dim(V<sub>1</sub> + V<sub>2</sub>) &ge; 7 + 7 &minus; 10 = 4</code>.</p>
+      <p><b>2. Step 2: Intersecting <code>U = V<sub>1</sub> &cap; V<sub>2</sub></code> With <code>V<sub>3</sub></code>:</b> By Exercise <code>1C.10</code>, <code>U = V<sub>1</sub> &cap; V<sub>2</sub></code> is itself a subspace of <i>V</i>, so <code>U + V<sub>3</sub></code> is also a subspace of <i>V</i> with <code>dim(U + V<sub>3</sub>) &le; dim V = 10</code> (Theorem 2.37). Applying Theorem 2.43 a second time to the subspaces <i>U</i> and <code>V<sub>3</sub></code>, and substituting <code>dim U &ge; 4</code> from Step 1, gives:<br><code>dim(V<sub>1</sub> &cap; V<sub>2</sub> &cap; V<sub>3</sub>) = dim(U &cap; V<sub>3</sub>) = dim U + dim V<sub>3</sub> &minus; dim(U + V<sub>3</sub>) &ge; 4 + 7 &minus; 10 = 1</code>.</p>
+      <p><b>3. Concluding <code>V<sub>1</sub> &cap; V<sub>2</sub> &cap; V<sub>3</sub> &ne; {0}</code>:</b> Because <code>dim {0} = 0</code> whereas <code>dim(V<sub>1</sub> &cap; V<sub>2</sub> &cap; V<sub>3</sub>) &ge; 1</code>, any basis of <code>V<sub>1</sub> &cap; V<sub>2</sub> &cap; V<sub>3</sub></code> contains at least one (necessarily nonzero) vector. Hence <code>V<sub>1</sub> &cap; V<sub>2</sub> &cap; V<sub>3</sub> &ne; {0}</code>. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-2c-15">
+    <h3><b>Exercise 2C.15</b>General Triple-Intersection Theorem: dim V_1 + dim V_2 + dim V_3 > 2 dim V Implies V_1 cap V_2 cap V_3 ≠ {0} (Book p. 49 · PDF p. 63)</h3>
+    <p>Suppose <i>V</i> is finite-dimensional and <code>V<sub>1</sub>, V<sub>2</sub>, V<sub>3</sub></code> are subspaces of <i>V</i> with <code>dim V<sub>1</sub> + dim V<sub>2</sub> + dim V<sub>3</sub> &gt; 2 dim V</code>. Prove that <code>V<sub>1</sub> &cap; V<sub>2</sub> &cap; V<sub>3</sub> &ne; {0}</code>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-2c14-2c15-triple-intersections">Scene 2</a>, <a href="#w-2c11-2c15-multi-intersection-calc">Widget 1</a>.</p><p><b>1. First Application of Theorem 2.43 (to <code>V<sub>1</sub></code> and <code>V<sub>2</sub></code>):</b> Because <code>V<sub>1</sub> + V<sub>2</sub></code> is a subspace of finite-dimensional <i>V</i>, Theorem 2.37 yields <code>dim(V<sub>1</sub> + V<sub>2</sub>) &le; dim V</code>. By Theorem 2.43:<br><code>dim(V<sub>1</sub> &cap; V<sub>2</sub>) = dim V<sub>1</sub> + dim V<sub>2</sub> &minus; dim(V<sub>1</sub> + V<sub>2</sub>) &ge; dim V<sub>1</sub> + dim V<sub>2</sub> &minus; dim V</code>.</p>
+      <p><b>2. Second Application of Theorem 2.43 (to <code>V<sub>1</sub> &cap; V<sub>2</sub></code> and <code>V<sub>3</sub></code>):</b> Let <code>U = V<sub>1</sub> &cap; V<sub>2</sub></code>, which is a subspace of <i>V</i> (Exercise <code>1C.10</code>). Then <code>U + V<sub>3</sub></code> is a subspace of <i>V</i>, so <code>dim(U + V<sub>3</sub>) &le; dim V</code> by Theorem 2.37. Applying Theorem 2.43 to <i>U</i> and <code>V<sub>3</sub></code> and inserting Step 1's lower bound on <code>dim U</code> produces:<br><code>dim(V<sub>1</sub> &cap; V<sub>2</sub> &cap; V<sub>3</sub>) = dim(U &cap; V<sub>3</sub>) = dim U + dim V<sub>3</sub> &minus; dim(U + V<sub>3</sub>)</code><br><code>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&ge; (dim V<sub>1</sub> + dim V<sub>2</sub> &minus; dim V) + dim V<sub>3</sub> &minus; dim V</code><br><code>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;= dim V<sub>1</sub> + dim V<sub>2</sub> + dim V<sub>3</sub> &minus; 2 dim V</code>.</p>
+      <p><b>3. Strict Positivity From Hypothesis:</b> By hypothesis, <code>dim V<sub>1</sub> + dim V<sub>2</sub> + dim V<sub>3</sub> &gt; 2 dim V</code>, so <code>dim(V<sub>1</sub> &cap; V<sub>2</sub> &cap; V<sub>3</sub>) &gt; 0</code> (i.e., <code>dim(V<sub>1</sub> &cap; V<sub>2</sub> &cap; V<sub>3</sub>) &ge; 1</code>). Since <code>dim {0} = 0</code>, we conclude <code>V<sub>1</sub> &cap; V<sub>2</sub> &cap; V<sub>3</sub> &ne; {0}</code>. <i>(Sharpness note: equality <code>2 dim V</code> does not suffice: in <code>V = F^3</code> (<code>2 dim V = 6</code>), the three coordinate planes <code>xy, xz, yz</code> have <code>2 + 2 + 2 = 6</code> yet intersect in <code>{0}</code>.)</i> &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-2c-16">
+    <h3><b>Exercise 2C.16</b>Expressing Any Proper m-Dimensional Subspace U of n-Dimensional V as the Intersection of n - m Subspaces of Dimension n - 1 (Book p. 49 · PDF p. 63)</h3>
+    <p>Suppose <i>V</i> is finite-dimensional and <i>U</i> is a subspace of <i>V</i> with <code>U &ne; V</code>. Let <code>n = dim V</code> and <code>m = dim U</code>. Prove that there exist <code>n &minus; m</code> subspaces of <i>V</i>, each of dimension <code>n &minus; 1</code>, whose intersection equals <i>U</i>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-2c16-hyperplane-intersection">Scene 3</a>, <a href="#w-2c16-2c18-hyperplane-and-1d-lab">Widget 2</a>.</p><p><b>1. Extending a Basis of <i>U</i> to a Basis of <i>V</i>:</b> Because <code>U &sube; V</code> and <code>U &ne; V</code>, Theorem 2.37 and Result 2.39 imply <code>0 &le; m &lt; n</code>, so <code>k = n &minus; m &ge; 1</code> is a positive integer. By Corollary 2.31, <i>U</i> has a basis <code>u<sub>1</sub>, &hellip;, u<sub>m</sub></code> (taken to be the empty list <code>()</code> when <code>m = 0</code>, i.e., <code>U = {0}</code>). By Theorem 2.32 and Definition 2.35, this linearly independent list extends to a basis of <i>V</i> of length <i>n</i>:<br><code>B = (u<sub>1</sub>, &hellip;, u<sub>m</sub>, w<sub>1</sub>, &hellip;, w<sub>n&minus;m</sub>)</code>.</p>
+      <p><b>2. Constructing the <code>n &minus; m</code> Hyperplanes <code>H<sub>1</sub>, &hellip;, H<sub>n&minus;m</sub></code> of Dimension <code>n &minus; 1</code>:</b> For each <code>j &isin; {1, &hellip;, n &minus; m}</code>, let <code>B<sub>j</sub></code> be the length-<code>(n &minus; 1)</code> list obtained by omitting <code>w<sub>j</sub></code> from <i>B</i>:<br><code>B<sub>j</sub> = (u<sub>1</sub>, &hellip;, u<sub>m</sub>, w<sub>1</sub>, &hellip;, w<sub>j&minus;1</sub>, w<sub>j+1</sub>, &hellip;, w<sub>n&minus;m</sub>)</code>,<br>and define <code>H<sub>j</sub> = span(B<sub>j</sub>)</code>. By Result 2.6, each <code>H<sub>j</sub></code> is a subspace of <i>V</i>; moreover, <code>B<sub>j</sub></code> spans <code>H<sub>j</sub></code> by definition and is linearly independent (being a sublist of the basis <i>B</i>), so <code>B<sub>j</sub></code> is a basis of <code>H<sub>j</sub></code> and <b><code>dim H<sub>j</sub> = n &minus; 1</code></b>.</p>
+      <p><b>3. Proving <code>H<sub>1</sub> &cap; &hellip; &cap; H<sub>n&minus;m</sub> = U</code>:</b><br>&bull; <i>(<code>U &sube; &cap; H<sub>j</sub></code>):</i> For every <i>j</i>, <code>B<sub>j</sub></code> contains <code>u<sub>1</sub>, &hellip;, u<sub>m</sub></code>, so <code>U = span(u<sub>1</sub>, &hellip;, u<sub>m</sub>) &sube; H<sub>j</sub></code>; hence <code>U &sube; H<sub>1</sub> &cap; &hellip; &cap; H<sub>n&minus;m</sub></code>.<br>&bull; <i>(<code>&cap; H<sub>j</sub> &sube; U</code>):</i> Conversely, let <code>v &isin; H<sub>1</sub> &cap; &hellip; &cap; H<sub>n&minus;m</sub></code>. By Result 2.28 on the basis <i>B</i> of <i>V</i>, <i>v</i> has a <i>unique</i> expansion <code>v = a<sub>1</sub>u<sub>1</sub> + &hellip; + a<sub>m</sub>u<sub>m</sub> + b<sub>1</sub>w<sub>1</sub> + &hellip; + b<sub>n&minus;m</sub>w<sub>n&minus;m</sub></code>. Fix any <code>j &isin; {1, &hellip;, n &minus; m}</code>: because <code>v &isin; H<sub>j</sub> = span(B<sub>j</sub>)</code>, <i>v</i> also admits an expansion on <i>B</i> in which the coefficient of <code>w<sub>j</sub></code> is <code>0</code>. By uniqueness of the expansion on <i>B</i> (Result 2.28), we must have <code>b<sub>j</sub> = 0</code>. Since this holds for every <code>j = 1, &hellip;, n &minus; m</code>, <code>v = a<sub>1</sub>u<sub>1</sub> + &hellip; + a<sub>m</sub>u<sub>m</sub> &isin; U</code>. Thus <code>H<sub>1</sub> &cap; &hellip; &cap; H<sub>n&minus;m</sub> = U</code>. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-2c-17">
+    <h3><b>Exercise 2C.17</b>Subadditivity of Subspace Dimension: dim(V_1 + .. + V_m) <= dim V_1 + .. + dim V_m (Book p. 49 · PDF p. 63)</h3>
+    <p>Suppose that <code>V<sub>1</sub>, &hellip;, V<sub>m</sub></code> are finite-dimensional subspaces of <i>V</i>. Prove that <code>V<sub>1</sub> + &hellip; + V<sub>m</sub></code> is finite-dimensional and <code>dim(V<sub>1</sub> + &hellip; + V<sub>m</sub>) &le; dim V<sub>1</sub> + &hellip; + dim V<sub>m</sub></code>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-2c17-2c18-subadditivity-1d-decomp">Scene 4</a>.</p><p><b>1. Concatenating Bases of Each Finite-Dimensional Summand <code>V<sub>k</sub></code>:</b> <i>(Notice that ambient space <code>V</code> is not assumed finite-dimensional, so we must prove <code>V_1 + .. + V_m</code> is finite-dimensional directly rather than citing 2.25.)</i> For each <code>k &isin; {1, &hellip;, m}</code>, let <code>d<sub>k</sub> = dim V<sub>k</sub> &ge; 0</code>, and by Corollary 2.31 choose a basis <code>v<sub>k,1</sub>, &hellip;, v<sub>k,d<sub>k</sub></sub></code> of <code>V<sub>k</sub></code> (the empty list if <code>d<sub>k</sub> = 0</code>). Concatenate these <i>m</i> bases into a single finite list <i>L</i> of total length <code>N = d<sub>1</sub> + &hellip; + d<sub>m</sub></code>:<br><code>L = (v<sub>1,1</sub>, &hellip;, v<sub>1,d<sub>1</sub></sub>, &nbsp; &hellip;, &nbsp; v<sub>m,1</sub>, &hellip;, v<sub>m,d<sub>m</sub></sub>)</code>.</p>
+      <p><b>2. Proving That <i>L</i> Spans <code>V<sub>1</sub> + &hellip; + V<sub>m</sub></code> (Establishing Finite-Dimensionality):</b> First, every vector <code>v<sub>k,j</sub></code> in <i>L</i> belongs to <code>V<sub>k</sub> &sube; V<sub>1</sub> + &hellip; + V<sub>m</sub></code>; since <code>V<sub>1</sub> + &hellip; + V<sub>m</sub></code> is a subspace of <i>V</i> (Result 1.40), Result 2.6 gives <code>span(L) &sube; V<sub>1</sub> + &hellip; + V<sub>m</sub></code>. Conversely, take any <code>u &isin; V<sub>1</sub> + &hellip; + V<sub>m</sub></code>, so <code>u = u<sub>1</sub> + &hellip; + u<sub>m</sub></code> with each <code>u<sub>k</sub> &isin; V<sub>k</sub></code>. Expanding each <code>u<sub>k</sub> = &Sigma;<sub>j=1</sub><sup>d<sub>k</sub></sup> a<sub>k,j</sub>v<sub>k,j</sub></code> on the basis of <code>V<sub>k</sub></code> expresses <i>u</i> as a linear combination of <i>L</i>, proving <code>span(L) = V<sub>1</sub> + &hellip; + V<sub>m</sub></code>. By Definition 2.9, <code>V<sub>1</sub> + &hellip; + V<sub>m</sub></code> is finite-dimensional.</p>
+      <p><b>3. Extracting a Basis via Theorem 2.30 to Deduce the Dimension Inequality:</b> By Theorem 2.30, the spanning list <i>L</i> (of length <code>d<sub>1</sub> + &hellip; + d<sub>m</sub></code>) can be reduced by deleting zero or more entries to obtain a basis <i>B</i> of <code>V<sub>1</sub> + &hellip; + V<sub>m</sub></code>. Deleting entries cannot increase the length of a list, so:<br><code>dim(V<sub>1</sub> + &hellip; + V<sub>m</sub>) = length(B) &le; length(L) = d<sub>1</sub> + &hellip; + d<sub>m</sub> = dim V<sub>1</sub> + &hellip; + dim V<sub>m</sub></code>. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-2c-18">
+    <h3><b>Exercise 2C.18</b>Decomposing Every n-Dimensional Vector Space (n >= 1) as a Direct Sum of n One-Dimensional Subspaces V = V_1 (+) .. (+) V_n (Book p. 50 · PDF p. 64)</h3>
+    <p>Suppose <i>V</i> is finite-dimensional, with <code>dim V = n &ge; 1</code>. Prove that there exist one-dimensional subspaces <code>V<sub>1</sub>, &hellip;, V<sub>n</sub></code> of <i>V</i> such that <code>V = V<sub>1</sub> &oplus; &hellip; &oplus; V<sub>n</sub></code>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-2c17-2c18-subadditivity-1d-decomp">Scene 4</a>, <a href="#w-2c16-2c18-hyperplane-and-1d-lab">Widget 2</a>.</p><p><b>1. Constructing <code>V<sub>1</sub>, &hellip;, V<sub>n</sub></code> From a Basis of <i>V</i>:</b> Because <i>V</i> is finite-dimensional with <code>dim V = n &ge; 1</code>, Corollary 2.31 and Definition 2.35 provide a basis <code>v<sub>1</sub>, &hellip;, v<sub>n</sub></code> of <i>V</i>. For each <code>k &isin; {1, &hellip;, n}</code>, define:<br><code>V<sub>k</sub> = span(v<sub>k</sub>) = {a<sub>k</sub>v<sub>k</sub> : a<sub>k</sub> &isin; <b>F</b>}</code>.<br>By Result 2.6, each <code>V<sub>k</sub></code> is a subspace of <i>V</i>. Moreover, because <code>v<sub>1</sub>, &hellip;, v<sub>n</sub></code> is linearly independent, no <code>v<sub>k</sub></code> equals <code>0</code> (Example 2.18), so the length-1 list <code>v<sub>k</sub></code> is linearly independent (<code>2A.4a</code>) and spans <code>V<sub>k</sub></code>: hence <code>v<sub>k</sub></code> is a basis of <code>V<sub>k</sub></code> and <b><code>dim V<sub>k</sub> = 1</code></b> for every <code>k = 1, &hellip;, n</code>.</p>
+      <p><b>2. Proving <code>V = V<sub>1</sub> + &hellip; + V<sub>n</sub></code>:</b> Clearly <code>V<sub>1</sub> + &hellip; + V<sub>n</sub> &sube; V</code>. Conversely, for any <code>v &isin; V</code>, since <code>v<sub>1</sub>, &hellip;, v<sub>n</sub></code> spans <i>V</i>, there exist scalars <code>a<sub>1</sub>, &hellip;, a<sub>n</sub> &isin; <b>F</b></code> such that <code>v = a<sub>1</sub>v<sub>1</sub> + &hellip; + a<sub>n</sub>v<sub>n</sub></code>, where <code>a<sub>k</sub>v<sub>k</sub> &isin; V<sub>k</sub></code> for each <i>k</i>; thus <code>V = V<sub>1</sub> + &hellip; + V<sub>n</sub></code>.</p>
+      <p><b>3. Proving Directness via the Zero-Decomposition Test (Result 1.45):</b> Suppose <code>u<sub>1</sub> + &hellip; + u<sub>n</sub> = 0</code> with <code>u<sub>k</sub> &isin; V<sub>k</sub></code> for each <code>k = 1, &hellip;, n</code>. By definition of <code>V<sub>k</sub> = span(v<sub>k</sub>)</code>, write <code>u<sub>k</sub> = c<sub>k</sub>v<sub>k</sub></code> (<code>c_k in F</code>). Then <code>c<sub>1</sub>v<sub>1</sub> + &hellip; + c<sub>n</sub>v<sub>n</sub> = 0</code>. Linear independence of the basis <code>v<sub>1</sub>, &hellip;, v<sub>n</sub></code> forces <code>c<sub>1</sub> = &hellip; = c<sub>n</sub> = 0</code>, and therefore <code>u<sub>k</sub> = 0v<sub>k</sub> = 0</code> for every <code>k = 1, &hellip;, n</code>. By Result 1.45, <code>V = V<sub>1</sub> &oplus; &hellip; &oplus; V<sub>n</sub></code>. <i>(Set analogy: a finite set of cardinality <code>n >= 1</code> is the disjoint union of <code>n</code> 1-element singleton subsets.)</i> &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-2c-19">
+    <h3><b>Exercise 2C.19</b>Why Finite-Set Inclusion-Exclusion Suggests the Naive 3-Subspace Formula, and Counterexample Proving It False (Book p. 50 · PDF p. 64)</h3>
+    <p>Explain why you might guess, motivated by analogy with the formula for the number of elements in the union of three finite sets, that <code>dim(V<sub>1</sub> + V<sub>2</sub> + V<sub>3</sub>) = dim V<sub>1</sub> + dim V<sub>2</sub> + dim V<sub>3</sub> &minus; dim(V<sub>1</sub> &cap; V<sub>2</sub>) &minus; dim(V<sub>1</sub> &cap; V<sub>3</sub>) &minus; dim(V<sub>2</sub> &cap; V<sub>3</sub>) + dim(V<sub>1</sub> &cap; V<sub>2</sub> &cap; V<sub>3</sub>)</code>, and then either prove it or give a counterexample.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-2c19-2c20-three-subspace-formulas">Scene 5</a>, <a href="#w-2c19-2c20-three-subspace-explorer">Widget 3</a>.</p><p><b>1. Why the Finite-Set Analogy Suggests This Guess:</b> For any three finite sets <code>S<sub>1</sub>, S<sub>2</sub>, S<sub>3</sub></code>, the inclusion-exclusion principle gives:<br><code>#(S<sub>1</sub> &cup; S<sub>2</sub> &cup; S<sub>3</sub>) = #S<sub>1</sub> + #S<sub>2</sub> + #S<sub>3</sub> &minus; #(S<sub>1</sub> &cap; S<sub>2</sub>) &minus; #(S<sub>1</sub> &cap; S<sub>3</sub>) &minus; #(S<sub>2</sub> &cap; S<sub>3</sub>) + #(S<sub>1</sub> &cap; S<sub>2</sub> &cap; S<sub>3</sub>)</code>.<br>Because Book p. 48's dictionary successfully translates <code>#S &leftrightarrow; dim V</code>, <code>S<sub>1</sub> &cup; S<sub>2</sub> &leftrightarrow; V<sub>1</sub> + V<sub>2</sub></code>, and <code>S<sub>1</sub> &cap; S<sub>2</sub> &leftrightarrow; V<sub>1</sub> &cap; V<sub>2</sub></code> for <i>two</i> sets/subspaces in Theorem 2.43, applying the exact same symbol-for-symbol translation to three sets yields the conjectured equation.</p>
+      <p><b>2. Verdict: false (Counterexample Using Three Distinct Lines in <code>V = <b>F</b><sup>2</sup></code>):</b> Let <code>V = <b>F</b><sup>2</sup></code> and consider the three 1-dimensional subspaces:<br><code>V<sub>1</sub> = span((1, 0)) = {(x, 0)}, &nbsp; V<sub>2</sub> = span((0, 1)) = {(0, y)}, &nbsp; V<sub>3</sub> = span((1, 1)) = {(t, t)}</code>.<br>&bull; <i>Left-Hand Side:</i> Since <code>V<sub>1</sub> + V<sub>2</sub> = <b>F</b><sup>2</sup></code> already, <code>V<sub>1</sub> + V<sub>2</sub> + V<sub>3</sub> = <b>F</b><sup>2</sup></code>, so <b><code>LHS = dim <b>F</b><sup>2</sup> = 2</code></b>.<br>&bull; <i>Right-Hand Side:</i> Clearly <code>dim V<sub>1</sub> = dim V<sub>2</sub> = dim V<sub>3</sub> = 1</code>. Any two distinct lines through the origin intersect solely at <code>(0, 0)</code> (<code>(x, 0) = (0, y) => x = y = 0</code>; <code>(x, 0) = (t, t) => x = t = 0</code>; <code>(0, y) = (t, t) => y = t = 0</code>), so <code>V<sub>1</sub> &cap; V<sub>2</sub> = V<sub>1</sub> &cap; V<sub>3</sub> = V<sub>2</sub> &cap; V<sub>3</sub> = V<sub>1</sub> &cap; V<sub>2</sub> &cap; V<sub>3</sub> = {0}</code>, all of dimension <code>0</code>. Therefore:<br><b><code>RHS = 1 + 1 + 1 &minus; 0 &minus; 0 &minus; 0 + 0 = 3 &ne; 2 = LHS</code></b>.</p>
+      <p><b>3. Root Algebraic Reason for the Breakdown:</b> Set intersection distributes over set union (<code>(S_1 U S_2) cap S_3 = (S_1 cap S_3) U (S_2 cap S_3)</code>), whereas subspace intersection is <i>non-modular/non-distributive</i> over subspace sum: here <code>(V<sub>1</sub> + V<sub>2</sub>) &cap; V<sub>3</sub> = <b>F</b><sup>2</sup> &cap; V<sub>3</sub> = V<sub>3</sub></code> (dim 1), whereas <code>(V<sub>1</sub> &cap; V<sub>3</sub>) + (V<sub>2</sub> &cap; V<sub>3</sub>) = {0} + {0} = {0}</code> (dim 0). &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-2c-20">
+    <h3><b>Exercise 2C.20</b>Proving the Exact Symmetric 1/3-Averaged Dimension Formula for Three Subspaces V_1 + V_2 + V_3 (Book p. 50 · PDF p. 64)</h3>
+    <p>Prove that if <code>V<sub>1</sub>, V<sub>2</sub></code>, and <code>V<sub>3</sub></code> are subspaces of a finite-dimensional vector space, then <code>dim(V<sub>1</sub> + V<sub>2</sub> + V<sub>3</sub>) = dim V<sub>1</sub> + dim V<sub>2</sub> + dim V<sub>3</sub> &minus; [dim(V<sub>1</sub> &cap; V<sub>2</sub>) + dim(V<sub>1</sub> &cap; V<sub>3</sub>) + dim(V<sub>2</sub> &cap; V<sub>3</sub>)]/3 &minus; [dim((V<sub>1</sub> + V<sub>2</sub>) &cap; V<sub>3</sub>) + dim((V<sub>1</sub> + V<sub>3</sub>) &cap; V<sub>2</sub>) + dim((V<sub>2</sub> + V<sub>3</sub>) &cap; V<sub>1</sub>)]/3</code>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-2c19-2c20-three-subspace-formulas">Scene 5</a>, <a href="#w-2c19-2c20-three-subspace-explorer">Widget 3</a>.</p><p><b>1. Expanding One Grouping <code>(V<sub>1</sub> + V<sub>2</sub>) + V<sub>3</sub></code> via Two Applications of Theorem 2.43:</b> Because subspace addition is associative and commutative (<code>Exercises 1C.16-1C.17</code>), <code>V<sub>1</sub> + V<sub>2</sub> + V<sub>3</sub> = (V<sub>1</sub> + V<sub>2</sub>) + V<sub>3</sub></code>. Applying Theorem 2.43 first to the two subspaces <code>V<sub>1</sub> + V<sub>2</sub></code> and <code>V<sub>3</sub></code> gives:<br><code>dim(V<sub>1</sub> + V<sub>2</sub> + V<sub>3</sub>) = dim(V<sub>1</sub> + V<sub>2</sub>) + dim V<sub>3</sub> &minus; dim((V<sub>1</sub> + V<sub>2</sub>) &cap; V<sub>3</sub>)</code>.<br>Now expand <code>dim(V<sub>1</sub> + V<sub>2</sub>) = dim V<sub>1</sub> + dim V<sub>2</sub> &minus; dim(V<sub>1</sub> &cap; V<sub>2</sub>)</code> via a second application of Theorem 2.43 to obtain Equation (I):<br>(I) &nbsp; <code>dim(V<sub>1</sub> + V<sub>2</sub> + V<sub>3</sub>) = dim V<sub>1</sub> + dim V<sub>2</sub> + dim V<sub>3</sub> &minus; dim(V<sub>1</sub> &cap; V<sub>2</sub>) &minus; dim((V<sub>1</sub> + V<sub>2</sub>) &cap; V<sub>3</sub>)</code>.</p>
+      <p><b>2. Writing the Two Symmetric Companion Groupings:</b> Because <code>V<sub>1</sub> + V<sub>2</sub> + V<sub>3</sub></code> is symmetric in <code>V<sub>1</sub>, V<sub>2</sub>, V<sub>3</sub></code>, applying the exact same derivation to <code>(V<sub>1</sub> + V<sub>3</sub>) + V<sub>2</sub></code> and to <code>(V<sub>2</sub> + V<sub>3</sub>) + V<sub>1</sub></code> yields Equations (II) and (III):<br>(II) &nbsp; <code>dim(V<sub>1</sub> + V<sub>2</sub> + V<sub>3</sub>) = dim V<sub>1</sub> + dim V<sub>2</sub> + dim V<sub>3</sub> &minus; dim(V<sub>1</sub> &cap; V<sub>3</sub>) &minus; dim((V<sub>1</sub> + V<sub>3</sub>) &cap; V<sub>2</sub>)</code>,<br>(III) &nbsp; <code>dim(V<sub>1</sub> + V<sub>2</sub> + V<sub>3</sub>) = dim V<sub>1</sub> + dim V<sub>2</sub> + dim V<sub>3</sub> &minus; dim(V<sub>2</sub> &cap; V<sub>3</sub>) &minus; dim((V<sub>2</sub> + V<sub>3</sub>) &cap; V<sub>1</sub>)</code>.</p>
+      <p><b>3. Summing (I) + (II) + (III) and Dividing by <code>3</code>:</b> Adding Equations (I), (II), and (III) gives:<br><code>3 dim(V<sub>1</sub> + V<sub>2</sub> + V<sub>3</sub>) = 3(dim V<sub>1</sub> + dim V<sub>2</sub> + dim V<sub>3</sub>) &minus; [dim(V<sub>1</sub> &cap; V<sub>2</sub>) + dim(V<sub>1</sub> &cap; V<sub>3</sub>) + dim(V<sub>2</sub> &cap; V<sub>3</sub>)] &minus; [dim((V<sub>1</sub> + V<sub>2</sub>) &cap; V<sub>3</sub>) + dim((V<sub>1</sub> + V<sub>3</sub>) &cap; V<sub>2</sub>) + dim((V<sub>2</sub> + V<sub>3</sub>) &cap; V<sub>1</sub>)]</code>.<br>Dividing both sides by <code>3</code> produces the desired formula identically: and Equations (I)-(III) explain Axler's remark about why the right side is guaranteed to be an integer: the three subtracted pairs <code>dim(V<sub>i</sub> &cap; V<sub>j</sub>) + dim((V<sub>i</sub> + V<sub>j</sub>) &cap; V<sub>k</sub>)</code> are actually <i>all equal to the exact same integer</i>. &#8718;</p>
+    </details>
+  </article>
+</section>
+
+<footer class="end">
+  <p>Verified by <code>checks/ch02x5_checks.py</code> (<code>data/ch02x5-checks-2026-12-07.txt</code>). Throughout Axler 4e, <b>F</b> denotes <b>R</b> or <b>C</b>, lists are ordered tuples (not sets), inner products are linear in the first slot and conjugate-linear in the second, and PDF page = Book page + 14.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch02x5-data.js"></script>
+<script src="assets/ch02x5.js"></script>
+<script src="assets/ch02x5-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

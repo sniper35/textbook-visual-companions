@@ -1,0 +1,376 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Prompt Design Companion</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+  /* This page's colour names. */
+  .c-x { color: var(--blue); } .c-y { color: var(--green); } .c-th { color: var(--teal); } .c-ext { color: #FF862F; }
+  .c-bad { color: var(--red); } .c-now { color: var(--yellow); }
+  /* template gallery */
+  .gal-seg { flex-wrap: wrap; row-gap: 4px; }
+  .gal-seg button { font-size: 12.5px; padding: 5px 9px; }
+  .gal-card { margin-top: 14px; display: grid; gap: 6px; }
+  .gal-card pre { margin: 0; white-space: pre-wrap; font-family: var(--sans); font-size: 14.5px; line-height: 1.5; color: inherit; background: none; border: 0; padding: 0; }
+  .gal-card > div { display: grid; grid-template-columns: 1.6em minmax(0, 1fr); gap: 10px; padding: 8px 12px; border-radius: 6px; border-left: 3px solid; }
+  .gal-c { color: var(--blue); background: rgba(88, 196, 221, 0.10); border-color: var(--blue) !important; }
+  .gal-z { color: #8fd6ec; background: rgba(88, 196, 221, 0.04); border-color: #3b8597 !important; }
+  .gal-y { color: var(--green); background: rgba(131, 193, 103, 0.08); border-color: var(--green) !important; }
+  .gal-k { font-family: var(--serif); font-style: italic; font-size: 15px; opacity: 0.8; }
+  .gal-sec { font-family: var(--mono); font-size: 12px; color: var(--dim); margin: 0; }
+  .gal-note { font-family: var(--sans); font-size: 13.5px; color: var(--muted); margin: 6px 0 0; }
+  /* GSM8K outcome grid */
+  .calc-h { font-family: var(--sans); font-size: 13.5px; margin: 14px 0 6px; color: var(--fg); }
+  .calc-grid { display: grid; grid-template-columns: repeat(auto-fill, 12px); gap: 2px; }
+  .calc-grid i { display: block; width: 12px; height: 12px; border-radius: 2px; }
+  #t-readout td, #t-readout th { white-space: normal; vertical-align: top; }
+  #t-readout td:first-child { min-width: 14em; }
+  pre.tmpl { font-family: var(--mono); font-size: 12.5px; line-height: 1.55; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; white-space: pre-wrap; color: #cfd6de; max-width: 52rem; }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>FoundLLM</b> · Chapter 3a</a>
+  <nav aria-label="Sections">
+    <a href="#s30"><span>3</span>Prompting</a>
+    <a href="#s311"><span>3.1.1</span>Basics</a>
+    <a href="#s312"><span>3.1.2</span>In-context</a>
+    <a href="#s313"><span>3.1.3</span>Strategies</a>
+    <a href="#s314"><span>3.1.4</span>Examples</a>
+    <a href="#since"><span>+</span>Since the book</a>
+    <a href="#lines"><span>≡</span>Recap</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Xiao &amp; Zhu, Foundations of Large Language Models (arXiv:2501.09223v2) · Chapter 3, Section 3.1 · book pp. 96–115 · PDF pp. 103–122</p>
+  <h1>Prompting: general prompt design</h1>
+  <p class="lede">A trained language model is a fixed function from text to a distribution over continuations. Everything you can do with it without training is decided by the text you give it. This part of the chapter is about writing that text: templates with slots, demonstrations that teach a task inside the prompt, habits that make prompts work better, and the shapes prompts take for the standard NLP tasks.</p>
+  <p class="thesis"><span class="c-y"><b>y</b></span> = arg max Pr<sub><span class="c-th"><i>θ</i></span></sub>( <span class="c-y"><b>y</b></span> | <span class="c-x"><b>x</b></span> )
+    <small><i>θ</i> stays fixed. Prompting is the choice of <b>x</b>.</small></p>
+  <p>Every scene can be played, stepped or scrubbed: <b>Play</b> runs it, <b>Next</b> and <b>Back</b> move one idea at a time, and the arrow keys work once a figure has focus. Colours keep one meaning across this book’s pages: <span class="c-x">the prompt <b>x</b>, its context or instruction <b>c</b> and the user’s input <b>z</b> are blue</span>; <span class="c-y">output <b>y</b> and generated text are green</span> (a demonstration’s answer, which is part of the input, is a paler green); <span class="c-th">the model and its distribution Pr<sub><i>θ</i></sub> are teal</span>; <span class="c-ext">text from outside the model, retrieved passages and a calculator’s results, is orange</span>; <span class="c-bad">anything ruled out or wrong is red</span>; and <span class="c-now">yellow marks the slot or position being worked on</span>.</p>
+  <p>The book reports no measurements in this section. The figures labelled “Measured” were produced for this page on one RTX 5080 with two open models, Qwen3-1.7B-Base and the same model after Qwen’s post-training, Qwen3-1.7B (Qwen team, 2025), plus Qwen3-0.6B-Base for GSM8K, by <code>checks/ch03a_prompting.py</code> and <code>checks/ch03a_symbols.py</code>; their logs are in <code>data/</code>.</p>
+  <ol class="roadmap">
+    <li><a href="#s30"><span class="n">3</span><span>Prompting<small>The chapter’s opening: prompts, prompt engineering, in-context learning</small></span></a></li>
+    <li><a href="#s311"><span class="n">3.1.1</span><span>Basics<small>Templates with slots, name:content layouts, specifications, system information</small></span></a></li>
+    <li><a href="#s312"><span class="n">3.1.2</span><span>In-context learning<small>Zero-, one- and few-shot prompts; what demonstrations do, measured</small></span></a></li>
+    <li><a href="#s313"><span class="n">3.1.3</span><span>Prompt engineering strategies<small>Be specific, ask for steps, supply references, mind the format; order and format measured</small></span></a></li>
+    <li><a href="#s314"><span class="n">3.1.4</span><span>More examples<small>Classification and equation (3.1), extraction, generation, transformation, question answering with a calculator</small></span></a></li>
+    <li><a href="#since"><span class="n">+</span><span>Since the book<small>Chat templates, structured outputs, many-shot prompts, how sensitive models still are</small></span></a></li>
+    <li><a href="#lines"><span class="n">≡</span><span>Recap<small>The section in seven lines</small></span></a></li>
+  </ol>
+</header>
+
+<!-- ============================================================ chapter opening -->
+<section id="s30">
+  <h2><span class="sec">3 · book pp. 96–97 · PDF pp. 103–104</span>Prompting</h2>
+  <p>To <b>prompt</b> a model is to give it an input that makes it produce the output you want. Translation, for instance, is one sentence of instruction, the text, and a place for the answer. Because the model’s behaviour depends so directly on this input, writing good prompts has become a skill and a research area of its own, <b>prompt engineering</b>, and prompts are refined by trial: read what the model wrote, change the prompt, try again.</p>
+  <p>The second idea of the chapter is <b>in-context learning</b>. A prompt can contain worked examples of a task, and the model then does the task on a new case, with no training at all. The book treats this as an ability that emerges in pre-training, and as the reason a single model can serve many tasks: users adapt it by writing examples, not by fine-tuning it.</p>
+  <figure id="s-prompt" class="wide"><figcaption><b>Scene 1</b>One model; the prompt is what changes</figcaption></figure>
+  <p>The chapter then has three parts. This page covers the first, 3.1, on general prompt design. Section 3.2 (the next page) covers chain of thought, problem decomposition, self-refinement, ensembling and retrieval, and 3.3 covers learning prompts automatically.</p>
+</section>
+
+<!-- ============================================================ 3.1.1 -->
+<section id="s311">
+  <h2><span class="sec">3.1.1 · book pp. 97–99 · PDF pp. 104–106</span>Basics</h2>
+  <p>The book defines a prompt narrowly: the input text <span class="c-x"><b>x</b></span> to the model. The model produces <span class="c-y"><b>y</b></span> by maximising Pr(<b>y</b> | <b>x</b>), so the prompt is the condition on which the prediction is made, and it may contain anything that helps describe or solve the problem. The prompts in this section are written for no particular model; the book’s aim is principles, because what works best differs from one model to the next.</p>
+  <p>Prompts are usually built from a <b>template</b> (Liu et al., 2023a): text with placeholders that are filled in for each use.</p>
+  <figure id="s-template" class="wide"><figcaption><b>Scene 2</b>A template is a function of its slots</figcaption></figure>
+  <p>Three layouts recur. A plain instruction with slots. A <b>name:content</b> layout, such as “Q:” and “A:”, or the lines of a dialogue between John and David that the model is asked to continue; ending the prompt with a name and nothing after it hands the turn to the model. And a list of attributes (task, languages, style, a template for the sentence), which practical systems keep as key–value data such as JSON (the book’s footnote 1 gives the JSON form).</p>
+  <p>When a task is hard to describe as attributes, the book recommends a plain description, often opening with a role: “You are a computer scientist with extensive knowledge in the field of deep learning. Please explain the following computer-related concept to a child around 10 years old …”. The first sentence is what the book calls <b>system information</b>: context and constraints for the whole exchange. Chat models now receive it in a separate system message (see <a href="#since">Since the book</a>).</p>
+  <h3>Implementation example</h3>
+  <p>A template is a function. Python’s <code>str.format</code> already fills named slots; the one thing worth adding is a loud failure when a slot is left empty, because a model will happily answer a prompt that still contains “{premise}”.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch03a_examples.py</code> · templates and a specification</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03a_examples.py#template">class Template:
+    """A prompt template (3.1.1): text with named slots. The book writes a slot {*premise*}; Python writes {premise}."""
+
+    def __init__(self, text):
+        self.text = text
+        self.slots = [name for _, name, _, _ in Formatter().parse(text) if name]
+
+    def __call__(self, **values):
+        missing = set(self.slots) - set(values)
+        if missing:                                   # a prompt with an empty slot is a silent bug: fail loudly
+            raise KeyError(f"unfilled slots: {sorted(missing)}")
+        return self.text.format(**values)
+
+
+weekend = Template("If {premise}, what are your suggestions for a fun weekend.")
+similar = Template("Here is a sentence\n{sentence1}\nHere is another sentence\n{sentence2}\n"
+                   "Compute the semantic similarity between the two sentences")
+
+# The attribute-style specification of p. 98 is a dict; the footnote's JSON is json.dumps of it.
+spec = {"Task": "Translation", "Source language": "English", "Target language": "Chinese",
+        "Style": "Formal text", "Template": "Translate the following sentence: {sentence}"}</pre>
+  <p>The difficulty in practice is not filling slots but everything around them: user text can contain the template’s own delimiters or instructions of its own (prompt injection), long inputs push the instruction out of the model’s view or past a length limit, and every model family expects its own chat format. Libraries such as Jinja (used by every Hugging Face chat template), LangChain’s prompt templates and DSPy’s signatures are all elaborations of this class.</p>
+</section>
+
+<!-- ============================================================ 3.1.2 -->
+<section id="s312">
+  <h2><span class="sec">3.1.2 · book pp. 99–101 · PDF pp. 106–108</span>In-context learning</h2>
+  <p>Learning can happen at inference time. In <b>in-context learning</b> (ICL) the prompt contains demonstrations of a task being solved, and the model solves a new instance by following them. No parameter is updated, so the book describes ICL as activating and reorganising what the model learned in pre-training. It names three cases by the number of demonstrations: <b>zero-shot</b> (none: instructions only, refined by rewording), <b>one-shot</b> and <b>few-shot</b>.</p>
+  <figure id="s-shots" class="wide"><figcaption><b>Scene 3</b>Zero-, one- and few-shot: the same request with 0, 1 and 2 demonstrations</figcaption></figure>
+  <p>A few-shot prompt is a pattern that maps inputs to outputs, and the pattern can be very compact. The book’s example translates words from Chinese to English with four bare pairs (现在 → now, 来 → come, 去 → go, 男孩 → boy) and then 女孩 →. A more demanding one asks for a calculation that is never described.</p>
+  <figure id="s-pattern" class="wide"><figcaption><b>Scene 4</b>A pattern taught by four examples, checked</figcaption></figure>
+  <div class="note book">
+    <span class="tag">Checked against the book · p. 101</span>
+    <p>In the demonstration “−9 4 → (−9+4)/(−9×4) = 0.138” the value is 5/36 = 0.13889, which rounds to 0.139. The other three printed values are correctly rounded. A one-digit slip, but a model copies the demonstrations’ habits along with their pattern. Recomputed in <code>checks/ch03a_numbers.py</code>; log <code>data/ch03a-numbers-2026-11-29.txt</code>.</p>
+  </div>
+  <p>How well ICL works depends on two things, the book says: the quality of the prompt and what the model already knows. Its example is translation from Inuktitut: if pre-training saw little Inuktitut, no prompt will make up for it, and the fix is more training data. Why ICL works at all is open. The book lists the main readings: implicit Bayesian inference over latent tasks (Xie et al., 2022), attention implementing gradient descent on the demonstrations (Dai et al., 2023; von Oswald et al., 2023), Transformers learning linear regression in context (Akyürek et al., 2023), and meta-learning (Garg et al., 2022). A simpler reading: the model has many plausible continuations, and the demonstrations select one.</p>
+
+  <h3>Measured: what demonstrations add</h3>
+  <p>The book gives no numbers here, so I measured two cases on 300 tweets from the TweetEval sentiment test set (Barbieri et al., 2020), 100 per class: negative, neutral, positive. The prompt is the book’s instruction (“Analyze the polarity of the following text and classify it as positive, negative, or neutral.”), then <i>k</i> demonstrations drawn at random from the training tweets, each “Text: … / The polarity of the text is <i>label</i>”, then the test tweet and the same cloze; the label is read out with equation (3.1) (Section 3.1.4.1). For each <i>k</i> I drew 8 sets of demonstrations, and every set was tested on the same 300 tweets.</p>
+  <figure id="w-shots" class="widget wide"><figcaption><b>Measured</b>Accuracy against the number of demonstrations, real label words</figcaption></figure>
+  <p id="p-shots">Neither model gains from demonstrations on this task. The base model scores 61.0% with none and 61.3% on average with 16, a difference of +0.2 ± 2.2 points measured tweet by tweet; the post-trained model goes from 59.0% to 60.7% (+1.7 ± 2.1). Both differences are within one standard error of zero on these 300 tweets (unrounded base: 61.25% − 61.0% = +0.25). What the choice of demonstrations does change is the result of any one prompt: the eight random 4-shot sets give the base model anything from 57.7% to 63.3%. This fits the book’s own remark on p. 107 that sentiment has probably been learned in pre-training. A likely further reason, not tested: TweetEval’s neutral class is loosely defined, and demonstrations of it are as ambiguous as the label.</p>
+  <p>The second case removes what the model already knows. The same tweets get label words with no meaning, <i>foo</i> for negative, <i>bar</i> for neutral and <i>baz</i> for positive. The instruction lists the three words but not which is which, so with no demonstrations the best possible is chance, and anything above chance was learned from the prompt.</p>
+  <figure id="w-symbols" class="widget wide"><figcaption><b>Measured</b>The same task with meaningless label words: learning the mapping from the prompt</figcaption></figure>
+  <p id="p-symbols">Here the demonstrations do teach, slowly. The base model stays at chance up to 8 demonstrations (34.4%) and reaches 44.4% with 16, +12.7 ± 1.8 points over zero-shot, with the eight 16-shot sets ranging from 36.3% to 53.7%. The post-trained model reaches 40.1% (+7.1 ± 4.1). Both stay well below what the real words give in the same layout, so 16 examples convey part of a mapping that the words <i>negative</i>, <i>neutral</i> and <i>positive</i> convey at once. Wei et al. (2023) found that following arbitrary label mappings improves strongly with model size, and 1.7B parameters is small. The dashed control shows the other thing demonstrations do: in this layout, which ends with “Label:”, the post-trained model scores 45.7% with no demonstration and 58.3% with one, because a single example shows what kind of answer goes after “Label:”.</p>
+
+  <h3>Implementation example</h3>
+  <p>Assembling the prompt of Scene 3 is a loop. Today’s chat models take the same content as a list of messages, and the usual layout puts each demonstration in as an earlier user turn and the model’s reply to it.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch03a_examples.py</code> · few-shot prompts as text and as messages</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03a_examples.py#fewshot">def few_shot(system, task, demos, query):
+    """The SYSTEM / DEMO / USER prompt of p. 100 as one string: zero-shot when demos is empty."""
+    parts = [system]
+    for x, y in demos:                                # each demonstration repeats the task, then shows one answer
+        parts.append(f"{task}\nInput: {x}\nOutput: {y}")
+    parts.append(f"{task}\nInput: {query}\nOutput:")  # the user's case ends where the answer should start
+    return "\n\n".join(parts)
+
+
+def few_shot_messages(system, task, demos, query):
+    """The same prompt for a chat model: demonstrations become earlier user/assistant turns."""
+    msgs = [{"role": "system", "content": system}]
+    for x, y in demos:
+        msgs += [{"role": "user", "content": f"{task}\nInput: {x}"},
+                 {"role": "assistant", "content": f"Output: {y}"}]
+    msgs.append({"role": "user", "content": f"{task}\nInput: {query}"})
+    return msgs</pre>
+  <p>What the model reads is the messages flattened into one string with role markers. For Qwen models that is ChatML:</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch03a_examples.py</code> · rendering messages</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03a_examples.py#chat">def render_chatml(messages, add_generation_prompt=True):
+    """What a chat model actually reads: the messages flattened with role markers (ChatML, used by Qwen).
+
+    In practice call tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True),
+    which runs the Jinja template shipped with the model. Every model family has its own markers.
+    """
+    out = "".join(f"&lt;|im_start|&gt;{m['role']}\n{m['content']}&lt;|im_end|&gt;\n" for m in messages)
+    if add_generation_prompt:
+        out += "&lt;|im_start|&gt;assistant\n"               # the model's turn: generation starts here
+    return out</pre>
+  <p class="src" id="src-chat">The self-test checks this function character for character against Qwen2.5-0.5B-Instruct’s own <code>apply_chat_template</code> and against the Qwen3 output stored by the GPU run. Log: <code>data/ch03a-examples-2026-11-29.txt</code>.</p>
+  <p>The hard part is choosing the demonstrations. Which examples, how many, in what order and with what label balance all move the result (the measured figures here and in 3.1.3), and the usual practical answer is to retrieve demonstrations similar to the input from a labelled pool (Liu et al., 2022) and to validate the prompt on held-out data like any other hyperparameter.</p>
+</section>
+
+<!-- ============================================================ 3.1.3 -->
+<section id="s313">
+  <h2><span class="sec">3.1.3 · book pp. 101–105 · PDF pp. 108–112</span>Prompt engineering strategies</h2>
+  <p>Prompt design is empirical: many prompts can do a task and finding a good one takes trials. The book offers four principles, each with before-and-after prompts.</p>
+  <figure id="s-strategies" class="wide"><figcaption><b>Scene 5</b>Four ways to improve a prompt</figcaption></figure>
+  <ul>
+    <li><b>Describe the task as clearly as possible.</b> “Tell me about climate change” can be answered in many ways that may not match what you wanted. Naming the topics, the audience (a 10-year-old) and a length limit (500 words) removes the guessing.</li>
+    <li><b>Guide the model to think.</b> Kojima et al. (2022) found that appending “Let’s think step by step” improved results on several reasoning tasks. A prompt can also prescribe the steps (interpret the problem, choose a strategy, calculate, review), or spread the thinking over more than one round, as in the next scene.</li>
+    <li><b>Provide reference information.</b> Demonstrations are one kind; any relevant text is another. In retrieval-augmented generation (RAG) an information-retrieval system finds text for the query, and the prompt asks for an answer based on it, or, when the text is reliable, based only on it. The book’s second RAG prompt passes a table, one record per row.</li>
+    <li><b>Pay attention to prompt formats.</b> Small changes, including the order of sentences, can change the output. Fields, delimiters (“the input text is delimited by double quotes”), XML tags and code-like layouts such as “[English] = [I have an apple.]” make prompts easier to read and less ambiguous.</li>
+  </ul>
+  <figure id="s-rounds" class="wide"><figcaption><b>Scene 6</b>Thinking in two rounds: solve, then check</figcaption></figure>
+  <p>The book closes the list by pointing to OpenAI’s prompt-engineering guide and to practice: everyone ends up with their own methods. The claim about format and order can be measured. I took one set of four demonstrations (the first random set containing all three labels: <span id="fx4"></span>), and ran the 300 tweets with the demonstrations in all 24 orders, and then in four formats: the book’s cloze, “Input: … / Output: …” as on p. 100, the code-like “[Text] = [ … ]” of p. 105, and arrows as on p. 101.</p>
+  <figure id="w-order" class="widget wide"><figcaption><b>Measured</b>The same four demonstrations, in 24 orders and in 4 formats</figcaption></figure>
+  <p id="p-order">On these two models the order matters little: the 24 orders span 59.0–62.7% for the base model and 58.0–61.7% for the post-trained one. The format matters more. The base model ranges from 55.3% with the code-like layout to 60.7% with the book’s cloze, the post-trained one from 54.7% (code-like) to 60.0% (Input/Output), so the best format is not the same for the two. Most of the change is in which label gets predicted: with the code-like layout the post-trained model calls 181 of the 300 tweets neutral, against 129 with the book’s. For scale, one accuracy on 300 tweets has a sampling standard error of about 2.8 points. Every condition here is tested on the same tweets, which makes differences between them less noisy than that, but I did not test them pairwise, so read the ranges as what to expect from such choices, not as rankings. They are far smaller than the spreads reported for older models (Since the book).</p>
+</section>
+
+<!-- ============================================================ 3.1.4 -->
+<section id="s314">
+  <h2><span class="sec">3.1.4 · book pp. 106–115 · PDF pp. 113–122</span>More examples</h2>
+  <p>The section ends with prompts for the standard NLP tasks. The book’s purpose is to show how a task is recast as text to be continued, not to give the best prompt for any of them. Taken apart, every one has the same three parts: an <span class="c-x">instruction or context <b>c</b></span>, the <span class="c-x">user’s input <b>z</b></span>, and a place for the <span class="c-y">output <b>y</b></span>. Chapter 3’s notation for a prompt is <b>x</b> = (<b>c</b>, <b>z</b>).</p>
+  <figure id="w-gallery" class="widget wide"><figcaption><b>Explore</b>The prompts of 3.1.4, taken apart</figcaption></figure>
+
+  <h3>Text classification (3.1.4.1, pp. 106–108)</h3>
+  <p>The book uses polarity: classify a text as positive, negative or neutral. Asked plainly, a model may answer “The polarity of the text can be classified as negative”: correct, but a sentence. Models generate text, so classification needs a second step that maps the text onto a label, which the book calls <b>label mapping</b>. Usually a search for the label word is enough; sometimes the model uses other words and the mapping is hard. Two remedies follow. Rewrite the prompt as a cloze that ends where the label goes, and restrict the next word to the label set Y:</p>
+  <p class="eq">label = arg max<sub><i>y</i> ∈ Y</sub> Pr( <i>y</i> | <span class="c-x"><b>x</b></span> )<span class="no">(3.1)</span></p>
+  <p>or constrain the answer in the instruction (“Just answer: positive, negative, or neutral.”). For a new classification problem the book suggests adding definitions of the categories, or demonstrations; for a hard one with labelled data, fine-tuning or a “BERT + classifier” model.</p>
+  <figure id="s-label" class="wide"><figcaption><b>Scene 7</b>Equation (3.1) on the book’s sentence, measured</figcaption></figure>
+  <p>Over the 300 tweets, the ways of reading out a label compare as follows.</p>
+  <div class="note box">
+    <span class="tag">Measured · 300 tweets, 100 per class · zero-shot · greedy decoding · 2026-11-29</span>
+    <div class="tablewrap" id="t-readout"></div>
+    <p class="src">Chance is 33.3%. “Free”: greedy generation of up to 40 tokens. Label mapping takes the label word that appears first; “no label word” replies count as wrong. Logs: <code>data/ch03a-prompting-2026-11-29.txt</code>, <code>data/ch03a-symbols-2026-11-29.txt</code>.</p>
+    <p>Three things stand out. The cloze read out with equation (3.1) always yields a label and is at or near the top for both models. Free generation works only in a form the model expects: the base model answers the “Just answer” prompt with a sentence (“The polarity of the text is positive.”) 90% of the time, so only label mapping rescues it; the post-trained model, given plain text without its chat template, mostly restates the tweet, and the same question inside its chat template gets a bare label every time. And the category definitions of p. 108 give 64.3% against 61.7% on the base model and 54.7% against 58.0% on the post-trained one (both shifts are close to the ~2.8-point sampling standard error on 300 tweets and were not tested pairwise), with the post-trained model predicting neutral for 141 of the 300 tweets.</p>
+  </div>
+  <h3>Implementation example</h3>
+  <p>Equation (3.1) with a Hugging Face model. Scoring a label as a continuation of the prompt handles labels of several tokens, and returns a probability for every label, which a plain argmax over the next token does not.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch03a_examples.py</code> · scoring label words</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03a_examples.py#label_scores">def label_probs(model, tok, prompt, labels):
+    """Equation (3.1): score each label word y in Y as a continuation of the prompt x;
+    take the arg max.
+
+    Returns Pr(y | x) for every y (not renormalised) and the label with the highest one. A label of
+    several tokens gets the sum of its tokens' log-probabilities (the chain rule), so it is not favoured
+    or penalised for being one token.
+    """
+    import torch
+    p = tok(prompt, add_special_tokens=False).input_ids
+    logp = []
+    with torch.no_grad():
+        for y in labels:
+            c = tok(" " + y, add_special_tokens=False).input_ids  # as the model would write it
+            x = torch.tensor([p + c])                     # (1, len(p) + len(c))
+            logits = model(x).logits[0, len(p) - 1:-1]    # (len(c), |V|): predicts c
+            lp = torch.log_softmax(logits.float(), dim=-1)
+            logp.append(lp[torch.arange(len(c)), torch.tensor(c)].sum())  # log Pr(c | x)
+    pr = torch.stack(logp).exp()
+    return {y: float(v) for y, v in zip(labels, pr)}, labels[int(pr.argmax())]</pre>
+  <p class="src" id="src-label"></p>
+  <p>The engineering is in the details this hides: the label must be tokenized exactly as it would appear after the prompt (with or without a leading space, capitalised or not), probabilities of labels with different numbers of tokens are not directly comparable without care, and the label words carry the model’s prior. Zhao et al. (2021) showed that a model’s bias toward some labels, and toward labels that appear late in the prompt, shifts accuracy a lot, and corrected it by measuring the bias on an empty input. Serving engines expose the same idea as constrained decoding (Since the book).</p>
+
+  <h3>Information extraction (3.1.4.2, pp. 108–110)</h3>
+  <p>Information extraction turns unstructured text into structured records: named entities, relations, events. The book starts with person names in a CNN travel article, then all named entities with their types, then the relations between them, and ends with a reusable template whose task description is itself a slot (“extract the keywords”, “extract the key events”, “detect the coreference and anaphoric links”), which works well once a model has been instruction-tuned on extraction.</p>
+  <figure id="s-extract" class="wide"><figcaption><b>Scene 8</b>From free text to records, and from records to relations</figcaption></figure>
+  <h3>Implementation example</h3>
+  <p class="listing-cap"><b>Code</b><code>code/ch03a_examples.py</code> · parsing the reply</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03a_examples.py#parse_entities">LINE = re.compile(r"^\s*\d+\.\s*(.+?)\s+-\s+(.+?)\s*$")       # "1. Tom Jenkins - Person Name"
+
+
+def parse_entities(reply):
+    """Turn the numbered list of p. 109 into records. Lines that do not fit the pattern are dropped."""
+    return [{"entity": m[1], "type": m[2]} for m in map(LINE.match, reply.splitlines()) if m]
+
+
+def parse_entities_json(reply, types=("Person", "Organization", "Location", "Date")):
+    """The robust version: ask for JSON, then check it, so a malformed reply fails here and not downstream."""
+    start, end = reply.find("["), reply.rfind("]")      # tolerate text around the array
+    items = json.loads(reply[start:end + 1])
+    for it in items:
+        if set(it) != {"entity", "type"} or it["type"] not in types:
+            raise ValueError(f"bad record: {it}")
+    return items</pre>
+  <p>The line parser works on the book’s reply and breaks on the first reply that numbers differently, uses a colon, or adds a sentence. Asking for JSON and validating it moves the failure to one place, and current APIs go further and constrain decoding to a JSON schema so a malformed reply cannot be produced. What remains hard is the content: entity boundaries, types the schema did not anticipate, and entities mentioned under several names.</p>
+
+  <h3>Text generation and transformation (3.1.4.3–4, pp. 110–113)</h3>
+  <p>The book divides generation into <b>text completion</b>, continuing a given text (a story from its first sentences, a conversation between a tourist and a taxi driver, a poem to a stated theme and form, a Python function), and <b>text transformation</b>, rewriting a given text (translation, summarisation in at most 50 words, rewriting in a formal tone). The prompts differ from the ones above only in the instruction; the gallery shows each.</p>
+  <div class="note book">
+    <span class="tag">Checked against the book · p. 112</span>
+    <p>The poem prompt asks for a “five-character regulated poem”. A regulated poem (律诗, <i>lüshi</i>) has eight lines; the example output under its title has four lines of five characters, which is the form of a quatrain (绝句, <i>jueju</i>). The illustration shows a model meeting the theme and the line length and missing the form, which is itself a fair picture of how such requirements are met.</p>
+  </div>
+
+  <h3>Question answering (3.1.4.5, pp. 113–115)</h3>
+  <p>The simplest template is a question followed by a blank, or “Question: … Answer: …”. Many tasks can be cast this way, and many benchmarks are. In MMLU (Hendrycks et al., 2021) each item is a multiple-choice question; the book’s example asks for the inverse in the group (ℤ, ∗) with <i>a</i> ∗ <i>b</i> = <i>a</i> + <i>b</i> + 1, and marks (D) (2+<i>a</i>)∗−1.</p>
+  <div class="note box">
+    <span class="tag">Checked · the MMLU item of p. 114</span>
+    <p>The identity <i>e</i> satisfies <i>a</i> + <i>e</i> + 1 = <i>a</i>, so <i>e</i> = −1, and the inverse <i>b</i> of <i>a</i> satisfies <i>a</i> + <i>b</i> + 1 = −1, so <i>b</i> = −<i>a</i> − 2. A search over the integers agrees. Option (D) equals −<i>a</i> − 2 only if its ∗ is ordinary multiplication: (2 + <i>a</i>) × (−1). Read with the group’s own ∗ it is (2 + <i>a</i>) + (−1) + 1 = 2 + <i>a</i>, which is not the inverse. The key is right and the notation is ambiguous; (B) and (C) also give −2 at <i>a</i> = 0, so a model that tests one value can be misled.</p>
+    <p id="p-mmlu">Measured, as the probability of each letter after “Answer:”: Qwen3-1.7B-Base puts 45% on (C), 21% on (B) and 17% each on (A) and (D); the post-trained Qwen3-1.7B puts 92% on (A). Neither picks the key. One item says nothing about either model’s MMLU score; it shows that this item is beyond them zero-shot. Log: <code>data/ch03a-prompting-2026-11-29.txt</code>.</p>
+  </div>
+  <p>GSM8K (Cobbe et al., 2021) has thousands of grade-school word problems with worked solutions in natural language. The book’s two-shot prompt teaches two things at once, the reasoning and the format: each calculation is written as &lt;&lt;8∗2=16&gt;&gt;16, the book’s <b>calculation annotation</b>, and the answer follows ####. Its footnote 4 adds that during prediction a calculator takes over at the “=” of each annotation and computes the left-hand side, to reduce arithmetic errors.</p>
+  <figure id="s-calc" class="wide"><figcaption><b>Scene 9</b>The calculator of footnote 4, step by step</figcaption></figure>
+  <div class="note book">
+    <span class="tag">Checked against GSM8K · p. 114</span>
+    <p>The second demonstration asks “Mary bought six apples … for each that Mary ate, she planted two trees from the remaining ones. How many apples did Mary eat?” and its solution begins “She planted eight trees.” The question never says how many trees she planted, so it cannot be solved as printed. The book copies it exactly from GSM8K’s training set (<code>openai/gsm8k</code>, main, train), where the item has the same gap. The flaw is the dataset’s, and the demonstration still teaches the format.</p>
+  </div>
+  <p>Does the calculator matter? I ran the book’s two-shot prompt on the first 400 problems of GSM8K’s test set, greedy, with the calculator on and off, on two base models. Both conditions use the same generation procedure (generation pauses at every “=” inside an annotation, and the calculator writes the value only when it is switched on), so the problems and the decoding are identical and only the calculator differs.</p>
+  <figure id="w-calc" class="widget wide"><figcaption><b>Measured</b>GSM8K, the book’s two-shot prompt, calculator on and off: one square per problem</figcaption></figure>
+  <p id="p-calc">For Qwen3-0.6B-Base the calculator raises accuracy from 54.0% to 56.0%, +2.0 ± 1.2 points measured problem by problem: 15 problems fixed and 7 broken. Without the calculator this model wrote 1,090 annotations in 360 of the 400 solutions, and 39 of them carry a wrong value. Not every flip is the calculator’s doing. After an injected value the text is tokenized afresh, so the two runs can part even where the values agree. Of the 15 fixed problems, 8 had a wrong value in the calculator-off solution; of the 7 broken, none did. My reading: the calculator itself fixed about 8 problems (2%), and the other flips, 7 each way, are the noise of that re-tokenization. Qwen3-1.7B-Base gains less for a different reason. It mostly ignored the demonstrations’ format, writing annotations in only 28 of 400 solutions (54 annotations, 3 with a wrong value, with the calculator off) and omitting the “####” line in 184 of them (graded instead by “answer is”, else the last number); a calculator cannot serve a model that never calls it. It changed 2 graded outcomes, fixing both (71.75% to 72.25%, i.e., 287/400 to 289/400). The footnote’s claim holds where its premise holds: a model that writes its calculations in the annotated form. Log: <code>data/ch03a-prompting-2026-11-29.txt</code>, section 6.</p>
+  <h3>Implementation example</h3>
+  <p class="listing-cap"><b>Code</b><code>code/ch03a_examples.py</code> · generation with a calculator</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03a_examples.py#calculator">OPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.Div: operator.truediv}
+FINAL = re.compile(r"####\s*(-?[\d,]*\.?\d+)")
+
+
+def calc(expr):
+    """Evaluate + - * / and brackets by walking the syntax tree. Anything else returns None (never eval())."""
+    def ev(n):
+        if isinstance(n, ast.Constant) and isinstance(n.value, (int, float)):
+            return float(n.value)
+        if isinstance(n, ast.BinOp) and type(n.op) in OPS:
+            return OPS[type(n.op)](ev(n.left), ev(n.right))
+        if isinstance(n, ast.UnaryOp) and isinstance(n.op, ast.USub):
+            return -ev(n.operand)
+        raise ValueError("not arithmetic")
+    try:
+        v = ev(ast.parse(expr.replace(",", "").strip(), mode="eval").body)
+    except (SyntaxError, ValueError, ZeroDivisionError):
+        return None
+    return str(int(round(v))) if abs(v - round(v)) &lt; 1e-9 else f"{v:.4f}".rstrip("0").rstrip(".")
+
+
+def generate_with_calculator(lm, prompt, use_calc=True, max_steps=400):
+    """Footnote 4 of p. 115: when the model writes '=' inside &lt;&lt; &gt;&gt;, the calculator writes the value."""
+    text = ""
+    for _ in range(max_steps):
+        chunk = lm(prompt + text)                     # the model's next token (here: a word or so)
+        if chunk is None:
+            break
+        text += chunk
+        inside = text.rfind("&lt;&lt;") &gt; text.rfind("&gt;&gt;")  # an annotation is open
+        if use_calc and inside and text.endswith("="):
+            value = calc(text[text.rfind("&lt;&lt;") + 2:-1])
+            if value is not None:
+                text += value + "&gt;&gt;"                  # the model continues after the closed annotation
+        if FINAL.search(text) and text.endswith("\n"):
+            break
+    return text</pre>
+  <p class="src" id="src-calc"></p>
+  <p>Never pass model output to <code>eval</code>: the calculator above walks the syntax tree and accepts four operators on numbers. The real difficulty is in the loop, not the arithmetic. A batched generator has to pause one sequence while the others keep going, and the text it resumes from must tokenize the way the model expects. Cobbe et al. (2021) used this mechanism when sampling GSM8K solutions; Toolformer (Schick et al., 2023) taught a model to insert such calls itself, and today’s function-calling interfaces generalise it to any tool (Section 3.2).</p>
+</section>
+
+<!-- ============================================================ since -->
+<section id="since">
+  <h2><span class="sec">Beyond the book · written 2026-11</span>Since the book</h2>
+  <p>The section dates from mid-2025 and its principles stand. What has changed is the plumbing around prompts and the evidence about how much their wording matters. Author and year are given for each claim; where a sentence is my reading rather than an established result, it says so.</p>
+
+  <h3>The system prompt is a channel, and the template is code</h3>
+  <p>The book’s SYSTEM, DEMO and USER fields are now roles in a message list, and each model family ships a chat template (a Jinja program in its tokenizer files) that turns messages into the token stream the model was post-trained on. The format descends from OpenAI’s ChatML (2023). Two details from this page’s checks show why the template is worth reading rather than assuming: Qwen2.5’s template inserts its own system message, “You are Qwen, created by Alibaba Cloud. You are a helpful assistant.”, whenever none is given, and Qwen3’s adds an empty reasoning block when thinking is switched off. Here are the three-shot messages of Scene 3 as Qwen3-1.7B receives them:</p>
+  <pre class="tmpl" id="t-chat"></pre>
+  <p>Models are also trained to rank these channels. OpenAI’s instruction hierarchy (Wallace et al., 2024) trains a model to prefer system instructions over conflicting user text, and user text over text found in tool outputs or retrieved documents, the defence the book’s RAG prompts would need against injected instructions.</p>
+
+  <h3>Structured outputs replace label mapping</h3>
+  <p>The book’s label mapping and the parsing of Scene 8 are now usually replaced by constrained decoding: at each step, tokens that would break a grammar or a JSON schema are masked out before sampling, which is equation (3.1) applied at every position. Open implementations include Outlines (Willard &amp; Louf, 2023), llama.cpp’s GBNF grammars and XGrammar (Dong et al., 2024); OpenAI’s Structured Outputs (August 2024) and other hosted APIs guarantee schema-valid JSON. One caution, from Tam et al. (2024): forcing a strict format can lower reasoning accuracy compared with letting the model answer freely and parsing afterwards. Decoding under constraints belongs to Chapter 5.</p>
+
+  <h3>Many-shot in-context learning</h3>
+  <p>With context windows of a million tokens, “few” is no longer the limit. Agarwal et al. (2024) used hundreds to thousands of demonstrations with Gemini 1.5 Pro and found gains across many tasks, including tasks where many demonstrations override the model’s pre-training biases; Bertsch et al. (2024) found that with enough demonstrations, the choice of which ones matters less. On this page’s small models, 16 real-label demonstrations added nothing to a task the models already knew, and taught a meaningless label mapping only partly; I did not test larger <i>k</i>.</p>
+
+  <h3>How sensitive are prompts now?</h3>
+  <p>The book’s warning that small changes of format change results has been quantified. Lu et al. (2022) found that the order of the same demonstrations could move accuracy from near chance to near the best. Zhao et al. (2021) traced much of this to biases toward frequent and recent labels. Sclar et al. (2024) measured spreads of up to 76 accuracy points from formatting alone (separators, casing, spacing) in LLaMA-2-13B, and Mizrahi et al. (2024) argued that benchmarks should therefore report results over several prompts. Min et al. (2022) found that what demonstrations mostly convey is the label space and the format, with correct labels mattering surprisingly little; Wei et al. (2023) found that larger models can follow flipped or meaningless labels, which smaller ones cannot. My reading of the current state: instruction tuning and preference training have made frontier models much less sensitive to wording than the models these papers studied, but not insensitive, which is why the measured spreads on this page (two 1.7B models) are best read as a floor on what to check, not as a property of large models.</p>
+
+  <h3>Other changes</h3>
+  <ul>
+    <li><b>“Let’s think step by step” is built in.</b> Reasoning models (OpenAI o1, 2024; DeepSeek-R1, Guo et al., 2025) are trained to produce long chains of thought without being asked, and for them prescribing steps in the prompt is often unnecessary. Section 3.2 and Chapter 5 return to this.</li>
+    <li><b>Prompt caching.</b> Hosted APIs cache the processed prefix of a prompt (Anthropic and OpenAI, both 2024), so a fixed instruction and fixed demonstrations placed first are paid for once. The book’s layout, fixed context then variable input, is also the cache-friendly one.</li>
+    <li><b>The benchmarks in 3.1.4.5 are saturated and imperfect.</b> Frontier models score above 90% on GSM8K and MMLU; Zhang et al. (2024) built GSM1k to test for contamination and found drops of up to 13 points for some models, and Gema et al. (2024) estimated from a re-annotated sample that about 6.5% of MMLU questions contain errors, with much higher rates in some subjects. MMLU-Pro (Wang et al., 2024) and harder mathematics sets have taken over. The two flawed items checked on this page are small instances of the same problem.</li>
+  </ul>
+</section>
+
+<!-- ============================================================ recap -->
+<section id="lines">
+  <h2><span class="sec">Recap</span>The section in seven lines</h2>
+  <ol>
+    <li>A prompt is the model’s input <b>x</b>; the model is fixed, so prompting is the choice of <b>x</b>.</li>
+    <li>Prompts are built from templates: text with slots, in plain, name:content or attribute layouts, often opened by system information.</li>
+    <li>In-context learning puts demonstrations in the prompt: zero-, one-, few-shot. The weights never change.</li>
+    <li>Demonstrations teach most when the task is new to the model; on a task it already knows they mainly fix the format.</li>
+    <li>Be specific, ask for steps or several rounds, supply reference text, and choose a clear format; order and format move results.</li>
+    <li>Classification by a generator needs label mapping, or a cloze with arg max over the label words, equation (3.1).</li>
+    <li>Every NLP task in 3.1.4 is instruction + input + a place for the output; GSM8K adds a format for calculations that a calculator can serve.</li>
+  </ol>
+</section>
+
+<footer class="end">
+  <p>Companion to Section 3.1 of Tong Xiao and Jingbo Zhu, <i>Foundations of Large Language Models</i> (arXiv:2501.09223v2, June 2025, CC BY-NC 4.0). The text paraphrases the book; prompts are quoted from it where a scene or figure needs them. Measurements: <code>checks/ch03a_prompting.py</code> and <code>checks/ch03a_symbols.py</code> (torch 2.15, transformers 5.24, one RTX 5080), and <code>checks/ch03a_numbers.py</code>; examples: <code>code/ch03a_examples.py</code>. 2026-11-29.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/ch03a-data.js"></script>
+<script src="assets/ch03a.js"></script>
+<script src="assets/ch03a-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

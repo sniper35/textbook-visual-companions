@@ -1,0 +1,31 @@
+== 1. The pattern of p. 101: (a + b) / (a x b) ==
+   12   5: (17)/(60) = 17/60 = 0.283333; rounded to 3 places 0.283, truncated 0.283; printed 0.283  ok
+    3   1: (4)/(3) = 4/3 = 1.333333; rounded to 2 places 1.33, truncated 1.33; printed 1.33  ok
+   -9   4: (-5)/(-36) = 5/36 = 0.138889; rounded to 3 places 0.139, truncated 0.138; printed 0.138  DIFFERS: the printed value is truncated
+   15  15: (30)/(225) = 2/15 = 0.133333; rounded to 3 places 0.133, truncated 0.133; printed 0.133  ok
+  the user's case 19 73: (92)/(1387) = 0.066330 -> 0.0663
+
+== 2. The MMLU question of p. 114: a * b = a + b + 1 on the integers ==
+  identity by search over -50..50: e = -1 (algebra: a + e + 1 = a)
+  inverse by search for a in -20..20: b = -a - 2 every time (algebra: a + b + 1 = -1)
+  a = 0: inverse -2; options A = 0, B = -2, C = -2, D as (2+a) times -1 = -2, D as (2+a) * (-1) in the group = 2
+  a = 1: inverse -3; options A = 0, B = -2, C = -1, D as (2+a) times -1 = -3, D as (2+a) * (-1) in the group = 3
+  a = 5: inverse -7; options A = 0, B = -2, C = 3, D as (2+a) times -1 = -7, D as (2+a) * (-1) in the group = 7
+  D is the inverse when * in the option means ordinary multiplication; read as the group operation it is 2 + a,
+  which is not the inverse. As formulas in a, (A) equals -a - 2 only at a = -2, (B) and (C) only at a = 0.
+  The book's underlined D is MMLU's key.
+
+== 3. GSM8K, p. 114: every annotation recomputed ==
+  Jerry (demo): 5 annotations, 0 wrong
+  Mary (demo): 2 annotations, 0 wrong
+  Boris (the model's answer): 4 annotations, 0 wrong
+  Boris: 100 - 10 = 90 apples for Boris, 100 - 23 + 10 = 87 for Beck, 90 - 87 = 3. GSM8K's key is 3.
+  Mary: the demonstration's question never says how many trees she planted, yet its solution starts
+  'She planted eight trees'. The item is printed exactly as it is in GSM8K's training set
+  (openai/gsm8k, main, train), so the flaw is the dataset's, copied faithfully by the book.
+
+== 3b. The task line that p. 100 repeats in every demonstration, in Qwen3 tokens ==
+  'You will be provided with a sentence in English. The task is to output the correct sentence.' + newline: 19 tokens
+
+folded ch03a-prompting.json (2 models) into assets/ch03a-data.js
+folded ch03a-symbols.json into assets/ch03a-data.js

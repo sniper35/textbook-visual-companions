@@ -1,0 +1,17 @@
+Chapter 3 runnable PyTorch examples (Apple M3 Max arm64 CPU)
+PyTorch 2.15.0, device=cpu
+------------------------------------------------------------------------
+[PASS] TP=4 MLP (fp32): max_rel_err=6.363e-07 <= 1e-05 (fwd=4.93e-07, dx=6.36e-07, dw1=0.00e+00, dw2=0.00e+00)
+[PASS] TP=4 MLP (fp64): max_rel_err=9.338e-16 <= 1e-12 (fwd=9.34e-16, dx=8.48e-16, dw1=0.00e+00, dw2=0.00e+00)
+[PASS] GQA TP=4, n_heads=8, n_kv=4 (unique KV) (fp32): max_rel_err=5.380e-07 <= 1e-05 (fwd=3.00e-07, dwk=3.18e-07, dwv=1.97e-07)
+[PASS] GQA TP=4, n_heads=8, n_kv=4 (unique KV) (fp64): max_rel_err=3.404e-16 <= 1e-12 (fwd=3.40e-16, dwk=0.00e+00, dwv=0.00e+00)
+[PASS] GQA TP=8, n_heads=8, n_kv=2 (4x KV replication) (fp32): max_rel_err=6.783e-07 <= 1e-05 (fwd=4.11e-07, dwk=6.78e-07, dwv=3.71e-07)
+[PASS] GQA TP=8, n_heads=8, n_kv=2 (4x KV replication) (fp64): max_rel_err=6.077e-16 <= 1e-12 (fwd=3.68e-16, dwk=4.94e-16, dwv=6.08e-16)
+[PASS] TP+SP=4 MLP block (fp32): synced max_rel_err=3.544e-07 <= 1e-05; unsynced rank-0 dLN_w rel_err=1.107 (proves AllReduce needed)
+[PASS] TP+SP=4 MLP block (fp64): synced max_rel_err=8.481e-16 <= 1e-12; unsynced rank-0 dLN_w rel_err=0.580 (proves AllReduce needed)
+[PASS] BF16 saved_tensors_hooks (rank 0, b=2, s=256, h=512, d_ff=2048, tp=4):
+       Vanilla TP saved = 2,361,344 B (9.0078 sbh)
+       TP + SP    saved = 1,376,768 B (5.2520 sbh)
+       Exact reduction  = 984,576 B (41.70%, 1.72x smaller), matches analytical 5*(1-1/tp)*sbh + LN stats identically
+------------------------------------------------------------------------
+All Chapter 3 PyTorch implementation self-tests passed.

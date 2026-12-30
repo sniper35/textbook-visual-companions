@@ -1,0 +1,745 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>How to Scale Your Model · Chapter 4 Companion</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+  .sel-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 6px 12px; margin-bottom: 8px; }
+  .sel-grid label { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 12.5px; }
+  .sel-grid select { background: #141824; color: #e6eaf2; border: 1px solid #2c3347; border-radius: 4px; padding: 2px 6px; font-family: var(--mono); font-size: 12px; }
+  .chk-row { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; font-size: 12.5px; margin: 6px 0; }
+  .chk-row label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+  .ex-chart { width: 100%; max-width: 620px; height: auto; display: block; margin: 12px auto; }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>Scaling TPUs</b> · Chapter 4</a>
+  <nav aria-label="Sections">
+    <a href="#s41"><span>4.1</span>Counting dots</a>
+    <a href="#s42"><span>4.2</span>Architecture</a>
+    <a href="#s43"><span>4.3</span>Global FLOPs</a>
+    <a href="#s44"><span>4.4</span>MoE, Remat, KV</a>
+    <a href="#s45"><span>4.5</span>Takeaways</a>
+    <a href="#s47"><span>4.7</span>Flash Attn</a>
+    <a href="#since"><span>+</span>Since the book</a>
+    <a href="#exercises"><span>?</span>Exercises</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Jacob Austin, Sholto Douglas, Roy Frostig et al., How to Scale Your Model (Google DeepMind, 2025) · Chapter 4 · book pp. 41–50 · PDF pp. 42–51</p>
+  <h1>Transformers</h1>
+  <p class="lede">Every systems decision in Chapters 5 through 10 rests on exact accounting for the Transformer block: how many floating-point operations each matrix multiplication burns in forward and reverse mode, how many bytes its weights, activations, and KV caches occupy in HBM, when quadratic self-attention overtakes linear projections, and how Mixture of Experts, gradient checkpointing, and Flash Attention reshape those trade-offs.</p>
+  <p class="thesis"><span class="c-n">FLOPs<sub>train</sub></span> &approx; <span class="c-u">6 &middot; <i>N</i><sub>params</sub> &middot; <i>N</i><sub>tokens</sub></span> + <span class="c-bad">12 <i>L B T</i><sup>2</sup> <i>N H</i></span>, &nbsp;&nbsp; <span class="c-bad">Attn / Matmul</span> = <span class="fr"><span><i>T</i></span><span>8 <i>D</i></span></span> &nbsp;(<i>F</i> = 4<i>D</i>, <i>NH</i> = <i>D</i>), &nbsp;&nbsp; <span class="c-t">KV</span> = 2 <i>S L K H</i> &middot; <i>b</i>
+    <small>Under the canonical gated-MLP MHA assumptions (<i>F</i> = 4<i>D</i>, <i>NH</i> = <i>D</i>), linear projections dominate training compute until sequence length exceeds <i>T</i> = 8<i>D</i>, while inference memory is governed by the KV cache tensor [2, <i>S</i>, <i>L</i>, <i>K</i>, <i>H</i>] and on-chip tiling in Flash Attention.</small></p>
+  <p>Every scene can be played, stepped, or scrubbed. Colours: <span class="c-n">green for compute-bound scaling, peak FLOPs/s <i>C</i>, reduced outputs, and backward &part;<i>L</i>/&part;<i>A</i></span>, <span class="c-bad">red for bandwidth-bound regions, contracting dimensions, and quadratic attention cost</span>, <span class="c-u">purple for weight matrices (<i>W</i><sub><i>Q</i></sub>, <i>W</i><sub><i>K</i></sub>, <i>W</i><sub><i>V</i></sub>, <i>W</i><sub><i>O</i></sub>, <i>W</i><sub>in1</sub>, <i>W</i><sub>in2</sub>, <i>W</i><sub>out</sub>)</span>, <span class="c-q">blue for activations (<i>X</i>, <i>Q</i>, <i>K</i>, <i>V</i>), batching dimensions, and backward &part;<i>L</i>/&part;<i>B</i></span>, <span class="c-h">orange for forward compute blocks and MoE AllToAll collectives</span>, <span class="c-t">teal for on-chip SRAM/VMEM scratchpads and KV caches</span>, <span class="c-r">gold for roofline ridge points, parity thresholds, and Pareto curves</span>, <span class="c-pi">maroon for saved activation memory walls</span>, and <span class="c-a">yellow for active tiles, routers, and selected operating points</span>.</p>
+  <div class="note box"><span class="tag">Where the numbers come from</span><p>Every formula, architecture table, gradient-checkpointing comparison, Flash Attention equivalence test, and worked exercise on this page is verified deterministically by <code>checks/ch04_checks.py</code> (log: <code>data/ch04-checks-2026-12-20.txt</code>) and <code>code/ch04_examples.py</code> (log: <code>data/ch04-examples-2026-12-20.txt</code>) locally on <b>Apple M3 Max (arm64)</b> using Python 3.13, NumPy 2.5.5, and JAX 0.12.1 on CPU. Reverse-mode gradients, StableHLO <code>dot</code> counts under <code>jax.checkpoint</code>, tiled online-softmax Flash Attention, and the Flash VJP contraction identity execute for real in JAX and NumPy. Hardware HBM bandwidths and TPU v5e/H800 peak FLOPs/s are analytical figures from the Chapter 2 spec table (book p. 19) and Exercise 4.7 spec sheet; no physical Cloud TPU or H800 cluster exists in this local environment.</p></div>
+  <ol class="roadmap">
+    <li><a href="#s41"><span class="n">4.1</span><span>Counting dots and forward vs reverse FLOPs<small>General einsum contraction rule, cubic vs quadratic scaling, and exact 2:4:6 VJP accounting verified via <code>jax.grad</code></small></span></a></li>
+    <li><a href="#s42"><span class="n">4.2</span><span>Transformer accounting and layer anatomy<small>Book Figure 8 decoder layer, single-letter tensor shapes, gated MLPs (SwiGLU/GeGLU), and MHA vs GQA vs MQA</small></span></a></li>
+    <li><a href="#s43"><span class="n">4.3</span><span>Global FLOPs, parameters, and the <i>T</i> = 8<i>D</i> crossover<small>Per-layer tables, the 6<i>NT</i> rule, exact attention-to-matmul parity, and an interactive Transformer accounting explorer</small></span></a></li>
+    <li><a href="#s44"><span class="n">4.4</span><span>MoE, gradient checkpointing, and KV caching<small>Book Figure 9 sparse routing and dual AllToAll, 83.9 TB vs 4.19 TB rematerialization, and 8 GiB to 128 MiB KV compression</small></span></a></li>
+    <li><a href="#s45"><span class="n">4.5</span><span>Key takeaways and real architecture atlas<small>Summary table and exact accounting for LLaMA-3-8B, LLaMA-3-70B, Gemma-2-27B, and Mixtral-8&times;7B</small></span></a></li>
+    <li><a href="#s47"><span class="n">4.7</span><span>Appendix A: Flash Attention and VJP locality<small>SRAM/VMEM block tiling, online softmax chunk merging, HBM I/O calculator, and the <i>dO</i> &middot; <i>O</i> backward identity</small></span></a></li>
+    <li><a href="#exercises"><span class="n">4.6</span><span>Worked problems (Exercises 4.1 to 4.7)<small>All seven exercises solved from first principles with folded answers and Chapter 12 cross-checks</small></span></a></li>
+  </ol>
+</header>
+
+<section id="s41">
+  <h2><span class="sec">4.1 · book pp. 41–42 · PDF pp. 42–43</span>Counting dots and reverse-mode FLOPs</h2>
+  <p>Transformer runtime is dominated by tensor contractions. Start from vectors <i>x</i>, <i>y</i> &isin; &Ropf;<sup><i>P</i></sup> and matrices <i>A</i> &isin; &Ropf;<sup><i>N</i>&times;<i>P</i></sup>, <i>B</i> &isin; &Ropf;<sup><i>P</i>&times;<i>M</i></sup>. One dot product <i>x</i> &middot; <i>y</i> performs <i>P</i> multiplications and <i>P</i> additions (2<i>P</i> floating-point operations in the standard FMA accounting convention). A matrix-vector product <i>Ax</i> runs <i>N</i> dot products for 2<i>NP</i> FLOPs, and a matrix-matrix product <i>AB</i> runs <i>M</i> matrix-vector products for <b>2<i>NPM</i> FLOPs</b> while transferring only <i>NP</i> + <i>PM</i> input elements (plus <i>NM</i> output elements).</p>
+  <p>For higher-dimensional tensor contractions <i>C</i>[<i>c</i><sub>0</sub>, &hellip;, <i>c</i><sub><i>r</i></sub>] &middot; <i>D</i>[<i>d</i><sub>0</sub>, &hellip;, <i>d</i><sub><i>s</i></sub>], every axis shared between both operands is either a <span class="c-q"><b>batching dimension</b></span> (if it survives in the output) or a <span class="c-bad"><b>contracting dimension</b></span> (if it is summed out). The exact FLOP count is twice the product of all distinct axes, counting each batching and contracting axis once:</p>
+  <p class="eq">FLOPs(<i>C</i> &middot; <i>D</i>) = 2 &middot; (&Pi;<sub><i>i</i></sub> <i>c</i><sub><i>i</i></sub>) &middot; (&Pi;<sub><i>d</i><sub><i>j</i></sub> &notin; BATCH, <i>d</i><sub><i>j</i></sub> &notin; CONTRACT</sub> <i>d</i><sub><i>j</i></sub>).</p>
+  <p>For the book's example <i>C</i>[<span class="c-q"><i>G, H</i></span>, <i>I, J</i>, <span class="c-bad"><i>K, L</i></span>] &middot; <i>D</i>[<span class="c-q"><i>G, H</i></span>, <i>M, N</i>, <span class="c-bad"><i>K, L</i></span>] &rarr; [<span class="c-q"><i>G, H</i></span>, <i>I, J, M, N</i>], the cost is 2<i>GHIJMNKL</i> (verified by explicit axis enumeration in <code>checks/ch04_checks.py</code>: 725,760 FLOPs for <i>G</i>=2, <i>H</i>=3, <i>I</i>=4, <i>J</i>=5, <i>K</i>=6, <i>L</i>=7, <i>M</i>=8, <i>N</i>=9). Note two hypotheses: an axis is a batching dimension only when it appears in both inputs and the output, and the leading factor of 2 disappears when there are zero contracting dimensions (an elementwise product such as <i>A</i><sub>1</sub> * <i>A</i><sub>2</sub> costs 1 FLOP per output scalar).</p>
+  <p>Crucially, for a square <i>N</i> &times; <i>N</i> matrix multiplication in <code>bfloat16</code> (2 bytes/element), compute scales cubically as 2<i>N</i><sup>3</sup> while data movement scales quadratically as 6<i>N</i><sup>2</sup> bytes (reading <i>A</i>, <i>B</i> and writing <i>C</i>), yielding arithmetic intensity <i>I</i> = <i>N</i> / 3. Scaling up matrix width therefore drives matmuls straight past the hardware ridge point (243 FLOPs/byte on TPU v5e at <i>N</i> &gt; 730) into compute saturation, explaining why scalable deep learning architectures maximize dense matrix multiplications.</p>
+
+  <div class="tablewrap">
+    <table class="data">
+      <thead><tr><th>Operation</th><th>Input Shapes</th><th>FLOPs</th><th>Input Elements</th><th>Scaling (Square <i>N</i>)</th></tr></thead>
+      <tbody>
+        <tr><td>Dot product <i>x</i> &middot; <i>y</i></td><td>[<i>P</i>], [<i>P</i>]</td><td>2<i>P</i></td><td>2<i>P</i></td><td><i>O</i>(<i>N</i>) / <i>O</i>(<i>N</i>)</td></tr>
+        <tr><td>Matvec <i>Ax</i></td><td>[<i>N, P</i>], [<i>P</i>]</td><td>2<i>NP</i></td><td><i>NP</i> + <i>P</i></td><td><i>O</i>(<i>N</i><sup>2</sup>) / <i>O</i>(<i>N</i><sup>2</sup>)</td></tr>
+        <tr><td>Matmul <i>AB</i></td><td>[<i>N, P</i>], [<i>P, M</i>]</td><td>2<i>NPM</i></td><td><i>NP</i> + <i>PM</i></td><td><i>O</i>(<i>N</i><sup>3</sup>) / <i>O</i>(<i>N</i><sup>2</sup>)</td></tr>
+        <tr><td>General contraction</td><td>[<i>c</i><sub>0</sub>&hellip;<i>c</i><sub><i>r</i></sub>], [<i>d</i><sub>0</sub>&hellip;<i>d</i><sub><i>s</i></sub>]</td><td>2 &Pi;<i>c</i><sub><i>i</i></sub> &middot; &Pi;<sub>free</sub><i>d</i><sub><i>j</i></sub></td><td>&Pi;<i>c</i><sub><i>i</i></sub> + &Pi;<i>d</i><sub><i>j</i></sub></td><td>Depends on contracted rank</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3 id="s411">4.1.1 Forwards and reverse FLOPs (book pp. 41–42)</h3>
+  <p>During training we need gradients with respect to both the parameter matrix <i>B</i>[<i>P, M</i>] and the input activations <i>A</i>[<i>N, P</i>] (so reverse-mode automatic differentiation can backpropagate into earlier layers). Given the upstream cotangent &part;<i>L</i>/&part;<i>C</i> of shape [<i>N, M</i>] for <i>C</i> = <i>AB</i>, the matrix chain rule produces two reverse-mode matrix multiplications of identical FLOP count:</p>
+  <p class="eq"><span class="c-q"><span class="fr"><span>&part;<i>L</i></span><span>&part;<i>B</i></span></span></span> = <i>A</i><sup>T</sup> <Big>(</Big><span class="fr"><span>&part;<i>L</i></span><span>&part;<i>C</i></span></span><Big>)</Big> &nbsp;[<i>P, N</i>] &middot; [<i>N, M</i>] &rarr; 2<i>NPM</i> FLOPs, &qquad <span class="c-n"><span class="fr"><span>&part;<i>L</i></span><span>&part;<i>A</i></span></span></span> = <Big>(</Big><span class="fr"><span>&part;<i>L</i></span><span>&part;<i>C</i></span></span><Big>)</Big> <i>B</i><sup>T</sup> &nbsp;[<i>N, M</i>] &middot; [<i>M, P</i>] &rarr; 2<i>NPM</i> FLOPs.</p>
+  <p>Adding forward (2<i>NPM</i>) and backward (4<i>NPM</i>) gives <b>6<i>NPM</i> FLOPs</b> per training step, exactly 3&times; the inference cost. Identifying <i>N</i> with the number of tokens and <i>PM</i> with the parameter count of weight matrix <i>B</i> produces the foundational training rule: <b>6 &times; tokens &times; parameters</b>. (Note a minor phrasing quirk on book p. 42, which informally refers to <i>A</i><sup>T</sup>(&part;<i>L</i>/&part;<i>C</i>) as an outer product; technically it is a matrix product contracting over batch dimension <i>N</i>, expressible as a sum of <i>N</i> rank-1 outer products.)</p>
+  <figure id="s-dots-bwd" class="wide"><figcaption><b>Scene 1</b>Counting tensor contractions, cubic vs quadratic intensity scaling, and the code-mapped 2:4:6 forward-backward FLOP split</figcaption></figure>
+
+  <h3>Implementation example</h3>
+  <p class="listing-cap">Executable JAX 0.12.1 verification of forward (2<i>NPM</i>) and analytical reverse-mode matmuls (4<i>NPM</i>) against <code>jax.value_and_grad</code> (<code>code/ch04_examples.py#forward_backward_flops</code>).</p>
+  <pre class="listing" data-lang="py" data-src="code/ch04_examples.py#forward_backward_flops">def verify_matmul_vjp_and_flops(
+    n_batch: int = 32,
+    p_in: int = 64,
+    m_out: int = 48,
+    seed: int = 4,
+) -&gt; dict[str, float]:
+    """Verify forward (2NPM) and backward (4NPM) matmul gradients against jax.grad."""
+    rng = np.random.default_rng(seed)
+    A = jnp.asarray(rng.standard_normal((n_batch, p_in)), dtype=jnp.float32)
+    B = jnp.asarray(rng.standard_normal((p_in, m_out)), dtype=jnp.float32)
+    # Upstream cotangent dL/dC for linear loss L = sum(C * G)
+    G = jnp.asarray(rng.standard_normal((n_batch, m_out)), dtype=jnp.float32)
+
+    def loss_fn(a: jax.Array, b: jax.Array) -&gt; jax.Array:
+        return jnp.sum((a @ b) * G)
+
+    val, (dA_jax, dB_jax) = jax.value_and_grad(loss_fn, argnums=(0, 1))(A, B)
+
+    # Analytical reverse-mode matmuls from Section 4.1.1 (book pp. 41-42):
+    #   dL/dB = A^T @ (dL/dC)  -&gt; [P, N] @ [N, M] = [P, M], cost 2 N P M FLOPs
+    #   dL/dA = (dL/dC) @ B^T  -&gt; [N, M] @ [M, P] = [N, P], cost 2 N P M FLOPs
+    dB_manual = A.T @ G
+    dA_manual = G @ B.T
+
+    err_dA = float(jnp.max(jnp.abs(dA_jax - dA_manual)))
+    err_dB = float(jnp.max(jnp.abs(dB_jax - dB_manual)))
+    fwd_flops = 2 * n_batch * p_in * m_out
+    bwd_flops = 2 * n_batch * p_in * m_out + 2 * n_batch * p_in * m_out
+    return {
+        "loss": float(val),
+        "err_dA": err_dA,
+        "err_dB": err_dB,
+        "fwd_flops": float(fwd_flops),
+        "bwd_flops": float(bwd_flops),
+        "total_flops": float(fwd_flops + bwd_flops),
+        "train_to_fwd_ratio": float((fwd_flops + bwd_flops) / fwd_flops),
+    }</pre>
+  <p>Running <code>code/ch04_examples.py</code> locally on Apple M3 Max CPU (log: <code>data/ch04-examples-2026-12-20.txt</code>) verifies <code>fwd=196,608</code>, <code>bwd=393,216</code>, <code>total=589,824</code> (exact 3.0&times; ratio) with <code>max_err_dA=0.00e+00</code> and <code>max_err_dB=0.00e+00</code> against <code>jax.grad</code>; <code>checks/ch04_checks.py</code> additionally cross-checks both Jacobians against float64 central finite differences to <code>2.92e-09</code>. In real training code, the subtle engineering detail is memory lifecycle: the forward input <i>A</i> must stay alive in HBM until the backward pass reaches &part;<i>L</i>/&part;<i>B</i> = <i>A</i><sup>T</sup>(&part;<i>L</i>/&part;<i>C</i>), creating the activation memory pressure solved by gradient checkpointing in Section 4.4.2.</p>
+</section>
+
+<section id="s42">
+  <h2><span class="sec">4.2 · book pp. 42–43 · PDF pp. 43–44</span>Transformer accounting and layer anatomy</h2>
+  <p>Chapter 4 adopts a compact single-letter naming convention (Book Figure 8, p. 43) so every tensor shape and FLOP formula fits on one line. Each Transformer decoder layer stacks two residual sub-layers: multi-head or grouped-query self-attention followed by a gated MLP, separated by RMSNorm or LayerNorm (and rotary position embeddings, RoPE, applied elementwise to <i>Q</i> and <i>K</i> at negligible <i>O</i>(<i>BTNH</i>) FLOP cost).</p>
+
+  <div class="tablewrap">
+    <table class="data prose">
+      <thead><tr><th>Symbol</th><th>Meaning</th><th>Typical Scale (LLaMA-3-70B)</th><th>Role in Accounting</th></tr></thead>
+      <tbody>
+        <tr><td><i>B</i></td><td>Batch size (sequences in Ch 4 and 7)</td><td>1 to 1,024 sequences</td><td>Linearly scales FLOPs, activations, and KV caches</td></tr>
+        <tr><td><i>L</i></td><td>Number of decoder layers</td><td>80</td><td>Multiplies per-layer weights, FLOPs, and KV cache</td></tr>
+        <tr><td><i>T</i>, <i>S</i></td><td>Query and KV sequence lengths</td><td><i>T</i> = <i>S</i> (prefill/train); <i>T</i> = 1 (decode)</td><td>Linear in projections, quadratic <i>TS</i> in dot-product attention</td></tr>
+        <tr><td><i>V</i></td><td>Vocabulary size</td><td>128,256</td><td>Governs embedding and unembedding <i>DV</i> matrices</td></tr>
+        <tr><td><i>D</i>, <i>F</i></td><td>Model width <i>d</i><sub>model</sub> and MLP width <i>d</i><sub>ff</sub></td><td><i>D</i> = 8,192, <i>F</i> = 28,672 (3.5<i>D</i>)</td><td>Gated MLP holds 3<i>DF</i> parameters per layer</td></tr>
+        <tr><td><i>N</i>, <i>K</i>, <i>H</i>, <i>G</i></td><td>Query heads, KV heads, head dim, group size <i>N</i> // <i>K</i></td><td><i>N</i> = 64, <i>K</i> = 8, <i>H</i> = 128, <i>G</i> = 8</td><td>MHA sets <i>K</i> = <i>N</i>; GQA has <i>K</i> | <i>N</i>; MQA sets <i>K</i> = 1</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <p>Two architectural choices on book p. 43 appear throughout modern LLMs (LLaMA, Gemma, Mixtral, DeepSeek). First, <b>gating einsums</b> (SwiGLU / GeGLU, Shazeer 2020) split the MLP up-projection into two matrices <i>W</i><sub>in1</sub>[<i>D, F</i>] and <i>W</i><sub>in2</sub>[<i>D, F</i>], apply a nonlinearity &sigma; to the first, multiply elementwise, and project back via <i>W</i><sub>out</sub>[<i>F, D</i>]. This raises per-layer MLP parameters from 2<i>DF</i> (ungated) to <b>3<i>DF</i></b> (commonly compensated by setting <i>F</i> &approx; 3.5<i>D</i> or 8<i>D</i>/3 instead of 4<i>D</i>). Second, <b>Grouped Query Attention (GQA)</b> (Ainslie et al., 2023) and <b>Multi-Query Attention (MQA)</b> (Shazeer, 2019) share each key-value head across <i>G</i> = <i>N</i> / <i>K</i> query heads, reshaping <i>Q</i>[<i>B, T, N, H</i>] &rarr; <i>Q</i>[<i>B, T, K, G, H</i>] and shrinking <i>W</i><sub><i>K</i></sub>, <i>W</i><sub><i>V</i></sub>, and the inference KV cache by <i>G</i>&times;.</p>
+  <figure id="s-transformer-block" class="wide"><figcaption><b>Scene 2</b>Redrawn Book Figure 8 decoder layer showing every projection, GQA reshape, residual connection, and gated MLP shape</figcaption></figure>
+</section>
+
+<section id="s43">
+  <h2><span class="sec">4.3 · book pp. 44–45 · PDF pp. 45–46</span>Global FLOPs and parameter calculation</h2>
+  <p>Counting training FLOPs per layer applies the 6&times; matmul rule from Section 4.1.1 to every linear projection and to the two batched dot-product attention contractions. Elementwise activations, norms, and softmax require only lower-order <i>O</i>(<i>BTF</i>), <i>O</i>(<i>BTD</i>), and <i>O</i>(<i>BTSN</i>) operations and are negligible for first-order FLOP budgets (though they remain critical for HBM bandwidth and activation memory).</p>
+
+  <div class="tablewrap">
+    <table class="data">
+      <thead><tr><th>Sub-layer</th><th>Operation (contracting dim in bold)</th><th>Training FLOPs (per layer)</th><th>Parameters (per layer)</th></tr></thead>
+      <tbody>
+        <tr><td>MLP up 1</td><td><i>A</i>[<i>B, T</i>, <b><i>D</i></b>] &middot; <i>W</i><sub>in1</sub>[<b><i>D</i></b>, <i>F</i>]</td><td>6<i>BTDF</i></td><td><i>DF</i></td></tr>
+        <tr><td>MLP up 2</td><td><i>A</i>[<i>B, T</i>, <b><i>D</i></b>] &middot; <i>W</i><sub>in2</sub>[<b><i>D</i></b>, <i>F</i>]</td><td>6<i>BTDF</i></td><td><i>DF</i></td></tr>
+        <tr><td>MLP gate</td><td>&sigma;(<i>A</i><sub>in1</sub>)[<i>B, T, F</i>] * <i>A</i><sub>in2</sub>[<i>B, T, F</i>]</td><td><i>O</i>(<i>BTF</i>)</td><td>0</td></tr>
+        <tr><td>MLP down</td><td><i>A</i>[<i>B, T</i>, <b><i>F</i></b>] &middot; <i>W</i><sub>out</sub>[<b><i>F</i></b>, <i>D</i>]</td><td>6<i>BTDF</i></td><td><i>DF</i></td></tr>
+        <tr><td><b>MLP subtotal</b></td><td>Gated 3-matrix MLP (2<i>DF</i> if ungated)</td><td><b>&approx; 18<i>BTDF</i></b></td><td><b>3<i>DF</i></b></td></tr>
+        <tr><td>Attention Q, O</td><td><i>W</i><sub><i>Q</i></sub>[<i>D, N, H</i>] and <i>W</i><sub><i>O</i></sub>[<i>N, H, D</i>]</td><td>12<i>BTDNH</i></td><td>2<i>DNH</i></td></tr>
+        <tr><td>Attention K, V</td><td><i>W</i><sub><i>K</i></sub>[<i>D, K, H</i>] and <i>W</i><sub><i>V</i></sub>[<i>D, K, H</i>] (MHA: <i>K</i> = <i>N</i>)</td><td>12<i>BTDKH</i> (MHA: 12<i>BTDNH</i>)</td><td>2<i>DKH</i> (MHA: 2<i>DNH</i>)</td></tr>
+        <tr><td><b>QKVO subtotal</b></td><td>All 4 attention projections (MHA / GQA)</td><td><b>12<i>BTDH</i>(<i>N</i> + <i>K</i>)</b> (MHA: 24<i>BTDNH</i>)</td><td><b>2<i>DH</i>(<i>N</i> + <i>K</i>)</b> (MHA: 4<i>DNH</i>)</td></tr>
+        <tr><td>Dot-product <i>Q</i>&middot;<i>K</i></td><td><i>Q</i>[<i>B, T, N</i>, <b><i>H</i></b>] &middot; <i>K</i>[<i>B, S, N</i>, <b><i>H</i></b>]</td><td>6<i>BTSNH</i></td><td>0</td></tr>
+        <tr><td>Softmax</td><td>softmax<sub><i>S</i></sub> <i>L</i>[<i>B, T, S, N</i>]</td><td><i>O</i>(<i>BTSN</i>)</td><td>0</td></tr>
+        <tr><td>Dot-product <i>S</i>&middot;<i>V</i></td><td><i>S</i>[<i>B, T</i>, <b><i>S</i></b>, <i>N</i>] &middot; <i>V</i>[<i>B</i>, <b><i>S</i></b>, <i>N, H</i>]</td><td>6<i>BTSNH</i></td><td>0</td></tr>
+        <tr><td><b>Dot-prod subtotal</b></td><td>Self-attention (<i>S</i> = <i>T</i>; halve if causal mask skips upper triangle)</td><td><b>&approx; 12<i>BT</i><sup>2</sup><i>NH</i></b></td><td><b>0</b></td></tr>
+        <tr><td>Other (once/model)</td><td>LayerNorm/RMSNorm (<i>O</i>(<i>BTD</i>), <i>D</i>); Unembed <i>W</i><sub>unembed</sub>[<i>D, V</i>]</td><td>6<i>BTDV</i> (total, not per-layer)</td><td><i>DV</i> (or 2<i>DV</i> untied)</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <p>Neglecting dot-product attention for shorter sequences, summing the MLP and QKVO matmuls across all <i>L</i> layers (plus unembedding) recovers the famous <b>6<i>NT</i> rule</b>:</p>
+  <p class="eq">FLOPs<sub>matmul/layer</sub> = 18<i>BTDF</i> + 24<i>BTDNH</i> = 6 &middot; (<i>BT</i>) &middot; (3<i>DF</i> + 4<i>DNH</i>) = 6 &middot; <i>N</i><sub>tokens</sub> &middot; <i>N</i><sub>params/layer</sub>.</p>
+  <p>Now restore dot-product attention (12<i>BT</i><sup>2</sup><i>NH</i>) and compare it against per-layer matmul FLOPs under the canonical MHA assumptions <b><i>F</i> = 4<i>D</i></b>, <b><i>NH</i> = <i>D</i></b>, and <b><i>K</i> = <i>N</i></b> (non-causal dense accounting):</p>
+  <p class="eq"><span class="fr"><span>attention FLOPs</span><span>matmul FLOPs</span></span> = <span class="fr"><span>12 <i>B T</i><sup>2</sup> <i>NH</i></span><span>18 <i>B T D F</i> + 24 <i>B T D NH</i></span></span> = <span class="fr"><span>12 <i>B T</i><sup>2</sup> <i>D</i></span><span>72 <i>B T D</i><sup>2</sup> + 24 <i>B T D</i><sup>2</sup></span></span> = <span class="fr"><span>12 <i>B T</i><sup>2</sup> <i>D</i></span><span>96 <i>B T D</i><sup>2</sup></span></span> = <span class="fr"><span><i>T</i></span><span>8 <i>D</i></span></span>.</p>
+  <p>This ratio delivers a counterintuitive scaling takeaway: <b>wider models push the quadratic attention wall farther out</b> because linear projection FLOPs grow as <i>D</i><sup>2</sup> while attention FLOPs grow only as <i>D</i>. Under <i>F</i> = 4<i>D</i> and MHA, attention overtakes matmul FLOPs only once <i>T</i> &gt; 8<i>D</i> (65,536 tokens for <i>D</i> = 8,192, and 36,864 tokens for Gemma-2-27B's width <i>D</i> = 4,608, which the book rounds to ~32k). When a real architecture departs from <i>F</i> = 4<i>D</i> or uses GQA, exact parity generalizes directly to <i>T</i><sub>cross</sub> = (3<i>kDF</i> + 2<i>DH</i>(<i>N</i> + <i>K</i>)) / (2<i>NH</i>): for LLaMA-3-70B (<i>F</i> = 3.5<i>D</i>, GQA <i>G</i> = 8) exact parity is 52,224 tokens, while for Gemma-2-27B (<i>F</i> = 8<i>D</i>) exact parity rises to 69,120 tokens.</p>
+
+  <div class="note book"><span class="tag">Book p. 45 notation slip · verified on PDF p. 46</span><p>In the parenthetical under "General rule of thumb for Transformer FLOPs" on book p. 45, the text writes that unembedding has <code>6BSEV</code> FLOPs and <code>EV</code> parameters, reverting to legacy symbols <i>S</i> (sequence length) and <i>E</i> (embedding width) instead of the chapter's own <i>T</i> and <i>D</i> printed in the table directly above it (<code>6BTDV</code> FLOPs and <code>DV</code> parameters). The two expressions are identical in meaning.</p></div>
+
+  <figure id="s-global-flops" class="wide"><figcaption><b>Scene 3</b>Per-layer FLOPs shares across context lengths and the log-log <i>T</i> / (8<i>D</i>) attention crossover for <i>D</i> = 4,608 vs <i>D</i> = 8,192</figcaption></figure>
+
+  <figure id="w-transformer-calc" class="widget wide">
+    <figcaption><b>Explore</b>Transformer FLOPs, parameter, and KV-cache explorer (supports MHA, GQA, MQA <i>K</i> = 1, MoE, and <i>T</i> = 1 to 128k)</figcaption>
+    <div class="w-head">
+      <div class="btnrow">
+        <button type="button" data-preset="llama3_8b">LLaMA-3-8B</button>
+        <button type="button" data-preset="llama3_70b" class="on">LLaMA-3-70B</button>
+        <button type="button" data-preset="gemma2_27b">Gemma-2-27B</button>
+        <button type="button" data-preset="mixtral_8x7b">Mixtral-8&times;7B</button>
+        <button type="button" data-preset="mqa_long">MQA 64k</button>
+      </div>
+    </div>
+    <div class="w-body">
+      <div class="sel-grid">
+        <label>Layers <i>L</i> <select id="w-tf-L"><option value="16">16</option><option value="32">32</option><option value="46">46</option><option value="64">64</option><option value="80" selected>80</option><option value="128">128</option></select></label>
+        <label>Width <i>D</i> <select id="w-tf-D"><option value="2048">2048</option><option value="4096">4096</option><option value="4608">4608</option><option value="8192" selected>8192</option><option value="16384">16384</option></select></label>
+        <label>MLP <i>F</i> <select id="w-tf-F"><option value="8192">8192</option><option value="14336">14336</option><option value="16384">16384</option><option value="28672" selected>28672</option><option value="36864">36864</option><option value="65536">65536</option></select></label>
+        <label>Query heads <i>N</i> <select id="w-tf-N"><option value="16">16</option><option value="32">32</option><option value="64" selected>64</option><option value="128">128</option></select></label>
+        <label>KV heads <i>K</i> <select id="w-tf-K"><option value="1">1 (MQA)</option><option value="4">4</option><option value="8" selected>8</option><option value="16">16</option><option value="32">32</option><option value="64">64</option></select></label>
+        <label>Context <i>T</i> <select id="w-tf-T"><option value="1">1 (decode)</option><option value="256">256</option><option value="1024">1,024</option><option value="4096">4,096</option><option value="8192" selected>8,192</option><option value="16384">16,384</option><option value="32768">32,768</option><option value="65536">65,536</option><option value="131072">131,072</option></select></label>
+        <label>Experts <i>E</i> <select id="w-tf-E"><option value="1" selected>1 (dense)</option><option value="4">4</option><option value="8">8</option><option value="16">16</option><option value="64">64</option></select></label>
+        <label>Active <i>k</i> <select id="w-tf-k"><option value="1" selected>1</option><option value="2">2</option><option value="4">4</option><option value="8">8</option></select></label>
+      </div>
+      <div class="chk-row">
+        <label><input type="checkbox" id="w-tf-gated" checked> Gated 3-matrix MLP (3<i>DF</i>)</label>
+        <label><input type="checkbox" id="w-tf-kvint8"> Quantize KV cache to int8 (1 B/elem)</label>
+      </div>
+      <div class="scroll"><svg id="w-tf-svg" viewBox="0 0 860 315" width="860" height="315" role="img" aria-label="Transformer FLOPs and parameters breakdown"></svg></div>
+      <div class="readout" id="w-tf-readout"></div>
+    </div>
+  </figure>
+
+  <h3>Implementation example</h3>
+  <p class="listing-cap">Reusable exact Transformer accounting for dense, GQA/MQA, and MoE models (<code>code/ch04_examples.py#transformer_accounting</code>).</p>
+  <pre class="listing" data-lang="py" data-src="code/ch04_examples.py#transformer_accounting">@dataclass(frozen=True)
+class TransformerSpec:
+    name: str
+    L: int            # number of layers
+    D: int            # d_model (embedding dimension)
+    F: int            # d_ff (per-expert MLP hidden dimension)
+    N: int            # query heads
+    K: int            # key/value heads (K=N MHA, 1&lt;K&lt;N GQA, K=1 MQA)
+    H: int            # head dimension
+    V: int            # vocabulary size
+    gated_mlp: bool = True
+    tied_embed: bool = False
+    n_experts: int = 1       # E=1 for dense, E&gt;1 for MoE
+    active_experts: int = 1  # k active experts per token (1 &lt;= k &lt;= E)
+
+
+def account_transformer(
+    spec: TransformerSpec,
+    B: int = 1,
+    T: int = 4096,
+    kv_bytes_per_elem: int = 2,
+) -&gt; dict[str, float]:
+    """Exact parameter, training FLOPs, and KV-cache accounting (Sections 4.3-4.4)."""
+    if T &lt; 1 or spec.K &lt; 1 or spec.N &lt; 1 or spec.n_experts &lt; 1:
+        raise ValueError("T, N, K, and n_experts must be positive integers.")
+    if spec.K &gt; spec.N or spec.N % spec.K != 0:
+        raise ValueError("KV heads K must satisfy 1 &lt;= K &lt;= N and divide N.")
+    if spec.active_experts &lt; 1 or spec.active_experts &gt; spec.n_experts:
+        raise ValueError("active_experts must satisfy 1 &lt;= k &lt;= E.")
+
+    mlp_mats = 3 if spec.gated_mlp else 2
+    # Per-layer MLP params (total across E experts vs active k experts)
+    mlp_total_layer = spec.n_experts * mlp_mats * spec.D * spec.F
+    mlp_active_layer = spec.active_experts * mlp_mats * spec.D * spec.F
+    router_layer = spec.D * spec.n_experts if spec.n_experts &gt; 1 else 0
+
+    # Per-layer Attention QKVO params: W_Q [D,N,H], W_K [D,K,H], W_V [D,K,H], W_O [N,H,D]
+    attn_layer = 2 * spec.D * spec.H * (spec.N + spec.K)
+    # Two RMSNorm/LayerNorm vectors per layer (plus final norm D)
+    norm_layer = 2 * spec.D
+    vocab_params = (1 if spec.tied_embed else 2) * spec.D * spec.V
+
+    total_params = spec.L * (mlp_total_layer + router_layer + attn_layer + norm_layer) + spec.D + vocab_params
+    active_params = spec.L * (mlp_active_layer + router_layer + attn_layer + norm_layer) + spec.D + vocab_params
+
+    # Training FLOPs (6 * tokens * active matmul weights + 12 * L * B * T^2 * N * H)
+    tokens = B * T
+    mlp_flops = 6 * tokens * spec.L * (mlp_active_layer + router_layer)
+    qkvo_flops = 6 * tokens * spec.L * attn_layer
+    attn_dp_flops = 12 * spec.L * B * (T ** 2) * spec.N * spec.H
+    unembed_flops = 6 * tokens * spec.D * spec.V
+    exact_flops = mlp_flops + qkvo_flops + attn_dp_flops + unembed_flops
+    # Non-embedding active params (input embedding lookup has 0 matmul FLOPs; unembed takes 6BTDV)
+    active_non_embed = active_params - (spec.D * spec.V if not spec.tied_embed else 0)
+    rule_6nt = 6 * tokens * active_non_embed
+
+    # KV cache: 2 (K and V) * L * K * H * bytes per token
+    kv_bytes_per_tok = 2 * spec.L * spec.K * spec.H * kv_bytes_per_elem
+    kv_bytes_seq = kv_bytes_per_tok * T
+    attn_to_matmul = attn_dp_flops / (mlp_flops + qkvo_flops)
+    return {
+        "total_params": float(total_params),
+        "active_params": float(active_params),
+        "mlp_flops": float(mlp_flops),
+        "qkvo_flops": float(qkvo_flops),
+        "attn_dp_flops": float(attn_dp_flops),
+        "unembed_flops": float(unembed_flops),
+        "exact_flops": float(exact_flops),
+        "rule_6nt": float(rule_6nt),
+        "attn_to_matmul_ratio": float(attn_to_matmul),
+        "kv_bytes_per_tok": float(kv_bytes_per_tok),
+        "kv_bytes_seq": float(kv_bytes_seq),
+    }</pre>
+  <p>Running <code>code/ch04_examples.py</code> reproduces published parameter totals within rounding: LLaMA-3-8B at <b>8.03B</b>, LLaMA-3-70B at <b>70.55B</b>, Gemma-2-27B (tied embeddings) at <b>27.23B</b>, and Mixtral-8&times;7B at <b>46.70B total / 12.88B active</b>. In practice, getting exact accounting right requires tracking subtle model flags (tied vs untied embeddings, bias terms, SwiGLU 3<i>DF</i> vs GeLU 2<i>DF</i>, and whether the embedding lookup is counted as 0 matmul FLOPs while unembedding takes 6<i>BTDV</i>).</p>
+</section>
+
+<section id="s44">
+  <h2><span class="sec">4.4 · book pp. 45–47 · PDF pp. 46–48</span>Miscellaneous math: MoE, checkpointing, and KV caching</h2>
+
+  <h3 id="s441">4.4.1 Sparsity and Mixture of Experts (book pp. 45–46)</h3>
+  <p>A Mixture of Experts (MoE) layer replaces the single dense MLP with <i>E</i> independent expert MLPs and a lightweight linear router <i>W</i><sub><i>g</i></sub>[<i>D, E</i>] that routes each token to its top-<i>k</i> experts (typically <i>k</i> = 2; Book Figure 9, p. 46). Total MLP parameters grow by <i>O</i>(<i>E</i>), while per-token active parameters and FLOPs grow only by <i>k</i>. For Mixtral-8&times;7B (<i>E</i> = 8, <i>k</i> = 2, same backbone width as dense Mistral-7B), total parameters jump from 7.24B to <b>46.70B</b> (6.45&times; dense), while activated parameters are only <b>12.88B</b> (3.63&times; less compute per token than a dense 46.7B model).</p>
+  <p>When experts are sharded across chips along the same mesh axis as data or sequence parallelism (p. 46 fn. 6), each MoE layer introduces two <span class="c-h"><b>AllToAll</b></span> collectives: one before the expert MLPs to dispatch tokens to their target expert chips, and one afterward to return expert outputs to each token's home chip. Recall from Chapter 3 that on a bidirectional torus ring, an AllToAll over <i>D</i> chips costs <i>D</i> / 4(<i>D</i> &minus; 1) of a comparable AllGather: a third on 4 chips, tending to 1/4 on a long ring. Both AllToAlls together then cost from two thirds of a single AllGather at <i>D</i> = 4 down to about half.</p>
+  <figure id="s-moe-routing" class="wide"><figcaption><b>Scene 4</b>Book Figure 9 Mixture of Experts routing (<i>E</i> = 8, top-<i>k</i> = 2), dual AllToAll dispatch, and Mixtral-8&times;7B capacity vs active FLOPs</figcaption></figure>
+
+  <h3 id="s442">4.4.2 Gradient checkpointing / rematerialization (book pp. 46–47)</h3>
+  <p>Reverse-mode autodiff avoids <i>O</i>(<i>L</i><sup>2</sup>) compute by saving forward activations in <i>O</i>(<i>L</i>) memory: for <i>f</i>(<i>x</i>) = exp(<i>g</i>(<i>x</i>)), computing <i>df</i>/<i>dx</i> = exp(<i>g</i>(<i>x</i>)) &middot; <i>dg</i>/<i>dx</i> needs intermediate forward tensors alive in HBM. Counting roughly 20 intermediate activation tensors of scale [<i>B, T, D</i>] per layer, a large training batch with <i>BT</i> = 4M tokens, <i>L</i> = 64 layers, and <i>D</i> = 8,192 in <code>bfloat16</code> requires 2 &times; 20 &times; 4 &times; 10<sup>6</sup> &times; 8,192 &times; 64 = <b>83.89 TB</b> (book rounds to 84 TB) just for activations.</p>
+  <p><b>Gradient checkpointing</b> (controlled by <code>jax.remat</code> / <code>jax.checkpoint</code>) trades modest extra compute for massive HBM savings along a clean Pareto frontier:</p>
+  <ul>
+    <li><b>Block remat (1 checkpoint/layer):</b> saves only the input to each decoder layer, cutting activation memory 20&times; from 83.89 TB down to <b>4.19 TB</b> (book: 4.2 TB), at the cost of repeating forward FLOPs during the backward pass (raising training compute by +33.3%, from 6<i>N</i><sub>params</sub> to roughly 8<i>N</i><sub>params</sub> per token).</li>
+    <li><b>Big matmuls only (7 checkpoints/layer):</b> saves only the outputs of the 7 large weight matmuls (<i>Q, K, V, O</i> and <i>W</i><sub>in1</sub>, <i>W</i><sub>in2</sub>, <i>W</i><sub>out</sub>), cutting saved tensors from ~20 to 7 (~<b>29.36 TB</b>) while avoiding recomputation of any weight matrix multiply (recomputing only cheap elementwise ops, norms, and dot-product attention; see Exercise 4.6).</li>
+  </ul>
+  <figure id="s-grad-ckpt" class="wide"><figcaption><b>Scene 5</b>Gradient checkpointing policies, the 83.9 TB to 4.19 TB Pareto frontier, and verified JAX StableHLO dot counts</figcaption></figure>
+
+  <h3>Implementation example</h3>
+  <p class="listing-cap">Real JAX <code>jax.checkpoint</code> comparison on a 4-layer gated MLP stack inspecting compiled StableHLO <code>dot</code> counts (<code>code/ch04_examples.py#remat_checkpoint</code>).</p>
+  <pre class="listing" data-lang="py" data-src="code/ch04_examples.py#remat_checkpoint">def compare_remat_policies(
+    n_layers: int = 4,
+    batch_tokens: int = 16,
+    d_model: int = 32,
+    d_ff: int = 128,
+    seed: int = 11,
+) -&gt; dict[str, float]:
+    """Compare none, dots-saveable, and full block jax.checkpoint on a gated MLP stack."""
+    rng = np.random.default_rng(seed)
+    x = jnp.asarray(rng.standard_normal((batch_tokens, d_model)), dtype=jnp.float32)
+    params = [
+        (
+            jnp.asarray(rng.standard_normal((d_model, d_ff)) * 0.1, dtype=jnp.float32),
+            jnp.asarray(rng.standard_normal((d_model, d_ff)) * 0.1, dtype=jnp.float32),
+            jnp.asarray(rng.standard_normal((d_ff, d_model)) * 0.1, dtype=jnp.float32),
+        )
+        for _ in range(n_layers)
+    ]
+
+    def mlp_block(h: jax.Array, w: tuple[jax.Array, jax.Array, jax.Array]) -&gt; jax.Array:
+        w1, w2, wo = w
+        a1 = jax.nn.silu(h @ w1)
+        a2 = h @ w2
+        return h + (a1 * a2) @ wo
+
+    def run_policy(policy_name: str):
+        if policy_name == "none":
+            step = mlp_block
+        elif policy_name == "dots_only":
+            step = jax.checkpoint(
+                mlp_block,
+                policy=jax.checkpoint_policies.dots_with_no_batch_dims_saveable,
+            )
+        elif policy_name == "block_remat":
+            step = jax.checkpoint(mlp_block)
+        else:
+            raise ValueError(f"Unknown policy: {policy_name}")
+
+        def loss_fn(p_list):
+            h = x
+            for w in p_list:
+                h = step(h, w)
+            return jnp.mean(h ** 2)
+
+        grad_fn = jax.jit(jax.grad(loss_fn))
+        stablehlo_text = grad_fn.lower(params).as_text()
+        dot_count = stablehlo_text.count("stablehlo.dot")
+        grads = grad_fn(params)
+        return grads, dot_count
+
+    g_none, dots_none = run_policy("none")
+    g_dots, dots_only = run_policy("dots_only")
+    g_block, dots_block = run_policy("block_remat")
+
+    max_diff_dots = max(
+        float(jnp.max(jnp.abs(a - b)))
+        for layer_a, layer_b in zip(g_none, g_dots)
+        for a, b in zip(layer_a, layer_b)
+    )
+    max_diff_block = max(
+        float(jnp.max(jnp.abs(a - b)))
+        for layer_a, layer_b in zip(g_none, g_block)
+        for a, b in zip(layer_a, layer_b)
+    )
+    return {
+        "dots_none": float(dots_none),
+        "dots_saveable": float(dots_only),
+        "dots_block_remat": float(dots_block),
+        "max_grad_diff_dots": max_diff_dots,
+        "max_grad_diff_block": max_diff_block,
+    }</pre>
+  <p>Executed locally on Apple M3 Max (log: <code>data/ch04-examples-2026-12-20.txt</code>), baseline differentiation lowers to <b>34</b> <code>stablehlo.dot</code> ops; <code>dots_with_no_batch_dims_saveable</code> stays at exactly <b>34</b> dots (zero extra matmuls, rematerializing only SiLU and gating multiplies), while full block <code>jax.checkpoint</code> rises to <b>42</b> dots (+8 rematerialized forward matmuls), all matching gradients to <code>0.00e+00</code>. Extending this check in <code>checks/ch04_checks.py</code> to 2 full Transformer layers (MHA + gated MLP) yields <b>51</b> baseline dots, <b>55</b> dots (+4 batched attention dots) for <code>dots_with_no_batch_dims_saveable</code>, and <b>67</b> dots (+16 total) for full block remat (<code>max_grad_diff = 1.40e-09</code>). In production XLA pipelines, fine-grained <code>checkpoint_policies</code> save just enough matmuls to stay under the chip HBM wall without paying the full 33% block-remat tax.</p>
+
+  <h3 id="s443">4.4.3 Key-Value (KV) caching (book p. 47)</h3>
+  <p>Inference splits into two phases (explored deeply in Chapter 7): <b>prefill</b> processes the entire prompt in parallel and stores every layer's projected keys and values in HBM, while <b>generation (decode)</b> appends one new token per step to each sequence's KV cache without recomputing past keys and values. Each sequence's KV cache has shape <code>[2, S, L, K, H]</code>, occupying:</p>
+  <p class="eq"><span class="c-t">KV bytes per sequence</span> = 2 &middot; <i>S</i> &middot; <i>L</i> &middot; <i>K</i> &middot; <i>H</i> &middot; <i>b</i><sub>elem</sub>, &qquad (<i>b</i><sub>elem</sub> = 1 for int8, 2 for bf16).</p>
+  <p>For the book's p. 47 example with <i>S</i> = 8,192 tokens, <i>L</i> = 64 layers, and MHA width <i>K</i>&middot;<i>H</i> = <i>N</i>&middot;<i>H</i> = <i>D</i> = 8,192 in <code>int8</code>, a single sequence consumes 2 &times; 8,192 &times; 64 &times; 8,192 = 8,589,934,592 bytes = <b>8.00 GiB</b> exact (16.00 GiB in <code>bf16</code>, filling an entire 16 GB TPU v5e chip with one user). Switching from MHA to GQA (<i>G</i> = 8) shrinks that cache 8&times; to <b>1.00 GiB</b>, and MQA (<i>K</i> = 1, <i>G</i> = 64) drops it 64&times; to <b>128 MiB</b>.</p>
+  <figure id="s-kv-cache" class="wide"><figcaption><b>Scene 6</b>KV cache growth across prefill and decode and 8&times; to 64&times; HBM compression via GQA and MQA</figcaption></figure>
+</section>
+
+<section id="s45">
+  <h2><span class="sec">4.5 · book p. 47 · PDF p. 48</span>Key takeaways and real architecture atlas</h2>
+  <p>Four compact formulas capture the bulk of Transformer scaling behavior before we introduce distributed parallelism in Chapter 5. MLP parameters dominate total model size, MLP FLOPs dominate compute until context length exceeds <i>T</i> = 8<i>D</i> (under <i>F</i> = 4<i>D</i>, MHA), short-context training FLOPs obey 6 &middot; <i>N</i><sub>params</sub> &middot; <i>N</i><sub>tokens</sub>, and inference memory scales with the KV cache 2<i>SLKH</i>.</p>
+
+  <div class="tablewrap">
+    <table class="data">
+      <thead><tr><th>Component</th><th>Params per layer (MHA / GQA)</th><th>Training FLOPs per layer (MHA / GQA)</th></tr></thead>
+      <tbody>
+        <tr><td>MLP (gated 3-matrix)</td><td>3<i>DF</i> (MoE: 3<i>EDF</i> total, 3<i>kDF</i> active)</td><td>18<i>BTDF</i> (MoE: 18<i>kBTDF</i>)</td></tr>
+        <tr><td>Attention (QKVO + dot-prod)</td><td>4<i>DNH</i> (GQA: 2<i>DH</i>(<i>N</i> + <i>K</i>))</td><td>24<i>BTDNH</i> + 12<i>BT</i><sup>2</sup><i>NH</i> (GQA: 12<i>BTDH</i>(<i>N</i> + <i>K</i>) + 12<i>BT</i><sup>2</sup><i>NH</i>)</td></tr>
+        <tr><td>Norms / elementwise</td><td><i>D</i> (or 2<i>D</i> for two norms/layer)</td><td><i>O</i>(<i>BTD</i>)</td></tr>
+        <tr><td>Vocab (once, not per-layer)</td><td><i>DV</i> (tied) or 2<i>DV</i> (untied)</td><td>6<i>BTDV</i> (unembed matmul; see note below)</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="note book"><span class="tag">Book p. 47 takeaway table slip · verified on PDF p. 48</span><p>The Section 4.5 summary table on book p. 47 lists Vocab parameters as <code>DV</code> (total, not per-layer) alongside Training FLOPs <code>12 B T D V</code>. Compare this with Section 4.3 (book p. 45), which gives <code>DV</code> parameters and <code>6 B T D V</code> FLOPs for the unembedding matmul, and Chapter 12 Solution 4.1 (p. 133), which counts <code>2 DV</code> parameters for untied embedding and unembedding tables. Because token embedding is a sparse table lookup (costing <i>O</i>(<i>BTD</i>) gather/scatter ops rather than a dense <i>D</i> &times; <i>V</i> matmul), only unembedding costs 6<i>BTDV</i> FLOPs; <code>12 B T D V</code> double-counts embedding as if it were a dense one-hot matmul.</p></div>
+
+  <div class="tablewrap">
+    <table class="data">
+      <thead><tr><th>Model (Verified in <code>checks/ch04_checks.py</code>)</th><th><i>L</i>, <i>D</i>, <i>F</i></th><th>Heads (<i>N</i> / <i>K</i> / <i>H</i>)</th><th>Total / Active Params</th><th>Exact <i>T</i><sub>cross</sub> (vs 8<i>D</i>)</th><th>KV / tok (bf16)</th></tr></thead>
+      <tbody>
+        <tr><td>LLaMA-3-8B</td><td>32, 4096, 14336</td><td>32 / 8 / 128</td><td>8.03B / 8.03B</td><td>26,624 (32,768)</td><td>128.0 KiB</td></tr>
+        <tr><td>LLaMA-3-70B</td><td>80, 8192, 28672</td><td>64 / 8 / 128</td><td>70.55B / 70.55B</td><td>52,224 (65,536)</td><td>320.0 KiB</td></tr>
+        <tr><td>Gemma-2-27B (tied)</td><td>46, 4608, 36864</td><td>32 / 16 / 128</td><td>27.23B / 27.23B</td><td>69,120 (36,864)</td><td>368.0 KiB</td></tr>
+        <tr><td>Mixtral-8&times;7B (<i>E</i>=8, <i>k</i>=2)</td><td>32, 4096, 14336</td><td>32 / 8 / 128</td><td>46.70B / 12.88B</td><td>48,132 (32,768)</td><td>128.0 KiB</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <figure id="s-model-atlas" class="wide"><figcaption><b>Scene 7</b>Real architecture atlas comparing MLP/Attention/Vocab parameter shares, active 6<i>NT</i> FLOPs, and KV footprints</figcaption></figure>
+</section>
+
+<section id="s47">
+  <h2><span class="sec">4.7 · book pp. 48–50 · PDF pp. 49–51</span>Appendix A: How does Flash Attention work?</h2>
+  <p>Standard self-attention materializes the full <i>N</i> &times; <i>N</i> score matrix <i>S</i> = <i>Q K</i><sup>T</sup> and probability matrix <i>P</i> = softmax(<i>S</i>) in off-chip HBM, incurring <i>O</i>(<i>N</i><sup>2</sup>) HBM memory and <i>O</i>(<i>N</i><sup>2</sup> + <i>Nd</i>) HBM traffic. Rabe and Staats (2021) and Dao et al. (2022, FlashAttention) showed that we never need to materialize more than a small <i>B</i><sub><i>r</i></sub> &times; <i>B</i><sub><i>c</i></sub> block at a time inside fast on-chip SRAM (or TPU VMEM). While total FLOPs stay quadratic at 4<i>N</i><sup>2</sup><i>d</i> (2<i>N</i><sup>2</sup><i>d</i> with causal skipping), HBM I/O collapses from <i>O</i>(<i>N</i><sup>2</sup>) to <i>O</i>(<i>N</i><sup>2</sup><i>d</i><sup>2</sup> / <i>M</i>) for on-chip memory holding <i>M</i> elements: with <i>B</i><sub><i>c</i></sub> = <i>M</i> / (4<i>d</i>) rows per tile there are 4<i>Nd</i> / <i>M</i> outer passes, and each pass moves <i>O</i>(<i>Nd</i>) elements. The saving over <i>O</i>(<i>N</i><sup>2</sup>) is the factor <i>M</i> / <i>d</i><sup>2</sup>, so it needs <i>M</i> well above <i>d</i><sup>2</sup> (at <i>d</i> = 128 and <code>bf16</code>, <i>d</i><sup>2</sup> is only 32 KiB).</p>
+
+  <h3 id="s471">Block tiling and HBM I/O reduction (book pp. 49–50)</h3>
+  <p>Algorithm 1 (Dao et al., 2022; printed on book p. 50) chooses block sizes <i>B</i><sub><i>c</i></sub> = &lceil;<i>M</i> / (4<i>d</i>)&rceil; and <i>B</i><sub><i>r</i></sub> = min(&lceil;<i>M</i> / (4<i>d</i>)&rceil;, <i>d</i>) so <i>Q</i><sub><i>i</i></sub>, <i>K</i><sub><i>j</i></sub>, <i>V</i><sub><i>j</i></sub>, <i>O</i><sub><i>i</i></sub>, and the local tile <i>S</i><sub><i>ij</i></sub> fit simultaneously on chip. Its outer loop iterates over key-value blocks <i>j</i> = 1 &hellip; <i>T</i><sub><i>c</i></sub> while the inner loop streams query blocks <i>i</i> = 1 &hellip; <i>T</i><sub><i>r</i></sub>. Swapping the loop order (FlashAttention-2, outer loop over <i>Q</i><sub><i>i</i></sub> and inner loop over <i>K</i><sub><i>j</i></sub>, <i>V</i><sub><i>j</i></sub>) keeps <i>Q</i><sub><i>i</i></sub> and running accumulator <i>O</i><sub><i>i</i></sub> pinned in on-chip SRAM/VMEM, eliminating repeated reads and writes of <i>O</i><sub><i>i</i></sub>. At <i>N</i> = 8,192, <i>d</i> = 128 in <code>bf16</code>, unfused standard attention moves <b>545.3 MB</b> across HBM per head; on 256 KB SRAM, FA-1 drops this to <b>205.5 MB</b> (2.7&times;) and FA-2 to <b>138.4 MB</b> (3.9&times;); with <b>16 MB of TPU VMEM</b> (one eighth of the 128 MiB on a v5e core, book p. 12), FA-2 moves just <b>8.4 MB</b> (a <b>65.0&times;</b> reduction, right at the 4<i>Nd</i> = 8.39 MB lower bound).</p>
+  <figure id="s-flash-tiling" class="wide"><figcaption><b>Scene 8</b>Code-mapped Algorithm 1 Flash Attention tiling in HBM vs on-chip SRAM/VMEM and verified HBM traffic reductions</figcaption></figure>
+
+  <h3 id="s472">Online softmax rescaling and the Flash VJP identity (book pp. 49–50)</h3>
+  <p>To accumulate exact softmax across sequential key chunks <i>K</i><sup>(1)</sup>, <i>K</i><sup>(2)</sup> without seeing the whole sequence first, each query row maintains three tiny <i>O</i>(<i>B</i><sub><i>r</i></sub>) statistics: running max <i>m</i>, running denominator <i>l</i>, and running output <i>O</i>. Exploiting &Sigma;<sub><i>i</i></sub> exp(<i>a</i><sub><i>i</i></sub> + <i>b</i>) = exp(<i>b</i>) &Sigma;<sub><i>i</i></sub> exp(<i>a</i><sub><i>i</i></sub>), two chunks with local maxima <i>M</i><sub>1</sub> = max<sub><i>j</i></sub> <i>Q</i>&middot;<i>K</i><sup>(1)</sup><sub><i>j</i></sub> and <i>M</i><sub>2</sub> = max<sub><i>j</i></sub> <i>Q</i>&middot;<i>K</i><sup>(2)</sup><sub><i>j</i></sub> merge identically under global max <i>M</i> = max(<i>M</i><sub>1</sub>, <i>M</i><sub>2</sub>):</p>
+  <p class="eq"><i>L</i><sub>combined</sub> = exp(<i>M</i><sub>1</sub> &minus; <i>M</i>) &middot; <i>L</i><sub>1</sub> + exp(<i>M</i><sub>2</sub> &minus; <i>M</i>) &middot; <i>L</i><sub>2</sub>, &qquad <i>O</i><sub>new</sub> = <span class="fr"><span>exp(<i>M</i><sub>1</sub> &minus; <i>M</i>) <i>L</i><sub>1</sub> <i>O</i><sub>1</sub> + exp(<i>M</i><sub>2</sub> &minus; <i>M</i>) <i>P̃</i><sub>2</sub> <i>V</i><sub>2</sub></span><span><i>L</i><sub>combined</sub></span></span>.</p>
+  <p>During backpropagation (book p. 50), differentiating <i>S</i><sub><i>ij</i></sub> = exp(&tau; <i>q</i><sub><i>i</i></sub>&middot;<i>k</i><sub><i>j</i></sub>) / &Sigma;<sub><i>k</i></sub> exp(&tau; <i>q</i><sub><i>i</i></sub>&middot;<i>k</i><sub><i>k</i></sub>) gives <i>dS</i><sub><i>ij</i></sub> = &Sigma;<sub><i>d</i></sub> <i>dO</i><sub><i>id</i></sub> <i>V</i><sub><i>jd</i></sub> and <i>d</i>(&tau; <i>q</i><sub><i>i</i></sub>&middot;<i>k</i><sub><i>j</i></sub>) = (<i>dS</i><sub><i>ij</i></sub> &minus; <i>S</i><sub><i>ij</i></sub> &middot;<sub><i>j</i></sub> <i>dS</i><sub><i>ij</i></sub>) <i>S</i><sub><i>ij</i></sub>. The contraction <i>S</i><sub><i>ij</i></sub> &middot;<sub><i>j</i></sub> <i>dS</i><sub><i>ij</i></sub> appears to require summing over the full key sequence length <i>S</i>, which would defeat tiling. Swapping summation order transforms that global sequence contraction into a purely local head-dimension dot product:</p>
+  <p class="eq"><span class="c-bad"><i>S</i><sub><i>ij</i></sub> &middot;<sub><i>j</i></sub> <i>dS</i><sub><i>ij</i></sub></span> = &Sigma;<sub><i>j</i></sub> <i>S</i><sub><i>ij</i></sub> &Sigma;<sub><i>d</i></sub> <i>dO</i><sub><i>id</i></sub> <i>V</i><sub><i>jd</i></sub> = &Sigma;<sub><i>d</i></sub> <i>dO</i><sub><i>id</i></sub> <Big>(</Big>&Sigma;<sub><i>j</i></sub> <i>S</i><sub><i>ij</i></sub> <i>V</i><sub><i>jd</i></sub><Big>)</Big> = &Sigma;<sub><i>d</i></sub> <i>dO</i><sub><i>id</i></sub> <i>O</i><sub><i>id</i></sub> = <span class="c-n"><i>dO</i><sub><i>id</i></sub> &middot;<sub><i>d</i></sub> <i>O</i><sub><i>id</i></sub></span>.</p>
+  <p>Because <i>D</i><sub><i>i</i></sub> = <i>dO</i><sub><i>i</i></sub> &middot; <i>O</i><sub><i>i</i></sub> depends only on the query row's output and cotangent (size <i>H</i>, not <i>S</i>), the entire Flash backward pass executes block-locally in SRAM/VMEM and generalizes straight to distributed Ring Attention across chips.</p>
+
+  <div class="note book"><span class="tag">Book pp. 49–50 Appendix A slips · verified on PDF pp. 50–51</span><p>Four small print slips appear across book pp. 49–50: (1) p. 49 line 1 writes shape <code>[B, S, T, N]</code> and calls <i>H</i> "the number of heads" (<i>N</i> is head count; <i>H</i> is head dim); (2) item 3 on p. 49 defines <i>L</i> as &Sigma;<sub><i>i</i></sub>(<i>q</i>&middot;<i>k</i><sub><i>i</i></sub> &minus; running max), omitting <code>exp(...)</code>; (3) the displayed <i>L</i><sup>2</sup> formula on p. 49 prints <code>max_j Q · K_j^1</code> instead of <code>K_j^2</code> (if evaluated literally, <code>checks/ch04_checks.py</code> measures a 1,580% relative error vs <code>2.04e-16</code> with <code>K_j^2</code>); and (4) p. 50 writes that keeping <i>Q</i> in VMEM while streaming <i>KV</i> chunks "reduces the arithmetic intensity", whereas reducing HBM bytes for fixed FLOPs <b>increases</b> arithmetic intensity (and keeping <i>Q</i> resident describes FlashAttention-2's swapped outer-<i>Q</i> loop rather than Algorithm 1's outer-<i>KV</i> loop printed right above it).</p></div>
+
+  <figure id="s-flash-online-vjp" class="wide"><figcaption><b>Scene 9</b>Exact online softmax chunk merging and the Flash VJP contraction identity <i>S</i><sub><i>ij</i></sub> &middot;<sub><i>j</i></sub> <i>dS</i><sub><i>ij</i></sub> = <i>dO</i><sub><i>id</i></sub> &middot;<sub><i>d</i></sub> <i>O</i><sub><i>id</i></sub></figcaption></figure>
+
+  <figure id="w-flash-calc" class="widget wide">
+    <figcaption><b>Explore</b>Flash Attention online-softmax tiling, SRAM/VMEM occupancy, and HBM I/O calculator</figcaption>
+    <div class="w-head">
+      <div class="btnrow">
+        <button type="button" data-preset="gpu_sram">256 KB SRAM (8k)</button>
+        <button type="button" data-preset="tpu_vmem" class="on">16 MB of VMEM (8k)</button>
+        <button type="button" data-preset="long_ctx">32k Causal VMEM</button>
+        <button type="button" data-preset="non_div">Non-dividing (1000)</button>
+      </div>
+      <div class="btnrow">
+        <button type="button" data-ver="fa1">FA-1 (outer KV)</button>
+        <button type="button" data-ver="fa2" class="on">FA-2 (outer Q)</button>
+      </div>
+    </div>
+    <div class="w-body">
+      <div class="sel-grid">
+        <label>Seq len <i>N</i> <select id="w-fl-N"><option value="1">1</option><option value="256">256</option><option value="1000">1,000</option><option value="2048">2,048</option><option value="4096">4,096</option><option value="8192" selected>8,192</option><option value="16384">16,384</option><option value="32768">32,768</option><option value="65536">65,536</option></select></label>
+        <label>Head dim <i>d</i> <select id="w-fl-d"><option value="64">64</option><option value="128" selected>128</option><option value="256">256</option></select></label>
+        <label>On-chip <i>M</i> <select id="w-fl-M"><option value="128">128 KB</option><option value="256">256 KB</option><option value="1024">1 MB</option><option value="4096">4 MB</option><option value="16384" selected>16 MB (share of TPU VMEM)</option></select></label>
+      </div>
+      <div class="chk-row">
+        <label><input type="checkbox" id="w-fl-causal"> Causal mask (skip strictly upper-triangular tiles)</label>
+      </div>
+      <div class="scroll"><svg id="w-fl-svg" viewBox="0 0 860 315" width="860" height="315" role="img" aria-label="Flash Attention tiling and HBM I/O comparison"></svg></div>
+      <div class="readout" id="w-fl-readout"></div>
+    </div>
+  </figure>
+
+  <h3>Implementation example</h3>
+  <p class="listing-cap">Executable tiled online-softmax Flash Attention (handling non-dividing <i>B</i><sub><i>r</i></sub>, <i>B</i><sub><i>c</i></sub>, <i>T</i> = 1, and causal &minus;&infin; masking) plus Flash VJP identity verification (<code>code/ch04_examples.py#flash_attention_tiled</code>).</p>
+  <pre class="listing" data-lang="py" data-src="code/ch04_examples.py#flash_attention_tiled">def flash_attention_forward(
+    Q: np.ndarray,
+    K: np.ndarray,
+    V: np.ndarray,
+    B_r: int = 16,
+    B_c: int = 16,
+    causal: bool = False,
+) -&gt; tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Tiled online-softmax Flash Attention (Appendix A, Algorithm 1 loop structure).
+
+    Handles arbitrary sequence lengths T, S (including T=1 and non-dividing B_r, B_c)
+    and optional causal masking without materializing the full [T, S] attention matrix.
+    Shapes: Q[T, d], K[S, d], V[S, d] -&gt; O[T, d], m[T], l[T].
+    """
+    T, d = Q.shape
+    S = K.shape[0]
+    dtype = np.result_type(Q.dtype, K.dtype, V.dtype, np.float32)
+    scale = dtype.type(1.0 / math.sqrt(d))
+    zero = dtype.type(0.0)
+    neg_inf = dtype.type(-np.inf)
+
+    O = np.zeros((T, d), dtype=dtype)
+    l = np.zeros((T,), dtype=dtype)
+    m = np.full((T,), neg_inf, dtype=dtype)
+
+    for j0 in range(0, S, B_c):
+        j1 = min(j0 + B_c, S)
+        K_j = K[j0:j1].astype(dtype, copy=False)  # [b_c, d] loaded once into on-chip SRAM/VMEM
+        V_j = V[j0:j1].astype(dtype, copy=False)  # [b_c, d]
+        k_idx = np.arange(j0, j1)[None, :]
+
+        for i0 in range(0, T, B_r):
+            i1 = min(i0 + B_r, T)
+            if causal and j0 &gt; i1 - 1:
+                continue  # entire tile lies strictly above the causal diagonal
+
+            Q_i = Q[i0:i1].astype(dtype, copy=False)
+            S_ij = (Q_i @ K_j.T) * scale  # [b_r, b_c] stays on chip
+
+            if causal:
+                q_idx = np.arange(i0, i1)[:, None]
+                S_ij = np.where(k_idx &lt;= q_idx, S_ij, neg_inf)
+
+            m_tilde = np.max(S_ij, axis=1)  # [b_r]
+            # Guard rows where every key in this tile is masked out (-inf)
+            valid = np.isfinite(m_tilde)
+            safe_m_tilde = np.where(valid, m_tilde, zero)
+            P_tilde = np.where(
+                valid[:, None],
+                np.exp(S_ij - safe_m_tilde[:, None]),
+                zero,
+            )
+            l_tilde = np.sum(P_tilde, axis=1)
+
+            m_old = m[i0:i1]
+            l_old = l[i0:i1]
+            O_old = O[i0:i1]
+
+            m_new = np.maximum(m_old, m_tilde)
+            safe_m_new = np.where(np.isfinite(m_new), m_new, zero)
+            alpha = np.where(np.isfinite(m_old), np.exp(m_old - safe_m_new), zero)
+            beta = np.where(valid, np.exp(safe_m_tilde - safe_m_new), zero)
+
+            l_new = alpha * l_old + beta * l_tilde
+            # Rescale running numerator and accumulate current tile contribution
+            inv_l_new = np.where(l_new &gt; zero, dtype.type(1.0) / l_new, zero)
+            O[i0:i1] = (
+                (alpha * l_old)[:, None] * O_old
+                + beta[:, None] * (P_tilde @ V_j)
+            ) * inv_l_new[:, None]
+            m[i0:i1] = m_new
+            l[i0:i1] = l_new
+
+    return O, m, l
+
+
+def verify_flash_vjp_identity(T: int = 37, S: int = 41, d: int = 16, seed: int = 7) -&gt; dict[str, float]:
+    """Verify Flash Attention equivalence and the Appendix A VJP contraction identity."""
+    rng = np.random.default_rng(seed)
+    Q = rng.standard_normal((T, d))
+    K = rng.standard_normal((S, d))
+    V = rng.standard_normal((S, d))
+    dO = rng.standard_normal((T, d))
+
+    # Reference dense attention
+    scale = 1.0 / math.sqrt(d)
+    logits = (Q @ K.T) * scale
+    logits_shift = logits - np.max(logits, axis=1, keepdims=True)
+    probs = np.exp(logits_shift) / np.sum(np.exp(logits_shift), axis=1, keepdims=True)
+    O_ref = probs @ V
+
+    # Non-dividing tile sizes B_r=11, B_c=13
+    O_flash, _, _ = flash_attention_forward(Q, K, V, B_r=11, B_c=13, causal=False)
+    err_noncausal = float(np.max(np.abs(O_flash - O_ref)))
+
+    # Causal check on square T=S=37 with non-dividing B_r=11, B_c=13
+    K_sq = rng.standard_normal((T, d))
+    V_sq = rng.standard_normal((T, d))
+    logits_c = (Q @ K_sq.T) * scale
+    mask = np.triu(np.ones((T, T), dtype=bool), k=1)
+    logits_c = np.where(mask, -np.inf, logits_c)
+    logits_c_s = logits_c - np.max(logits_c, axis=1, keepdims=True)
+    probs_c = np.exp(logits_c_s) / np.sum(np.exp(logits_c_s), axis=1, keepdims=True)
+    O_ref_c = probs_c @ V_sq
+    O_flash_c, _, _ = flash_attention_forward(Q, K_sq, V_sq, B_r=11, B_c=13, causal=True)
+    err_causal = float(np.max(np.abs(O_flash_c - O_ref_c)))
+
+    # Appendix A VJP identity (book p. 50): sum_j S_ij * dS_ij == sum_d dO_id * O_id
+    dS = dO @ V.T
+    lhs = np.sum(probs * dS, axis=1)
+    rhs = np.sum(dO * O_ref, axis=1)
+    vjp_err = float(np.max(np.abs(lhs - rhs)))
+
+    return {
+        "err_noncausal": err_noncausal,
+        "err_causal": err_causal,
+        "vjp_identity_err": vjp_err,
+    }</pre>
+  <p>Running <code>code/ch04_examples.py</code> and <code>checks/ch04_checks.py</code> on Apple M3 Max verifies exact agreement against naive dense attention with non-dividing tiles (<i>T</i> = 37, <i>S</i> = 41, <i>B</i><sub><i>r</i></sub> = 11, <i>B</i><sub><i>c</i></sub> = 13): <code>6.66e-16</code> non-causal, <code>4.44e-16</code> causal, <code>1.11e-16</code> for decode edge case <i>T</i> = 1, <code>3.58e-07</code> in native <code>float32</code>, and <code>8.88e-16</code> for the VJP identity; the full end-to-end Flash VJP matches <code>jax.grad</code> to <code>8.94e-08</code> (<i>dQ</i>), <code>5.96e-08</code> (<i>dK</i>), and <code>0.00e+00</code> (<i>dV</i>). The main engineering pitfall in causal online softmax is an all-&minus;&infin; row inside an upper-right tile: computing <code>exp(-inf - (-inf))</code> produces <code>NaN</code> unless tiles strictly above the diagonal are skipped and masked rows guard <code>m_tilde</code> before exponentiating.</p>
+</section>
+
+<section id="since">
+  <h2><span class="sec">Beyond the book · December 2026</span>Since the book</h2>
+  <p>The source PDF (dated February 2025) already references DeepSeek-V3 (December 2024, cited in Exercise 4.7 fn. 7). Three architectural and kernel developments have extended Chapter 4's accounting since the edition was written:</p>
+  <ul>
+    <li><b>Multi-head Latent Attention (MLA) and fine-grained MoE:</b> DeepSeek-V2 and DeepSeek-V3 (DeepSeek-AI, 2024; from memory, not checked beyond the Exercise 4.7 citation) compress keys and values jointly into a low-rank latent vector <i>c</i><sup>KV</sup> of dimension <i>d</i><sub><i>c</i></sub> &ll; 2<i>KH</i>, shrinking the KV cache below GQA without sacrificing head count, while pairing up to 256 fine-grained routed experts with shared always-on experts and auxiliary-loss-free load balancing.</li>
+    <li><b>FlashAttention-3 and hardware-asynchronous tiling:</b> Shah et al. (2024, from memory, not checked) extended FlashAttention-2 on Hopper GPUs using warp-specialized producer-consumer pipelines and block-quantized FP8 GEMMs, overlapping asynchronous Tensor Memory Accelerator (TMA) loads with WGMMA matmuls and online softmax rescaling.</li>
+    <li><b>Sequence-parallel Ring Attention and Pallas TPU Splash Attention:</b> Liu et al. (2023, from memory, not checked) built directly on the Section 4.7 Flash VJP locality identity to shard sequences of 1M+ tokens across devices by circulating KV blocks around a ring while overlapping ICI transfers with local Flash tiles; on TPUs, Google's JAX Pallas Splash Attention kernels (from memory, not checked) implement sparse causal/sliding-window block tiling directly in VMEM.</li>
+  </ul>
+</section>
+
+<section id="recap">
+  <h2><span class="sec">Recap</span>What Chapter 4 establishes</h2>
+  <ul>
+    <li><b>2:4:6 contraction law:</b> Every dense matmul <i>A</i>[<i>N, P</i>] &middot; <i>B</i>[<i>P, M</i>] costs 2<i>NPM</i> FLOPs forward and 4<i>NPM</i> FLOPs backward (2<i>NPM</i> each for &part;<i>L</i>/&part;<i>B</i> and &part;<i>L</i>/&part;<i>A</i>), giving 6<i>NPM</i> per training step. General contractions count every batching and contracting axis once and drop the factor of 2 only when no axis contracts.</li>
+    <li><b>6<i>NT</i> rule and <i>T</i> = 8<i>D</i> crossover:</b> Summing gated MLP (18<i>BTDF</i>) and MHA QKVO (24<i>BTDNH</i>) FLOPs gives 6 &middot; <i>N</i><sub>tokens</sub> &middot; <i>N</i><sub>params</sub> when dot-product attention is negligible. Under the specific hypotheses <i>F</i> = 4<i>D</i>, <i>NH</i> = <i>D</i>, MHA (<i>K</i> = <i>N</i>), and non-causal accounting, attention matches matmul FLOPs at <i>T</i> = 8<i>D</i>; for general GQA/MoE ratios, parity shifts to <i>T</i><sub>cross</sub> = (3<i>kDF</i> + 2<i>DH</i>(<i>N</i> + <i>K</i>)) / (2<i>NH</i>).</li>
+    <li><b>Memory levers:</b> MoE decouples total parameters (<i>O</i>(<i>E</i>)) from active FLOPs (<i>O</i>(<i>k</i>)) at the cost of two AllToAll collectives (each <i>D</i> / 4(<i>D</i> &minus; 1) of an AllGather on a wraparound bidirectional ring of <i>D</i> chips, so about 1/4 when <i>D</i> is large); gradient checkpointing trades up to +33.3% recompute FLOPs for a 20&times; activation memory cut (or ~3.7% at <i>T</i> = <i>D</i> when saving the 7 main matmuls); GQA/MQA and int8/fp8 quantization compress the 2<i>SLKH</i> KV cache linearly in <i>G</i> = <i>N</i> / <i>K</i>.</li>
+    <li><b>Flash Attention locality:</b> Tiling <i>Q, K, V</i> into SRAM/VMEM with exact online softmax eliminates the <i>O</i>(<i>N</i><sup>2</sup>) HBM matrix (cutting HBM traffic from <i>O</i>(<i>N</i><sup>2</sup>) to <i>O</i>(<i>N</i><sup>2</sup><i>d</i><sup>2</sup> / <i>M</i>) for <i>M</i> on-chip elements while keeping FLOPs at 4<i>N</i><sup>2</sup><i>d</i>), and the identity <i>S</i><sub><i>ij</i></sub> &middot;<sub><i>j</i></sub> <i>dS</i><sub><i>ij</i></sub> = <i>dO</i><sub><i>id</i></sub> &middot;<sub><i>d</i></sub> <i>O</i><sub><i>id</i></sub> keeps the backward pass sequence-local.</li>
+  </ul>
+</section>
+
+<section id="exercises">
+  <h2><span class="sec">4.6 · book p. 48 · PDF p. 49</span>Worked problems (Exercises 4.1 to 4.7)</h2>
+  <p>Try each exercise on paper before opening its folded solution. Every answer below is derived independently from first principles, verified numerically in <code>checks/ch04_checks.py</code> (log: <code>data/ch04-checks-2026-12-20.txt</code>), and cross-checked against Chapter 12 (book pp. 133–134, PDF pp. 134–135; Exercise 4.6 has no printed solution in Chapter 12).</p>
+
+  <article class="ex" id="ex41">
+    <h3><span class="num">Exercise 4.1</span><span>Parameter count, attention share, and KV cache per token</span><span class="where">Section 4.6 · book p. 48 (Ch 12 sol. pp. 133–134)</span></h3>
+    <p class="q">Consider a gated-MLP Transformer with <i>D</i> = 4,096, <i>F</i> = 4<i>D</i> = 16,384, <i>V</i> = 32,000, and <i>L</i> = 64 layers, assuming <i>NH</i> = <i>D</i> and multi-head attention (<i>K</i> = <i>N</i>) with <code>int8</code> KV caches (see <a href="#s-transformer-block">Scene 2</a> and <a href="#s-kv-cache">Scene 6</a>). (1) How many total parameters does the model have? (2) What fraction of parameters belong to attention? (3) How large is the KV cache per token?</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>Part 1: Total parameter count.</b> Using the gated-MLP MHA per-layer breakdown from Section 4.3 (3<i>DF</i> for <i>W</i><sub>in1</sub>, <i>W</i><sub>in2</sub>, <i>W</i><sub>out</sub>; 4<i>DNH</i> = 4<i>D</i><sup>2</sup> for <i>W</i><sub><i>Q</i></sub>, <i>W</i><sub><i>K</i></sub>, <i>W</i><sub><i>V</i></sub>, <i>W</i><sub><i>O</i></sub>; <i>D</i> for layer norm as in the Section 4.5 table and Solution 4.1) plus untied input embedding and output unembedding matrices (2<i>DV</i>):</p>
+      <p class="eq"><i>P</i><sub>total</sub> = <i>L</i> &middot; (3<i>DF</i> + 4<i>D</i><sup>2</sup> + <i>D</i>) + 2<i>DV</i>.</p>
+      <p>Evaluating each term exactly with <i>D</i> = 4,096 and <i>F</i> = 16,384 gives:</p>
+      <ul>
+        <li>Per-layer MLP: 3 &times; 4,096 &times; 16,384 = <b>201,326,592</b> parameters.</li>
+        <li>Per-layer Attention QKVO: 4 &times; 4,096<sup>2</sup> = <b>67,108,864</b> parameters.</li>
+        <li>Per-layer norm: <b>4,096</b> parameters (if counting both attention and MLP norms as drawn in Figure 8 plus final norm, add 65 &times; 4,096 = 266,240, a 0.0015% change).</li>
+        <li>All 64 layers: 64 &times; 268,439,552 = <b>17,180,131,328</b> parameters.</li>
+        <li>Untied embedding + unembedding: 2 &times; 4,096 &times; 32,000 = <b>262,144,000</b> parameters.</li>
+      </ul>
+      <p>Summing gives exactly <b>17,442,275,328 parameters (17.44B)</b>, verified in <code>checks/ch04_checks.py</code>.</p>
+      <p><b>Part 2: Attention parameter fraction.</b> Inside each layer (ignoring the tiny 0.0015% norm vector), the attention share is 4<i>D</i><sup>2</sup> / (4<i>D</i><sup>2</sup> + 12<i>D</i><sup>2</sup>) = 4 / 16 = <b>1/4 = 25.00%</b>. Including the 262.1M untied vocabulary parameters across the whole model yields 64 &times; 67,108,864 / 17,442,275,328 = <b>24.62%</b>. Either way, MLP weights take three times as much weight memory as attention.</p>
+      <p><b>Part 3: KV cache per token in <code>int8</code>.</b> Each token stores one key vector and one value vector of length <i>NH</i> = <i>D</i> = 4,096 at each of the <i>L</i> = 64 layers, at 1 byte per <code>int8</code> scalar: 2 &times; 64 &times; 4,096 = <b>524,288 bytes = 512 KiB/token</b> (524.3 kB in SI decimal). At 8,192 tokens context, one sequence needs 4.00 GiB of KV cache in <code>int8</code>.</p>
+      <div class="note book"><span class="tag">Chapter 12 Solution 4.1 rounding note · verified on PDF p. 134</span><p>Solution 4.1 on book p. 133 substitutes rounded decimal widths <code>4e3</code> and <code>16e3</code> in place of 4,096 and 16,384, computing 64 &times; (192M + 64M + 4k) + 256M = 16.64B and rounding further to "16B parameters". Because (4,096 / 4,000)<sup>2</sup> = 1.048576, exact binary widths add 4.86% to every quadratic weight term, bringing the exact count to <b>17.44B</b>.</p></div>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex42">
+    <h3><span class="num">Exercise 4.2</span><span>Total versus per-TPU FLOPs on a partially replicated 3D mesh</span><span class="where">Section 4.6 · book p. 48 (Ch 12 sol. p. 134)</span></h3>
+    <p class="q">How many total FLOPs are executed across the cluster to compute <i>A</i>[<i>B</i><sub><i>X</i></sub>, <i>D</i><sub><i>Y</i></sub>] &middot;<sub><i>D</i></sub> <i>W</i>[<i>D</i><sub><i>Y</i></sub>, <i>F</i>] on mesh <code>{'X': 4, 'Y': 8, 'Z': 4}</code> (128 TPUs total)? How many FLOPs does each individual TPU perform? Recall the sharded contraction rules from Chapter 3 and <a href="#s-dots-bwd">Scene 1</a>.</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>Step 1: Unreplicated (theoretical) matmul FLOPs.</b> Ignoring sharding, multiplying logical matrix <i>A</i>[<i>B, D</i>] by <i>W</i>[<i>D, F</i>] contracts dimension <i>D</i> and requires exactly 2<i>BDF</i> floating-point operations (<i>BDF</i> multiplies and <i>BDF</i> adds).</p>
+      <p><b>Step 2: Local tensor shapes and per-TPU FLOPs.</b> On mesh <code>{'X': 4, 'Y': 8, 'Z': 4}</code>, axis <i>X</i> shards batch dimension <i>B</i> into slices of size <i>B</i> / |<i>X</i>| = <i>B</i> / 4, while axis <i>Y</i> shards contracting dimension <i>D</i> on both <i>A</i> and <i>W</i> into slices of size <i>D</i> / |<i>Y</i>| = <i>D</i> / 8 (Chapter 3 Case 3). Output dimension <i>F</i> is unsharded. Therefore, each individual TPU holds local shapes <i>A</i><sub>local</sub>[<i>B</i> / |<i>X</i>|, <i>D</i> / |<i>Y</i>|] and <i>W</i><sub>local</sub>[<i>D</i> / |<i>Y</i>|, <i>F</i>] and performs:</p>
+      <p class="eq">FLOPs<sub>per-TPU</sub> = 2 &middot; <span class="fr"><span><i>B</i></span><span>|<i>X</i>|</span></span> &middot; <span class="fr"><span><i>D</i></span><span>|<i>Y</i>|</span></span> &middot; <i>F</i> = <span class="fr"><span>2 <i>B D F</i></span><span>|<i>X</i>| &middot; |<i>Y</i>|</span></span> = <span class="fr"><span>2 <i>B D F</i></span><span>4 &times; 8</span></span> = <span class="fr"><span><i>B D F</i></span><span>16</span></span>.</p>
+      <p>(The subsequent <code>AllReduce</code> or <code>ReduceScatter</code> along <i>Y</i> adds only <i>O</i>(<i>BF</i> / |<i>X</i>|) elementwise additions, negligible compared to 2<i>BDF</i> / 32.)</p>
+      <p><b>Step 3: Total cluster FLOPs (why replication multiplies work).</b> Notice that mesh axis <i>Z</i> (size |<i>Z</i>| = 4) does not appear in either <i>A</i>[<i>B</i><sub><i>X</i></sub>, <i>D</i><sub><i>Y</i></sub>] or <i>W</i>[<i>D</i><sub><i>Y</i></sub>, <i>F</i>]. By the replication rule of Section 3.1.1, all |<i>Z</i>| = 4 slices along <i>Z</i> hold identical copies of <i>A</i> and <i>W</i> and execute the exact same matmul redundantly. Multiplying per-TPU work by all |<i>X</i>| &middot; |<i>Y</i>| &middot; |<i>Z</i>| = 128 chips gives:</p>
+      <p class="eq">FLOPs<sub>cluster</sub> = (|<i>X</i>| &middot; |<i>Y</i>| &middot; |<i>Z</i>|) &middot; <span class="fr"><span>2 <i>B D F</i></span><span>|<i>X</i>| &middot; |<i>Y</i>|</span></span> = 2 <i>B D F</i> &middot; |<i>Z</i>| = <b>8 <i>B D F</i></b>.</p>
+      <p>Checked numerically in <code>checks/ch04_checks.py</code> on (<i>B</i> = 64, <i>D</i> = 128, <i>F</i> = 256): theoretical work is 4,194,304 FLOPs, each of the 128 chips performs 131,072 FLOPs, and cluster-wide compute totals 16,777,216 FLOPs (4&times; wasted redundancy unless <i>Z</i> shards <i>B</i>, <i>D</i>, or <i>F</i>). This agrees completely with Chapter 12 Solution 4.2.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex43">
+    <h3><span class="num">Exercise 4.3</span><span>FLOP count for a 7-axis tensor contraction</span><span class="where">Section 4.6 · book p. 48 (Ch 12 sol. p. 134)</span></h3>
+    <p class="q">How many FLOPs are required to perform the general tensor contraction <i>A</i>[<i>I, J, K, L</i>] * <i>B</i>[<i>I, J, M, N, O</i>] &rarr; <i>C</i>[<i>K, L, M, N, O</i>]? Apply the general einsum rule from Section 4.1 (<a href="#s-dots-bwd">Scene 1</a>).</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>Step 1: Classify every axis.</b> Compare the input axis sets {<i>I, J, K, L</i>} and {<i>I, J, M, N, O</i>} against the output axis set {<i>K, L, M, N, O</i>}:</p>
+      <ul>
+        <li><b>Contracting dimensions</b> (present in both inputs, absent from output): <b><i>I</i> and <i>J</i></b>. Every output entry sums over <i>I</i> &middot; <i>J</i> pairs.</li>
+        <li><b>Batching dimensions</b> (present in both inputs and present in output): <b>none</b>.</li>
+        <li><b>Free (non-contracting) dimensions</b>: <b><i>K, L</i></b> (from <i>A</i>) and <b><i>M, N, O</i></b> (from <i>B</i>).</li>
+      </ul>
+      <p><b>Step 2: Count scalar operations directly and via the formula.</b> The output tensor <i>C</i> contains <i>K</i> &middot; <i>L</i> &middot; <i>M</i> &middot; <i>N</i> &middot; <i>O</i> entries. Computing each entry evaluates an inner dot product of length <i>I</i> &middot; <i>J</i>, requiring <i>I</i> &middot; <i>J</i> multiplications and <i>I</i> &middot; <i>J</i> additions (2<i>IJ</i> FLOPs). Multiplying output entries by work per entry (equivalently flattening <i>A</i> to [<i>KL, IJ</i>] and <i>B</i> to [<i>IJ, MNO</i>] and applying 2<i>NPM</i>) yields:</p>
+      <p class="eq">FLOPs = 2 &middot; <i>I</i> &middot; <i>J</i> &middot; <i>K</i> &middot; <i>L</i> &middot; <i>M</i> &middot; <i>N</i> &middot; <i>O</i>.</p>
+      <p>Notice that because the contraction has non-empty contracting dimensions {<i>I, J</i>}, the factor of 2 applies, and every distinct axis appears exactly once. Our independent axis-enumerating verifier in <code>checks/ch04_checks.py</code> tests concrete dimensions (<i>I</i>=3, <i>J</i>=4, <i>K</i>=5, <i>L</i>=2, <i>M</i>=6, <i>N</i>=3, <i>O</i>=2) against <code>np.einsum('ijkl,ijmno-&gt;klmno', A, B)</code>, confirming output shape <code>(5, 2, 6, 3, 2)</code> and exact 8,640 FLOPs. (Small wording note on Chapter 12 Solution 4.3, p. 134: it writes the correct formula <code>2 · I · J · K · L · M · N · O</code> and then inadvertently calls it "the sum of all the axes" instead of "the product of all the axes".)</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex44">
+    <h3><span class="num">Exercise 4.4</span><span>Arithmetic intensity of self-attention and effective cost vs FFW</span><span class="where">Section 4.6 · book p. 48 (Ch 12 sol. p. 134)</span></h3>
+    <p class="q">Ignoring the Q/K/V/O projections, what is the arithmetic intensity of self-attention in <code>bfloat16</code> as a function of query length <i>T</i>, KV length <i>S</i>, and GQA group size <i>G</i> = <i>N</i> / <i>K</i>? At what context length does self-attention become compute-bound on a TPU (using the Chapter 2 HBM specs)? Finally, plot the effective relative runtime cost of self-attention to the FFW block as context length grows. Refer to <a href="#s-global-flops">Scene 3</a> and <a href="#w-flash-calc">Flash Attention calculator</a> for background.</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>Part 1: Exact arithmetic intensity <i>I</i>(<i>T, S, G</i>) (with Flash Attention tiling).</b> Assuming Flash Attention avoids materializing the [<i>B, T, S, N</i>] score matrix in HBM, self-attention reads <i>Q</i>[<i>B, T, K, G, H</i>], <i>K</i>[<i>B, S, K, H</i>], and <i>V</i>[<i>B, S, K, H</i>] and writes <i>O</i>[<i>B, T, K, G, H</i>] in <code>bf16</code> (2 bytes/scalar):</p>
+      <p class="eq">Bytes<sub>HBM</sub> = 2 &middot; (2<i>BTKGH</i>) + 2 &middot; (2<i>BSKH</i>) = 4<i>BHK</i>(<i>TG</i> + <i>S</i>), &qquad FLOPs<sub>fwd</sub> = 2<i>BTSKGH</i> + 2<i>BTSKGH</i> = 4<i>BTSKGH</i>.</p>
+      <p>Dividing forward FLOPs by HBM bytes cancels 4<i>BHK</i> cleanly (halve FLOPs by 1/2 if a causal mask skips half the tiles):</p>
+      <p class="eq"><i>I</i>(<i>T, S, G</i>) = <span class="fr"><span>4 <i>B T S K G H</i></span><span>4 <i>B H K</i> (<i>T G</i> + <i>S</i>)</span></span> = <span class="fr"><span><i>T S G</i></span><span><i>T G</i> + <i>S</i></span></span> &nbsp; FLOPs/byte &nbsp; (causal: <span class="fr"><span><i>T S G</i></span><span>2(<i>T G</i> + <i>S</i>)</span></span>).</p>
+      <p><b>Part 2: Prefill/training (<i>S</i> = <i>T</i>) vs Decode (<i>T</i> = 1) crossover on TPU v5e.</b> On TPU v5e (<i>C</i> = 1.97 &times; 10<sup>14</sup> FLOPs/s, <i>W</i><sub>HBM</sub> = 8.1 &times; 10<sup>11</sup> B/s), the HBM roofline ridge point is <i>I</i><sub>crit</sub> = <i>C</i> / <i>W</i><sub>HBM</sub> = <b>243.2 FLOPs/byte</b> (book rounds to 240):</p>
+      <ul>
+        <li><b>Prefill / training (<i>S</i> = <i>T</i>):</b> <i>I</i> = <i>T G</i> / (<i>G</i> + 1), which becomes compute-bound when <i>T</i> &gt; <i>I</i><sub>crit</sub> &middot; (<i>G</i> + 1) / <i>G</i>. For MHA (<i>G</i> = 1), <i>I</i> = <i>T</i> / 2, requiring <b><i>T</i> &gt; 486 tokens</b> (or 973 with causal masking). For GQA with <i>G</i> = 8, <i>I</i> = (8/9)<i>T</i>, lowering the threshold to <b><i>T</i> &gt; 274 tokens</b> (547 causal). Solution 4.4 on book p. 134 quotes "<i>S</i> = 240", which is the large-<i>G</i> asymptote lim<sub><i>G</i>&rarr;&infin;</sub> <i>I</i><sub>crit</sub>(<i>G</i> + 1)/<i>G</i> = <i>I</i><sub>crit</sub>.</li>
+        <li><b>Autoregressive decode (<i>T</i> = 1):</b> <i>I</i> = <i>S G</i> / (<i>G</i> + <i>S</i>) &lt; <i>G</i> for every finite context length <i>S</i>. Even at infinite context, MHA decode caps at 1 FLOP/byte and GQA (<i>G</i> = 8) caps at 8 FLOPs/byte, staying strictly HBM bandwidth-bound (30&times; below the 243 ridge point). Larger <i>G</i> moves decode closer to compute-bound, which is why GQA/MQA directly accelerate generation.</li>
+      </ul>
+      <p><b>Part 3: Effective relative runtime cost of attention versus FFW on TPU v5e.</b> Evaluating FFW in the compute-bound batched prefill/training regime (<i>B</i> = 16 sequences so <i>BT</i> &ge; 1,024 &gg; 243, giving <i>T</i><sub>FFW</sub> = 6<i>BTDF</i> / <i>C</i>) and modeling attention by its roofline time <i>T</i><sub>attn</sub> = max(4<i>BT</i><sup>2</sup><i>D</i> / <i>C</i>, 4<i>BTD</i>(1 + 1/<i>G</i>) / <i>W</i><sub>HBM</sub>) for <i>D</i> = 4,096, <i>F</i> = 16,384 (where pure forward FLOPs ratio is <i>T</i> / (6<i>D</i>)): at short contexts <i>T</i> &lt; 486 (MHA) or <i>T</i> &lt; 274 (GQA <i>G</i> = 8), attention hits a flat HBM floor of <b>0.0198</b> (MHA: 4<i>I</i><sub>crit</sub> / (3<i>F</i>)) and <b>0.0111</b> (GQA <i>G</i> = 8: 3<i>I</i><sub>crit</sub> / (4<i>F</i>)), well above the pure-FLOPs ratio; once <i>T</i> passes the ridge point, attention joins FFW in the compute-bound regime and tracks <i>T</i> / (6<i>D</i>) linearly, crossing 1.0&times; at <i>T</i> = 6<i>D</i> = 24,576 tokens:</p>
+      <div class="scroll"><svg id="w-ex44-chart" class="ex-chart" role="img" aria-label="Effective relative runtime cost of self-attention versus FFW block on TPU v5e"></svg></div>
+      <p>All curves and thresholds are verified in <code>checks/ch04_checks.py</code>.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex45">
+    <h3><span class="num">Exercise 4.5</span><span>When do self-attention FLOPs equal QKVO projection FLOPs?</span><span class="where">Section 4.6 · book p. 48 (Ch 12 sol. p. 134)</span></h3>
+    <p class="q">At what sequence length <i>T</i> are dot-product self-attention FLOPs equal to the QKVO projection matmul FLOPs (assuming MHA)? Evaluate for <i>D</i> = 4,096 and compare with the full-layer crossover in <a href="#s-global-flops">Scene 3</a>.</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>Step 1: Equate training (or forward) FLOPs.</b> From the Section 4.3 tables (book p. 44) under MHA (<i>K</i> = <i>N</i>, <i>S</i> = <i>T</i>):</p>
+      <ul>
+        <li>The four QKVO projections (<i>W</i><sub><i>Q</i></sub>, <i>W</i><sub><i>K</i></sub>, <i>W</i><sub><i>V</i></sub>, <i>W</i><sub><i>O</i></sub>) cost 4 &times; 6<i>BTDNH</i> = <b>24<i>BTDNH</i></b> training FLOPs per layer (8<i>BTDNH</i> forward).</li>
+        <li>Dot-product self-attention (<i>Q</i>&middot;<i>K</i> and <i>S</i>&middot;<i>V</i>) costs 2 &times; 6<i>BT</i><sup>2</sup><i>NH</i> = <b>12<i>BT</i><sup>2</sup><i>NH</i></b> training FLOPs per layer (4<i>BT</i><sup>2</sup><i>NH</i> forward, non-causal).</li>
+      </ul>
+      <p>Setting them equal and canceling the common positive factor 12<i>BTNH</i> (or 4<i>BTNH</i> in forward mode, which yields the identical crossover):</p>
+      <p class="eq">24 <i>B T D N H</i> = 12 <i>B T</i><sup>2</sup> <i>N H</i> &nbsp;&rArr;&nbsp; <b><i>T</i> = 2<i>D</i></b>.</p>
+      <p><b>Step 2: Concrete evaluation and GQA/causal sensitivity.</b> For <i>D</i> = 4,096, equality occurs at <b><i>T</i> = 8,192 tokens</b> (and for <i>D</i> = 8,192, at <i>T</i> = 16,384 tokens). Notice this crossover is 4&times; shorter than the full-layer <i>T</i> = 8<i>D</i> crossover from Section 4.3 because the gated MLP adds another 72<i>BTD</i><sup>2</sup> FLOPs (3&times; QKVO). Two quick extensions follow directly: with GQA (<i>K</i> = <i>N</i> / <i>G</i>), QKVO FLOPs shrink to 12<i>BTDH</i>(<i>N</i> + <i>K</i>) = 12<i>BTDNH</i>(1 + 1/<i>G</i>), lowering parity to <i>T</i> = <i>D</i>(1 + 1/<i>G</i>) (e.g. 1.125<i>D</i> = 4,608 for <i>G</i> = 8); conversely, skipping masked upper-triangular causal tiles halves attention FLOPs and doubles MHA parity to <i>T</i> = 4<i>D</i> = 16,384.</p>
+      <div class="note book"><span class="tag">Chapter 12 Solution 4.5 print typo · verified on PDF p. 135</span><p>Solution 4.5 on book p. 134 writes "This is purely a question of when <code>4 B T D N H = 12 B T^2 N H</code>. Simplifying we get <code>2 D = T</code>". The coefficient <code>4</code> is missing its leading digit <code>2</code> from <code>24 B T D N H</code> (solving the printed <code>4 = 12 T / D</code> literally gives <i>T</i> = <i>D</i> / 3 = 1,365.3, not 2<i>D</i> = 8,192). Using the true Section 4.3 value <code>24 B T D N H</code> recovers the book's intended result <b><i>T</i> = 2<i>D</i> = 8,192</b>.</p></div>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex46">
+    <h3><span class="num">Exercise 4.6</span><span>Extra rematerialization FLOPs when saving the 7 main matmuls</span><span class="where">Section 4.6 · book p. 48 (no Ch 12 solution printed)</span></h3>
+    <p class="q">Suppose we save only the output of each of the 7 main weight matrix multiplications in a Transformer layer during the forward pass (<i>Q, K, V, O</i> plus the three FFW matrices <i>W</i><sub>in1</sub>, <i>W</i><sub>in2</sub>, <i>W</i><sub>out</sub>). How many extra FLOPs must we rematerialize during the backward pass? Compare with <a href="#s-grad-ckpt">Scene 5</a>.</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>Step 1: Identify every unsaved intermediate between the 7 saved matmul outputs.</b> Trace Book Figure 8 (Section 4.2) from top to bottom. Saving the outputs of the 7 weight matmuls (<i>Q, K, V, Out</i><sub>attn</sub>, <i>A</i><sub>in1</sub>, <i>A</i><sub>in2</sub>, <i>Out</i><sub>mlp</sub>) guarantees that none of the 7 large weight matrix multiplies (which consume 2<i>BT</i>(3<i>DF</i> + 4<i>DNH</i>) forward FLOPs) ever need to be recomputed. Only the operations strictly <i>between</i> those matmuls are unsaved and must be rematerialized during backprop:</p>
+      <ol>
+        <li><b>Dot-product self-attention (dominant term):</b> Although <i>Q, K, V</i> and the post-<i>W</i><sub><i>O</i></sub> output <i>Out</i><sub>attn</sub> are saved, neither the attention logits <i>L</i> = <i>Q</i>&middot;<i>K</i>, the softmax probabilities <i>S</i> = softmax(<i>L</i>), nor the pre-<i>W</i><sub><i>O</i></sub> context tensor <i>AttnOut</i> = <i>S</i>&middot;<i>V</i> was saved. To compute &part;<i>L</i>/&part;<i>W</i><sub><i>O</i></sub> = <i>AttnOut</i><sup>T</sup>(&part;<i>L</i>/&part;<i>Out</i><sub>attn</sub>) and run the Flash VJP backward pass, we must recompute both batched dot-product matmuls: <i>Q</i>&middot;<i>K</i> (<b>2<i>BT</i><sup>2</sup><i>NH</i></b> FLOPs), softmax (<i>O</i>(<i>BT</i><sup>2</sup><i>N</i>)), and <i>S</i>&middot;<i>V</i> (<b>2<i>BT</i><sup>2</sup><i>NH</i></b> FLOPs), totaling <b>4<i>BT</i><sup>2</sup><i>NH</i> FLOPs</b> per layer. (If the checkpoint policy saves <i>AttnOut</i> just before <i>W</i><sub><i>O</i></sub> instead of <i>Out</i><sub>attn</sub> after it, <i>S</i>&middot;<i>V</i> need not be recomputed, dropping the attention recompute in half to <b>2<i>BT</i><sup>2</sup><i>NH</i></b> for <i>Q</i>&middot;<i>K</i> inside Flash backward.)</li>
+        <li><b>Elementwise and normalization ops (lower-order terms):</b> Recomputing the gating nonlinearity &sigma;(<i>A</i><sub>in1</sub>) and elementwise product &sigma;(<i>A</i><sub>in1</sub>) * <i>A</i><sub>in2</sub> costs <i>O</i>(<i>BTF</i>) FLOPs, while recomputing the two RMSNorm/LayerNorm inputs and residual additions costs <i>O</i>(<i>BTD</i>) FLOPs.</li>
+      </ol>
+      <p><b>Step 2: Total extra FLOPs and fractional overhead vs block remat.</b> Combining both terms yields:</p>
+      <p class="eq">FLOPs<sub>remat/layer</sub> = <b>4 <i>B T</i><sup>2</sup> <i>N H</i> + <i>O</i>(<i>BTF</i> + <i>BTD</i> + <i>BT</i><sup>2</sup><i>N</i>)</b>.</p>
+      <p>Under canonical dimensions (<i>F</i> = 4<i>D</i>, <i>NH</i> = <i>D</i>, MHA), baseline training FLOPs per layer are 96<i>BTD</i><sup>2</sup> + 12<i>BT</i><sup>2</sup><i>D</i>. Dividing gives the fractional compute overhead:</p>
+      <p class="eq"><span class="fr"><span>FLOPs<sub>remat</sub></span><span>FLOPs<sub>train</sub></span></span> = <span class="fr"><span>4 <i>B T</i><sup>2</sup> <i>D</i></span><span>96 <i>B T D</i><sup>2</sup> + 12 <i>B T</i><sup>2</sup> <i>D</i></span></span> = <span class="fr"><span><i>T</i></span><span>24 <i>D</i> + 3 <i>T</i></span></span>.</p>
+      <p>Verified in <code>checks/ch04_checks.py</code>: at <i>T</i> = <i>D</i> = 4,096, saving the 7 main matmuls costs just <b>3.70%</b> extra FLOPs (versus <b>33.33%</b> for full block remat), rising to 6.67% at <i>T</i> = 2<i>D</i> and 16.67% at <i>T</i> = 8<i>D</i>. Our real JAX <code>jax.checkpoint_policies.dots_with_no_batch_dims_saveable</code> test on 2 full Transformer layers confirms this directly in compiled StableHLO: baseline uses 51 dots, the 7-matmul policy uses 55 dots (+4 batched attention dots, 2 per layer), and full block remat uses 67 dots (+16 total).</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex47">
+    <h3><span class="num">Exercise 4.7</span><span>Estimating DeepSeek-V3 hardware FLOPs utilization (MFU)</span><span class="where">Section 4.6 · book p. 48 (Ch 12 sol. p. 134)</span></h3>
+    <p class="q">DeepSeek-V3 reports training for 2.79M NVIDIA H800 GPU-hours on 14.8T tokens using 37B activated parameters per token in FP8 without structured sparsity (see <a href="#s-moe-routing">Scene 4</a> and <a href="#s-model-atlas">Scene 7</a>). Roughly what Model FLOPs Utilization (MFU) did the training run achieve?</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>Step 1: Model training FLOPs via the 6<i>NT</i> rule.</b> Because DeepSeek-V3 is a sparse MoE with 37B <i>activated</i> parameters per token trained over 14.8 &times; 10<sup>12</sup> tokens (neglecting the modest quadratic attention term at 4k pretraining context):</p>
+      <p class="eq">FLOPs<sub>model</sub> &approx; 6 &times; 37 &times; 10<sup>9</sup> &times; 14.8 &times; 10<sup>12</sup> = <b>3.2856 &times; 10<sup>24</sup> FLOPs</b> &nbsp; (book rounds to 3.3 &times; 10<sup>24</sup>).</p>
+      <p><b>Step 2: Total available peak H800 FP8 FLOPs (dense, without 2:4 structured sparsity).</b> Chapter 12 Solution 4.7 (p. 134) takes the NVIDIA H800 PCIe datasheet figure (Lenovo Press <code>lp1814.pdf</code>): 3,026 TFLOPs/s FP8 with 2:4 structured sparsity, which halves to <b>1,513 TFLOPs/s = 1.513 &times; 10<sup>15</sup> FLOPs/s</b> dense without sparsity. Multiplying by 2.79 &times; 10<sup>6</sup> GPU-hours &times; 3,600 seconds/hour = 1.0044 &times; 10<sup>10</sup> GPU-seconds gives:</p>
+      <p class="eq">FLOPs<sub>peak</sub> = 2.79 &times; 10<sup>6</sup> &times; 3,600 &times; 1.513 &times; 10<sup>15</sup> = <b>1.5197 &times; 10<sup>25</sup> FLOPs</b> &nbsp; (book rounds to 1.52 &times; 10<sup>25</sup>).</p>
+      <p><b>Step 3: Model FLOPs Utilization (MFU).</b> Taking the ratio yields:</p>
+      <p class="eq">MFU = <span class="fr"><span>3.2856 &times; 10<sup>24</sup></span><span>1.5197 &times; 10<sup>25</sup></span></span> = <b>21.62%</b> &nbsp; (book's rounded 3.3 / 15.2 gives <b>21.7%</b>).</p>
+      <p><b>Hardware spec caveat (H800 PCIe vs H800 SXM5):</b> Verified in <code>checks/ch04_checks.py</code>, if measured against the higher H800 SXM5 dense FP8 peak (1,979 TFLOPs/s, i.e. 1.988 &times; 10<sup>25</sup> total peak FLOPs), the same 3.2856 &times; 10<sup>24</sup> model FLOPs corresponds to <b>16.53%</b> FP8 MFU (or ~33% relative to bf16 peak of 989 TFLOPs/s, because the nominal FP8 peak is twice the bf16 peak). The estimate gives the size of the gap to peak. It does not say how that gap divides among communication, memory-bound operations, non-FP8 work, and restarts, because it uses only totals.</p>
+    </div></details>
+  </article>
+</section>
+
+<footer class="end"><p>Companion to Jacob Austin et al., <i>How to Scale Your Model: A Systems View of LLMs on TPUs</i> (Google DeepMind, February 2025 PDF), Chapter 4 (book pp. 41–50, PDF pp. 42–51; Exercises 4.1–4.7 cross-checked against Chapter 12 solutions on book pp. 133–134). Verified locally on Apple M3 Max (arm64, Python 3.13, NumPy 2.5.5, JAX 0.12.1 CPU) via <code>checks/ch04_checks.py</code> (log: <code>data/ch04-checks-2026-12-20.txt</code>) and <code>code/ch04_examples.py</code> (log: <code>data/ch04-examples-2026-12-20.txt</code>). Hardware TPU v5e and H800 peak numbers are analytical specs from book p. 19 and Solution 4.7, not benchmarked on Cloud TPU or H800 hardware.</p></footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch04-data.js"></script>
+<script src="assets/ch04.js"></script>
+<script src="assets/ch04-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

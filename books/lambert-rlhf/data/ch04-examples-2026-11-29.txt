@@ -1,0 +1,9 @@
+chatml: renders the p. 35 example exactly (203 characters); user, user raises: Conversation roles must alternate user/assistant/user/assistant/...
+prompt_mask: 24 tokens, 9 in the loss: 'The capital of France is Paris.<|im_end|>\n'
+multiturn: final_only -> 2 examples of [44, 66] tokens with [6, 8] in the loss; all_assistant -> 1 example of 66 tokens with 14 in the loss
+pack: 8 examples, 164 tokens -> 3 rows of <= 64 (fill [60, 58, 46]); padded to the longest they would take 320 slots
+lr_schedule: peak 5e-6, 279 steps -> 1.79e-07, 4.82e-06, 5e-06, 2.5e-06, 1.98e-08 at steps 0, 26, 27, 153, 278
+sft_loss: masked loss 3.3726 = mean of -log p over the 4 completion targets; unmasked (pretraining) loss 3.0117 over 8 targets
+token_weighting: micro-batches of 2 and 26 targets; token-weighted accumulation matches one big batch (relative gradient difference 0.0e+00); per-micro-batch mean differs by 1.28 and gives each target of the short reply 7.0x its share
+trl 1.19.0: SFTConfig accepts the listing's arguments (packing_strategy='bfd', loss_type='nll')
+all examples passed

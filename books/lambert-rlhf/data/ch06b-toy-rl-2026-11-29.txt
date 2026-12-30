@@ -1,0 +1,57 @@
+# checks/ch06b_toy_rl.py, 2026-11-29T12:19:26Z
+# ch06b toy RL analogue of the suggested experiments, 8 seeds per setting, 200 rollout steps
+
+## reinforce: 8 prompts x 1 rollouts per step
+    step   50  correct 0.146  format 0.330  contrast nan  clip 0.000
+    step  100  correct 0.153  format 0.504  contrast nan  clip 0.000
+    step  150  correct 0.148  format 0.679  contrast nan  clip 0.000
+    step  200  correct 0.186  format 0.761  contrast nan  clip 0.000
+  final correctness (mean of the last 20 steps) 0.232 +- 0.013 (se over seeds); sd of the logged loss 0.094
+
+## rloo: 4 prompts x 8 rollouts per step
+    step   50  correct 0.248  format 0.733  contrast 0.98  clip 0.000
+    step  100  correct 0.592  format 0.956  contrast 0.94  clip 0.000
+    step  150  correct 0.848  format 0.983  contrast 0.86  clip 0.000
+    step  200  correct 0.954  format 0.991  contrast 0.69  clip 0.000
+  final correctness (mean of the last 20 steps) 0.961 +- 0.005 (se over seeds); sd of the logged loss 0.040
+
+## grpo: 4 prompts x 8 rollouts per step
+    step   50  correct 0.250  format 0.740  contrast 0.98  clip 0.000
+    step  100  correct 0.600  format 0.958  contrast 0.94  clip 0.000
+    step  150  correct 0.873  format 0.987  contrast 0.82  clip 0.000
+    step  200  correct 0.963  format 0.995  contrast 0.57  clip 0.000
+  final correctness (mean of the last 20 steps) 0.977 +- 0.002 (se over seeds); sd of the logged loss 0.324
+  grpo - rloo: +0.015 +- 0.004 (paired over seeds)
+  grpo - reinforce: +0.745 +- 0.012 (paired over seeds)
+  rloo - reinforce: +0.729 +- 0.014 (paired over seeds)
+  rloo at 1600 samples (step 50): correctness 0.419
+  grpo at 1600 samples (step 50): correctness 0.417
+
+## sweep num_rollouts (GRPO)
+  num_rollouts = 2: final correctness 0.341 +- 0.011  format 0.885  contrast first 10 steps 0.55, last 20 0.67
+  num_rollouts = 4: final correctness 0.735 +- 0.018  format 0.974  contrast first 10 steps 0.85, last 20 0.80
+  num_rollouts = 8: final correctness 0.977 +- 0.002  format 0.996  contrast first 10 steps 0.98, last 20 0.52
+  num_rollouts = 16: final correctness 0.997 +- 0.000  format 0.999  contrast first 10 steps 0.99, last 20 0.24
+
+## sweep num_rollouts_matched (GRPO)
+  num_rollouts_matched = 2: final correctness 0.895 +- 0.011  format 0.991  contrast first 10 steps 0.56, last 20 0.36
+  num_rollouts_matched = 4: final correctness 0.957 +- 0.005  format 0.995  contrast first 10 steps 0.84, last 20 0.43
+  num_rollouts_matched = 8: final correctness 0.977 +- 0.002  format 0.996  contrast first 10 steps 0.98, last 20 0.52
+  num_rollouts_matched = 16: final correctness 0.976 +- 0.003  format 0.996  contrast first 10 steps 0.99, last 20 0.62
+
+## sweep temperature (GRPO)
+  temperature = 0.2: final correctness 0.585 +- 0.045  format 1.000  contrast first 10 steps 0.32, last 20 0.08
+  temperature = 0.6: final correctness 0.977 +- 0.002  format 0.996  contrast first 10 steps 0.98, last 20 0.52
+  temperature = 1.0: final correctness 0.921 +- 0.003  format 0.987  contrast first 10 steps 1.00, last 20 0.78
+  temperature = 1.6: final correctness 0.777 +- 0.007  format 0.965  contrast first 10 steps 1.00, last 20 0.92
+
+## sweep format_weight (GRPO)
+  format_weight = 0.0: final correctness 0.956 +- 0.014  format 0.357  contrast first 10 steps 0.98, last 20 0.48
+  format_weight = 0.5: final correctness 0.977 +- 0.002  format 0.996  contrast first 10 steps 0.98, last 20 0.52
+  format_weight = 2.0: final correctness 0.915 +- 0.016  format 0.998  contrast first 10 steps 0.98, last 20 0.62
+
+## sweep data_size (GRPO)
+  data_size = 8: final correctness 0.988 +- 0.002  format 0.996  contrast first 10 steps 0.98, last 20 0.36
+  data_size = 3000: final correctness 0.977 +- 0.002  format 0.996  contrast first 10 steps 0.98, last 20 0.52
+
+wrote data/ch06b-toy-rl.json  (119.2 s)

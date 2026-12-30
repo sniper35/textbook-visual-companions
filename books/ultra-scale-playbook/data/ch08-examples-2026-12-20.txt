@@ -1,0 +1,24 @@
+=== Chapter 8 Runnable Examples (Apple M3 Max arm64 CPU, PyTorch 2.15.0) ===
+
+[1] Exact IEEE-754 / OCP FP8 Bit-Level Specifications
+  FP32       (1/8/23, bias=127): max=3.4028e+38, min_norm=1.1755e-38, min_sub=1.4013e-45, eps=1.1921e-07, |(1,2)|=8388607
+  FP16       (1/5/10, bias= 15): max=6.5504e+04, min_norm=6.1035e-05, min_sub=5.9605e-08, eps=9.7656e-04, |(1,2)|=1023
+  BF16       (1/8/7, bias=127): max=3.3895e+38, min_norm=1.1755e-38, min_sub=9.1835e-41, eps=7.8125e-03, |(1,2)|=127
+  FP8 E4M3FN (1/4/3, bias=  7): max=4.4800e+02, min_norm=1.5625e-02, min_sub=1.9531e-03, eps=1.2500e-01, |(1,2)|=7
+  FP8 E5M2   (1/5/2, bias= 15): max=5.7344e+04, min_norm=6.1035e-05, min_sub=1.5259e-05, eps=2.5000e-01, |(1,2)|=3
+
+[2] Mixed Precision: BF16 Swamping vs FP32 Master Weights & FP16 Loss Scaling
+  Swamping (w0=1.5, lr*g=0.0010 < half_ulp=0.003906, 200 steps): pure BF16=1.500000 (stalled), FP32 master=1.299991 (cast BF16=1.296875, exact=1.300000)
+  FP16 loss scaling (g=2.00e-08): S=1 -> 0.00e+00 (underflow), S=1024 -> 2.0023e-08 (subnormal rescue, rel err 0.117%), spike 100*1024 overflows -> backoff S=512; BF16 S=1 -> 2.0023e-08 (rel err 0.117%)
+
+[3] FP8 E4M3FN GEMM: Delayed / Per-Tensor vs DeepSeek-V3 (1x128 / 128x128) & WGMMA
+  25x channel spike (128x1024 @ 1024x256): delayed per-tensor err=62.22%, online 1x128/128x128 err=3.28% (18.98x lower)
+  250,000x dynamic-range outlier (normal rows): per-tensor err=31.67% (zeroed=41.5%), blockwise 1x128/128x128 err=3.68% (zeroed=0.0%), 8.62x lower
+  Hopper WGMMA 13-bit mantissa drift (K=4096): naive rel err=0.315%, FP32 promotion every N_C=128 rel err=0.0120%, drift reduction=26.2x
+
+[4] Llama-3 4D Parallelism Mesh [TP, CP, PP, DP]
+  Figure 5 16-GPU [2,2,2,2] GPU 0 peers: {'TP': [0, 1], 'CP': [0, 2], 'PP': [0, 4], 'DP': [0, 8]}
+  Llama-3 405B 8K pretrain: TP=8 x CP= 1 x PP=16 x DP=128 = 16,384 H100s (rank 135 -> (7, 0, 0, 1))
+  Llama-3 405B 128K extend: TP=8 x CP=16 x PP=16 x DP=  8 = 16,384 H100s (rank 135 -> (7, 0, 1, 0))
+
+ALL CH08 EXAMPLE SELF-TESTS PASSED.

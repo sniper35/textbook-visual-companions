@@ -1,0 +1,27 @@
+Chapter 3 JAX 8-virtual-CPU-device examples (Apple M3 Max arm64)
+JAX version: 0.12.1, virtual devices: 8
+------------------------------------------------------------------------
+[1] Section 3.1.2 NamedSharding + XLA SPMD einsum:
+    A global=(8, 256), local=(2, 128)
+    B global=(256, 512), local=(256, 256)
+    Y global=(8, 512), local=(2, 256)
+    max abs error vs unsharded einsum: 0.000000e+00
+    XLA inserted all-gather: True (collectives=1)
+
+[2] Section 3.2 Four sharded-matmul cases (float32, 64x128 @ 128x96):
+    case1_zero_comm       : local_shape=(16, 48)   rel_err=0.000e+00
+    case2_allgather       : local_shape=(64, 96)   rel_err=0.000e+00
+    case3_allreduce       : local_shape=(64, 96)   rel_err=2.147e-07
+    case3_reducescatter   : local_shape=(64, 24)   rel_err=2.147e-07
+    case4_gather_a        : local_shape=(64, 24)   rel_err=0.000e+00
+
+[3] Section 3.3 & Exercise 3.8 Four collectives + VJP duality (8 virtual CPU devices):
+    VJP(AllGather) == ReduceScatter rel_err: 0.000e+00
+    AllReduce == AllGather(ReduceScatter) rel_err: 0.000e+00
+    Virtual CPU collective wall times on bf16(2048, 1024) (4.194 MB):
+      all_gather      : median=  1540.2 us  (IQR=  85.9 us, range=[1459.7, 1749.5] us)
+      reduce_scatter  : median=  1681.7 us  (IQR= 117.3 us, range=[1602.3, 1886.8] us)
+      all_reduce      : median=  2726.0 us  (IQR= 115.2 us, range=[2571.1, 2815.4] us)
+      all_to_all      : median=   489.2 us  (IQR=  48.4 us, range=[438.5, 670.4] us)
+
+All Chapter 3 JAX multi-device examples passed.

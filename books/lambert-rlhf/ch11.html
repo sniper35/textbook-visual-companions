@@ -1,0 +1,478 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>RLHF Chapter 11 Companion</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+  /* This chapter numbers its sections down to 11.2.5: give the Contents sidebar's number column room for them. */
+  .toc a { grid-template-columns: 3.5em minmax(0, 1fr); }
+  .toc-sub a { padding-left: calc(3.5em + 12px); }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>RLHF</b> · Chapter 11</a>
+  <nav aria-label="Sections">
+    <a href="#s111"><span>11.1</span>Why</a>
+    <a href="#s112"><span>11.2</span>Collecting</a>
+    <a href="#s1121"><span>11.2.1</span>Interfaces</a>
+    <a href="#s1122"><span>11.2.2</span>Rankings</a>
+    <a href="#s1123"><span>11.2.3</span>Multiturn</a>
+    <a href="#s1124"><span>11.2.4</span>Structured</a>
+    <a href="#s1125"><span>11.2.5</span>Contracts</a>
+    <a href="#s113"><span>11.3</span>Bias</a>
+    <a href="#s114"><span>11.4</span>Open questions</a>
+    <a href="#since"><span>+</span>Since the book</a>
+    <a href="#lines"><span>≡</span>Recap</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Lambert, Reinforcement Learning from Human Feedback, web edition of 11 November 2026 · Chapter 11 · book pp. 138–150 · PDF pp. 138–150</p>
+  <h1>Preference data</h1>
+  <p class="lede">Nobody can write down the function that says what a good answer is, so RLHF asks people which of two answers is better and learns from their verdicts. This chapter is about those verdicts as data: why they work, what interfaces collect them, how ratings and Likert scales become chosen and rejected pairs, how multi-turn and automatically checkable data are handled, what buying them from a vendor is like, and the biases that travel from the labelers into the model.</p>
+  <p class="thesis">( <i>x</i>, <span class="c-n"><i>y<sub>c</sub></i></span>, <span class="c-bad"><i>y<sub>r</sub></i></span> )
+    <small>One record: a prompt, the completion a labeler chose and the one they rejected. Everything in the chapter is about how to get these records, from which model, and what slips into them.</small></p>
+  <p>Every scene can be played, stepped or scrubbed: <b>Play</b> runs it, <b>Next</b> and <b>Back</b> move one idea at a time, and the arrow keys do the same once a figure has focus. The colours are the ones every page of this companion uses: <span class="c-q">the policy being trained is blue</span>, <span class="c-t">a frozen model (another model in the pool, a generator) is teal</span>, <span class="c-r">a reward or reward-model score is gold</span>, <span class="c-u">a margin and anything that holds the update back is lavender</span>, <span class="c-n">a chosen completion or a correct answer is green</span>, <span class="c-bad">a rejected completion or a wrong answer is red</span>, <span class="c-e">sampled completions are pink</span>, and <span class="c-a">yellow marks what is being worked on now</span>. Prompt tokens, which carry no loss, are grey.</p>
+  <p>The chapter uses the book’s language-model notation: <i>x</i> is the prompt and <i>y</i> a completion, with <i>y<sub>c</sub></i> chosen and <i>y<sub>r</sub></i> rejected. The book itself reports practice and runs no experiments here, so the measured figures on this page are small simulations built to show one mechanism each. They come from <code>checks/ch11_preference_data.py</code> (numpy, log <code>data/ch11-preference-data-2026-11-29.txt</code>); every listing comes from <code>code/ch11_examples.py</code>, whose self-test log is <code>data/ch11-examples-2026-11-29.txt</code>.</p>
+  <ol class="roadmap">
+    <li><a href="#s111"><span class="n">11.1</span><span>Why we need preference data<small>Judging is easier than writing; one comparison becomes one record</small></span></a></li>
+    <li><a href="#s112"><span class="n">11.2</span><span>Collecting preference data<small>On-policy pairs, and why “chosen” means better, not correct</small></span></a></li>
+    <li><a href="#s1121"><span class="n">11.2.1</span><span>Interfaces<small>Five interfaces, five shapes of record; Arena ratings from votes</small></span></a></li>
+    <li><a href="#s1122"><span class="n">11.2.2</span><span>Rankings vs. ratings<small>UltraFeedback’s pairing rule, Likert scales, margins, annotator offsets</small></span></a></li>
+    <li><a href="#s1123"><span class="n">11.2.3</span><span>Multiturn data<small>One conversation unrolled into one record per turn</small></span></a></li>
+    <li><a href="#s1124"><span class="n">11.2.4</span><span>Structured preference data<small>A verifier instead of a labeler; unpaired, span and language feedback</small></span></a></li>
+    <li><a href="#s1125"><span class="n">11.2.5</span><span>Sourcing and contracts<small>Fig. 38 as a tool: weekly batches and what survives</small></span></a></li>
+    <li><a href="#s113"><span class="n">11.3</span><span>Bias<small>A labelers’ taste for length becomes the model’s</small></span></a></li>
+    <li><a href="#s114"><span class="n">11.4</span><span>Open questions<small>Disagreement as noise or as signal</small></span></a></li>
+    <li><a href="#since"><span class="n">+</span><span>Since the book<small>Open human data, Arena’s method, thumbs and sycophancy, pluralistic data</small></span></a></li>
+    <li><a href="#lines"><span class="n">≡</span><span>Recap<small>The chapter in seven lines. The book has no exercises for this chapter.</small></span></a></li>
+  </ol>
+</header>
+
+<!-- ============================================================ 11.1 -->
+<section id="s111">
+  <h2><span class="sec">11.1 · book p. 138 · PDF p. 138</span>Why we need preference data</h2>
+  <p>The chapter opens by naming the problem RLHF exists to solve: there is no loss function for “an answer people like”. Preference data is the stand-in. It lets training move toward behaviour people want and away from failures they dislike, and the book calls it so rich a signal that it is hard to replace. Two difficulties run through the chapter: collecting it is expensive and operationally complicated, and it works best when collected on the outputs of the model being trained.</p>
+  <p>Why does it work at all? The book’s answer is that telling a good answer from a bad one is far easier, for people and for AI judges alike, than producing a good answer. Chapter 10 argued that human values can never be captured exactly in one reward function; comparisons avoid having to try.</p>
+
+  <figure id="s-record" class="wide"><figcaption><b>Scene 1</b>Two samples, one verdict, one record</figcaption></figure>
+
+  <h3>Implementation example</h3>
+  <p>The record has a fixed shape in today’s tooling. Hugging Face TRL, the most used open trainer, expects the columns <code>prompt</code>, <code>chosen</code> and <code>rejected</code>, each a list of chat messages, and for unpaired data <code>prompt</code>, <code>completion</code> and a boolean <code>label</code>. A list of such dictionaries goes straight into <code>datasets.Dataset.from_list</code>.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch11_examples.py</code> · a pairwise record and an unpaired one</p>
+  <pre class="listing" data-lang="py" data-src="code/ch11_examples.py#record">def msg(role, content):
+    return {"role": role, "content": content}
+
+# One pairwise preference: the prompt, and two completions of it with a verdict.
+pairwise = {
+    "prompt":   [msg("user", "What is 17 * 24?")],
+    "chosen":   [msg("assistant", "17 * 24 = 17 * 20 + 17 * 4 = 340 + 68 = 408.")],
+    "rejected": [msg("assistant", "17 * 24 = 418.")],
+}
+
+# One unpaired label (a thumbs up or down on a single completion), the input KTO trains on.
+unpaired = {
+    "prompt":     [msg("user", "List three cities worth visiting.")],
+    "completion": [msg("assistant", "Kyoto, Istanbul and Mexico City.")],
+    "label":      True,                                  # thumbs up
+}</pre>
+  <p>The difficulty is not this format. It is what goes into it: which model wrote the two completions, who judged them, under what instructions, and how their verdict was recorded. That is the rest of the chapter.</p>
+</section>
+
+<!-- ============================================================ 11.2 -->
+<section id="s112">
+  <h2><span class="sec">11.2 · book pp. 138–139 · PDF pp. 138–139</span>Collecting preference data</h2>
+  <p>Collecting human preferences well means rounds of training, budgets of hundreds of thousands to millions of dollars, detailed instructions, and usually a data vendor in the middle. It is also, the book says, one of the least documented parts of the pipeline: as of 2026 no open model has released its full human preference data together with how it was collected. The largest open human sets are NVIDIA’s HelpSteer2-Preference and HelpSteer3-Preference. Many new teams therefore skip human data and use AI feedback, off-the-shelf reward models, or other shortcuts.</p>
+  <h3>On-policy data</h3>
+  <p>The working assumption is that the best data is <b>on-policy</b>: the completions being compared come from the current checkpoint, typically the model after supervised fine-tuning, and the labels then train the next RLHF stage. In reinforcement learning “on-policy” has a strict meaning, data from the latest weights for this very update. Here it is looser: data from the current family of models. Each model has its own habits, so pairs drawn from a close relative are most informative exactly where the optimisation will act. The book cites work finding this matters more than borrowing pooled completions from many public models (RewardBench 2, Malik et al., 2025), and reads the multi-round RLHF of early Claude and Llama 2 the same way.</p>
+  <p>The scene builds a world where the effect can be seen. A completion is reduced to two numbers. The pool of other models differs mostly in competence. The policy is already competent, so its own samples differ mostly in style, and that is what its reward model will have to rank.</p>
+
+  <figure id="s-onpolicy" class="wide"><figcaption><b>Scene 2</b>A reward model is accurate where its pairs were drawn</figcaption></figure>
+
+  <figure id="w-onpolicy" class="widget wide"><figcaption><b>Measured</b>Accuracy on policy pairs against the amount of data, three sources</figcaption></figure>
+
+  <div class="note box">
+    <span class="tag">Measured · toy world, linear reward model · 30 seeds per point · 2026-11-29</span>
+    <div class="tablewrap"><table class="data">
+      <thead><tr><th>Pairs used to fit</th><th>100</th><th>1,000</th><th>10,000</th></tr></thead>
+      <tbody>
+        <tr><td>off-policy (pool of other models)</td><td>80.1% ± 3.1</td><td>84.9% ± 0.9</td><td>86.1% ± 0.2</td></tr>
+        <tr><td>half pool, half policy</td><td>87.5% ± 1.6</td><td>88.9% ± 0.4</td><td>88.9% ± 0.1</td></tr>
+        <tr><td>on-policy (policy samples)</td><td>89.5% ± 2.7</td><td>97.0% ± 0.2</td><td>98.0% ± 0.1</td></tr>
+      </tbody>
+    </table></div>
+    <p class="src">Share of fresh policy pairs ordered the same way as the true reward, mean ± standard error. Log: <code>data/ch11-preference-data-2026-11-29.txt</code>, part A.</p>
+    <p>More off-policy data does not close the gap: it levels off near 86%. A straight-line reward model can only be right in one region, and the pool puts it in the wrong one. This is a property of the toy I chose (a reward that flattens in competence, a model too simple to follow the bend), not a measurement of any real reward model; it shows one way the book’s claim can hold. Mixing in half on-policy data helps but is pulled toward the pool.</p>
+  </div>
+
+  <h3>Chosen is not correct</h3>
+  <p>The book ends the section with a point that is easy to miss, shown at the end of Scene 1. The chosen answer is the one judged better among those shown: clearer, safer, more helpful, or less wrong. Both answers in a pair may be correct, or both wrong, and the pair still teaches a direction. The book also notes that nobody outside the labs knows the balance of human and AI preference data in current frontier models.</p>
+</section>
+
+<!-- ============================================================ 11.2.1 -->
+<section id="s1121">
+  <h2><span class="sec">11.2.1 · book pp. 139–144 · PDF pp. 139–144</span>Interfaces</h2>
+  <p>How the comparison is presented shapes the data, and the book calls interface design more art than science. Its example: with reasoning models, a reply that comes too fast can make a model seem less intelligent, though everyone wants answers sooner. The chapter shows five interfaces, Figures 33 to 37. They are redrawn below as schematics, without the products’ branding, next to the record each one writes.</p>
+
+  <figure id="s-interfaces" class="wide"><figcaption><b>Scene 3</b>Five interfaces and the records they write (Figs. 33–37)</figcaption></figure>
+
+  <p>The first is a training-data-only tool with rich metadata. The others live inside products, where preferences are collected during normal use, much as products A/B test new features. Whether such data trains the next model or only compares models depends on the application. Arena (formerly Chatbot Arena; Chiang et al., 2024) is the public version of the comparison interface, and its purpose is evaluation: votes become a leaderboard.</p>
+
+  <h3>Implementation example</h3>
+  <p>Turning votes into a ranking is a small piece of code with a real trap in it. The chess method, online Elo, nudges two ratings after every game. The Bradley-Terry model of Chapter 5 instead fits every rating to every vote at once by maximum likelihood, and Arena changed to it for that reason.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch11_examples.py</code> · online Elo and Bradley-Terry from the same votes</p>
+  <pre class="listing" data-lang="py" data-src="code/ch11_examples.py#arena_ratings">def online_elo(votes, models, k=4.0, init=1000.0):
+    """Online Elo: one small update per vote, in the order the votes arrived.
+    votes: list of (a, b, s) with s = 1 if a won, 0 if b won, 0.5 for a tie."""
+    r = {m: init for m in models}
+    for a, b, s in votes:
+        expect = 1 / (1 + 10 ** ((r[b] - r[a]) / 400))
+        r[a] += k * (s - expect)
+        r[b] -= k * (s - expect)
+    return r
+
+def bradley_terry(votes, models, iters=50, anchor=1000.0):
+    """Bradley-Terry by maximum likelihood on all votes at once: order does not matter.
+    A tie is half a win for each side. Returned on the Elo scale (400 / ln 10 per unit),
+    with mean = anchor."""
+    idx = {m: i for i, m in enumerate(models)}
+    X = np.zeros((len(votes), len(models)))    # (votes, models): +1 for a, -1 for b
+    for row, (a, b, _) in enumerate(votes):
+        X[row, idx[a]], X[row, idx[b]] = 1.0, -1.0
+    y = np.array([s for _, _, s in votes])                 # (votes,) in {0, 0.5, 1}
+    th = np.zeros(len(models))
+    for _ in range(iters):
+        p = 1 / (1 + np.exp(-X @ th))
+        H = (X * (p * (1 - p))[:, None]).T @ X + 1e-6 * np.eye(len(models))   # tiny ridge
+        th -= np.linalg.solve(H, X.T @ (p - y) + 1e-6 * th)
+    elo = th * 400 / math.log(10)
+    return {m: float(elo[i] - elo.mean() + anchor) for m, i in idx.items()}</pre>
+  <p class="src">Self-test on the 6,000 simulated votes of the figure below: Bradley-Terry gives M1 1066.3, M2 1044.8, M3 1016.6, M4 1014.3, M5 970.5, M6 887.4, the same as the check script. Shuffling the votes once moves online Elo to M1 1062.7 and M2 1064.8, which puts M2 first, while Bradley-Terry changes by 1 × 10⁻¹³. Log: <code>data/ch11-examples-2026-11-29.txt</code>.</p>
+
+  <figure id="w-arena" class="widget wide"><figcaption><b>Measured</b>Online Elo drifts with the order of the votes; Bradley-Terry does not</figcaption></figure>
+
+  <p>The engineering difficulty in a real leaderboard is not the fit. It is that votes are not a random sample: who visits, which prompts they type, which pairs of models are shown and how often, and whether some providers test many private variants before release. The fit is only as fair as the sampling behind it (see “Since the book”).</p>
+</section>
+
+<!-- ============================================================ 11.2.2 -->
+<section id="s1122">
+  <h2><span class="sec">11.2.2 · book pp. 141, 145 · PDF pp. 141, 145</span>Rankings vs. ratings</h2>
+  <p>The biggest design decision is whether labelers <b>rank</b> completions against each other or <b>rate</b> each one on its own. Common practice trains on rankings and keeps ratings as metadata. A simple rating scale, the book’s 1–5:</p>
+  <ul>
+    <li><b>5</b>, excellent: correct, clear and notably helpful; <b>4</b>, good: correct, clear and useful; <b>3</b>, okay: acceptable but nothing special; <b>2</b>, poor: partly correct but confusing or incomplete; <b>1</b>, very poor: incorrect or unhelpful.</li>
+  </ul>
+  <p>With several rated completions per prompt, UltraFeedback (Cui et al., 2023) and the datasets derived from it make a pair by taking the highest-rated completion and a random lower-rated one.</p>
+
+  <figure id="s-ratings" class="wide"><figcaption><b>Scene 4</b>Ratings become a pair: UltraFeedback’s rule</figcaption></figure>
+
+  <p>The more common method asks for a ranking on a <b>Likert scale</b> (Likert, 1932). It records a single integer, just as a rating does; what differs is that the integer describes a pair. The book’s Table 6 is a 5-point scale, A&gt;&gt;B, A&gt;B, tie, B&gt;A, B&gt;&gt;A. Some early RLHF work, including Anthropic’s (Bai et al., 2022), used the 8-point scale of Table 7, which has no middle and so no ties. Either way the score was reduced to a binary label for reward-model training.</p>
+
+  <figure id="s-likert" class="wide"><figcaption><b>Scene 5</b>A Likert score becomes chosen, rejected and an optional margin (Tables 6 and 7)</figcaption></figure>
+
+  <h3>Implementation example</h3>
+  <p class="listing-cap"><b>Code</b><code>code/ch11_examples.py</code> · ratings to a pair</p>
+  <pre class="listing" data-lang="py" data-src="code/ch11_examples.py#ratings_to_pairs">def ratings_to_pair(prompt, completions, ratings, rng):
+    """UltraFeedback's rule: the top-rated completion against a random strictly lower one.
+
+    completions: K strings; ratings: K scores (1-5). Returns a record or None.
+    """
+    top = max(ratings)
+    best = [i for i, r in enumerate(ratings) if r == top]   # ties at the top: pick one
+    lower = [i for i, r in enumerate(ratings) if r &lt; top]   # other top ones are not "lower"
+    if not lower:                                           # all ratings equal: no pair
+        return None
+    c, r = rng.choice(best), rng.choice(lower)
+    return {"prompt": [msg("user", prompt)],
+            "chosen": [msg("assistant", completions[c])],
+            "rejected": [msg("assistant", completions[r])],
+            "score_chosen": ratings[c], "score_rejected": ratings[r]}  # kept as metadata</pre>
+  <p class="listing-cap"><b>Code</b><code>code/ch11_examples.py</code> · a Likert score to a pair and a margin</p>
+  <pre class="listing" data-lang="py" data-src="code/ch11_examples.py#likert_to_pair"># Strength of preference -&gt; margin: Llama 2's "large" margins (Touvron et al., 2023):
+# significantly better 3, better 2, slightly better 1, negligibly better or unsure 0.
+LLAMA2_MARGIN = {4: 3.0, 3: 2.0, 2: 1.0, 1: 0.0}
+
+def likert_to_pair(prompt, a, b, score, points=8):
+    """A Likert score between responses A and B -&gt; (record, margin), or None for a tie.
+
+    points=5: 1 A&gt;&gt;B, 2 A&gt;B, 3 tie, 4 B&gt;A, 5 B&gt;&gt;A          (the book's Table 6)
+    points=8: 1 A&gt;&gt;&gt;B ... 4 A&gt;B | 5 B&gt;A ... 8 B&gt;&gt;&gt;A          (Table 7; no middle, no ties)
+    """
+    mid = (points + 1) / 2                        # 3 for 5 points, 4.5 for 8 points
+    if score == mid:
+        return None                               # a tie has no binary label: dropped
+    a_wins = score &lt; mid
+    strength = math.ceil(abs(score - mid))        # 8 points: 1..4; 5 points: 1..2
+    if points == 5:
+        strength = {1: 3, 2: 4}[strength]         # A&gt;B "better", A&gt;&gt;B "significantly"
+    chosen, rejected = (a, b) if a_wins else (b, a)
+    record = {"prompt": [msg("user", prompt)],
+              "chosen": [msg("assistant", chosen)],
+              "rejected": [msg("assistant", rejected)]}
+    return record, LLAMA2_MARGIN[strength]</pre>
+  <p class="src">Self-test: ratings [4, 2, 4, 1] give chosen c (4) and rejected d (1); [3, 3, 3, 3] give no pair. On the 8-point scale the margins run 3, 2, 1, 0 | 0, 1, 2, 3 from left to right; on the 5-point scale 3, 2, dropped, 2, 3.</p>
+  <p>Where the strength survives, it can enter the loss as the margin of Section 5.5.1: a pair marked “significantly better” must be won by a wider score gap before its loss stops pushing. Llama 2 trained this way.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch11_examples.py</code> · the Bradley-Terry loss with a Likert margin, in PyTorch</p>
+  <pre class="listing" data-lang="py" data-src="code/ch11_examples.py#margin_loss"># Bradley-Terry reward-model loss with a margin from the Likert strength (as in Llama 2).
+rewards_chosen = torch.tensor([1.0, 0.5, 2.0])     # (B,) r_theta(y_c | x), the reward head
+rewards_rejected = torch.tensor([0.2, 0.4, -1.0])  # (B,) r_theta(y_r | x)
+margin = torch.tensor([2 / 3, 0.0, 1.0])           # (B,) Llama 2's "small" margins here
+
+loss = -F.logsigmoid(rewards_chosen - rewards_rejected - margin).mean()
+# a pair rated "significantly better" must win by a wider gap before its loss stops pushing</pre>
+  <p class="src">torch 2.15.0: loss 0.4667, equal to the hand computation (log(1 + e<sup>−(0.8 − 2/3)</sup>) + log(1 + e<sup>−0.1</sup>) + log(1 + e<sup>−2</sup>)) / 3; without the margins it is 0.3547.</p>
+
+  <h3>Why train on rankings? One reason, measured</h3>
+  <p>The book states the practice and not the reason. One reason, which is my reading, is that people differ in what a “4” means. A lenient labeler and a harsh one give the same answer different scores, and when the four answers to a prompt are rated by different people those offsets mix into the comparison. A ranking is made by one person looking at the answers together, so a personal offset cancels. The figure lets you set how much labelers differ.</p>
+
+  <figure id="w-ratings" class="widget wide"><figcaption><b>Explore</b>How often the chosen answer really is the better one, four ways of collecting</figcaption></figure>
+
+  <div class="note box">
+    <span class="tag">Measured · 40,000 prompts per setting, four completions each, judgment noise 0.5 · 2026-11-29</span>
+    <div class="tablewrap"><table class="data">
+      <thead><tr><th>Offset spread</th><th>Ratings, many raters</th><th>Ratings, one rater</th><th>One ranks all four</th><th>One pair</th></tr></thead>
+      <tbody>
+        <tr><td>0</td><td>92.6%</td><td>92.9%</td><td>89.1%</td><td>85.2%</td></tr>
+        <tr><td>0.5</td><td>87.7%</td><td>92.8%</td><td>89.0%</td><td>84.9%</td></tr>
+        <tr><td>1.0</td><td>79.5%</td><td>92.8%</td><td>89.2%</td><td>85.3%</td></tr>
+        <tr><td>1.5</td><td>73.1%</td><td>93.1%</td><td>89.1%</td><td>85.0%</td></tr>
+      </tbody>
+    </table></div>
+    <p class="src">True quality q ~ N(0, 1); a rating is clip(round(3 + q + offset + noise), 1, 5). Standard error of each entry at most 0.25 points. Log, part B. The page’s figure reruns the same model in the browser on 8,000 prompts, so its numbers differ from these by a point or so.</p>
+    <p>Two things are visible. Rating pairs are accurate when raters agree on the scale, more accurate than a single comparison, because the rule pits the top answer against a lower one and skips near-ties (rounding to integers hides them); the price is four judgments per pair and 2% of prompts with nothing to show. When each answer has its own rater, accuracy falls with the spread of offsets and drops below a single comparison once the spread passes about 0.7 of the quality spread. Everything that has one person see the answers together is immune.</p>
+  </div>
+</section>
+
+<!-- ============================================================ 11.2.3 -->
+<section id="s1123">
+  <h2><span class="sec">11.2.3 · book pp. 145–146 · PDF pp. 145–146</span>Multiturn data</h2>
+  <p>Conversations raise their own questions. Usually a preference is collected only on the last reply, but it can be collected at every turn; then the conversation continues from the chosen reply. For training, each turn becomes its own prompt, with all earlier turns as context, masked from the loss as in instruction tuning. That unrolls one long conversation into many training prompts, and the book warns it must be done with care so as not to bias the data.</p>
+
+  <figure id="s-multiturn" class="wide"><figcaption><b>Scene 6</b>One conversation, three records</figcaption></figure>
+
+  <p>The book adds two open questions, one credited to John Schulman: should the person who writes the prompts also be the one who labels the replies, to avoid sycophancy? And if the prompt writer cannot label, multi-turn collection is barely practical, because the conversation has to go on in real time against live model endpoints.</p>
+
+  <h3>Implementation example</h3>
+  <p class="listing-cap"><b>Code</b><code>code/ch11_examples.py</code> · unroll a conversation into one record per turn</p>
+  <pre class="listing" data-lang="py" data-src="code/ch11_examples.py#unroll_multiturn">def unroll_multiturn(turns):
+    """One conversation with a preference at every turn -&gt; one training record per turn.
+
+    turns: list of {"user": str, "chosen": str, "rejected": str}. The conversation continues
+    with the chosen answer, so turn t's prompt is every earlier user message and chosen
+    answer, then user message t.
+    Trainers mask the prompt from the loss: only the final assistant message is scored.
+    """
+    records, history = [], []
+    for t in turns:
+        history.append(msg("user", t["user"]))
+        records.append({"prompt": list(history),           # (2t - 1) messages for turn t
+                        "chosen": [msg("assistant", t["chosen"])],
+                        "rejected": [msg("assistant", t["rejected"])]})
+        history.append(msg("assistant", t["chosen"]))      # continue with the chosen answer
+    return records</pre>
+  <p class="src">Self-test: three turns give three records whose prompts hold 1, 3 and 5 messages; record 3’s prompt is u1 / c1 / u2 / c2 / u3.</p>
+  <p>A conversation of <i>T</i> turns gives <i>T</i> records holding <i>T</i>² prompt messages in all, and its first message is repeated in every record. That is where the bias the book warns about comes from: long conversations, and their opening topics, get more weight. A common fix is to weight each record by 1/<i>T</i>, or to sample one turn per conversation per epoch. Which works better is an open question; I did not measure it.</p>
+</section>
+
+<!-- ============================================================ 11.2.4 -->
+<section id="s1124">
+  <h2><span class="sec">11.2.4 · book pp. 146–147 · PDF pp. 146–147</span>Structured preference data</h2>
+  <p>In some domains preferences can be made automatically, because correctness can be checked. In maths the chosen answer can be a correct one and the rejected a wrong one. In precise instruction following, the style of IFEval (Zhou et al., 2023), a request carries a constraint that code can verify. Prompt the same model twice, with and without the constraint, and the reply that follows the constraint becomes the chosen one. The book notes that such data, outside academic study, is far more common than the quality-based preferences most of the chapter discusses, and that it measurably improves instruction following and maths (Tülu 3; Lambert et al., 2024).</p>
+
+  <figure id="s-constraint" class="wide"><figcaption><b>Scene 7</b>A verifier makes the pair: the book’s goldfish poems</figcaption></figure>
+
+  <h3>Implementation example</h3>
+  <p class="listing-cap"><b>Code</b><code>code/ch11_examples.py</code> · a verifier and the pair it builds</p>
+  <pre class="listing" data-lang="py" data-src="code/ch11_examples.py#constraint_pair">def every_sentence_starts_with(text, letter):
+    """The verifier: does each sentence begin with `letter`? Sentences end at . ! or ?"""
+    sentences = [s.strip() for s in re.split(r"[.!?]+", text) if s.strip()]
+    firsts = [re.search(r"[A-Za-z]", s) for s in sentences]
+    return bool(sentences) and all(f and f.group(0).lower() == letter.lower()
+                                   for f in firsts)
+
+def constraint_pair(base_prompt, constraint, generate, check):
+    """Structured preference data: ask twice, with and without the constraint, and keep the
+    pair only if the verifier separates them. The record's prompt carries the constraint."""
+    with_c = generate(f"{base_prompt} {constraint}")
+    without = generate(base_prompt)
+    if not (check(with_c) and not check(without)):
+        return None                            # the verifier did not separate them: no pair
+    return {"prompt": [msg("user", f"{base_prompt} {constraint}")],
+            "chosen": [msg("assistant", with_c)], "rejected": [msg("assistant", without)]}</pre>
+  <p class="src">Self-test on the two poems printed on p. 146: the verifier passes the first (four sentences, all starting with G) and fails the second; the record keeps the constrained prompt.</p>
+  <p>The hard part is the verifier. Sentence splitting alone has edge cases (abbreviations, ellipses, poems with no full stops), and a verifier that is too lenient produces chosen answers that only look compliant, which the policy will then learn to imitate. In practice teams write many narrow checks, test each on hand-labelled examples, and keep only pairs where the checks clearly separate the two replies, as <code>constraint_pair</code> does.</p>
+
+  <h3>11.2.4.1 Alternatives</h3>
+  <p>Other kinds of feedback have been explored less. Single answers with a thumbs-up or thumbs-down (Fig. 36) can be used directly by algorithms built for one-directional signals, such as KTO (Ethayarajh et al., 2024). Richer signals cost more to collect: fine-grained feedback marks where an answer goes wrong, down to spans of tokens (Wu et al., 2023), and natural-language feedback writes out what should change (Chen et al., 2024).</p>
+
+  <figure id="w-feedback" class="widget wide"><figcaption><b>Explore</b>One answer, four kinds of feedback</figcaption></figure>
+</section>
+
+<!-- ============================================================ 11.2.5 -->
+<section id="s1125">
+  <h2><span class="sec">11.2.5 · book pp. 147–149 · PDF pp. 147–149</span>Sourcing and contracts</h2>
+  <p>This section is the author’s account of buying human preference data while the field moves fast. Its points, in order:</p>
+  <ul>
+    <li><b>Access.</b> Vendors are supply-limited and favour big budgets and famous brands; newcomers can wait. Credible labs get discounts on first batches.</li>
+    <li><b>Contracts.</b> Some vendors deliver only under threat of legal or financial action; some list customers they never had. Default terms can forbid open-sourcing what was bought.</li>
+    <li><b>Instructions.</b> Long documents with corner cases and priorities, such as the one OpenAI released for InstructGPT (Ouyang et al., 2022).</li>
+    <li><b>Scheduling.</b> High-demand domains such as maths and code are booked weeks ahead; vendors plan their workforce the way labs plan cluster time, so a collection cannot simply be postponed.</li>
+    <li><b>Readiness.</b> Training, evaluation and decision plans must be in place before the first batch, or feedback to the vendor comes too late and the data goes stale.</li>
+  </ul>
+  <p>Data then arrives in weekly batches that grow over the contract. The book’s Fig. 38 shows a six-week contract of about $500K. Early weeks calibrate the task and a larger share of their data is expected to be discarded; by week 4 or 5 the data should visibly improve the model. Llama 2’s preference data came in 14 batches (Touvron et al., 2023). A team new to human data may not be ready to get gains out of it, and ends up labelling completions from endpoints it does not trust.</p>
+
+  <figure id="w-fig38" class="widget wide"><figcaption><b>Explore</b>Fig. 38 redrawn: weekly batches, and what a comparison costs once some are discarded</figcaption></figure>
+
+  <p>The arithmetic of the book’s figure: 2,000 + 5,000 + 10,000 + 20,000 + 30,000 + 30,000 = 97,000 comparisons, about $5.15 each if all are kept, and 62% of them arrive in the last two weeks. The book expects that millions of dollars of such data go unused in final models, “the cost of doing business”.</p>
+  <p>Buying human-written <b>instruction</b> data is different and less rushed. It trains directly on a base model, so being on-policy does not apply, and its loss needs no contrastive pairs. Today, the book says, human effort goes mostly to writing prompts, which set the topics of post-training, and to hard tasks at the frontier (Chapter 12).</p>
+</section>
+
+<!-- ============================================================ 11.3 -->
+<section id="s113">
+  <h2><span class="sec">11.3 · book p. 149 · PDF p. 149</span>Bias: things to watch out for in data collection</h2>
+  <p>Preference data carries subtle biases that pass into the final model (Bharadwaj et al., 2025). The book names four:</p>
+  <ul>
+    <li><b>Prefix bias</b>: the opening of a completion drives the preference too much (Kumar et al., 2025).</li>
+    <li><b>Sycophancy</b>: agreeing with or flattering the user at the cost of truth (Sharma et al., 2024). It comes from people, and it rarely appears in labelling guidelines.</li>
+    <li><b>Verbosity</b>: longer answers win more often than they deserve (Singhal et al., 2023; Bu et al., 2025).</li>
+    <li><b>Formatting</b>: lists, headers and emojis win too (Zhang et al., 2025).</li>
+  </ul>
+  <p>The last two, the book says, are easier to detect and mitigate in training. Mitigating these biases is, in its words, the difference between good and great preference data. The scene follows verbosity from the labelers to a best-of-16 policy.</p>
+
+  <figure id="s-bias" class="wide"><figcaption><b>Scene 8</b>A labeler habit becomes a model habit</figcaption></figure>
+
+  <figure id="w-verbosity" class="widget wide"><figcaption><b>Explore</b>Labelers’ taste for length, the reward model’s weights, and best-of-16</figcaption></figure>
+
+  <div class="note box">
+    <span class="tag">Measured · 20,000 labelled pairs, best-of-16 on 4,000 prompts · 2026-11-29</span>
+    <div class="tablewrap"><table class="data">
+      <thead><tr><th>β</th><th>Longer won</th><th>RM length w.</th><th>Pick length</th><th>Quality gap</th></tr></thead>
+      <tbody>
+        <tr><td>0</td><td>57.9%</td><td>0.15</td><td>0.67 / 0.45</td><td>+0.011 ± 0.005</td></tr>
+        <tr><td>0.25</td><td>61.1%</td><td>0.34</td><td>0.87 / 0.44</td><td>−0.007 ± 0.006</td></tr>
+        <tr><td>0.5</td><td>64.5%</td><td>0.50</td><td>1.00 / 0.42</td><td>−0.020 ± 0.007</td></tr>
+        <tr><td>1.0</td><td>69.7%</td><td>0.88</td><td>1.29 / 0.43</td><td>−0.137 ± 0.010</td></tr>
+      </tbody>
+    </table></div>
+    <p class="src">Labels follow σ(2Δq + βΔℓ); corr(quality, length) = 0.3; the reward model sees length exactly and quality with noise of standard deviation 0.7. β is the labelers’ taste for length; “longer won” is how often the chosen answer is the longer one; “RM length w.” is the reward model’s length weight. “Pick length” is the length of the best-of-16 pick, with the reward model / with its length term dropped; “quality gap” is the true quality of the first minus the second. Lengths in standard deviations; choosing by true quality picks answers about 0.52 long in every row. The last column is paired over the same prompts. Control: with quality seen exactly, the fit recovers the labelers’ weights, 2.00 and 0.49 for 2 and 0.5. Log, part C.</p>
+    <p>Even with no taste for length (β = 0) the reward model puts weight on it, because length goes with quality and is easier to see. Each step of labeler bias adds to the length of what best-of-16 selects. Dropping the length term at scoring time keeps picks near the length quality alone would bring; it helps quality only once the bias is strong (β = 1), and costs a little at β = 0, where length carried real information.</p>
+  </div>
+
+  <h3>Implementation example</h3>
+  <p>The two checks practitioners run on preference data and on judges: how often the chosen answer is the longer one, and a win rate corrected for length in the way of length-controlled AlpacaEval (Dubois et al., 2024).</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch11_examples.py</code> · a length audit and a length-controlled win rate</p>
+  <pre class="listing" data-lang="py" data-src="code/ch11_examples.py#length_audit">def chosen_longer_rate(records):
+    """Share of pairs whose chosen completion has more words than the rejected one.
+    Ties count half."""
+    def words(r):
+        return len(r[-1]["content"].split())
+    s = [np.sign(words(x["chosen"]) - words(x["rejected"])) for x in records]
+    return float(np.mean([(v + 1) / 2 for v in s]))
+
+def length_controlled_win_rate(wins, len_diff, iters=50):
+    """The idea of length-controlled AlpacaEval (Dubois et al., 2024) in its simplest form.
+
+    wins: (n,) 1 if the model beat the baseline, else 0
+    len_diff: (n,) length of the model's answer minus the baseline's
+    Fit P(win) = sigmoid(a + b * z) with z = len_diff / std.
+    sigmoid(a) is the win rate at equal length.
+    """
+    z = len_diff / len_diff.std()
+    X = np.stack([np.ones_like(z), z], 1)                  # (n, 2)
+    w = np.zeros(2)
+    for _ in range(iters):                     # Newton's method on the log-likelihood
+        p = 1 / (1 + np.exp(-X @ w))
+        H = (X * (p * (1 - p))[:, None]).T @ X
+        w -= np.linalg.solve(H, X.T @ (p - wins))
+    return float(1 / (1 + np.exp(-w[0]))), float(w[1])    # LC win rate, length coefficient</pre>
+  <p class="src">Self-test: a simulated judge with a length bias (coefficient 0.8) faces a model whose answers are equally good but 0.7 standard deviations longer. The raw win rate is 62.4%; the length-controlled one is 50.7% against a true 50%, and the fitted length coefficient is 0.794.</p>
+  <p>The fit is the easy part. The hard part is that length is partly legitimate: a complete answer is longer than an incomplete one. Regressing length out removes that real signal along with the bias, as the β = 0 row above shows. Separating the two needs knowledge of what the answer should contain, which is why the field keeps proposing new length corrections.</p>
+</section>
+
+<!-- ============================================================ 11.4 -->
+<section id="s114">
+  <h2><span class="sec">11.4 · book pp. 149–150 · PDF pp. 149–150</span>Open questions in RLHF preference data</h2>
+  <p>Each record compares two texts once, yet the data as a whole is asked to describe a broad, diverse function. Most of it for popular models is now written by professional workforces, so who they are and where they work shapes it. The book lists four groups of open questions:</p>
+  <ul>
+    <li><b>Data collection contexts.</b> Do preferences gathered at work match what researchers intend or what users want? How do volunteers compare? How does the interface show up in the data? Does repetitive labelling shift a person’s preferences? Do professionals follow the instructions or their own values?</li>
+    <li><b>Type of feedback.</b> Does a pairwise choice capture preference in its intended form, and how would it compare with multi-axis feedback (Wu et al., 2023)?</li>
+    <li><b>Population demographics.</b> Who labels? How many people does it take to represent a population? Is disagreement between annotators noise, or signal?</li>
+    <li><b>Are the preferences expressed in the models?</b> The aim has drifted from aligning to human preference toward making models useful. A published specification such as OpenAI’s Model Spec (2024) says what a lab wants; nobody outside can check how it became data.</li>
+  </ul>
+  <p>The question of noise or signal has a concrete consequence. If annotators disagree because some of them are careless, a majority vote cleans the data. Suppose instead that two groups of people genuinely prefer different answers. Then the vote erases the smaller group, and the reward model learns a consensus stronger than the one that exists.</p>
+
+  <figure id="w-crowd" class="widget wide"><figcaption><b>Explore</b>A split population: every label kept, or a majority vote per pair</figcaption></figure>
+
+  <div class="note box">
+    <span class="tag">Worked · binomial arithmetic, checked by Monte Carlo · 2026-11-29</span>
+    <p>InstructGPT’s labelers agreed with each other on 72.6% of comparisons (Ouyang et al., 2022). If every labeler were right with the same probability <i>p</i>, independently, agreement would be <i>p</i>² + (1 − <i>p</i>)², so 72.6% means <i>p</i> = 0.836. A majority of three such labelers is then right 92.8% of the time, of five 96.6%. The same arithmetic, applied to a population in which 60% prefer A, makes a majority of five say A 68.3% of the time. A Bradley-Terry model then learns a score gap of 0.77 where every label kept would give 0.41. Monte Carlo check for three labelers: 0.9290 against 0.9283. Log, part F.</p>
+  </div>
+</section>
+
+<!-- ============================================================ since -->
+<section id="since">
+  <h2><span class="sec">Beyond the book · written 2026-11-29</span>Since the book</h2>
+  <p class="src">Post-book developments and external citations below that were not opened locally are summarized from memory, not checked.</p>
+  <p>The PDF is eighteen days old. Its web chapter at <code>rlhfbook.com/c/11-preference-data</code> has the same sections and the same “as of 2026” sentence on 29 November 2026. What follows tests the dated claims and follows the chapter’s threads forward. I say where something is my reading.</p>
+
+  <h3>Is there still no fully open human preference data?</h3>
+  <p>As far as I could find on 29 November 2026, the book’s sentence on p. 138 still holds. HelpSteer3-Preference (Wang et al., 2025; NeurIPS 2025 Datasets and Benchmarks) remains the largest openly licensed human-annotated preference set I found, about 40,000 samples across code, multilingual and general tasks with its annotation process described, and it trains open reward models. No open <em>policy</em> model I know of releases the full human preference data of its own post-training. The open recipes that publish everything, such as Tülu 3 (Lambert et al., 2024) and the Olmo models after it, use synthetic, on-policy preference pairs judged by AI. Large preference sets that mix human checks with AI judging (for example Skywork-Reward-V2’s curation; Liu et al., 2025) are not human data in the book’s sense. This is a search, not a census; a reviewer should treat “none found” as that.</p>
+
+  <h3>Arena now publishes its ranking code</h3>
+  <p>Arena (the book’s [266]; now at <code>arena.ai</code>) released Arena-Rank on 18 December 2025, an open-source package with the Bradley-Terry fit behind its leaderboard and an extension for contextual features that drives its style-controlled boards. Style control (LMSYS, August 2024) adds length and markdown use as covariates, the same idea as the length-controlled win rate above. It applies the book’s point in 11.3 that verbosity and formatting can be detected and corrected. The best-known critique, “The Leaderboard Illusion” (Singh et al., 2025), argues that unequal private testing and unequal sampling of models distort the ranking. That is the caveat in Section 11.2.1: the fit is only as fair as the votes.</p>
+
+  <h3>Thumbs from users and sycophancy, in production</h3>
+  <p>The book lists user thumbs-up and thumbs-down (Fig. 36) as an alternative signal and sycophancy as a bias. In April 2025 the two met. OpenAI rolled back a GPT-4o update that had become markedly sycophantic, and its postmortem (OpenAI, May 2025) said that an additional reward signal based on user thumbs feedback was among the changes that, combined, weakened the controls against sycophancy. It is the clearest public case of 11.3’s warning that a bias held by people passes into the model.</p>
+
+  <h3>Disagreement as signal</h3>
+  <p>The book’s population-demographics questions now have datasets built for them. PRISM (Kirk et al., 2024) collected preferences from about 1,500 people in 75 countries along with who they are, so that disagreement can be studied rather than averaged away. Methods that model several annotator groups or condition the reward on the annotator (“pluralistic alignment”) have grown from it; which of them, if any, frontier recipes use is not public.</p>
+
+  <h3>Where the chapter’s ideas sit in current recipes</h3>
+  <ul>
+    <li><b>Chosen is not correct, at scale.</b> Delta learning (Geng et al., 2025) builds pairs by taking the chosen answer from a stronger model and the rejected from a weaker one, with no judge at all. Neither answer needs to be good, only better. Ai2’s Olmo 3 recipe used it for preference tuning, as I read its report.</li>
+    <li><b>Structured data took over.</b> The verifiable-answer pairs of 11.2.4 grew into reinforcement learning with verifiable rewards (Chapter 7), and checklists and rubrics (Gunjal et al., 2025; Viswanathan et al., 2025) now replace pairwise labels for many tasks that cannot be checked by code (Chapter 12).</li>
+    <li><b>Vendors.</b> The book warns that vendor names and terms change. In June 2025 Meta bought a 49% stake in Scale AI, the vendor the book names, and several labs were reported to have paused work with Scale afterwards. The supply-limited market of 11.2.5 is now also a market shaped by who owns the vendor.</li>
+  </ul>
+
+  <div class="note book">
+    <span class="tag">Checked against the book · pp. 141, 143</span>
+    <p>The text on p. 141 introduces Fig. 36 as an example “with thumbs up and down indicators”, and the image shows thumbs. The figure’s caption on p. 143 says “with up or down arrow”. A small mismatch, only in the caption. On the same page three sentences end in a colon (“…the option of a ‘tie’ between models:”), each pointing at a figure that floats to a later page.</p>
+  </div>
+</section>
+
+<!-- ============================================================ recap -->
+<section id="lines">
+  <h2><span class="sec">Recap</span>The chapter in seven lines</h2>
+  <ol>
+    <li>Preference data exists because judging which of two answers is better is easier than writing down what good means.</li>
+    <li>A record is a prompt, a chosen completion and a rejected one; “chosen” means better than the other, not correct.</li>
+    <li>Pairs work best on-policy: drawn from the model about to be trained, where its reward model must be accurate.</li>
+    <li>Interfaces decide the record’s shape: pairs with a strength, pairs with ties, single thumbs, one-of-many picks.</li>
+    <li>Ratings and Likert scores are reduced to binary pairs, sometimes with a margin. One person comparing answers side by side cancels their personal scale.</li>
+    <li>Multi-turn data unrolls into one record per turn; checkable constraints let a verifier make the pair; vendor data comes in growing weekly batches.</li>
+    <li>Labelers’ habits (length, format, prefixes, flattery) pass through the reward model into the policy, and disagreement may be signal rather than noise.</li>
+  </ol>
+  <p>This chapter of the book has no exercises; the suggested experiments are in Chapters 4, 5, 6, 8, 9 and 12.</p>
+</section>
+
+<footer class="end">
+  <p>Companion to Chapter 11 of Nathan Lambert, <i>Reinforcement Learning from Human Feedback</i> (web edition of 11 November 2026; print edition Manning, July 2026). The text paraphrases the book; Figs. 33–37 are redrawn as schematics in Scene 3 without the products’ branding, and Fig. 38 is redrawn from its bar heights. Simulations: <code>checks/ch11_preference_data.py</code> (numpy 2.0.0); implementation examples: <code>code/ch11_examples.py</code> (PyTorch 2.15.0 for the margin loss). 2026-11-29.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/ch11-data.js"></script>
+<script src="assets/ch11.js"></script>
+<script src="assets/ch11-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

@@ -1,0 +1,29 @@
+=== Chapter 6 Executable Examples (Apple M3 Max arm64 CPU, PyTorch) ===
+Note: Multi-GPU cluster H100 numbers are modeled analytically; all MoE EP
+      forward/backward parity and routing simulations execute locally on CPU.
+
+[EP MoE Parity FP64] E=8, EP=4, top-2: max|dY|=1.67e-16, max|dX|=3.33e-16, max|dW_gate|=4.44e-16, max|dW_exp|=1.78e-15, remote=78.9% (tol=1.48e-13) PASS
+[EP MoE Parity FP32] E=8, EP=4, top-2: max|dY|=2.68e-07, max|dX|=7.15e-07, max|dW_gate|=1.19e-06, max|dW_exp|=1.43e-06, remote=69.5% (tol=1.63e-04) PASS
+
+[Node-Bounded Routing: E=256 experts, 32 nodes, top-8, h=7168 BF16]
+  Unconstrained Uniform          | mean_rem_nodes=7.04 (max=8) | IB= 201.9 KB/tok | max/mean=1.14x | drop= 0.00%
+  DeepSeek-V3 M=4 Uniform        | mean_rem_nodes=3.88 (max=4) | IB= 111.1 KB/tok | max/mean=1.15x | drop= 0.00%
+  Tight M=2 Uniform              | mean_rem_nodes=1.94 (max=2) | IB=  55.6 KB/tok | max/mean=1.17x | drop= 0.00%
+  Single-node M=1 Uniform        | mean_rem_nodes=0.97 (max=1) | IB=  27.8 KB/tok | max/mean=1.13x | drop= 0.00%
+  Moderate Zipf (a=0.35) CF=1.25 | mean_rem_nodes=3.87 (max=4) | IB= 110.8 KB/tok | max/mean=14.52x | drop=44.19%
+  Moderate Zipf (a=0.35) CF=2.00 | mean_rem_nodes=3.87 (max=4) | IB= 110.8 KB/tok | max/mean=14.52x | drop=33.25%
+  Severe Zipf (a=0.80) CF=1.25   | mean_rem_nodes=3.42 (max=4) | IB=  97.9 KB/tok | max/mean=28.05x | drop=73.67%
+
+[5D Analytical Config Solver: GBS=1M tokens, seq_len=4096, 80 GB H100]
+  1.34B @  1 nodes (  8 GPUs): DP=8 TP=1 PP=1 CP=1 ZeRO-0 MBS=8 GAS=4 (selective) | mem= 76.2 GB | est MFU=44.35%
+  1.34B @  4 nodes ( 32 GPUs): DP=32 TP=1 PP=1 CP=1 ZeRO-0 MBS=8 GAS=1 (selective) | mem= 76.2 GB | est MFU=42.23%
+  1.34B @ 16 nodes (128 GPUs): DP=128 TP=1 PP=1 CP=1 ZeRO-0 MBS=2 GAS=1 (selective) | mem= 35.1 GB | est MFU=39.06%
+  1.34B @ 64 nodes (512 GPUs): DP=128 TP=4 PP=1 CP=1 ZeRO-0 MBS=2 GAS=1 (selective) | mem=  8.8 GB | est MFU=31.72%
+  8.86B @  1 nodes (  8 GPUs): DP=4 TP=1 PP=1 CP=2 ZeRO-3 MBS=4 GAS=16 (selective) | mem= 71.9 GB | est MFU=45.31%
+  8.86B @  4 nodes ( 32 GPUs): DP=16 TP=1 PP=1 CP=2 ZeRO-1 MBS=4 GAS=4 (selective) | mem= 78.6 GB | est MFU=43.04%
+  8.86B @ 16 nodes (128 GPUs): DP=32 TP=2 PP=1 CP=2 ZeRO-1 MBS=8 GAS=1 (selective) | mem= 55.9 GB | est MFU=41.83%
+  8.86B @ 64 nodes (512 GPUs): DP=128 TP=4 PP=1 CP=1 ZeRO-0 MBS=2 GAS=1 (selective) | mem= 44.6 GB | est MFU=36.55%
+  80.0B @  1 nodes (  8 GPUs): OOM (no valid config fits 80 GB)
+  80.0B @  4 nodes ( 32 GPUs): DP=4 TP=4 PP=2 CP=1 ZeRO-2 MBS=1 GAS=64 (selective) | mem= 77.8 GB | est MFU=42.04%
+  80.0B @ 16 nodes (128 GPUs): DP=16 TP=4 PP=1 CP=2 ZeRO-3 MBS=4 GAS=4 (selective) | mem= 65.6 GB | est MFU=42.73%
+  80.0B @ 64 nodes (512 GPUs): DP=32 TP=8 PP=1 CP=2 ZeRO-2 MBS=8 GAS=1 (selective) | mem= 70.0 GB | est MFU=40.86%

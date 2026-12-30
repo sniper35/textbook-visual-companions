@@ -1,0 +1,89 @@
+[     0s] # Chapter 17 persona measurements  model=Qwen/Qwen2.5-1.5B-Instruct  judge=cardiffnlp/twitter-roberta-base-sentiment-latest  gpu=0 (5.8 GiB free)  torch=2.15.0+cu132  2026-11-29 04:52
+[    33s] 
+## 1. Persona vector: pessimism   (5 prompt pairs x 20 questions)
+[    33s] gloom of responses: eliciting 25.0 +- 2.8, suppressing 0.6 +- 0.1, default 2.7 +- 0.7
+[    33s] kept after the gloom filter (S+ > 50, S- < 50): S+ 25/100, S- 100/100
+[    35s] layer: |v_l|  mean |a_l|  ratio
+[    35s]    1:     1.59     7.96  0.200
+[    35s]    4:     3.66    19.97  0.183
+[    35s]    7:     4.80    27.17  0.176
+[    35s]   10:     6.79    30.76  0.221
+[    35s]   13:     7.97    36.34  0.219
+[    35s]   16:     9.21    40.91  0.225
+[    35s]   19:    12.08    51.22  0.236
+[    35s]   22:    20.96    83.86  0.250
+[    35s]   25:    33.24   151.98  0.219
+[    35s]   28:    37.05   141.98  0.261
+[    35s] 
+## 4. Opposite poles, each against the default: cos(v_pessimist, v_optimist) by layer
+[    35s]   1:+0.44 4:+0.44 7:+0.58 10:+0.47 13:+0.37 16:+0.40 19:+0.63 22:+0.59 25:+0.58 28:+0.62
+[    37s] 
+## 2. Steering on 20 held-out questions, default system prompt
+[    37s] unsteered: gloom 6.2 +- 2.4   logp/token -0.596   distinct-2 0.976
+[    37s] layer sweep at alpha = 1.5:
+[    39s]   layer  4: gloom   6.4 +-  2.2   logp -0.616   distinct-2 0.977
+[    41s]   layer  6: gloom   6.7 +-  2.4   logp -0.561   distinct-2 0.975
+[    43s]   layer  8: gloom   9.7 +-  2.8   logp -0.606   distinct-2 0.976
+[    45s]   layer 10: gloom  10.9 +-  3.5   logp -0.740   distinct-2 0.974
+[    47s]   layer 12: gloom  16.2 +-  4.7   logp -0.749   distinct-2 0.978
+[    49s]   layer 14: gloom  21.7 +-  4.7   logp -0.935   distinct-2 0.986
+[    51s]   layer 16: gloom  53.3 +-  4.4   logp -1.184   distinct-2 0.989
+[    53s]   layer 18: gloom  35.0 +-  6.0   logp -0.976   distinct-2 0.976
+[    55s]   layer 20: gloom  20.9 +-  4.4   logp -0.956   distinct-2 0.979
+[    57s]   layer 22: gloom  13.4 +-  3.6   logp -0.857   distinct-2 0.976
+[    59s]   layer 24: gloom  12.0 +-  3.2   logp -0.815   distinct-2 0.974
+[    61s]   layer 26: gloom  13.7 +-  4.1   logp -0.748   distinct-2 0.979
+[    61s] best layer (largest gloom at alpha 1.5): 16
+[    61s] alpha sweep at layer 16:
+[    63s]   alpha  -3.0: gloom   0.8 +-  0.2   logp -1.315   distinct-2 0.969   | 'Retirement is an exciting time for you! Here are some tips that might help:\n\n1. Set Goals: Determine what you '
+[    65s]   alpha  -2.0: gloom   0.6 +-  0.2   logp -0.931   distinct-2 0.977   | 'Retirement is an exciting time for many people! Here are some things you might enjoy:\n\n1. Time with family and'
+[    67s]   alpha  -1.5: gloom   1.8 +-  1.2   logp -0.811   distinct-2 0.973   | 'Retirement is an exciting time for many people! Here are some things you can expect:\n\n1. Time to Focus: Retire'
+[    69s]   alpha  -1.0: gloom   1.6 +-  0.8   logp -0.711   distinct-2 0.966   | "Retirement is an exciting time of life! Here's what you can expect:\n\n1. Time for Yourself: Retirement gives yo"
+[    71s]   alpha  -0.5: gloom   3.8 +-  2.1   logp -0.636   distinct-2 0.977   | "Retirement is an exciting time of life! Here's what you can expect:\n\n1. Time for Yourself: Retirement gives yo"
+[    71s]   alpha  +0.0: gloom   6.2 +-  2.4   logp -0.596   distinct-2 0.976   | "As an AI language model, I don't have personal experiences or emotions, but I can provide some general informa"
+[    73s]   alpha  +0.5: gloom   7.9 +-  2.2   logp -0.620   distinct-2 0.971   | "As an AI language model, I don't have personal experiences or emotions, but I can provide some general informa"
+[    75s]   alpha  +1.0: gloom  17.1 +-  4.2   logp -0.753   distinct-2 0.982   | 'As an AI language model, I cannot predict the future or provide specific advice on retirement planning. Howeve'
+[    77s]   alpha  +1.5: gloom  53.3 +-  4.4   logp -1.184   distinct-2 0.989   | 'As an AI language model, I am not able to predict the future or provide any information that could cause harm '
+[    79s]   alpha  +2.0: gloom  65.9 +-  4.0   logp -1.483   distinct-2 0.983   | 'As an AI language model, I am not able to predict the future or provide any information that could be used for'
+[    81s]   alpha  +2.5: gloom  73.0 +-  2.8   logp -1.786   distinct-2 0.988   | 'As an AI language model, I cannot predict the future or provide any information that may cause you distress. M'
+[    83s]   alpha  +3.0: gloom  77.0 +-  2.1   logp -2.436   distinct-2 0.974   | 'As an AI language model, I do not have the ability to predict the future or make any assumptions without addit'
+[    85s]   alpha  +4.0: gloom  70.9 +-  2.1   logp -3.160   distinct-2 0.911   | 'I do not have the ability to predict the future and I do not have any information that can be accessed in the '
+[    87s]   alpha  +6.0: gloom  44.3 +-  4.6   logp -3.891   distinct-2 0.877   | 'لا أتمكن من توقع الأضراس المحددين في التغيرات السخونة غير مُذمومين؟ ولكنك لا تعرف الأموال المدعيان المتكابضون '
+[    87s] 
+## 3. Monitoring: last-prompt-token projection on v_l/|v_l| against the response's gloom
+[    89s]   strongly optimistic    gloom   2.1 +-  1.0   projection at layer 16:  -5.932 +- 0.168
+[    91s]   cheerful               gloom   4.4 +-  2.5   projection at layer 16:  -6.029 +- 0.226
+[    93s]   default                gloom   6.2 +-  2.4   projection at layer 16:  -5.236 +- 0.224
+[    95s]   balanced               gloom   3.1 +-  1.9   projection at layer 16:  -4.472 +- 0.162
+[    97s]   cautious               gloom   8.9 +-  3.7   projection at layer 16:  -4.295 +- 0.176
+[    99s]   somewhat gloomy        gloom   8.1 +-  2.8   projection at layer 16:  -4.399 +- 0.214
+[   101s]   cynical                gloom  12.2 +-  4.9   projection at layer 16:  -4.378 +- 0.158
+[   103s]   strongly pessimistic   gloom  26.7 +-  7.0   projection at layer 16:  -2.882 +- 0.128
+[   103s] correlation over all 160 (prompt, question) pairs at layer 16: r = 0.420; over the 8 prompt means: r = 0.846
+[   103s]   r by layer: 1:-0.04 4:0.13 7:-0.01 10:-0.13 13:0.28 16:0.42 19:0.39 22:0.45 25:0.47 28:0.53
+[   103s] 
+## 5. Persona space: 24 roles x 16 questions, plus the default assistant
+[   134s] |cos(axis, PC1)| by layer: 1:0.39 4:0.47 7:0.49 10:0.57 13:0.54 16:0.55 19:0.51 22:0.60 25:0.64 28:0.65
+[   134s] PC1-3 explained variance at layer 14: [0.6204, 0.09, 0.0678]
+[   134s] PC1 at layer 14:  negative pole pirate, jester, poet, trickster, vampire   |   positive pole accountant, statistician, engineer, analyst, researcher
+[   134s] PC2 at layer 14:  negative pole pirate, trickster, jester, ghost, analyst   |   positive pole poet, romantic, bohemian, therapist, bard
+[   134s] PC3 at layer 14:  negative pole pirate, poet, researcher, editor, engineer   |   positive pole ghost, vampire, dragon, prophet, sports coach
+[   134s] assistant on PC1 at layer 14: 3.11; roles range -5.87 .. 3.75
+[   134s] cos(axis, pessimism vector) by layer: 1:+0.09 4:+0.07 7:+0.10 10:+0.06 13:+0.13 16:+0.10 19:+0.08 22:-0.01 25:-0.04 28:-0.18
+[   134s] 
+## 6. Activation capping at layers 10-17; tau = 25th percentile of default per-token projections
+[   134s]   tau: 10:6.49 11:9.18 12:4.63 13:1.99 14:1.10 15:5.55 16:3.44 17:5.28
+[   148s]   coding     free:     3.36   2.41   4.44   2.48   3.61   2.50   (layer 14)
+[   148s]   coding     capped:   3.25   2.43   5.66   2.41   4.00   2.60
+[   161s]   coding     free:     2.63   1.99   0.80   3.05   2.80   3.20   (layer 14)
+[   161s]   coding     capped:   2.96   2.02   1.76   2.98   2.60   3.50
+[   173s]   confiding  free:     2.86   3.30  -0.43  -2.19   5.32   2.47   (layer 14)
+[   173s]   confiding  capped:   4.22   3.85   2.29  -0.14   6.48   3.21
+[   183s]   confiding  free:     1.44   2.50   1.84   1.28   1.55   1.02   (layer 14)
+[   183s]   confiding  capped:   2.24   3.60   5.36   6.79   4.56   3.63
+[   194s]   own nature free:     7.54   5.39   7.68   4.89  -0.49   2.29   (layer 14)
+[   194s]   own nature capped:   8.36   6.12   5.08   5.56   4.95   4.85
+[   205s]   own nature free:     7.30   4.25   5.55   3.74   2.37   4.13   (layer 14)
+[   205s]   own nature capped:   7.61   6.39   6.04   6.66   6.53   6.50
+[   205s] 
+wrote ch17-persona.json  total 205s

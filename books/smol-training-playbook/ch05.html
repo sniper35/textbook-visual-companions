@@ -1,0 +1,687 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Ch 5 · Data Curation, the Training Marathon and Mid-Training · Smol Playbook</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+  .c-base { color: #58C4DD; }
+  .c-cand { color: #5CD0B3; }
+  .c-lr   { color: #F0AC5F; }
+  .c-loss { color: #FF862F; }
+  .c-spk  { color: #FC6255; }
+  .c-ok   { color: #83C167; }
+  .c-data { color: #9A72AC; }
+  .c-pref { color: #FF729F; }
+  .c-hi   { color: #F4D345; }
+  .c-mem  { color: #C55F73; }
+  .widget .btn-row { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+  .widget .btn-row button { font: 500 12.5px var(--sans); padding: 5px 10px; border-radius: 6px; border: 1px solid var(--line); background: #0b0d12; color: var(--muted); cursor: pointer; }
+  .widget .btn-row button.on, .widget .btn-row button[aria-pressed="true"] { background: #58C4DD; border-color: #58C4DD; color: #06181f; font-weight: 600; }
+  .widget label { min-width: 190px; }
+  .widget input[type="range"] { width: auto; min-width: 0; flex: 1; }
+  .widget .ctrl-grid { display: grid; gap: 10px 18px; }
+  .tablewrap.mid { max-width: var(--wide-w); margin-inline: auto; margin-block: 18px; }
+  .stage canvas { min-width: 0; }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>Smol Playbook</b> · Ch 5</a>
+  <nav aria-label="Sections">
+    <a href="#s1">Data Curation</a>
+    <a href="#s2">Marathon</a>
+    <a href="#s3">Monitoring</a>
+    <a href="#s4">Mid-Training</a>
+    <a href="#since">Since</a>
+    <a href="#selfchecks">Checks</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Allal et al. · The Smol Training Playbook (Hugging Face, Oct. 2025) · Ch 5 · pp. 95–113 (PDF pp. 95–113)</p>
+  <h1>Data Curation, the Training Marathon and Mid-Training</h1>
+  <p class="lede">Architecture defines how a language model learns; data defines what it learns, and operations decide whether an 11-trillion-token run actually finishes on target. This chapter follows SmolLM3 from multi-stage mixture design through four real scaling surprises, spike recovery, and sequential context extension from 4k to 128k tokens.</p>
+  <p class="thesis">Stages allocate scarce quality; monitoring catches silent bugs<small>SmolLM3 trains 8T + 2T + 1.1T tokens across 384 H100s (about 1.98 × 10<sup>23</sup> FLOPs at 11T), then extends context in two 50B stages plus YaRN inference scaling.</small></p>
+  <p>Colour key: <span class="c-base">multilingual / baseline curve / 4k base</span>, <span class="c-cand">code / candidate improvement / YaRN</span>, <span class="c-lr">learning rate / 9T bound / rewind</span>, <span class="c-loss">web text / throughput drops / grad norm</span>, <span class="c-spk">loss spikes / doc-shuffle / TP=2 bug</span>, <span class="c-ok">healthy throughput / seq-shuffle / fix</span>, <span class="c-data">math / Stage 3 / S3 cold store</span>, and <span class="c-hi">active highlight / threshold / SmolLM3</span>.</p>
+  <ol class="roadmap">
+    <li><a href="#s1"><span class="n">1</span><span>The art of data curation: mixtures, finite pools, and deduplication (pp. 95–99)</span></a></li>
+    <li><a href="#s2"><span class="n">2</span><span>The training marathon: pre-flight checks and four scaling mysteries (pp. 99–108)</span></a></li>
+    <li><a href="#s3"><span class="n">3</span><span>Staying the course: telemetry beyond loss and spike recovery (pp. 108–110)</span></a></li>
+    <li><a href="#s4"><span class="n">4</span><span>Mid-training: Stage 2/3 recipes, RoPE ABF, YaRN, and RULER (pp. 110–113)</span></a></li>
+    <li><a href="#selfchecks"><span class="n">5</span><span>Three quantitative companion self-checks (worked answers folded)</span></a></li>
+  </ol>
+</header>
+
+<section id="s1">
+  <h2><span class="sec">1 · pp. 95–99 (PDF pp. 95–99)</span>The art of data curation</h2>
+  <p>If model architecture governs how efficiently gradients propagate, data governs which capabilities exist at all (p. 95). Because domains compete inside a fixed token budget, raising code or math necessarily lowers web or multilingual exposure. Extreme filtering down to only the highest-quality subset backfires at 11T tokens by repeating scarce documents many times, which degrades performance once epochs climb past a handful of passes (p. 95, citing Muennighoff et al., 2025).</p>
+  <p>Every local Python check, MinHash run, shuffling simulation, and PyTorch TP=2 experiment on this page executes on an Apple M3 Max arm64 CPU via <code>.venv/bin/python</code> (Python 3.13.9, NumPy 2.5.5, PyTorch 2.15.0). SmolLM3’s actual 11T-token run executed on 384 H100 GPUs (48 nodes), so multi-node cluster storage, NCCL, and remote GPU jobs are modeled analytically and disclosed wherever discussed.</p>
+
+  <figure id="s-curriculum" class="wide">
+    <figcaption><b>Scene 1</b>SmolLM3’s three-stage mixture curriculum over 11.1T tokens (rounded to 11T on p. 111) and its 50B-token annealing ablation branch.</figcaption>
+  </figure>
+
+  <p>Rather than freezing one static mixture from step zero like GPT-3 or early Llama, modern pipelines shift domain ratios across stages because late-training data shapes final behaviour most strongly (p. 96, citing Chen et al., 2025b). Two rules govern SmolLM3’s transitions: monitor benchmarks to patch capability gaps reactively, and reserve small, aggressively filtered math and code sets for Stage 2 and the Stage 3 learning-rate decay phase.</p>
+  <p>Automated mixture solvers such as DoReMi (Xie et al., 2023), Rho Loss (Mindermann et al., 2022), and RegMix (Liu et al., 2025) are attractive in theory, yet the team notes that DoReMi and Rho Loss tended to mirror natural dataset sizes in prior Hugging Face runs (p. 97). SmolLM3 therefore tuned Stage 1 through 50B and 100B runs directly at 3B scale (small models struggle with multilinguality, distorting trade-offs), then tested candidate Stage 2/3 datasets with 50B annealing branches from a 7T checkpoint using 40% baseline and 60% candidate (p. 99).</p>
+
+  <p class="eq"><i>D</i><sub><i>j</i></sub> = <i>w</i><sub><i>j</i></sub> · <i>T</i><sub>stage</sub></p>
+  <p class="eq"><i>E</i><sub><i>j</i></sub> = <i>D</i><sub><i>j</i></sub> / <i>P</i><sub><i>j</i></sub> ≤ <i>E</i><sub>max</sub> <span class="no">(p. 99)</span></p>
+
+  <p>Here <i>w</i><sub><i>j</i></sub> is domain <i>j</i>’s mixture weight, <i>T</i><sub>stage</sub> is the stage token horizon, <i>P</i><sub><i>j</i></sub> is the unique token pool size, and <i>E</i><sub><i>j</i></sub> is the resulting epoch count. That tiny ratio explains Stage 1’s hard ceiling on math: with only 54B unique math tokens split evenly between FineMath3+ and InfiWebMath3+, holding math at 3% consumes 240B tokens (4.44 epochs) at 8T and exactly 270B tokens (5.00 epochs) at 9T (p. 99).</p>
+
+  <figure id="s-epochs" class="wide">
+    <figcaption><b>Scene 2</b>Finite unique token pools versus Stage 1 consumption: sweeping math share above 3% pushes a 54B pool past SmolLM3’s 5-epoch ceiling.</figcaption>
+  </figure>
+
+  <div class="tablewrap mid">
+    <table class="data prose">
+      <thead>
+        <tr>
+          <th>Stage (ctx)</th>
+          <th>Horizon</th>
+          <th>Web share</th>
+          <th>Code share</th>
+          <th>Math share</th>
+          <th>Source &amp; key datasets added</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Stage 1 prose</td>
+          <td>8T–9T (4k)</td>
+          <td>75% EN + 12% ML</td>
+          <td>10%</td>
+          <td>3%</td>
+          <td>p. 99 rounded mix; FineWeb-Edu, DCLM, FineWeb2-HQ, Stack v2, FineMath3+, InfiWebMath3+</td>
+        </tr>
+        <tr>
+          <td>Stage 1 chart</td>
+          <td>8.0T (4k)</td>
+          <td>~84.0%</td>
+          <td>~12.5%</td>
+          <td>~3.5%</td>
+          <td>p. 111 midpoint read-off (excl. 1 px white dividers, raw colored pixels are 83.8 / 11.0 / 2.2%, approx. 1 to 3 pp from p. 99 prose)</td>
+        </tr>
+        <tr>
+          <td>Stage 2 chart</td>
+          <td>2.0T (4k)</td>
+          <td>~74.5%</td>
+          <td>~15.3%</td>
+          <td>~10.2%</td>
+          <td>p. 111 read-off; adds Stack-Edu, FineMath4+, InfiWebMath4+, MegaMath</td>
+        </tr>
+        <tr>
+          <td>Stage 3 chart</td>
+          <td>1.1T (4k)</td>
+          <td>~62.0%</td>
+          <td>~24.1%</td>
+          <td>~13.9%</td>
+          <td>p. 111 read-off (plot axis ends at 11T); adds OpenMathReasoning, OpenCodeReasoning, OpenMathInstruct</td>
+        </tr>
+      </tbody>
+    </table>
+    <p class="src">Source: Allal et al. (2025), pp. 98–99 and p. 111. Total horizon sums to 8.0 + 2.0 + 1.1 = 11.1T tokens (rounded to 11T in the p. 111 plot and p. 199 compute sizing). English web uses 5.1T tokens (FineWeb-Edu / DCLM 50/50 split) plus Pes2o, Wikipedia and Wikibooks, and StackExchange for diversity (p. 98); multilingual adds 628B tokens across French, Spanish, German, Italian, and Portuguese from FineWeb2-HQ plus 10 smaller FineWeb2 languages for continual pretraining. Code draws from The Stack v2 (16 languages, filtered as StarCoder2Data), StarCoder2 GitHub pull requests, Jupyter and Kaggle notebooks, and GitHub issues and StackExchange threads (p. 99); it started at 25% (inspired by Aryabumi et al., 2024) but degraded HellaSwag, ARC-C, and MMLU, so SmolLM3 kept 10%.</p>
+  </div>
+
+  <figure id="w-data-mix" class="widget wide">
+    <figcaption><b>Explore</b>Adjust horizon <i>T</i> and domain shares against SmolLM3’s Stage 1 finite pool sizes (5.1T English, 628B multilingual, 54B math) to inspect exact token draws and epoch pressure.</figcaption>
+  </figure>
+
+  <p>Clean curation also guards against training instability downstream. Before tokenization, pretraining pipelines typically run fuzzy deduplication (MinHash plus locality-sensitive hashing over character or token shingles) to avoid repeating syndicated boilerplate, and spam filtering such as OLMo2’s rule dropping documents with 32 or more repetitions of any 1- to 13-token span (p. 109). Scene 3 illustrates both filters directly.</p>
+
+  <figure id="s-dedup" class="wide">
+    <figcaption><b>Scene 3</b>MinHash LSH banding flags near-duplicate shingles while OLMo2’s repeated n-gram cutoff drops degenerate boilerplate loops before training.</figcaption>
+  </figure>
+
+  <h3>Implementation example: mixture epochs and spam filters</h3>
+  <p class="listing-cap"><code>books/smol-training-playbook/code/ch05_examples.py</code> · Finite-pool epoch budget and annealing blend</p>
+  <pre class="listing" data-lang="py" data-src="code/ch05_examples.py#data_epochs">def stage_epoch_report(
+    horizon_tokens_t: float,
+    shares: dict[str, float],
+    pools_b: dict[str, float],
+) -&gt; dict[str, dict[str, float]]:
+    """Compute token draw (billions) and epoch count for each finite data pool.
+
+    horizon_tokens_t: stage length in trillions of tokens (1T = 1000B).
+    shares: domain proportions summing to 1.0.
+    pools_b: unique available tokens per domain in billions.
+    """
+    total_share = sum(shares.values())
+    if horizon_tokens_t &lt;= 0.0:
+        raise ValueError(f"horizon_tokens_t must be positive, got {horizon_tokens_t}")
+    if any(v &lt; 0.0 for v in shares.values()):
+        raise ValueError("Mixture shares must be non-negative")
+    if any(p &lt;= 0.0 for p in pools_b.values() if math.isfinite(p)):
+        raise ValueError("Finite pool sizes must be positive")
+    if not math.isclose(total_share, 1.0, rel_tol=0.0, abs_tol=1e-9):
+        raise ValueError(f"Mixture shares must sum to 1.0, got {total_share:.6f}")
+
+    total_b = horizon_tokens_t * 1000.0
+    report: dict[str, dict[str, float]] = {}
+    for domain, share in shares.items():
+        drawn_b = total_b * share
+        pool = pools_b.get(domain, math.inf)
+        epochs = drawn_b / pool if math.isfinite(pool) else 0.0
+        report[domain] = {
+            "share": share,
+            "drawn_b": drawn_b,
+            "pool_b": pool,
+            "epochs": epochs,
+        }
+    return report
+
+
+def max_share_for_epochs(horizon_tokens_t: float, pool_b: float, max_epochs: float) -&gt; float:
+    """Maximum mixture weight keeping a finite pool at or below max_epochs."""
+    if horizon_tokens_t &lt;= 0.0 or pool_b &lt;= 0.0 or max_epochs &lt;= 0.0:
+        raise ValueError("horizon_tokens_t, pool_b, and max_epochs must all be positive")
+    return (max_epochs * pool_b) / (horizon_tokens_t * 1000.0)
+
+
+def blend_annealing_mix(
+    base_mix: dict[str, float],
+    new_dataset: dict[str, float],
+    new_weight: float = 0.60,
+) -&gt; dict[str, float]:
+    """Build SmolLM3's annealing ablation blend: (1 - w) baseline + w candidate (p. 99)."""
+    if not (0.0 &lt;= new_weight &lt;= 1.0):
+        raise ValueError(f"new_weight must lie in [0, 1], got {new_weight}")
+    keys = sorted(set(base_mix) | set(new_dataset))
+    return {
+        k: (1.0 - new_weight) * base_mix.get(k, 0.0) + new_weight * new_dataset.get(k, 0.0)
+        for k in keys
+    }</pre>
+  <p class="src">Verified output (<code>data/ch05-examples-2026-12-21.txt</code>): Stage 1 at 8T draws 240.0B math (4.44 ep), 960.0B multilingual (1.53 ep), and 6,000.0B English (1.18 ep); Stage 1 at 9T draws 270.0B math (5.00 ep). Blending 40% Stage 1 with 60% MegaMath sums strictly to 1.0 (60.0% MegaMath, 30.0% English). The real engineering catch lies in tracking cumulative unique-token exposure across stages and epochs when datasets share overlapping web crawls.</p>
+
+  <p class="listing-cap"><code>books/smol-training-playbook/code/ch05_examples.py</code> · OLMo2 repeated n-gram filter and MinHash signature</p>
+  <pre class="listing" data-lang="py" data-src="code/ch05_examples.py#dedup_ngram">def max_repeated_ngram_count(tokens: list[int | str], min_n: int = 1, max_n: int = 13) -&gt; tuple[int, int]:
+    """Find the largest repetition count of any contiguous span of length 1..13.
+
+    Mirrors OLMo2's spike-prevention filter reported on p. 109 (removing documents
+    with 32 or more repetitions of 1 to 13 token spans).
+    Returns (best_count, span_len).
+    """
+    if min_n &lt; 1 or max_n &lt; min_n:
+        raise ValueError("Require 1 &lt;= min_n &lt;= max_n")
+    best_count, best_n = 0, 0
+    length = len(tokens)
+    for n in range(min_n, min(max_n, length) + 1):
+        counts: dict[tuple[int | str, ...], int] = {}
+        for i in range(length - n + 1):
+            gram = tuple(tokens[i : i + n])
+            c = counts.get(gram, 0) + 1
+            counts[gram] = c
+            if c &gt; best_count:
+                best_count, best_n = c, n
+    return best_count, best_n
+
+
+def minhash_signature(text: str, k_shingle: int = 5, num_hashes: int = 64) -&gt; np.ndarray:
+    """Deterministic MinHash signature over character k-shingles using 64-bit affine hashes."""
+    if k_shingle &lt; 1 or num_hashes &lt; 1:
+        raise ValueError("k_shingle and num_hashes must be positive integers")
+    cleaned = " ".join(text.lower().split())
+    if len(cleaned) &lt; k_shingle:
+        shingles = {cleaned}
+    else:
+        shingles = {cleaned[i : i + k_shingle] for i in range(len(cleaned) - k_shingle + 1)}
+
+    prime = (1 &lt;&lt; 61) - 1
+    rng = np.random.default_rng(20251030)
+    a = rng.integers(1, prime - 1, size=num_hashes, dtype=np.uint64)
+    b = rng.integers(0, prime - 1, size=num_hashes, dtype=np.uint64)
+    sig = np.full(num_hashes, prime, dtype=np.uint64)
+
+    for sh in shingles:
+        h = int.from_bytes(hashlib.blake2b(sh.encode("utf-8"), digest_size=8).digest(), "little") % prime
+        vals = (a.astype(object) * h + b.astype(object)) % prime
+        sig = np.minimum(sig, np.array(vals, dtype=np.uint64))
+    return sig
+
+
+def lsh_collision_prob(jaccard: float, bands: int, rows_per_band: int) -&gt; float:
+    """Exact S-curve probability that two docs with Jaccard similarity s collide in LSH."""
+    if not (0.0 &lt;= jaccard &lt;= 1.0):
+        raise ValueError(f"jaccard must lie in [0, 1], got {jaccard}")
+    if bands &lt; 1 or rows_per_band &lt; 1:
+        raise ValueError("bands and rows_per_band must be positive integers")
+    return 1.0 - (1.0 - jaccard ** rows_per_band) ** bands</pre>
+  <p class="src">Verified output (<code>data/ch05-checks-2026-12-21.txt</code>): exact 5-shingle Jaccard <i>J</i>(<i>a</i>, <i>b</i>) = 0.8046 matches 64-hash MinHash (0.8750, SE = 0.0496) and 256-hash MinHash (0.7930, SE = 0.0248), while unrelated pair <i>J</i>(<i>a</i>, <i>c</i>) = 0.0000. With <i>b</i> = 16 bands and <i>r</i> = 4 rows, LSH catches <i>s</i> = 0.8 at 99.98% and passes <i>s</i> = 0.2 at 2.53%. Under OLMo2’s rule (≥ 32 repetitions of 1 to 13 token spans), clean prose (max 1) and a 31-repeat borderline document pass, while a 32-repeat 13-gram loop is dropped.</p>
+</section>
+
+<section id="s2">
+  <h2><span class="sec">2 · pp. 99–108 (PDF pp. 99–108)</span>The training marathon: pre-flight and scaling surprises</h2>
+  <p>SmolLM3 trained on 384 NVIDIA H100 GPUs (48 nodes) for nearly a month to consume 11T tokens (p. 100). Before clicking launch, the team runs a six-part pre-flight checklist: reserve the 48 nodes continuously in Slurm, stress-test GPUs with GPU Fryer and DCGM Diagnostics (catching and replacing two throttling GPUs beforehand), upload checkpoints to S3 while keeping at most one local copy, automate evaluation jobs to Wandb and Trackio, verify auto-resume with <code>--requeue</code>, and confirm end-to-end metric logging and configs (p. 100).</p>
+  <p>Even with thorough 100B-token ablations, launching at full 11T scale changed three variables at once: sustained hardware stress, the full ~24 TB tokenized dataset, and the real multi-million step count (p. 101). That gap produced four distinct mysteries in sequence.</p>
+
+  <figure id="s-storage-loader" class="wide">
+    <figcaption><b>Scene 4</b>Mysteries #1 and #2: shared FSx/Weka shard evictions dropped throughput to about 8–9k tok/s/GPU, then <code>nanosets</code>’ step-count index triggered sharp dips until replaced by <code>TokenizedBytes</code>.</figcaption>
+  </figure>
+
+  <p><strong>Mystery #1 (Storage eviction, pp. 101–102).</strong> Disk read latency spikes pointed away from GPUs toward shared FSx/Weka storage, whose keep-hot cache evicted parts of the 24 TB dataset to S3 under multi-team pressure with no folder pinning. Moving all 24 TB onto each node’s local NVMe RAID (<code>/scratch</code>, 8 × 3.5 TB = 28 TB raw, leaving 4.0 TB or 14.3% headroom) fixed eviction. Because copying 24 TB from S3 via <code>s5cmd</code> took 3 hours (2.22 GB/s) and peer-to-peer <code>fpsync</code> took 1.5 hours (4.44 GB/s), keeping one preloaded spare node in Slurm (running evals while idle) reduced replacement delay to near zero.</p>
+  <p><strong>Mystery #2 (Dataloader step-count bottleneck, pp. 102–104).</strong> Sharp single-step drops persisted even on a single healthy node, ruling out interconnects. Only <code>train_steps</code> remained. Switching from 3.2M steps down to 32k shrunk the dips, exposing <code>nanosets</code>: it built a giant index scaling with step count that inflated shared memory pressure. Copying SmolLM2’s Megatron-derived <code>TokenizedBytes</code> loader into <code>nanotron</code> eliminated the drops entirely across all 48 nodes.</p>
+
+  <div class="note book">
+    <span class="tag">Book note · verified on p. 103 PNG</span>
+    <p>In the diff snippet testing short versus long runs on p. 103, the comment headers are swapped relative to the numeric lines: <code>## Short run (32k steps)</code> precedes the removed <code>-</code> lines containing <code>"train_steps": 3200000</code> (with 640,000 decay steps, 20.0%), while <code>## Long run (3.2M steps)</code> precedes the added <code>+</code> lines containing <code>"train_steps": 32000</code> (with 6,000 decay steps, 18.75%). The accompanying throughput plot on p. 104 agrees with the actual numbers: the long-run series drops near 6.7k tok/s/GPU whereas the 32k series dips only near 11k tok/s/GPU.</p>
+  </div>
+
+  <p><strong>Mystery #3 (Document vs sequence shuffling, pp. 104–105).</strong> <code>TokenizedBytes</code> stabilized throughput yet produced noisier loss than <code>nanosets</code>. It shuffled document order and then read tokenized sequences sequentially from each file, so a single long low-quality code file could fill an entire batch. Rather than risking higher RAM with online random access during a live reservation, the team pre-shuffled tokenized sequences offline on local SSDs (about 1 hour) with a distinct permutation seed per epoch.</p>
+
+  <figure id="s-shuffling" class="wide">
+    <figcaption><b>Scene 5</b>Document-level shuffling allows long contiguous code files to monopolize a micro-batch; offline per-epoch sequence shuffling cuts batch-mean variance dramatically.</figcaption>
+  </figure>
+
+  <h3>Implementation example: shuffling variance</h3>
+  <p class="listing-cap"><code>books/smol-training-playbook/code/ch05_examples.py</code> · Document-level vs sequence-level shuffling experiment</p>
+  <pre class="listing" data-lang="py" data-src="code/ch05_examples.py#seq_shuffle">def simulate_shuffling_variance(
+    num_docs: int = 64,
+    batch_size: int = 16,
+    num_epochs: int = 4,
+    seed: int = 42,
+) -&gt; dict[str, float]:
+    """Compare document-level shuffling (sequential chunk reads) vs sequence-level shuffling.
+
+    Models Mystery #3 (pp. 104-105): a few long repetitive code/boilerplate documents can
+    monopolize an entire batch when only documents are shuffled, inflating loss and gradient
+    norm variance. Each sequence carries a scalar target gradient mean g_i; batch noise
+    is the sample variance of batch means relative to the true corpus gradient mean.
+    """
+    if num_docs &lt; 1 or batch_size &lt; 1 or num_epochs &lt; 1:
+        raise ValueError("num_docs, batch_size, and num_epochs must all be positive integers")
+    rng = np.random.default_rng(seed)
+    # Most docs are short (1 to 3 seqs) near mean 0.0; 4 long boilerplate docs hold 24 seqs at +2.5 or -2.0.
+    doc_seqs: list[np.ndarray] = []
+    for d in range(num_docs):
+        if d &lt; 2:
+            n_seq, mu, sd = 24, 2.5, 0.25
+        elif d &lt; 4:
+            n_seq, mu, sd = 24, -2.0, 0.25
+        else:
+            n_seq = int(rng.integers(1, 4))
+            mu, sd = float(rng.normal(0.0, 0.35)), 0.35
+        doc_seqs.append(rng.normal(mu, sd, size=n_seq))
+
+    total_seqs = sum(len(x) for x in doc_seqs)
+    if batch_size &gt; total_seqs or (total_seqs // batch_size) * num_epochs &lt; 2:
+        raise ValueError(
+            f"Need at least 2 total batches; got total_seqs={total_seqs}, "
+            f"batch_size={batch_size}, num_epochs={num_epochs}"
+        )
+
+    doc_batch_means: list[float] = []
+    seq_batch_means: list[float] = []
+    doc_max_abs = 0.0
+    seq_max_abs = 0.0
+
+    for ep in range(num_epochs):
+        ep_rng = np.random.default_rng(seed + 1009 * (ep + 1))
+        # Document-level shuffle: permute docs, then read chunks sequentially (TokenizedBytes bug).
+        doc_order = ep_rng.permutation(num_docs)
+        stream_doc = np.concatenate([doc_seqs[i] for i in doc_order])
+        # Sequence-level shuffle: permute every sequence globally with a fresh epoch seed.
+        stream_seq = ep_rng.permutation(stream_doc)
+
+        n_batches = len(stream_doc) // batch_size
+        for b in range(n_batches):
+            s0, s1 = b * batch_size, (b + 1) * batch_size
+            md = float(stream_doc[s0:s1].mean())
+            ms = float(stream_seq[s0:s1].mean())
+            doc_batch_means.append(md)
+            seq_batch_means.append(ms)
+            doc_max_abs = max(doc_max_abs, abs(md))
+            seq_max_abs = max(seq_max_abs, abs(ms))
+
+    var_doc = float(np.var(doc_batch_means, ddof=1))
+    var_seq = float(np.var(seq_batch_means, ddof=1))
+    return {
+        "n_sequences": int(sum(len(x) for x in doc_seqs)),
+        "doc_batch_var": var_doc,
+        "seq_batch_var": var_seq,
+        "variance_ratio": var_doc / max(var_seq, 1e-12),
+        "doc_max_batch_mean": doc_max_abs,
+        "seq_max_batch_mean": seq_max_abs,
+    }</pre>
+  <p class="src">Verified output (<code>data/ch05-checks-2026-12-21.txt</code>): across 64 documents (215 sequences, 4 long boilerplate files of 24 sequences each) at <i>B</i> = 16, document-level variance is 1.8781 versus 0.1684 sequence-level (11.2× on seed 42; 12.58 ± 0.37× SE across 30 seeds). Crucially, scaling batch size from 4 to 64 shrinks sequence-shuffled variance rapidly while correlated document runs resist averaging, pushing the ratio from 3.8× to 20.5×. Real production pipelines must also shuffle per-epoch with separate seeds so multi-epoch pools do not replay fixed batch pairings.</p>
+
+  <p><strong>Mystery #4 (TP=2 identical-seed bug, pp. 105–107).</strong> With smooth loss and steady throughput, the 3B run proceeded for roughly two days until checkpoints near 1T tokens trailed SmolLM2 1.7B on downstream evaluations. Every architecture and data change had already been ablated individually, leaving a few untested differences in the training framework, the most obvious being tensor parallelism (TP=2 for 3B, none for 1.7B). TP had also been on in the 3B ablations, whose results “made sense”, so nobody had suspected it. A 1.7B run with and without TP reproduced the gap at once, and comparing weights showed why: every TP rank had been initialized with the same random seed.</p>
+
+  <figure id="s-tp-seed" class="wide">
+    <figcaption><b>Scene 6</b>In a toy TP=2 MLP, identical seeds keep both shards exactly equal, so effective hidden width drops from 2<i>h</i> to <i>h</i> until <code>seed + tp_rank</code> fixes it. Right: the real SmolLM3 eval gains.</figcaption>
+  </figure>
+
+  <h3>Implementation example: proving TP=2 symmetry collapse</h3>
+  <p class="listing-cap"><code>books/smol-training-playbook/code/ch05_examples.py</code> · Column-parallel / row-parallel TP=2 MLP in PyTorch</p>
+  <pre class="listing" data-lang="py" data-src="code/ch05_examples.py#tp2_seed_fix">class TP2TwoLayerMLP(nn.Module):
+    """Exact algebraic simulator of a TP=2 Megatron-style MLP (column-parallel then row-parallel).
+
+    When tp_rank 0 and tp_rank 1 initialize their shards with the same RNG seed,
+    W_up_0 == W_up_1 and W_down_0 == W_down_1 exactly. Without dropout or downstream
+    asymmetry, gradients remain identical on both ranks at every step, permanently
+    halving effective hidden width from 2*h to h (Mystery #4, pp. 105-106).
+    """
+
+    def __init__(self, d_in: int, d_shard: int, d_out: int, seed: int, shared_tp_seed: bool):
+        super().__init__()
+        self.shared_tp_seed = shared_tp_seed
+        # Shard 0 (tp_rank = 0)
+        g0 = torch.Generator().manual_seed(seed)
+        # Shard 1 (tp_rank = 1): identical seed reproduces the bug; seed + 1 fixes it.
+        g1 = torch.Generator().manual_seed(seed if shared_tp_seed else seed + 1)
+
+        std_in = 1.0 / math.sqrt(d_in)
+        std_h = 1.0 / math.sqrt(2 * d_shard)
+
+        self.w_up_0 = nn.Parameter(torch.randn(d_in, d_shard, generator=g0) * std_in)
+        self.w_up_1 = nn.Parameter(torch.randn(d_in, d_shard, generator=g1) * std_in)
+        self.w_dn_0 = nn.Parameter(torch.randn(d_shard, d_out, generator=g0) * std_h)
+        self.w_dn_1 = nn.Parameter(torch.randn(d_shard, d_out, generator=g1) * std_h)
+
+    def forward(self, x: torch.Tensor) -&gt; torch.Tensor:
+        # Column-parallel forward (no comm), GELU, then row-parallel all-reduce sum.
+        h0 = torch.nn.functional.gelu(x @ self.w_up_0)
+        h1 = torch.nn.functional.gelu(x @ self.w_up_1)
+        return h0 @ self.w_dn_0 + h1 @ self.w_dn_1
+
+    def shard_diff_norm(self) -&gt; float:
+        with torch.no_grad():
+            d_up = (self.w_up_0 - self.w_up_1).norm().item()
+            d_dn = (self.w_dn_0 - self.w_dn_1).norm().item()
+        return math.hypot(d_up, d_dn)
+
+
+def run_tp2_seed_experiment(steps: int = 80, lr: float = 0.015) -&gt; dict[str, list[float] | float]:
+    """Compare TP=2 with identical seeds vs rank-offset seeds (seed + tp_rank) on a CPU task."""
+    torch.manual_seed(7)
+    d_in, d_shard, d_out, n_samples = 16, 16, 12, 192
+    x = torch.randn(n_samples, d_in)
+    # Full-rank teacher MLP with hidden width 2 * d_shard = 32.
+    w1_t = torch.randn(d_in, 2 * d_shard) / math.sqrt(d_in)
+    w2_t = torch.randn(2 * d_shard, d_out) / math.sqrt(2 * d_shard)
+    with torch.no_grad():
+        y = torch.nn.functional.gelu(x @ w1_t) @ w2_t
+
+    bug_model = TP2TwoLayerMLP(d_in, d_shard, d_out, seed=1234, shared_tp_seed=True)
+    fix_model = TP2TwoLayerMLP(d_in, d_shard, d_out, seed=1234, shared_tp_seed=False)
+    opt_bug = torch.optim.AdamW(bug_model.parameters(), lr=lr, weight_decay=0.0)
+    opt_fix = torch.optim.AdamW(fix_model.parameters(), lr=lr, weight_decay=0.0)
+
+    losses_bug: list[float] = []
+    losses_fix: list[float] = []
+    for _ in range(steps):
+        opt_bug.zero_grad()
+        lb = torch.nn.functional.mse_loss(bug_model(x), y)
+        lb.backward()
+        opt_bug.step()
+        losses_bug.append(float(lb.item()))
+
+        opt_fix.zero_grad()
+        lf = torch.nn.functional.mse_loss(fix_model(x), y)
+        lf.backward()
+        opt_fix.step()
+        losses_fix.append(float(lf.item()))
+
+    return {
+        "bug_shard_diff_final": bug_model.shard_diff_norm(),
+        "fix_shard_diff_final": fix_model.shard_diff_norm(),
+        "bug_final_loss": losses_bug[-1],
+        "fix_final_loss": losses_fix[-1],
+        "losses_bug": losses_bug,
+        "losses_fix": losses_fix,
+    }</pre>
+  <p class="src">Verified output (<code>data/ch05-checks-2026-12-21.txt</code>): in this deterministic 2-layer MLP without dropout, identical seeds keep ‖<i>W</i><sub>0</sub> − <i>W</i><sub>1</sub>‖<sub>F</sub> = 0.00 across all 80 AdamW steps because both forward outputs and gradients remain strictly symmetric. Over 5 seeds, buggy TP=2 stalls at 0.0544 ± 0.0025 MSE (matching the TP=1 half-width reference at 0.0546), while <code>seed + tp_rank</code> reaches 0.0223 ± 0.0007 (matching full-width TP=1 at 0.0247). Paired (bug − fix) gap is 0.0321 ± 0.0022 (SE). This is a toy. For the real run the book reports only correlated initialization that “was not catastrophic” (pp. 105–106), and it does not say the 3B model’s shards stayed equal.</p>
+
+  <div class="note trap">
+    <span class="tag">Engineering caveat · what must stay synced</span>
+    <p>Applying <code>set_random_seed(seed + tp_rank)</code> globally without separating RNG streams is dangerous: TP ranks inside the same tensor-parallel group must share the exact same dataloader order (identical input batches <i>x</i>) and identical replicated parameters (such as embeddings and norms). Our local check verifies that feeding two distinct batches into the two shards of a single TP=2 AllReduce produces a 58.7% relative output error immediately.</p>
+  </div>
+
+  <div class="tablewrap mid">
+    <table class="data">
+      <thead>
+        <tr>
+          <th>Benchmark (p. 107)</th>
+          <th>SmolLM2 1.7B @ 100B</th>
+          <th>TP bug 3B @ 100B</th>
+          <th>Fixed 3B @ 100B</th>
+          <th>TP bug 3B @ 150B</th>
+          <th>Fixed 3B @ 150B</th>
+          <th>150B gain (pp)</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td>HellaSwag</td><td>55.4%</td><td>57.9%</td><td>61.8%</td><td>60.5%</td><td>64.6%</td><td>+4.1</td></tr>
+        <tr><td>MMLU</td><td>33.2%</td><td>33.5%</td><td>35.3%</td><td>34.3%</td><td>36.1%</td><td>+1.8</td></tr>
+        <tr><td>ARC</td><td>48.7%</td><td>49.4%</td><td>52.1%</td><td>50.2%</td><td>53.6%</td><td>+3.4</td></tr>
+        <tr><td>PIQA</td><td>72.7%</td><td>72.2%</td><td>74.0%</td><td>72.8%</td><td>74.5%</td><td>+1.7</td></tr>
+        <tr><td>OpenBookQA</td><td>31.0%</td><td>31.7%</td><td>32.7%</td><td>33.2%</td><td>34.0%</td><td>+0.8</td></tr>
+        <tr><td>WinoGrande</td><td>52.5%</td><td>51.5%</td><td>52.4%</td><td>51.3%</td><td>52.7%</td><td>+1.4</td></tr>
+      </tbody>
+    </table>
+    <p class="src">Source: approximate pixel read-offs of the smoothed evaluation curves on p. 107 (reading uncertainty roughly ±0.5 to 1.0 pp). At 100B tokens the buggy 3B reads at or below SmolLM2 1.7B on PIQA and WinoGrande and only slightly above it elsewhere. The team noticed the lag around 1T tokens and then found and fixed the bug within a day (p. 108).</p>
+  </div>
+</section>
+
+<section id="s3">
+  <h2><span class="sec">3 · pp. 108–110 (PDF pp. 108–110)</span>Staying the course: monitoring and loss-spike recovery</h2>
+  <p>The TP=2 bug teaches a lasting operational rule: never trust a smooth loss curve alone (p. 108). SmolLM3 tracked downstream benchmarks from early checkpoints alongside Grafana and Slack alerts for throughput, GPU temperature, memory usage, and compute utilization. Having open intermediate checkpoints from SmolLM2 1.7B gave an early baseline that caught underperformance long before final evaluation.</p>
+
+  <div class="note book">
+    <span class="tag">Book note · throughput unit check (p. 108 vs pp. 101, 103, 199)</span>
+    <p>Prose on p. 108 states the team expected “13,500–14,000 tokens/sec across the run” without specifying per GPU. The plotted y-axes on pp. 101 and 103 label the unit explicitly as <code>Tokens/sec/GPU</code>. Multiplying by 384 H100s yields 5.18M–5.38M tokens/sec cluster-wide, giving 24.6 to 23.7 days for 11T tokens (matching “nearly a month” on p. 100). Against H100’s 720 TFLOPS sizing peak on p. 199, 14,000 tok/s/GPU at 6<i>ND</i> corresponds to 252 TFLOPS/GPU (35.0% MFU; or 25.5% of the 989 TFLOPS BF16 datasheet peak). A 50% throughput drop doubles the run to 47.4–49.1 days (p. 101).</p>
+  </div>
+
+  <p>When problems appear mid-run, deciding between fixing on the fly and restarting depends on whether the root cause corrupts learning permanently (p. 108). The TP seed bug had been there since step zero, and the 3B run was plateauing near SmolLM2 1.7B while costing almost twice as much to train, so the team restarted after 1T tokens instead of spending 10T more. By contrast, transient loss spikes often yield to surgical recovery.</p>
+
+  <figure id="s-spikes" class="wide">
+    <figcaption><b>Scene 7</b>Synchronized telemetry separating healthy descent, fast recoverable spikes, slow spikes requiring rewind-and-skip, irrecoverable divergence, and silent eval lag.</figcaption>
+  </figure>
+
+  <div class="tablewrap mid">
+    <table class="data prose">
+      <thead>
+        <tr>
+          <th>Symptom</th>
+          <th>Likely culprit (pp. 109–110)</th>
+          <th>Typical response</th>
+          <th>Playbook precedent</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Fast recoverable spike</td>
+          <td>Transient noisy batch or isolated outlier</td>
+          <td>Continue training; monitor ‖<i>g</i>‖ and next steps</td>
+          <td>Proactive BF16, Z-loss, zero embedding wd keep these rare</td>
+        </tr>
+        <tr>
+          <td>Slow recoverable spike</td>
+          <td>Bad data or batch-parameter state interaction</td>
+          <td>Rewind to prior checkpoint and skip offending batches</td>
+          <td>Falcon skipped 1B tokens; PaLM skipped 200 to 500 batches</td>
+        </tr>
+        <tr>
+          <td>Irrecoverable spike / plateau</td>
+          <td>Excessive LR, poor init, FP16 overflow, logit drift</td>
+          <td>Drop LR, tighten grad clip, or add QK-norm mid-run</td>
+          <td>OLMo2 used N(0, 0.02) init + n-gram filter; Marin added QK-norm</td>
+        </tr>
+        <tr>
+          <td>Silent eval lag</td>
+          <td>Parallelism, masking, or seeding bug from step 0</td>
+          <td>Compare intermediate checkpoints early; fix and restart</td>
+          <td>SmolLM3 restarted at 1T tokens after catching TP=2 seed bug</td>
+        </tr>
+      </tbody>
+    </table>
+    <p class="src">Source: Allal et al. (2025), pp. 108–110, citing Chowdhery et al. (2022), Almazrouei et al. (2023), and OLMo et al. (2025). The grey rectangle on p. 109 represents an animated diagram omitted by the Chromium PDF export, so its hidden frames are not reproduced here.</p>
+  </div>
+</section>
+
+<section id="s4">
+  <h2><span class="sec">4 · pp. 110–113 (PDF pp. 110–113)</span>Mid-training and long-context extension: 4k to 128k</h2>
+  <p>After completing Stage 1 (8T), Stage 2 (2T high-quality injection), and Stage 3 (1.1T LR decay with reasoning and newline-separated Q&amp;A data), SmolLM3 still operated at 4k context (p. 111). Training at long context from step zero is expensive because self-attention scales quadratically with sequence length <i>S</i>: one sequence’s score matrix grows 64× from 4k to 32k, 256× to 64k, and 1,024× to 128k.</p>
+  <p>Those are ratios per sequence. A longer sequence also holds more tokens, so for a fixed token budget attention cost grows only with <i>S</i>: 8×, 16×, and 32×. The MLP and projection cost per token does not grow at all. For a 3B model with <i>h</i> = 2,048 and 36 layers, counting 2<i>N</i> + 4<i>S</i>·<i>h</i>·<i>L</i> forward FLOPs per token, the whole pretraining bill would rise about 2.2× at 32k, 3.5× at 64k, and 6.2× at 128k (<code>checks/ch05_checks.py</code>, section 6). That is still far too much to pay for 11T tokens.</p>
+  <p>SmolLM3 therefore follows Qwen3’s philosophy of staging context length late (p. 110–111), running two sequential 50B-token extension phases with fresh learning-rate schedules: 4k to 32k, then 32k to 64k. Together those 100B tokens represent only 0.91% of the 11T pretraining budget, and a fresh LR schedule per stage outperformed squeezing extension into the final 100B tokens of Stage 3 decay (p. 111). During context extension, SmolLM3 also further upsampled math, code, and reasoning Q&amp;A data and mixed in a few hundred thousand ChatML samples (p. 112). Surprising ablation result: upsampling books, long articles, or synthetic retrieval data failed to beat Stage 3’s baseline mixture, likely because Stage 3 already contained roughly 10% natural long web/code documents and NoPE removes RoPE from every fourth layer (p. 112).</p>
+
+  <p class="eq"><i>ω</i><sub><i>k</i></sub> = <i>b</i><sup>−2<i>k</i> / <i>d</i><sub>head</sub></sup></p>
+  <p class="eq"><i>λ</i><sub><i>k</i></sub> = 2<i>π</i> / <i>ω</i><sub><i>k</i></sub> = 2<i>π</i> · <i>b</i><sup>2<i>k</i> / <i>d</i><sub>head</sub></sup></p>
+  <p class="eq"><i>t</i><sup>−1/2</sup> = 0.1 ln(<i>s</i>) + 1 <span class="no">(p. 112; Peng et al., 2023)</span></p>
+
+  <p>Here pair index <i>k</i> = 0 oscillates fastest (wavelength 2<i>π</i> tokens, capturing local syntax) while large <i>k</i> oscillates slowest (capturing long-range distance). Note a subtle wording mismatch back on p. 42: the exponent <i>k</i>/(<i>d</i>/2) equals 2<i>k</i>/<i>d</i> algebraically, so small <i>k</i> produces fast oscillations, not slow ones as the p. 42 code comment wrote. Increasing the RoPE base frequency <i>b</i> (RoPE ABF) stretches slow wavelengths to cover longer windows: SmolLM3 raised <i>b</i> to 2M for 32k and to 5M for 64k. Raising <i>b</i> further to 10M nudged RULER scores slightly up but hurt short-context GSM8k, so the team kept 5M (p. 112).</p>
+
+  <figure id="s-rope-abf-yarn" class="wide">
+    <figcaption><b>Scene 8</b>Quadratic attention cost drives sequential 50B extension stages, while RoPE ABF (50k to 2M to 5M) stretches slow wavelengths before YaRN handles 128k inference.</figcaption>
+  </figure>
+
+  <p>To serve 128k tokens at inference without training at that length, SmolLM3 applies YaRN (Peng et al., 2023), leaving high-frequency pairs untouched, interpolating middle pairs along a linear ramp in index <i>k</i>, and scaling low-frequency pairs by 1/<i>s</i> and multiplying queries and keys by <i>t</i><sup>−1/2</sup>. Although YaRN promises 4× extrapolation in theory, SmolLM3 found extending 2× from the 64k checkpoint beat extending 4× from 32k, and pushing to 256k (4× from 64k) degraded RULER performance (p. 112). For base-model selection, HELMET proved too noisy across seeds without SFT, so SmolLM3 evaluated on RULER instead (pp. 111–112).</p>
+
+  <figure id="w-context-ext" class="widget wide">
+    <figcaption><b>Explore</b>Switch tabs to inspect RoPE ABF/YaRN wavelength coverage across bases and scales, document- vs sequence-level shuffling variance, and spike rewind-and-skip waste on 384 H100s.</figcaption>
+  </figure>
+
+  <h3>Implementation example: RoPE ABF and YaRN spectrum</h3>
+  <p class="listing-cap"><code>books/smol-training-playbook/code/ch05_examples.py</code> · Exact wavelengths, YaRN ramp, and quadratic cost</p>
+  <pre class="listing" data-lang="py" data-src="code/ch05_examples.py#rope_abf_yarn">def rope_wavelengths(d_head: int, base: float) -&gt; np.ndarray:
+    """Return RoPE wavelengths lambda_k = 2*pi * base^(2k/d_head) for pairs k = 0..d_head/2-1."""
+    if d_head &lt; 2 or d_head % 2 != 0 or base &lt;= 1.0:
+        raise ValueError("d_head must be an even integer &gt;= 2 and base must exceed 1.0")
+    k = np.arange(d_head // 2, dtype=np.float64)
+    inv_freq = base ** (-2.0 * k / d_head)
+    return 2.0 * math.pi / inv_freq
+
+
+def yarn_effective_inv_freq(
+    d_head: int,
+    base: float,
+    scale: float,
+    orig_ctx: int,
+    alpha: float = 1.0,
+    beta: float = 32.0,
+) -&gt; tuple[np.ndarray, float, float, float]:
+    """Compute YaRN ramp-interpolated inverse frequencies and attention scale (Peng et al., 2023).
+
+    Pairs with more than beta rotations in orig_ctx stay unscaled (extrapolation).
+    Pairs with fewer than alpha rotations are divided by scale (interpolation).
+    Pairs between alpha and beta blend linearly in dimension index k.
+    """
+    if d_head &lt; 2 or d_head % 2 != 0 or base &lt;= 1.0 or scale &lt;= 0.0 or orig_ctx &lt;= 0:
+        raise ValueError("Invalid YaRN parameters: require even d_head &gt;= 2, base &gt; 1, scale &gt; 0, orig_ctx &gt; 0")
+    k = np.arange(d_head // 2, dtype=np.float64)
+    inv_freq = base ** (-2.0 * k / d_head)
+    if scale &lt;= 1.0:
+        return inv_freq, 1.0, float("inf"), float("inf")
+
+    # Inverse mapping: orig_ctx / lambda_k = n_rot gives pair index k = r(n_rot).
+    r_high = (d_head / 2.0) * math.log(orig_ctx / (2.0 * math.pi * beta)) / math.log(base)
+    r_low = (d_head / 2.0) * math.log(orig_ctx / (2.0 * math.pi * alpha)) / math.log(base)
+    # Ramp gamma(k) = 1 where high-freq (keep), 0 where low-freq (scale by 1/s).
+    gamma = np.clip((r_low - k) / max(r_low - r_high, 1e-12), 0.0, 1.0)
+    eff_inv_freq = (1.0 - gamma) * (inv_freq / scale) + gamma * inv_freq
+    # YaRN temperature factor: sqrt(1/t) = 0.1 * ln(s) + 1.
+    mscale = 0.1 * math.log(scale) + 1.0
+    return eff_inv_freq, mscale, r_high, r_low
+
+
+def attention_quad_ratio(seq_len: int, base_len: int = 4096) -&gt; float:
+    """Relative per-sequence self-attention score-matrix cost (S / S_0)^2."""
+    if seq_len &lt;= 0 or base_len &lt;= 0:
+        raise ValueError("seq_len and base_len must be positive integers")
+    return (seq_len / base_len) ** 2</pre>
+  <p class="src">Verified output (<code>data/ch05-checks-2026-12-21.txt</code>): quadratic score-matrix ratio relative to 4k is 64× at 32k, 256× at 64k, 1,024× at 128k, and 4,096× at 256k. At the exact ramp boundary indices <i>r</i><sub>high</sub> and <i>r</i><sub>low</sub>, rotation counts equal <i>β</i> = 32 and <i>α</i> = 1 to relative error &lt; 10<sup>−9</sup>. The real engineering difficulty is balancing short-context sharpness against long-range attention decay when selecting base <i>θ</i> and YaRN temperature.</p>
+
+  <figure id="s-pareto" class="wide">
+    <figcaption><b>Scene 9</b>End-of-pretraining base-model comparison on 12 benchmarks (approximate pixel read-offs of p. 113), bridging to Chapter 6 post-training.</figcaption>
+  </figure>
+
+  <p>With pretraining complete, SmolLM3 3B sits above the dotted line connecting Qwen3 1.7B and Qwen3 4B, outscoring Qwen2.5 3B and Llama 3.2 3B across the 12-benchmark suite (HellaSwag, ARC, WinoGrande, CommonsenseQA, MMLU-CF, MMLU Pro CF, PIQA, OpenBookQA, GSM8K, MATH, HumanEval+, MBPP+). Note one minor presentation quirk on p. 113: the vertical axis prints <code>Win Rate (%)</code> with ticks 2.0 to 5.0 (the six model scores sum to 20.95, mean 3.49, consistent with a rank or Borda average rather than a 0–100 percentage); Scene 9 reports the plotted coordinates verbatim without inventing a rescaling.</p>
+</section>
+
+<section id="since">
+  <h2><span class="sec">Beyond the book · reviewed Dec. 2026</span>Since the book</h2>
+  <p>Published on October 30, 2025, Allal et al.’s operational recipe (multi-stage web/code/math mixtures, local NVMe staging with spare nodes, offline sequence-level shuffling, TP-rank-scoped seeds, early checkpoint comparisons, and staged 4k → 32k → 64k RoPE ABF plus YaRN) is one team’s documented recipe for a 3B model. We did not survey which parts later open releases kept.</p>
+  <p>More recent 2026 releases exploring automated data-mixing curricula beyond RegMix, online mid-training synthetic data loops, and alternative long-context attention mechanisms (such as hybrid sliding-window or linear-attention layers replacing late RoPE scaling) are noted here only broadly from memory, not checked against primary 2026 papers. Whenever you cite post-October-2025 dataset releases or benchmark scores, verify them directly against primary model cards and reports.</p>
+</section>
+
+<section id="recap">
+  <h2><span class="sec">Recap</span>What Chapter 5 establishes</h2>
+  <p><strong>1. Finite pools cap Stage 1 weights.</strong> Under <i>E</i><sub><i>j</i></sub> = <i>w</i><sub><i>j</i></sub> <i>T</i> / <i>P</i><sub><i>j</i></sub>, SmolLM3’s 3% math share on 54B unique tokens hits 4.44 epochs at 8T and 5.00 epochs at 9T; holding smaller high-quality sets (Stack-Edu, FineMath4+, MegaMath, reasoning Q&amp;A) for Stages 2 and 3 boosts late-stage signal without over-repeating scarce corpora. Note the rounded prose on p. 99 (87/10/3) differs slightly from the p. 111 chart read-off (~84/12.5/3.5).</p>
+  <p><strong>2. Full-scale runs expose software traps hidden in ablations.</strong> Storage eviction (FSx/Weka), step-count-dependent index memory (<code>nanosets</code>), sequential chunk reading (document-level shuffle, 12.58 ± 0.37× noisier at <i>B</i> = 16 in our 30-seed simulation), and identical TP=2 seeds (exact ‖<i>W</i><sub>0</sub> − <i>W</i><sub>1</sub>‖ = 0 collapse in our deterministic MLP without dropout, matching half-width MSE) each required systematic isolation, plus keeping dataloader and replicated parameters synchronized across TP ranks.</p>
+  <p><strong>3. Monitor beyond loss and stage context length late.</strong> Pair training loss with ‖<i>g</i>‖, per-GPU throughput (13.5k–14.0k tok/s/GPU, giving 23.7–24.6 days on 384 H100s), and early benchmark comparisons against reference checkpoints. Sequential 50B extensions (0.91% of 11T) with RoPE ABF (2M → 5M) plus YaRN extrapolation to 128k avoid paying long-context cost on all 11T tokens (about 3.5× the FLOPs at 64k and 6.2× at 128k). All numerical experiments here ran on an Apple M3 Max CPU, not on H100 clusters.</p>
+</section>
+
+<section id="selfchecks">
+  <h2><span class="sec">Companion self-checks</span>Practice problems with worked answers</h2>
+  <p>Allal et al. include no numbered exercises in the playbook, so these three self-checks test the chapter’s core calculations directly: finite-pool epochs across two stages, marathon rewind-and-skip compute cost, and exact RoPE ABF / YaRN frequency bands. Work each calculation by hand or script before opening the folded answer.</p>
+
+  <article class="ex" id="ex1">
+    <h3><span class="num">Self-check 5.1</span><span>Two-stage finite-pool epoch budget</span><span class="where">Covers pp. 98–99, 111</span></h3>
+    <p class="q">Building on <a href="#s-epochs">Scene 2</a> and the <a href="#w-data-mix">data-mixture explorer</a>, suppose a team uses SmolLM3’s unique Stage 1 pools (5.1T English web, 628B multilingual web in FineWeb2-HQ, and 54B math in FineMath3+ and InfiWebMath3+) for a 9.0T-token Stage 1 run. <b>(a)</b> If they raise math from 3% to 4.5% and multilingual from 12% to 18% while holding code at 10% (leaving the remainder for English web), compute the tokens drawn and epochs on each finite pool. What maximum math share keeps the 54B pool at or below 4.0 epochs over 9.0T tokens? <b>(b)</b> Next, they run a 1.5T-token Stage 2 annealing phase at 9% math on the same 54B math pool plus a fresh 90B-token MegaMath and synthetic supplement (144B combined math pool). Compute cumulative math epochs over the combined pool, and compare total epochs on the original 54B pool under proportional Stage 2 sampling against keeping Stage 1 math at 3%.</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>Part (a): Stage 1 consumption and 4.0-epoch cap.</b> First find the remaining English web share so all four domain proportions sum strictly to 100%: <i>w</i><sub>EN</sub> = 100% − (18% + 10% + 4.5%) = 67.5%. Convert the 9.0T horizon to billions of tokens (9,000B) and multiply each weight by 9,000B:</p>
+      <p class="eq"><i>D</i><sub>EN</sub> = 0.675 × 9,000B = 6,075B</p>
+      <p class="eq"><i>E</i><sub>EN</sub> = 6,075 / 5,100 = 1.191 epochs</p>
+      <p class="eq"><i>D</i><sub>ML</sub> = 0.180 × 9,000B = 1,620B</p>
+      <p class="eq"><i>E</i><sub>ML</sub> = 1,620 / 628 = 2.580 epochs</p>
+      <p class="eq"><i>D</i><sub>math</sub> = 0.045 × 9,000B = 405B</p>
+      <p class="eq"><i>E</i><sub>math</sub> = 405 / 54 = 7.50 epochs</p>
+      <p>The English web pool barely wraps past one epoch (1.19×), and FineWeb2-HQ multilingual reaches 2.58× (note that extra lower-resource languages from FineWeb2 slightly relieve this pressure in the full mixture). Math, however, blows past SmolLM3’s 5-epoch comfort zone to 7.50 epochs, risking memorization of the same proofs and equations. To enforce <i>E</i><sub>math</sub> ≤ 4.0 epochs over <i>T</i> = 9,000B tokens, solve <i>w</i><sub>math</sub> ≤ (<i>E</i><sub>max</sub> × <i>P</i><sub>math</sub>) / <i>T</i> = (4.0 × 54B) / 9,000B = 216B / 9,000B = 0.024, or <b>2.40%</b>. Any math share above 2.40% exceeds four passes over the 54B corpus.</p>
+      <p><b>Part (b): Stage 2 cumulative and proportional epochs.</b> Stage 2 runs for 1.5T (1,500B) tokens at 9% math, drawing <i>D</i><sub>math,2</sub> = 0.09 × 1,500B = 135B math tokens. Across both stages combined (starting from the 4.5% Stage 1 run), total math tokens equal 405B + 135B = 540B. Dividing by the enlarged 54B + 90B = 144B combined pool yields 540B / 144B = <b>3.75 cumulative epochs</b>. That combined figure looks reassuringly modest, yet it hides severe skew on the older corpus.</p>
+      <p>Under proportional sampling across the 144B combined pool during Stage 2, the original 54B subset accounts for fraction 54 / 144 = 0.375 (three-eighths) of Stage 2 math draws: 0.375 × 135B = 50.625B additional tokens. Adding that to Stage 1’s 405B tokens gives 455.625B / 54B = <b>8.4375 epochs</b> on the original FineMath3+ and InfiWebMath3+ pool (while the fresh 90B supplement sees only 0.625 × 135B / 90B = 0.9375 epochs). By contrast, keeping Stage 1 math at SmolLM3’s 3% (270B tokens) produces (270B + 50.625B) / 54B = <b>5.9375 epochs</b> on the original 54B pool, saving exactly 2.50 epochs. Practical lesson: always audit per-source cumulative epochs rather than only the pooled total, and upweight newly introduced Stage 2 corpora explicitly rather than sampling proportionally with already-exhausted Stage 1 data. Verified in <code>data/ch05-checks-2026-12-21.txt</code> (EX1).</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex2">
+    <h3><span class="num">Self-check 5.2</span><span>Spike rewind-and-skip cost vs TP=2 restart cost</span><span class="where">Covers pp. 92, 100, 105, 110</span></h3>
+    <p class="q">Using the recovery taxonomy in <a href="#s-spikes">Scene 7</a> and the Spike Rewind Cost tab of the <a href="#w-context-ext">mid-training explorer</a>, suppose SmolLM3 runs on 384 H100 GPUs with global batch size GBS = 2,359,296 tokens (576 × 4,096, about 2.36M tokens, p. 92). Assume sustained throughput is 13,800 tok/s/GPU (inside the 13,500–14,000 band on p. 108). <b>(a)</b> A slow recoverable loss spike hits just before a scheduled save, forcing a rewind to a checkpoint taken 2.0 hours earlier and skipping 400 problematic batches (inside PaLM’s 200–500 batch rule, p. 110). Compute total cluster tokens/s, tokens discarded by the rewind, the tokens of data skipped, and the H100-hours lost. Does skipping batches cost compute? Also convert Falcon’s 1B-token skip rule (p. 110) into batches. <b>(b)</b> Compare against discovering the TP=2 identical-seed bug at 1.0T tokens: compute the wall hours, days, H100-hours, and fraction of the 11T marathon sacrificed by restarting from step zero.</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>Part (a): Rewind-and-skip accounting.</b> First compute aggregate cluster throughput across all 384 H100 GPUs: <i>R</i><sub>tot</sub> = 384 × 13,800 = <b>5,299,200 tok/s</b> (about 5.30M tok/s). Note why writing “13,800 tok/s” without “per GPU” would be off by a factor of 384. Over a 2.0-hour checkpoint interval (7,200 seconds), the run processes <i>T</i><sub>rewind</sub> = 5,299,200 × 7,200 = 38,154,240,000 tokens (<b>38.15B tokens</b>). In cluster compute, discarding 2.0 hours on 384 GPUs burns exactly 384 × 2.0 = <b>768 H100-hours</b>.</p>
+      <p>Next compute the skipped 400 batches: <i>T</i><sub>skip</sub> = 400 × 2,359,296 = 943,718,400 tokens (<b>0.9437B tokens</b>). Skipping costs no GPU time: after the rewind the dataloader jumps past these batches and trains on the next ones. What you give up is data, 0.94B tokens out of 11T (under 0.01%). So the compute lost is the rewind alone, <b>768 H100-hours</b>, and the lost progress is 38.15B tokens, or 3.8% of 1T. For comparison, Falcon’s 1B-token skip (p. 110) equals 1,000,000,000 / 2,359,296 = <b>423.9 batches</b> (about 424 batches), the same size of skip.</p>
+      <p>The cost of a spike is therefore set by the checkpoint interval (plus the time it takes a person to notice). Saving checkpoints more frequently (while keeping only the latest copy locally and uploading asynchronously to S3, p. 100) cuts it in proportion, with little storage bloat.</p>
+      <p><b>Part (b): Restarting at 1.0T tokens.</b> At 5,299,200 tok/s, accumulating 1.0 × 10<sup>12</sup> tokens takes 10<sup>12</sup> / 5,299,200 = 188,707.7 seconds = <b>52.42 hours</b> = <b>2.184 days</b>, matching SmolLM3’s statement that the run progressed “for the first two days” before catching the TP=2 bug around 1T tokens (p. 105). Total compute sacrificed is 384 × 52.419 = <b>20,129 H100-hours</b>, or 1.0T / 11.0T = <b>9.09% of the 11T marathon</b> (26.2× the cost of one 2-hour rewind). Even though 20,129 H100-hours hurts, the alternative was to spend the remaining 10T tokens (about 201,288 H100-hours) on a 3B model that p. 108 says was plateauing at about SmolLM2 1.7B quality. Verified in <code>data/ch05-checks-2026-12-21.txt</code> (EX2).</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex3">
+    <h3><span class="num">Self-check 5.3</span><span>RoPE ABF wavelengths and YaRN transition bands</span><span class="where">Covers pp. 42–44, 112</span></h3>
+    <p class="q">Refer to the wavelength spectrum in <a href="#s-rope-abf-yarn">Scene 8</a> and the <a href="#w-context-ext">RoPE ABF &amp; YaRN explorer</a>. Assume head dimension <i>d</i><sub>head</sub> = 128 (64 frequency pairs <i>k</i> = 0, …, 63), with <i>ω</i><sub><i>k</i></sub> = <i>b</i><sup>−2<i>k</i>/128</sup> and wavelength <i>λ</i><sub><i>k</i></sub> = 2<i>π</i> / <i>ω</i><sub><i>k</i></sub>. <b>(a)</b> For RoPE base values <i>b</i> = 50,000, 2,000,000, and 5,000,000, compute the slowest wavelength <i>λ</i><sub>63</sub> and count how many pairs satisfy <i>λ</i><sub><i>k</i></sub> &gt; <i>L</i> (completing fewer than one full rotation inside the window) at <i>L</i> = 4,096, 32,768, and 65,536. <b>(b)</b> Apply YaRN from <i>L</i><sub>train</sub> = 65,536 (<i>b</i> = 5M) to <i>L</i><sub>infer</sub> = 131,072 (<i>s</i> = 2) with standard bounds <i>α</i> = 1 (one rotation) and <i>β</i> = 32 (32 rotations, Peng et al., 2023). Compute the continuous pair-index transition boundaries [<i>r</i><sub>high</sub>, <i>r</i><sub>low</sub>], classify the 64 integer pairs into untouched, interpolated, and fully scaled counts, and evaluate YaRN’s temperature factor <i>t</i><sup>−1/2</sup> = 0.1 ln(<i>s</i>) + 1.</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>Part (a): Slowest wavelength and under-rotated pair counts.</b> At <i>k</i> = 0, every base gives <i>λ</i><sub>0</sub> = 2<i>π</i> ≈ 6.2832 tokens (fastest oscillation). At <i>k</i> = 63, the exponent is 2(63)/128 = 63/64 = 0.984375, so <i>λ</i><sub>63</sub> = 2<i>π</i> · <i>b</i><sup>63/64</sup>:</p>
+      <p class="eq"><i>λ</i><sub>63</sub>(50k) = 2<i>π</i> × 42,223.0 ≈ <b>265,295</b></p>
+      <p class="eq"><i>λ</i><sub>63</sub>(2M) = 2<i>π</i> × 1,594,323.3 ≈ <b>10,017,429</b></p>
+      <p class="eq"><i>λ</i><sub>63</sub>(5M) = 2<i>π</i> × 3,929,149.9 ≈ <b>24,687,577</b></p>
+      <p>To count pairs with <i>λ</i><sub><i>k</i></sub> &gt; <i>L</i>, invert 2<i>π</i> · <i>b</i><sup>2<i>k</i>/128</sup> &gt; <i>L</i> to get <i>k</i> &gt; 64 · ln(<i>L</i> / 2<i>π</i>) / ln(<i>b</i>). Evaluating this threshold for each (<i>b</i>, <i>L</i>) pair and counting integer indices in {0, …, 63}:</p>
+      <ul>
+        <li><i>b</i> = 50,000: threshold is 38.33 at 4k (<b>25</b> pairs, <i>k</i> = 39..63), 50.63 at 32k (<b>13</b> pairs), 54.73 at 64k (<b>9</b> pairs).</li>
+        <li><i>b</i> = 2,000,000: threshold is 28.58 at 4k (<b>35</b> pairs), 37.76 at 32k (<b>26</b> pairs), 40.81 at 64k (<b>23</b> pairs).</li>
+        <li><i>b</i> = 5,000,000: threshold is 26.89 at 4k (<b>37</b> pairs), 35.51 at 32k (<b>28</b> pairs), 38.39 at 64k (<b>25</b> pairs).</li>
+      </ul>
+      <p>Look at the striking invariance: raising base from 50k at 4k to 5M at 64k keeps the number of sub-one-rotation pairs strictly constant at <b>25 pairs</b>, preserving nearly identical phase coverage at 16× longer context. Meanwhile, at 4k itself, raising <i>b</i> from 50k to 5M pushes 12 extra pairs below one rotation, which may be why 10M hurt a short-context task such as GSM8k (p. 112 reports the drop but gives no cause).</p>
+      <p><b>Part (b): YaRN ramp boundaries and temperature scale.</b> A pair completes <i>n</i><sub>rot</sub> rotations over <i>L</i><sub>train</sub> = 65,536 when <i>L</i><sub>train</sub> / <i>λ</i><sub><i>k</i></sub> = <i>n</i><sub>rot</sub>, giving <i>r</i>(<i>n</i><sub>rot</sub>) = 64 · ln(65,536 / (2<i>π</i> · <i>n</i><sub>rot</sub>)) / ln(5,000,000). With ln(5 × 10<sup>6</sup>) = 15.42495:</p>
+      <p class="eq"><i>r</i><sub>high</sub> = 64 · ln(325.95) / 15.42495 = <b>24.010</b></p>
+      <p class="eq"><i>r</i><sub>low</sub> = 64 · ln(10,430.38) / 15.42495 = <b>38.390</b></p>
+      <p>Because the linear ramp <i>γ</i>(<i>k</i>) = clip((<i>r</i><sub>low</sub> − <i>k</i>) / (<i>r</i><sub>low</sub> − <i>r</i><sub>high</sub>), 0, 1) equals 1 for <i>k</i> ≤ 24.010 and 0 for <i>k</i> ≥ 38.390, the 64 integer pairs partition into <b>25 untouched high-frequency pairs</b> (<i>k</i> = 0..24), <b>14 linearly interpolated pairs</b> (<i>k</i> = 25..38, ranging from <i>γ</i>(25) = 0.9311 down to <i>γ</i>(38) = 0.0271), and <b>25 fully scaled low-frequency pairs</b> (<i>k</i> = 39..63, frequencies divided by <i>s</i> = 2). Check sum: 25 + 14 + 25 = 64. Finally, YaRN’s temperature factor is <i>t</i><sup>−1/2</sup> = 0.1 · ln(2) + 1 = 0.06931 + 1 = <b>1.0693</b>. It multiplies both queries and keys, so the logits grow by 1/<i>t</i> = 1.0693<sup>2</sup> = 1.143, sharpening attention slightly to compensate for entropy growth across 131,072 tokens. Verified in <code>data/ch05-checks-2026-12-21.txt</code> (EX3).</p>
+    </div></details>
+  </article>
+</section>
+
+<footer class="end">
+  <p>Source: Loubna Ben Allal, Lewis Tunstall, Nouamane Tazi, et al., <i>The Smol Training Playbook: The Secrets to Building World-Class LLMs</i> (Hugging Face, Oct. 30, 2025), Ch 5, pp. 95–113 (PDF pp. 95–113; offset 0). Figures verified against single-page PNG renders <code>p-095.png</code> through <code>p-113.png</code>. Every calculation runs locally on Apple M3 Max arm64 CPU via <code>.venv/bin/python</code> (<code>code/ch05_examples.py</code>, <code>checks/ch05_checks.py</code>) and logs to <code>data/ch05-examples-2026-12-21.txt</code> and <code>data/ch05-checks-2026-12-21.txt</code>; multi-node 384-H100 storage and NCCL jobs are modeled analytically rather than re-run on cluster hardware. Cross-links: <a href="ch02.html">Ch 2 (RoPE &amp; NoPE)</a>, <a href="ch04.html">Ch 4 (WSD &amp; batch size)</a>, <a href="ch06.html">Ch 6 (Post-training SFT)</a>, <a href="ch09.html">Ch 9 (GPU interconnects)</a>, <a href="ch10.html">Ch 10 (Storage &amp; 3D parallelism)</a>.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch05-data.js"></script>
+<script src="assets/ch05.js"></script>
+<script src="assets/ch05-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

@@ -1,0 +1,562 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Ch 7 · SFT Capabilities, Hyperparameters and Reasoning Mid-Training · Smol Playbook</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+  .c-base { color: #58C4DD; }
+  .c-cand { color: #5CD0B3; }
+  .c-lr   { color: #F0AC5F; }
+  .c-loss { color: #FF862F; }
+  .c-spk  { color: #FC6255; }
+  .c-ok   { color: #83C167; }
+  .c-data { color: #9A72AC; }
+  .c-pref { color: #FF729F; }
+  .c-hi   { color: #F4D345; }
+  .c-mem  { color: #C55F73; }
+  .widget .btn-row { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+  .widget .btn-row button { font: 500 12.5px var(--sans); padding: 5px 10px; border-radius: 6px; border: 1px solid var(--line); background: #0b0d12; color: var(--muted); cursor: pointer; }
+  .widget .btn-row button.on, .widget .btn-row button[aria-pressed="true"] { background: #58C4DD; border-color: #58C4DD; color: #06181f; font-weight: 600; }
+  .widget label { min-width: 190px; }
+  .widget input[type="range"] { width: auto; min-width: 0; flex: 1; }
+  .widget .ctrl-grid { display: grid; gap: 10px 18px; }
+  .tablewrap.mid { max-width: var(--wide-w); margin-inline: auto; margin-block: 18px; }
+  .stage canvas { min-width: 0; }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>Smol Playbook</b> · Ch 7</a>
+  <nav aria-label="Sections">
+    <a href="#s1">IFThink</a>
+    <a href="#s2">Masking</a>
+    <a href="#s3">Packing</a>
+    <a href="#s4">LR &amp; Epochs</a>
+    <a href="#s5">Mid-Training</a>
+    <a href="#since">Since</a>
+    <a href="#selfchecks">Checks</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Allal et al. · The Smol Training Playbook (Hugging Face, Oct. 2025) · Ch 7 · pp. 129–143 (PDF pp. 129–143)</p>
+  <h1>SFT Capabilities, Hyperparameters and Reasoning Mid-Training</h1>
+  <p class="lede">With a clean chat template in place, Chapter 7 isolates what actually moves supervised fine-tuning quality: multi-turn reasoning data (IFThink), assistant-only loss masking, best-fit decreasing sequence packing, learning-rate and epoch scaling, and reasoning mid-training before preference optimisation. It also exposes two silent distributed training hazards: weights and gradients kept in BF16 (the actual p. 141 Accelerate DP bug, with small updates rounded away as one mechanism) and uneven-rank gradient reduction bias (added as a companion check).</p>
+  <p class="thesis">Data coverage, masking, packing batch size, and precision decide SFT before RL starts<small>IFThink recovers Turn 3 ThinkFollow from 6.4% to 91.5%, packing speeds epochs 3.8× to 5.4× yet hurts IFEval by 12.4 pp at EBS 128, and reasoning mid-training triples AIME24 on Phi-4-Mini while a BF16 bug shows why small learning rates need FP32 master weights.</small></p>
+  <p>Colour key: <span class="c-base">unmasked loss / no packing / /no_think baseline</span>, <span class="c-cand">IFThink / masked loss / packing / mid-training</span>, <span class="c-lr">learning rate η / Qwen3-1.7B reference</span>, <span class="c-loss">runtime / /think mode / Llama-Nemotron</span>, <span class="c-spk">BF16 stall / rank bias / cross-doc leaks</span>, <span class="c-ok">supervised mask = 1 / passing checks / optimal window</span>, <span class="c-data">datasets / Mix / token counts</span>, <span class="c-pref">user turns / follow-up constraints</span>, <span class="c-hi">active highlight / sweet spot</span>, and <span class="c-mem">padding waste</span>.</p>
+  <ol class="roadmap">
+    <li><a href="#s1"><span class="n">1</span><span>Targeting specific capabilities: multi-turn ThinkFollow and IFThink (pp. 129–131)</span></a></li>
+    <li><a href="#s2"><span class="n">2</span><span>Masking user turns: shifted labels, TRL tags, and IFEval impact (pp. 131–133)</span></a></li>
+    <li><a href="#s3"><span class="n">3</span><span>Sequence packing, block-diagonal masks, and batch-size tradeoffs (pp. 133–136)</span></a></li>
+    <li><a href="#s4"><span class="n">4</span><span>Learning rate sweeps, epoch scaling, and optimiser continuity (pp. 136–138)</span></a></li>
+    <li><a href="#s5"><span class="n">5</span><span>Reasoning mid-training, the p. 141 BF16 bug, and rank-reduction bias (pp. 138–143)</span></a></li>
+    <li><a href="#selfchecks"><span class="n">6</span><span>Three quantitative companion self-checks (worked answers folded)</span></a></li>
+  </ol>
+</header>
+
+<section id="s1">
+  <h2><span class="sec">1 · pp. 129–131 (PDF pp. 129–131)</span>Targeting Specific Capabilities: ThinkFollow and IFThink</h2>
+  <p>Once chat-template bugs are cleared (end of <a href="ch06.html">Chapter 6</a>), the next failure mode in hybrid reasoning is structural: a model trained only on single-turn reasoning traces fails to turn reasoning on or off inside multi-turn dialogues (p. 129). Borrowing Qwen3’s internal eval idea, SmolLM3 defines <b>ThinkFollow</b> on top of Multi-IF prompts: random <code>/think</code> or <code>/no_think</code> flags are inserted per turn, and the evaluator checks whether the assistant emits non-empty or empty <code>&lt;think&gt;...&lt;/think&gt;</code> blocks accordingly.</p>
+  <p>The result is stark. Across pixel-calibrated bars on <code>p-129.png</code>, Qwen3-1.7B holds steady at 97.0%, 96.6%, and 95.3% across Turns 1, 2, and 3, while the single-turn hybrid baseline falls from 69.8% on Turn 1 to 26.8% on Turn 2 and 6.4% on Turn 3. Every local script, Jinja2 parser, and PyTorch check on this page runs on Apple M3 Max arm64 CPU via <code>.venv/bin/python</code> (Python 3.13.9, NumPy 2.5.5, PyTorch 2.15.0, Jinja2 3.1.6); SmolLM3’s SFT and mid-training jobs ran on 8×H100 nodes (no remote server runs are reproduced here).</p>
+
+  <figure id="s-thinkfollow" class="wide">
+    <figcaption><b>Scene 1</b>ThinkFollow multi-turn mode-switching scores before (p. 129) and after (p. 131) adding IFThink to the baseline SFT mix.</figcaption>
+  </figure>
+
+  <p>To repair that gap without changing the architecture, the playbook constructs <b>IFThink</b> (pp. 129–130): starting from single-turn prompts in Tulu 3’s verifiable instruction-following subset, Qwen3-32B generates Turn 2 and Turn 3 constraint prompts and then generates full <code>&lt;think&gt;...&lt;/think&gt;</code> reasoning traces for all three turns. Mixing IFThink into SFT lifts Turn 1 from 69.8% to 89.4% (+19.6 pp), Turn 2 from 26.8% to 91.1% (+64.3 pp), and Turn 3 from 6.4% to 91.5% (+85.1 pp), landing within 4.2 pp of Qwen3-1.7B’s 95.7% on Turn 3 (<code>p-131.png</code>).</p>
+
+  <figure id="s-ifthink-pipe" class="wide">
+    <figcaption><b>Scene 2</b>IFThink data-generation pipeline (p. 130): expanding single-turn Tulu 3 IF queries into three-turn reasoning traces with Qwen3-32B.</figcaption>
+  </figure>
+
+  <div class="note book">
+    <span class="tag">Note · Source check (pp. 129, 131)</span>
+    <p>Page 129 contains a duplicated word: “using Qwen3-32B to both generate both verifiable instructions and reasoning traces.” Both ThinkFollow bar charts (<code>p-129.png</code>, <code>p-131.png</code>) omit prompt counts and error bars, so all plotted heights are pixel-calibrated readings without confidence intervals.</p>
+  </div>
+</section>
+
+<section id="s2">
+  <h2><span class="sec">2 · pp. 131–133 (PDF pp. 131–133)</span>Masking User Turns: Assistant-Only Cross-Entropy Loss</h2>
+  <p>Multi-turn chat examples alternate user prompts (possibly interleaved with tool outputs) and assistant replies. If cross-entropy loss averages over every token in the sequence, gradient updates spend capacity teaching the model to autocomplete user questions instead of obeying constraints and producing high-quality answers (p. 131). Masking user turns sets their target labels to <code>ignore_index = -100</code>, zeroing both their loss term and their logit gradient.</p>
+  <p>In causal language modeling, predictions shift by one position: hidden state and logits at slot <i>t</i> predict token <i>x</i><sub><i>t</i>+1</sub>. Denoting the shifted assistant mask by <i>m</i><sub><i>t</i></sub> ∈ {0, 1} for target token <i>x</i><sub><i>t</i>+1</sub>, the assistant-only cross-entropy objective is:</p>
+  <p class="eq"><i>L</i><sub>mask</sub> = − (1 / Σ<sub><i>t</i></sub> <i>m</i><sub><i>t</i></sub>) · Σ<sub><i>t</i></sub> <i>m</i><sub><i>t</i></sub> log <i>p</i>(<i>x</i><sub><i>t</i>+1</sub> | <i>x</i><sub>≤<i>t</i></sub>) <span class="no">(7.1)</span></p>
+  <p>When all targets are included (<i>m</i><sub><i>t</i></sub> ≡ 1), every shifted user token contributes directly to the denominator and gradient norm. On <code>p-132.png</code>, TRL enables masking by wrapping assistant output inside <code>{% generation %}</code> and <code>{% endgeneration %}</code> tags and passing <code>return_assistant_tokens_mask=True</code>. The printed example contains 46 tokens: 18 leading zeros (indices 0 through 17) and 28 trailing ones (indices 18 through 45, starting at token ID <code>257</code> before <code>128011</code>).</p>
+
+  <figure id="s-user-mask" class="wide">
+    <figcaption><b>Scene 3</b>Causal shift alignment, <code>ignore_index = -100</code> user masking, the p. 132 46-token array, and PyTorch gradient-norm verification.</figcaption>
+  </figure>
+
+  <p>Notice one subtle detail in the <code>p-132.png</code> template: placing <code>{% generation %}</code> <i>outside</i> <code>&lt;|im_start|&gt;assistant\n</code> marks the role header (already supplied verbatim at inference time via <code>add_generation_prompt=True</code>) as supervised, and the printed 46-token array starts its mask of ones at index 18 (ID <code>257</code>, preceding <code>128011</code>, <code>78191</code>, <code>198</code>); without opening the tokenizer vocabulary offline, we do not decode ID <code>257</code>. Moving <code>{% generation %}</code> immediately after the assistant header restricts loss strictly to generated content and <code>&lt;|im_end|&gt;\n</code>.</p>
+
+  <figure id="s-mask-ablation" class="wide">
+    <figcaption><b>Scene 4</b>Digitized p. 133 ablation comparing masked versus unmasked loss across five benchmarks (dropdown frozen at <code>/no_think</code>).</figcaption>
+  </figure>
+
+  <p>Across the five <code>/no_think</code> bars on <code>p-133.png</code>, masking shifts AIME25 (2.2% vs 1.9%, +0.3 pp), GPQA-D (27.0% vs 27.7%, −0.7 pp), LiveCodeBench v4 (7.9% vs 7.9%, 0.0 pp), and Global MMLU Lite (43.8% vs 44.5%, −0.7 pp) by less than 1 pp, while lifting <b>IFEval by +4.1 pp</b> (69.6% vs 65.5%). The mean moves from 29.5% to 30.1%. On 541 prompts the standard error of the IFEval difference is about 2.8 pp, so one run cannot settle even that gain. The book’s own summary is modest: masking “doesn’t have a huge impact on downstream evals and usually provides a few points improvement” (p. 132).</p>
+
+  <h3>Implementation example</h3>
+  <p class="listing-cap">Minimal Jinja2 <code>GenerationTagExtension</code> verifying header-supervised versus header-masked spans and PyTorch shifted cross-entropy (<code>code/ch07_examples.py#assistant_mask</code>).</p>
+  <pre class="listing" data-lang="py" data-src="code/ch07_examples.py#assistant_mask">class GenerationTagExtension(Extension):
+    """Minimal Jinja2 extension implementing {% generation %} ... {% endgeneration %}."""
+    tags = {"generation"}
+
+    def parse(self, parser):
+        lineno = next(parser.stream).lineno
+        body = parser.parse_statements(("name:endgeneration",), drop_needle=True)
+        return nodes.CallBlock(
+            self.call_method("_wrap_gen"), [], [], body
+        ).set_lineno(lineno)
+
+    def _wrap_gen(self, caller):
+        return f"\x02GEN_START\x03{caller()}\x02GEN_END\x03"
+
+
+# Compare p. 132 template (header inside generation block) vs header-masked variant.
+TEMPLATE_HEADER_SUPERVISED = """{%- for message in messages -%}
+{%- if message.role == "user" -%}
+{{ "&lt;|im_start|&gt;user\n" + message.content + "&lt;|im_end|&gt;\n" }}
+{%- elif message.role == "assistant" -%}
+{%- generation -%}
+{{ "&lt;|im_start|&gt;assistant\n" + message.content + "&lt;|im_end|&gt;\n" }}
+{%- endgeneration -%}
+{%- endif -%}
+{%- endfor -%}
+{%- if add_generation_prompt -%}
+{{ "&lt;|im_start|&gt;assistant\n" }}
+{%- endif -%}"""
+
+TEMPLATE_HEADER_MASKED = """{%- for message in messages -%}
+{%- if message.role == "user" -%}
+{{ "&lt;|im_start|&gt;user\n" + message.content + "&lt;|im_end|&gt;\n" }}
+{%- elif message.role == "assistant" -%}
+{{ "&lt;|im_start|&gt;assistant\n" }}
+{%- generation -%}
+{{ message.content + "&lt;|im_end|&gt;\n" }}
+{%- endgeneration -%}
+{%- endif -%}
+{%- endfor -%}
+{%- if add_generation_prompt -%}
+{{ "&lt;|im_start|&gt;assistant\n" }}
+{%- endif -%}"""
+
+
+@dataclass(frozen=True)
+class MaskedTurn:
+    text: str
+    mask: int  # 1 = supervised assistant span, 0 = masked prompt/header
+
+
+def render_with_spans(messages: list[dict[str, str]], mask_header: bool) -&gt; list[MaskedTurn]:
+    """Render ChatML turns using GenerationTagExtension and extract mask spans."""
+    env = Environment(extensions=[GenerationTagExtension])
+    tmpl = env.from_string(
+        TEMPLATE_HEADER_MASKED if mask_header else TEMPLATE_HEADER_SUPERVISED
+    )
+    marked = tmpl.render(messages=messages, add_generation_prompt=False)
+    spans: list[MaskedTurn] = []
+    pos = 0
+    while pos &lt; len(marked):
+        start = marked.find("\x02GEN_START\x03", pos)
+        if start == -1:
+            if pos &lt; len(marked):
+                spans.append(MaskedTurn(marked[pos:], 0))
+            break
+        if start &gt; pos:
+            spans.append(MaskedTurn(marked[pos:start], 0))
+        body_start = start + len("\x02GEN_START\x03")
+        end = marked.index("\x02GEN_END\x03", body_start)
+        spans.append(MaskedTurn(marked[body_start:end], 1))
+        pos = end + len("\x02GEN_END\x03")
+    return spans
+
+
+def shifted_sft_loss(
+    logits: torch.Tensor,          # (B, T, V)
+    input_ids: torch.Tensor,       # (B, T)
+    assistant_mask: torch.Tensor,  # (B, T) in {0, 1}
+    mask_user: bool = True,
+) -&gt; tuple[torch.Tensor, int]:
+    """Compute causal next-token cross-entropy with optional user-turn masking."""
+    shift_logits = logits[:, :-1, :].contiguous()
+    shift_labels = input_ids[:, 1:].contiguous()
+    shift_mask = assistant_mask[:, 1:].contiguous()
+    if mask_user:
+        shift_labels = shift_labels.masked_fill(shift_mask == 0, -100)
+        n_active = int((shift_mask == 1).sum().item())
+    else:
+        n_active = int(shift_labels.numel())
+    if n_active == 0:
+        raise ValueError("shifted_sft_loss requires at least one active token")
+    loss = F.cross_entropy(
+        shift_logits.view(-1, shift_logits.size(-1)),
+        shift_labels.view(-1),
+        ignore_index=-100,
+        reduction="mean",
+    )
+    return loss, n_active</pre>
+  <p>Self-test output (<code>data/ch07-examples-2026-12-21.txt</code>): <code>Assistant mask: active_tokens masked=6 vs unmasked=9, loss_masked=3.6738, loss_unmasked=3.6574, header_chars_removed=22</code>. In production tokenizers, always confirm mask boundaries on integer token IDs after BPE merging rather than assuming character offsets align cleanly with <code>&lt;|im_start|&gt;</code> and newline tokens. On our 12-token PyTorch check in <code>checks/ch07_checks.py</code>, masking drives max gradient on shifted user-target logits to exactly <code>0.0e+00</code>, whereas unmasked loss directs 45.6% of squared logit-gradient norm into user tokens.</p>
+
+  <div class="note book">
+    <span class="tag">Note · Source check (p. 132)</span>
+    <p>The printed <code>assistant_masks</code> list on <code>p-132.png</code> holds 18 zeros followed by 28 ones (46 tokens total). Because <code>{% generation %}</code> wraps the role header and omits whitespace trimming, the first supervised token is ID <code>257</code> at index 18 (preceding <code>128011</code>, <code>78191</code>, <code>198</code>); without opening the exact tokenizer vocabulary offline, we report the integer ID without decoding it.</p>
+  </div>
+</section>
+
+<section id="s3">
+  <h2><span class="sec">3 · pp. 133–136 (PDF pp. 133–136)</span>Sequence Packing, Block-Diagonal Masks, and Batch-Size Tradeoffs</h2>
+  <p>SFT datasets mix brief chat replies with multi-thousand-token reasoning chains. Padding every row to the batch maximum wastes substantial FLOPs and HBM bandwidth on dummy tokens (p. 133). <b>Sequence packing</b> concatenates multiple examples into fixed-length rows of capacity <i>L</i>; TRL adopts <b>best-fit decreasing</b> (Ding et al., 2024), sorting sequences longest-first and placing each into the tightest bin with enough remaining capacity.</p>
+  <p>Packing carries two correctness requirements whenever distinct documents share a row: (1) an <b>intra-document block-diagonal causal mask</b> so query <i>q</i> attends to key <i>k</i> only when <i>q</i> ≥ <i>k</i> and <code>doc_id[q] == doc_id[k]</code> (with padding excluded), and (2) <b>position-ID reset</b> to <code>0</code> at every document boundary so RoPE encodes local rather than concatenated positions.</p>
+
+  <figure id="s-packing-grid" class="wide">
+    <figcaption><b>Scene 5</b>The p. 134 packing diagram (width <i>L</i> = 7), intra-document block-diagonal causal mask (row r1), and per-document position-ID reset.</figcaption>
+  </figure>
+
+  <p>For throughput, packing looks decisive (<code>p-135.png</code>): one epoch of SmolLM3’s baseline drops from 117.4 min (no packing, EBS 128) to 30.6 min at EBS 8 (3.84× faster), 25.5 min at EBS 16 (4.60×), 23.0 min at EBS 32 (5.10×), and 21.7 min at EBS 64 and 128 (5.41×). Non-padding tokens per batch scale linearly from 0.266M at EBS 8 to 4.045M at EBS 128 (96.4% fill inside 128 × 32,768 = 4.194M slots).</p>
+  <p>Yet packing dramatically reduces the number of gradient updates per epoch. When SmolLM3 evaluates packed versus unpacked at EBS 128 (<code>p-136.png</code>, <code>/no_think</code>), <b>IFEval drops 12.4 pp</b> (69.7% to 57.3%) and Global MMLU Lite falls 6.7 pp (43.7% to 37.0%), dragging the five-benchmark average from 30.1% down to 25.8%. Sweeping EBS down restores quality: packing scores 29.6%, 30.5% and 29.8% at EBS 8, 16 and 32, all within about one standard error (0.7 pp) of the unpacked 30.1%, then drops past 32. The book does not say whether the learning rate was retuned for the larger packed batches, so fewer updates is a likely cause, not a tested one.</p>
+
+  <figure id="s-packing-tradeoff" class="wide">
+    <figcaption><b>Scene 6</b>Digitized p. 135 runtime and token-density bars paired with p. 136 EBS 128 benchmark drops and average score vs effective batch size.</figcaption>
+  </figure>
+
+  <figure id="w-sft-packing" class="widget wide"></figure>
+
+  <h3>Implementation example</h3>
+  <p class="listing-cap">Best-fit decreasing bin packer, 4D-ready intra-document causal mask builder, position-ID reset, and leak-free self-attention (<code>code/ch07_examples.py#packing_and_mask</code>).</p>
+  <pre class="listing" data-lang="py" data-src="code/ch07_examples.py#packing_and_mask">def best_fit_decreasing(lengths: list[int], max_len: int) -&gt; list[list[tuple[int, int]]]:
+    """Pack (doc_id, length) items into bins of capacity max_len without splitting."""
+    if max_len &lt;= 0:
+        raise ValueError(f"max_len must be positive, got {max_len}")
+    for doc_id, length in enumerate(lengths):
+        if length &lt;= 0:
+            raise ValueError(f"doc {doc_id} length must be positive, got {length}")
+        if length &gt; max_len:
+            raise ValueError(f"doc {doc_id} length {length} exceeds max_len {max_len}")
+    items = sorted(enumerate(lengths), key=lambda pair: (-pair[1], pair[0]))
+    bins: list[list[tuple[int, int]]] = []
+    remaining: list[int] = []
+    for doc_id, length in items:
+        best_idx = -1
+        best_leftover = max_len + 1
+        for i, rem in enumerate(remaining):
+            if length &lt;= rem and (rem - length) &lt; best_leftover:
+                best_idx = i
+                best_leftover = rem - length
+        if best_idx == -1:
+            bins.append([(doc_id, length)])
+            remaining.append(max_len - length)
+        else:
+            bins[best_idx].append((doc_id, length))
+            remaining[best_idx] -= length
+    return bins
+
+
+def build_packed_metadata(
+    bin_docs: list[tuple[int, int]], max_len: int, pad_doc_id: int = -1
+) -&gt; tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Return (doc_ids, position_ids, attn_mask_bool) for one packed row.
+
+    attn_mask_bool[q, k] is True iff query q may attend to key k:
+    causal (q &gt;= k), same document, and neither position is padding.
+    """
+    doc_ids = torch.full((max_len,), pad_doc_id, dtype=torch.long)
+    pos_ids = torch.zeros((max_len,), dtype=torch.long)
+    cursor = 0
+    for doc_id, length in bin_docs:
+        doc_ids[cursor : cursor + length] = doc_id
+        pos_ids[cursor : cursor + length] = torch.arange(length, dtype=torch.long)
+        cursor += length
+    q_idx = torch.arange(max_len).unsqueeze(1)
+    k_idx = torch.arange(max_len).unsqueeze(0)
+    same_doc = (doc_ids.unsqueeze(1) == doc_ids.unsqueeze(0)) &amp; (doc_ids.unsqueeze(1) &gt;= 0)
+    causal = q_idx &gt;= k_idx
+    allow = same_doc &amp; causal
+    return doc_ids, pos_ids, allow
+
+
+def packed_self_attention(
+    x: torch.Tensor,             # (T, D)
+    w_qkv: torch.Tensor,         # (D, 3*D)
+    allow_mask: torch.Tensor,    # (T, T) bool
+) -&gt; torch.Tensor:
+    """Minimal single-head attention verifying zero cross-document gradient leak."""
+    t_len, d_model = x.shape
+    q, k, v = (x @ w_qkv).chunk(3, dim=-1)
+    scores = (q @ k.T) / (d_model ** 0.5)
+    # Use -1e9 only on rows that have at least one valid key; pad rows stay 0.
+    valid_row = allow_mask.any(dim=-1, keepdim=True)
+    safe_mask = torch.where(valid_row, allow_mask, torch.eye(t_len, dtype=torch.bool))
+    masked = scores.masked_fill(~safe_mask, float("-inf"))
+    weights = torch.softmax(masked, dim=-1)
+    weights = weights * valid_row.to(weights.dtype)
+    return weights @ v</pre>
+  <p>Self-test output (<code>data/ch07-examples-2026-12-21.txt</code>): <code>Packing BFD: lengths=[6, 3, 5, 4, 2], max_len=8 -&gt; 3 bins, cross_doc_grad_leak=0.0e+00</code>. The engineering subtlety lives in pad-only rows and fast kernels: standard softmax over an all-<code>-inf</code> row produces <code>NaN</code>, so our dense reference puts a temporary diagonal entry before zeroing output rows, whereas production training uses FlashAttention variable-length kernels (<code>cu_seqlens</code>) to avoid materializing <i>O</i>(<i>L</i><sup>2</sup>) mask tensors. In <code>checks/ch07_checks.py</code>, omitting the block-diagonal mask raises cross-doc input gradient from <code>0.0e+00</code> to <code>4.0047</code>.</p>
+
+  <div class="note book">
+    <span class="tag">Note · Source check (pp. 133–136)</span>
+    <p>Five verified slips appear in this stretch: (1) p. 133 opens with a leftover fragment, “As we Sequence packing is one of the training details…”; (2) on <code>p-134.png</code>, the Dataset draws 42 tiles (including 12 blue tiles), while both Packing = False and Packing = True grids retain only 40 tiles (10 blue tiles, dropping 2); (3) on <code>p-135.png</code>, the EBS 128 packed bar (4.045M) divided by the plotted unpacked bar (0.177M ± 0.01M) equals <b>22.9×</b> (21.5× to 24.4×), whereas the prose claims “up to 33x”; (4) p. 135 says IFEval drops “nearly 10 percentage points”, while the /no_think bars it points to differ by 12.4; and (5) p. 136 writes “once the effective batch size is large than 32.”</p>
+  </div>
+</section>
+
+<section id="s4">
+  <h2><span class="sec">4 · pp. 136–138 (PDF pp. 136–138)</span>Learning Rate Sweeps, Epoch Scaling, and Optimisers</h2>
+  <p>Unlike pretraining, where a full hyperparameter sweep costs millions of GPU-hours, SFT runs finish quickly enough to sweep learning rate directly on the target 3B checkpoint (p. 137). Optimal SFT learning rates sit an order of magnitude or more below pretraining peak LR because aggressive updates overwrite pretrained representations (catastrophic forgetting). With packing enabled, lowering LR slightly also guards against gradient spikes from larger token batches.</p>
+  <p>Digitized averages from <code>p-137.png</code> show a broad ridge in <code>/think</code> mode peaking at 35.8% (<code>3e-6</code>) and 35.7% (<code>1e-5</code>), sliding to 34.8% at <code>3e-5</code> and dropping to 30.8% at <code>1e-4</code>. Non-thinking averages peak slightly higher at <code>3e-5</code> (31.5%) before falling to 28.0% at <code>1e-4</code>. As the playbook warns, averages hide individual cliffs: AIME25 drops steeply once LR exceeds <code>1e-5</code>.</p>
+
+  <figure id="s-lr-epochs" class="wide">
+    <figcaption><b>Scene 7</b>SmolLM3 learning-rate sweep (p. 137), five-epoch scaling (p. 138), and a synthetic PyTorch MLP illustrating the memorisation gap.</figcaption>
+  </figure>
+
+  <p>For iteration speed, ablations run 1 epoch; final SFT runs scale epochs upward (p. 138). On <code>p-138.png</code>, <code>/think</code> average climbs from 35.6% (epoch 1) to 37.7% (epoch 2), 40.8% (epoch 3), 40.1% (epoch 4), and 41.2% (epoch 5, +5.6 pp), while <code>/no_think</code> climbs from 30.1% to 33.4% at epoch 3 and flattens at 33.2% across epochs 4 and 5. The prose adds that LiveCodeBench v4 with extended thinking nearly doubles over five epochs. Because memorizing noisy labels can eventually push validation loss upward (as illustrated in our seeded synthetic 2-layer MLP where val loss bottoms at epoch 5 and rises to 0.787 while train loss drops to 0.029), track held-out loss alongside evals whenever scaling beyond three epochs.</p>
+
+  <div class="tablewrap">
+    <table class="data prose">
+      <thead>
+        <tr>
+          <th>Optimiser choice</th>
+          <th>Post-training role (p. 138)</th>
+          <th>Practical consideration</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td>AdamW</td><td>Default choice for SFT and mid-training</td><td>Requires FP32 master weights and state buffers (<i>m</i>, <i>v</i>) to prevent small-LR rounding loss.</td></tr>
+        <tr><td>Muon (matched)</td><td>Open question highlighted via Kimi Moonlight</td><td>Pretraining and post-training with the same optimiser yielded the best Moonlight result (p. 138).</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="note book">
+    <span class="tag">Note · Source check (p. 138)</span>
+    <p>Page 138 contains three formatting slips: (1) an unrendered Markdown link literal <code>[preference optimisation](#from-sft-to-preference-optimisation:-teaching-models-what- better- means)</code> (hyphen restored at PDF line break); (2) the typo “same optimise for pre- and post-training”; and (3) a stripped author prefix rendering CWM as “(team et al., 2025).”</p>
+  </div>
+</section>
+
+<section id="s5">
+  <h2><span class="sec">5 · pp. 138–143 (PDF pp. 138–143)</span>Reasoning Mid-Training, Precision Bugs, and When Not to Mid-Train</h2>
+  <p><b>Continued pretraining (mid-training)</b> inserts a domain-core stage between general pretraining and SFT, echoing ULMFiT (Howard and Ruder, 2018) and FAIR’s Code World Model (<code>p-139.png</code>: 8T tokens at 8k context → 5T code world-modeling tokens at 131k → 100B SFT tokens at 32k → 172B joint RL tokens at 131k). Crucially, Phi-4-Mini-Reasoning (Xu et al., 2025) replaced raw web text in mid-training with <i>distilled DeepSeek-R1 reasoning traces</i>, producing massive downstream gains documented exactly in the <code>p-140.png</code> table:</p>
+
+  <div class="tablewrap">
+    <table class="data">
+      <thead>
+        <tr>
+          <th>Model stage (p. 140)</th>
+          <th>AIME24</th>
+          <th>MATH-500</th>
+          <th>GPQA Diamond</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td>Phi-4-Mini</td><td>10.0</td><td>71.8</td><td>36.9</td></tr>
+        <tr><td>+ Distill Mid-training</td><td>30.0</td><td>82.9</td><td>42.6</td></tr>
+        <tr><td>+ Distill Fine-tuning</td><td>43.3</td><td>89.3</td><td>48.3</td></tr>
+        <tr><td>+ Roll-Out DPO</td><td>50.0</td><td>93.6</td><td>49.0</td></tr>
+        <tr><td>+ RL (Phi-4-Mini-Reasoning)</td><td>57.5</td><td>94.6</td><td>52.0</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <p>Inspired by that jump (+20.0 pp on AIME24 from mid-training alone), SmolLM3 evaluated three distilled corpora (p. 140): <b>Mixture of Thoughts</b> (350k DeepSeek-R1 samples, held back for final SFT), filtered DeepSeek-R1 traces from NVIDIA’s <b>Llama-Nemotron-Post-Training-Dataset</b> (3.64M samples / 18.7B tokens), and <b>OpenThoughts3-1.2M</b> (1.2M QwQ-32B samples / 16.5B tokens). Training ran for 5 epochs at LR <code>2e-5</code>, EBS 128, across 8 nodes using generic ChatML to avoid burning in the final SmolLM3 template early.</p>
+
+  <figure id="s-midtrain-gains" class="wide">
+    <figcaption><b>Scene 8</b>CWM pipeline (p. 139), Phi-4-Mini-Reasoning stage ladder (p. 140), SmolLM3 mid-train corpus ablation, and <code>/no_think</code> transfer (p. 142).</figcaption>
+  </figure>
+
+  <p>Digitized <code>p-142.png</code> results show the Mix leading overall (38.9% four-benchmark mean vs 35.7% OpenThoughts3 and 34.1% Llama-Nemotron), winning AIME25 (35.4%), GPQA-D (42.5%), and LiveCodeBench v4 (35.6%), while OpenThoughts3 tops IFEval (43.8%). Applying the same SFT baseline mix to the mid-trained base instead of the raw pre-trained base lifts <code>/no_think</code> answers too: AIME25 +6.1 pp (2.3% to 8.4%), GPQA-D +4.9 pp (26.9% to 31.8%), LCB v4 +4.9 pp (8.1% to 13.0%), and Global MMLU Lite +7.2 pp (43.4% to 50.6%), with only IFEval dipping −1.0 pp (69.4% to 68.4%). In <code>/think</code> mode, the prose reports nearly triple AIME25 and LCB v4 plus a full 10-point GPQA-D gain.</p>
+
+  <h3>5.1 The actual p. 141 bug: Accelerate DP native BF16 stagnation</h3>
+  <p>During mid-training on aging GPUs, thermal throttling forced frequent restarts (p. 140). Switching from DeepSpeed to Accelerate DP “helped somewhat, but then the loss was dramatically different” (p. 141; the embedded loss plot is blank in the PDF export). The root cause printed verbatim on <code>p-141.png</code> is a precision bug: <b>Accelerate DP kept weights and gradients in native BF16</b> (p. 141). The book names the result as “numerical instability and loss of gradient accuracy during accumulation and optimisation” and prints no measurement of it. What follows is our own worked example of one mechanism that this storage choice makes possible.</p>
+  <p>Why is native BF16 dangerous at mid-training learning rates like <i>η</i> = 2 × 10<sup>−5</sup>? BF16 allocates 1 sign bit, 8 exponent bits, and only <b>7 explicit mantissa bits</b>. Near any normal finite weight <i>w</i> with unbiased exponent <i>e</i> = ⌊log<sub>2</sub> |<i>w</i>|⌋, the upward spacing is ULP<sup>+</sup>(<i>w</i>) = 2<sup><i>e</i>−7</sup>, and at an exact power of two the downward spacing halves to ULP<sup>−</sup>(<i>w</i>) = 2<sup><i>e</i>−8</sup>:</p>
+  <p class="eq">ULP<sup>+</sup>(1.0) = 2<sup>−7</sup> = 0.0078125 <span class="no">(7.2)</span></p>
+  <p class="eq">ULP<sup>−</sup>(1.0) = 2<sup>−8</sup> = 0.00390625 <span class="no">(7.3)</span></p>
+  <p class="eq">deadzone(1.0) = [1 − 2<sup>−9</sup>, 1 + 2<sup>−8</sup>] <span class="no">(7.4)</span></p>
+  <p>Round-to-nearest-even maps every update inside <code>[0.998046875, 1.00390625]</code> straight back to <code>1.0</code>. At <i>η</i> = 2e-5 and |<i>g</i>| = 1.0, the downward step is <b>97.7× too small</b> to leave <code>1.0</code>, so 200 PyTorch SGD steps leave native BF16 frozen at <code>1.000000</code> while FP32 master weights reach <code>0.995995</code>. Real weights are smaller than 1.0 and have finer spacing, so take a more typical case: weights drawn with standard deviation 0.02 and an Adam-sized step of 2e-5. Our check finds that 70% of them, every one with |<i>w</i>| above 2<sup>−7</sup> ≈ 0.0078, still do not move, while the rest move by a rounded amount. The team switched back to DeepSpeed and checkpointed aggressively to limit the time lost to GPU failures (p. 141).</p>
+
+  <figure id="s-bf16-dp-bug" class="wide">
+    <figcaption><b>Scene 9</b>The actual p. 141 Accelerate DP BF16 bug: asymmetric deadzone around <i>w</i> = 1.0, 200-step weight freeze, and 16-dim regression MSE stall.</figcaption>
+  </figure>
+
+  <h3>5.2 Companion distributed note: uneven-rank DP/FSDP loss reduction bias</h3>
+  <p>Alongside native BF16 stagnation, distributed SFT runs with user masking or variable-length micro-batches face a second silent loss bug (added here as a companion engineering check beyond p. 141’s text). Suppose rank <i>r</i> ∈ {0, …, <i>K</i> − 1} holds <i>N</i><sub><i>r</i></sub> active supervised tokens (after <code>-100</code> masking) with local mean loss <i>L̄</i><sub><i>r</i></sub> = (1 / <i>N</i><sub><i>r</i></sub>) Σ<sub><i>t</i>∈<i>r</i></sub> <i>l</i><sub><i>t</i></sub>. Standard DDP averages those per-rank means equally:</p>
+  <p class="eq"><i>L</i><sub>naive</sub> = (1 / <i>K</i>) Σ<sub><i>r</i></sub> <i>L̄</i><sub><i>r</i></sub> <span class="no">(7.5)</span></p>
+  <p class="eq"><i>L</i><sub>exact</sub> = (Σ<sub><i>r</i></sub> Σ<sub><i>t</i>∈<i>r</i></sub> <i>l</i><sub><i>t</i></sub>) / (Σ<sub><i>r</i></sub> <i>N</i><sub><i>r</i></sub>) <span class="no">(7.6)</span></p>
+  <p>Whenever <i>N</i><sub><i>r</i></sub> differs across ranks (for instance, short chat replies on Rank 0 versus long chain-of-thought traces on Rank 1), each active token on rank <i>r</i> receives weight 1 / (<i>K</i> · <i>N</i><sub><i>r</i></sub>) instead of 1 / Σ<sub><i>j</i></sub> <i>N</i><sub><i>j</i></sub>. In a 2-rank split of 20 versus 180 tokens, every short-response token gets <b>9.0×</b> the gradient weight of a long-response token. Summing loss locally and dividing by global active tokens (or multiplying DDP’s local mean by <i>K</i> · <i>N</i><sub><i>r</i></sub> / Σ<sub><i>j</i></sub> <i>N</i><sub><i>j</i></sub>) restores exact equivalence to a single-GPU concatenated batch.</p>
+
+  <figure id="s-fsdp-reduction" class="wide">
+    <figcaption><b>Scene 10</b>Companion note: uneven-rank DP/FSDP mean-of-means gradient bias (20 vs 180 active tokens) versus exact global token-sum reduction.</figcaption>
+  </figure>
+
+  <figure id="w-fsdp-loss-bug" class="widget wide"></figure>
+
+  <h3>Implementation example</h3>
+  <p class="listing-cap">PyTorch verification of native BF16 update stagnation and uneven-rank mean-of-means versus global token-sum cross-entropy reduction (<code>code/ch07_examples.py#distributed_bugs</code>).</p>
+  <pre class="listing" data-lang="py" data-src="code/ch07_examples.py#distributed_bugs">def bf16_vs_fp32_master_step(
+    w_init: float = 1.0, grad_val: float = 1.0, lr: float = 2e-5, steps: int = 200
+) -&gt; tuple[float, float]:
+    """Compare native BF16 SGD parameter updates against FP32 master-weight updates."""
+    w_bf16 = torch.tensor([w_init], dtype=torch.bfloat16)
+    g_bf16 = torch.tensor([grad_val], dtype=torch.bfloat16)
+    lr_bf16 = torch.tensor([lr], dtype=torch.bfloat16)
+    for _ in range(steps):
+        w_bf16 = w_bf16 - lr_bf16 * g_bf16
+
+    w_fp32 = torch.tensor([w_init], dtype=torch.float32)
+    g_fp32 = torch.tensor([grad_val], dtype=torch.float32)
+    for _ in range(steps):
+        w_fp32 = w_fp32 - lr * g_fp32
+    return float(w_bf16.item()), float(w_fp32.item())
+
+
+def compare_rank_loss_reduction(
+    rank_logits: list[torch.Tensor],   # each (N_r, V) active supervised tokens on rank r
+    rank_targets: list[torch.Tensor],  # each (N_r,)
+) -&gt; dict[str, float]:
+    """Compare naive mean-of-rank-means against exact global token-weighted reduction."""
+    all_logits = torch.cat(rank_logits, dim=0).detach().requires_grad_(True)
+    all_targets = torch.cat(rank_targets, dim=0)
+    ref_loss = F.cross_entropy(all_logits, all_targets, reduction="mean")
+    ref_loss.backward()
+    g_ref = all_logits.grad.detach()
+
+    # Buggy DDP pattern: each rank averages locally, then AllReduce averages across K ranks.
+    k_ranks = len(rank_logits)
+    naive_grads = []
+    for logits_r, targets_r in zip(rank_logits, rank_targets):
+        lr_clone = logits_r.detach().requires_grad_(True)
+        loss_r = F.cross_entropy(lr_clone, targets_r, reduction="mean")
+        (loss_r / k_ranks).backward()
+        naive_grads.append(lr_clone.grad.detach())
+    g_naive = torch.cat(naive_grads, dim=0)
+
+    # Fixed pattern: each rank sums loss and scales by total active tokens across all ranks.
+    total_tokens = sum(int(t.numel()) for t in rank_targets)
+    fixed_grads = []
+    for logits_r, targets_r in zip(rank_logits, rank_targets):
+        lr_clone = logits_r.detach().requires_grad_(True)
+        loss_sum = F.cross_entropy(lr_clone, targets_r, reduction="sum")
+        (loss_sum / total_tokens).backward()
+        fixed_grads.append(lr_clone.grad.detach())
+    g_fixed = torch.cat(fixed_grads, dim=0)
+
+    eps = torch.finfo(g_ref.dtype).eps
+    ref_norm = float(g_ref.norm().item())
+    naive_rel_err = float((g_naive - g_ref).norm().item() / ref_norm)
+    fixed_rel_err = float((g_fixed - g_ref).norm().item() / ref_norm)
+    assert fixed_rel_err &lt;= 200 * eps * max(1.0, ref_norm)
+    return {
+        "naive_rel_err": naive_rel_err,
+        "fixed_rel_err": fixed_rel_err,
+        "ref_loss": float(ref_loss.item()),
+    }</pre>
+  <p>Self-test output (<code>data/ch07-examples-2026-12-21.txt</code>): <code>BF16 step (200x lr=2e-5): w_bf16=1.000000, w_fp32=0.995995 | Rank reduction (20 vs 180 tok): naive_rel_err=1.3366, fixed_rel_err=0.00e+00</code>. Notice that in real multi-node runs, synchronizing global active token counts adds one tiny scalar <code>all_reduce</code> across DP ranks (negligible next to gradient synchronization), and ZeRO / FSDP mixed precision must keep master weights and accumulation buffers in FP32 even when activations and matrix multiplies run in BF16.</p>
+
+  <div class="tablewrap">
+    <table class="data prose">
+      <thead>
+        <tr>
+          <th>Scenario (pp. 140, 143)</th>
+          <th>Recommendation</th>
+          <th>Rationale</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td>Missing core skill (math, code, reasoning, language)</td><td>Mid-train first</td><td>Shifts base distribution onto distilled/domain traces so SFT refines instead of learning from scratch.</td></tr>
+        <tr><td>Skill already present in base model</td><td>Skip mid-training</td><td>Allocate compute to preference optimisation or RL rather than redundant continued pretraining.</td></tr>
+        <tr><td>Shallow style, tone, or casual chit-chat</td><td>Skip mid-training</td><td>Lightweight SFT, DPO, or RL shapes output format cheaply without burning billions of tokens.</td></tr>
+        <tr><td>Chronological vs diagnostic order</td><td>Iterate SFT → mid-train → SFT</td><td>Mid-training runs before SFT chronologically, yet initial SFT ablations reveal which gap justifies it.</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <p>Once SFT capabilities and base reasoning foundations plateau, imitation learning stops improving self-correction on unseen errors because SFT only copies demonstrations (p. 143). That transition leads directly into preference optimisation (DPO, IPO, APO-zero) and on-policy RL (GRPO / RLVR) in Chapter 8.</p>
+
+  <div class="note book">
+    <span class="tag">Note · Source check (pp. 140–142)</span>
+    <p>Four verified items stand out in the source PDF: (1) p. 140 prints “dataset of distilled from” and “keep Mixture of Thoughts for that stage the others”; (2) both embedded figures for “The mystery of the melting GPUs” (bottom band of <code>p-140.png</code>, rows 960 to 1405, and top band of <code>p-141.png</code>, rows 101 to 721) rendered as blank white space in the Chromium PDF export, so no loss values are invented for them; (3) the actual text on <code>p-141.png</code> documents an <b>Accelerate DP native BF16 weights/gradients bug</b> (never mentioning FSDP or token-averaged vs sample-averaged loss reduction, so Section 5.1 covers the real p. 141 bug and Section 5.2 adds uneven-rank reduction clearly as a companion distributed check); and (4) on <code>p-142.png</code>, the prose says Llama-Nemotron beat OpenThoughts3 overall, which holds across the three reasoning bars excluding IFEval (33.3% vs 32.9%: LN leads AIME25 at 30.6 vs 29.9 and LCB v4 at 31.0 vs 29.1), whereas OT3 leads GPQA-D (39.8 vs 38.3) and IFEval (43.8 vs 36.6), giving OT3 the higher four-bar average (35.65% vs 34.13%).</p>
+  </div>
+</section>
+
+<section id="since">
+  <h2><span class="sec">Since the book</span>Status as of December 2026</h2>
+  <p>Published October 30, 2025, Chapter 7 describes one team’s SFT recipe; we did not survey how later open recipes differ. One related item (from memory, not checked): Hugging Face <code>transformers</code> passes a global token count (<code>num_items_in_batch</code>) to the loss, after a gradient-accumulation averaging bug reported by Unsloth in late 2024. Readers wanting background on cross-entropy optimisation and regularisation can revisit the Goodfellow et al. companion.</p>
+</section>
+
+<section id="recap">
+  <h2><span class="sec">Recap</span>What Chapter 7 Establishes</h2>
+  <p>Five takeaways govern reliable SFT and mid-training under explicit hypotheses. First, <b>single-turn reasoning does not generalize to multi-turn mode switching</b>: adding IFThink lifts Turn 3 ThinkFollow from 6.4% to 91.5% on SmolLM3’s baseline (no error bars printed on pp. 129, 131). Second, <b>assistant-only masking</b> sets user-target logit gradients to exact <code>0.0</code>; IFEval read +4.1 pp higher under <code>/no_think</code>, about 1.5 standard errors on 541 prompts; check whether role headers sit inside <code>{% generation %}</code>. Third, <b>best-fit decreasing packing</b> speeds epochs 3.8× to 5.4× (p. 135) while requiring intra-document block-diagonal masks and position-ID resets; keep EBS modest (32 or less on SmolLM3’s small baseline mix) to avoid the −12.4 pp IFEval drop at EBS 128. Fourth, <b>sweep LR on the target model</b> (<code>3e-6</code> to <code>1e-5</code> for <code>/think</code>) and monitor validation loss across 3 to 5 epochs so memorisation does not outpace generalisation. Fifth, <b>reasoning mid-training</b> yields large gains when a core skill is missing (Phi-4-Mini AIME24 10.0% → 30.0%; SmolLM3 <code>/no_think</code> +4.9 to +7.2 pp on reasoning/QA), yet skip it for shallow style tasks; keep optimiser master weights in FP32 (avoiding the p. 141 native BF16 freeze) and normalize distributed losses by global active token count when ranks carry unequal lengths. All quantitative verifications ran offline on Apple M3 Max arm64 CPU; SmolLM3’s runs used 8×H100 nodes.</p>
+</section>
+
+<section id="selfchecks">
+  <h2><span class="sec">Companion Self-Checks</span>Practice Problems (Playbook has 0 numbered exercises)</h2>
+  <p>Because the playbook contains no numbered exercises, these three original problems test best-fit decreasing packing, uneven-rank distributed gradient reduction, and BF16 floating-point precision plus loss masking. Work each problem by hand before opening the folded answer.</p>
+
+  <article class="ex" id="ex1">
+    <h3><span class="num">Self-Check 1</span><span>Best-fit decreasing packing vs first-fit increasing and batch dynamics</span><span class="where">Companion · Section 3</span></h3>
+    <p class="q">Compare with <a href="#s-packing-grid">Scene 5</a> and <a href="#w-sft-packing">Widget 1</a>. Eight SFT examples have token lengths <code>[15, 14, 11, 9, 8, 5, 4, 2]</code> and the model context cap is <i>L</i> = 16 (no splitting across rows). (a) Compute the total active tokens, unpacked row count, unpacked slot count, padding slots, and padding percentage. (b) Run <b>best-fit decreasing (BFD)</b> by hand, listing every bin’s contents in order, then compute total slots, padding slots, padding percentage, and slot-reduction speedup ratio versus unpacked. (c) Run <b>first-fit increasing (FFI)</b> (sort shortest-first and place into the earliest bin that fits) on the same eight examples and compare bin count and padding waste against BFD. (d) Explain why both block-diagonal masking and position-ID reset are needed inside packed bins, and why packing can hurt instruction following even when total tokens processed stay identical.</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>Part (a): Unpacked baseline.</b> Sum the eight sequence lengths: 15 + 14 + 11 + 9 + 8 + 5 + 4 + 2 = <b>68 active tokens</b>. Without packing, each sequence occupies its own row of length <i>L</i> = 16, requiring 8 rows and 8 × 16 = <b>128 total slots</b>. Subtracting the active tokens leaves 128 − 68 = <b>60 padding slots</b>, giving a padding waste of 60 / 128 = <b>46.88%</b> (only 53.12% compute utilization).</p>
+      <p><b>Part (b): Best-fit decreasing (BFD).</b> Sort longest-first: <code>[15, 14, 11, 9, 8, 5, 4, 2]</code>. Place each item into the open bin with the smallest remaining space that still accommodates it, opening a new bin only when none fits:</p>
+      <p>1. Place <b>15</b> into Bin 0 (remaining: 1).<br>
+      2. Place <b>14</b> into Bin 1 (remaining: 2).<br>
+      3. Place <b>11</b> into Bin 2 (remaining: 5).<br>
+      4. Place <b>9</b> into Bin 3 (remaining: 7).<br>
+      5. Place <b>8</b> into Bin 4 (remaining: 8).<br>
+      6. Place <b>5</b>: only Bins 2 (rem 5), 3 (rem 7), and 4 (rem 8) fit. The tightest fit is Bin 2 (leftover 0). Bin 2 becomes <code>[11, 5]</code> (rem 0).<br>
+      7. Place <b>4</b>: Bins 3 (rem 7) and 4 (rem 8) fit. Tightest is Bin 3 (leftover 3). Bin 3 becomes <code>[9, 4]</code> (rem 3).<br>
+      8. Place <b>2</b>: Bins 1 (rem 2), 3 (rem 3), and 4 (rem 8) fit. Tightest is Bin 1 (leftover 0). Bin 1 becomes <code>[14, 2]</code> (rem 0).</p>
+      <p>The final BFD assignment is <b>5 bins</b>: <code>[15]</code>, <code>[14, 2]</code>, <code>[11, 5]</code>, <code>[9, 4]</code>, and <code>[8]</code>. Total slots drop to 5 × 16 = <b>80 slots</b>, padding drops to 80 − 68 = <b>12 slots</b>, and padding percentage falls to 12 / 80 = <b>15.00%</b>. Slot-reduction speedup is 128 / 80 = <b>1.60×</b>. Note that 5 bins is also optimal here because 68 / 16 = 4.25, requiring at least ⌈4.25⌉ = 5 bins.</p>
+      <p><b>Part (c): First-fit increasing (FFI).</b> Sort shortest-first: <code>[2, 4, 5, 8, 9, 11, 14, 15]</code>. Placing 2, 4, and 5 fills Bin 0 to 11 (rem 5). Then 8 opens Bin 1 (rem 8), 9 opens Bin 2 (rem 7), 11 opens Bin 3 (rem 5), 14 opens Bin 4 (rem 2), and 15 opens Bin 5 (rem 1). FFI produces <b>6 bins</b>: <code>[2, 4, 5]</code>, <code>[8]</code>, <code>[9]</code>, <code>[11]</code>, <code>[14]</code>, <code>[15]</code>, totaling 6 × 16 = <b>96 slots</b>, 96 − 68 = <b>28 padding slots</b>, and 28 / 96 = <b>29.17%</b> waste, nearly double BFD’s padding. Packing small items early consumes the tiny holes that large items later leave behind.</p>
+      <p><b>Part (d): Masking, position IDs, and quality tradeoff.</b> Inside packed bins like <code>[14, 2]</code>, naive causal attention allows the 2-token example to read keys and values from the preceding 14-token example, leaking unrelated prompts into its hidden states; a block-diagonal mask zeros every cross-document cell. Without resetting position IDs to <code>0, 1</code> for the second document, RoPE assigns it indices <code>14, 15</code>, distorting relative positional generalization. Finally, even with identical total tokens per epoch, packing multiplies tokens per optimizer step at a fixed sequence batch size, shrinking the number of gradient updates per epoch. That coarser update schedule can degrade constraint-sensitive benchmarks like IFEval at high effective batch sizes (p. 136). All numbers verified in <code>checks/ch07_checks.py</code>.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex2">
+    <h3><span class="num">Self-Check 2</span><span>Uneven 3-rank DP/FSDP gradient bias and exact DDP scaling weights</span><span class="where">Companion · Section 5.2</span></h3>
+    <p class="q">Compare with <a href="#s-fsdp-reduction">Scene 10</a> and <a href="#w-fsdp-loss-bug">Widget 2</a>. A single scalar parameter <i>w</i> trains across <i>K</i> = 3 distributed ranks with unequal supervised token counts <i>N</i> = <code>[12, 36, 192]</code> after user-turn masking. Every active token on rank 0 contributes gradient <i>g</i><sub>0</sub> = 3.0, every active token on rank 1 contributes <i>g</i><sub>1</sub> = 2.0, and every active token on rank 2 contributes <i>g</i><sub>2</sub> = 0.5. (a) Compute the exact global token-averaged gradient <i>g</i><sub>exact</sub>. (b) Compute the naive DDP rank-averaged gradient <i>g</i><sub>naive</sub> (mean of the three per-rank means). (c) Compute the absolute error (<i>g</i><sub>naive</sub> − <i>g</i><sub>exact</sub>), relative bias in percent, and the per-token weight amplification factor of Rank 0 compared with Rank 2. (d) Derive the exact per-rank multiplier <i>s</i><sub><i>r</i></sub> so that standard DDP (which still divides the sum of rank gradients by <i>K</i> = 3) produces <i>g</i><sub>exact</sub> without changing the collective, and verify all three numerical values.</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>Part (a): Exact global token-averaged gradient.</b> First sum active supervised tokens across all three ranks: <i>N</i><sub>total</sub> = 12 + 36 + 192 = <b>240 tokens</b>. Next sum each rank’s total gradient mass (<i>N</i><sub><i>r</i></sub> · <i>g</i><sub><i>r</i></sub>):<br>
+      Rank 0: 12 × 3.0 = <b>36.0</b>.<br>
+      Rank 1: 36 × 2.0 = <b>72.0</b>.<br>
+      Rank 2: 192 × 0.5 = <b>96.0</b>.<br>
+      Total gradient sum = 36.0 + 72.0 + 96.0 = <b>204.0</b>. Dividing by 240 total active tokens yields <i>g</i><sub>exact</sub> = 204.0 / 240 = <b>0.8500</b>.</p>
+      <p><b>Part (b): Naive DDP mean-of-means gradient.</b> Each rank averages locally before AllReduce: Rank 0 emits 3.0, Rank 1 emits 2.0, and Rank 2 emits 0.5. DDP then averages the <i>K</i> = 3 rank means equally: <i>g</i><sub>naive</sub> = (3.0 + 2.0 + 0.5) / 3 = 5.5 / 3 = 11 / 6 ≈ <b>1.833333</b>.</p>
+      <p><b>Part (c): Error, relative bias, and token-weight amplification.</b> The absolute error is 1.833333 − 0.8500 = <b>+0.983333</b> (more than double the true gradient magnitude). Relative bias is (+0.983333 / 0.8500) × 100% = (59 / 51) × 100% ≈ <b>+115.69%</b>. Under naive reduction, each active token on rank <i>r</i> carries weight 1 / (<i>K</i> · <i>N</i><sub><i>r</i></sub>): Rank 0 tokens receive weight 1 / (3 × 12) = 1 / 36, while Rank 2 tokens receive weight 1 / (3 × 192) = 1 / 576. Dividing gives (1 / 36) / (1 / 576) = 576 / 36 = 192 / 12 = <b>16.0× amplification</b> of every short-turn Rank 0 token over every long-turn Rank 2 token. Notice that this huge distortion arises purely from uneven active-token counts (5% vs 15% vs 80% of the batch) even though every rank processed a valid forward pass.</p>
+      <p><b>Part (d): Exact DDP multipliers without changing the collective.</b> We want DDP’s automatic average (1 / <i>K</i>) Σ<sub><i>r</i></sub> <i>s</i><sub><i>r</i></sub> <i>g</i><sub><i>r</i></sub> to equal Σ<sub><i>r</i></sub> (<i>N</i><sub><i>r</i></sub> / <i>N</i><sub>total</sub>) <i>g</i><sub><i>r</i></sub>. Matching coefficients term by term yields <b><i>s</i><sub><i>r</i></sub> = <i>K</i> · <i>N</i><sub><i>r</i></sub> / <i>N</i><sub>total</sub></b>. Evaluating at <i>K</i> = 3 and <i>N</i><sub>total</sub> = 240:<br>
+      <i>s</i><sub>0</sub> = 3 × 12 / 240 = 36 / 240 = <b>0.15</b>.<br>
+      <i>s</i><sub>1</sub> = 3 × 36 / 240 = 108 / 240 = <b>0.45</b>.<br>
+      <i>s</i><sub>2</sub> = 3 × 192 / 240 = 576 / 240 = <b>2.40</b>.<br>
+      Verification: (0.15 × 3.0 + 0.45 × 2.0 + 2.40 × 0.5) / 3 = (0.45 + 0.90 + 1.20) / 3 = 2.55 / 3 = <b>0.8500</b>, matching <i>g</i><sub>exact</sub> identically. Note that the weights sum to 0.15 + 0.45 + 2.40 = 3.00 = <i>K</i>, preserving overall gradient scale while fixing token fairness. Equivalently, if you disable DDP’s 1 / <i>K</i> scaling and sum gradients directly, simply compute local <code>reduction="sum"</code> and divide by <i>N</i><sub>total</sub> = 240. All values verified in <code>checks/ch07_checks.py</code>.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex3">
+    <h3><span class="num">Self-Check 3</span><span>BF16 asymmetric power-of-two rounding at w = 2.0 and assistant-only loss share</span><span class="where">Companion · Sections 2 and 5.1</span></h3>
+    <p class="q">Compare with <a href="#s-user-mask">Scene 3</a> and <a href="#s-bf16-dp-bug">Scene 9</a>. (a) Consider a scalar parameter <i>w</i> = 2.0 stored in native BF16 (1 sign bit, 8 exponent bits, 7 explicit mantissa bits) under round-to-nearest-even. Compute its unbiased exponent <i>e</i>, both the upward spacing ULP<sup>+</sup>(2.0) and the downward spacing ULP<sup>−</sup>(2.0) (watch the power-of-two boundary), and the exact deadzone interval that rounds back to <code>2.0</code>. Does a single SGD step <i>w</i> − <i>ηg</i> with <i>η</i> = 2 × 10<sup>−5</sup> and <i>g</i> = 120 move <i>w</i> in native BF16, versus FP32 (23 explicit mantissa bits)? What is the exact minimum threshold for <i>η</i> at <i>g</i> = 1 to move <i>w</i> downward, versus upward? (b) In an 800-token dialogue containing 160 user tokens (mean cross-entropy loss 4.0) and 640 assistant tokens (mean loss 1.0), compute both the unmasked full-sequence mean loss and the assistant-only masked mean loss, plus the share of unmasked loss-gradient updates allocated to user tokens if per-token gradient norms are equal.</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>Part (a): BF16 asymmetric rounding at <i>w</i> = 2.0.</b> Because 2.0 = 2<sup>1</sup>, the unbiased exponent is <b><i>e</i> = 1</b>. BF16 stores 7 explicit fraction bits, so immediately <i>above</i> 2.0 (where exponent stays <i>e</i> = 1), the spacing is ULP<sup>+</sup>(2.0) = 2<sup>1−7</sup> = 2<sup>−6</sup> = <b>0.015625</b>, and the next representable value is 2.015625. Immediately <i>below</i> 2.0, however, the exponent drops to <i>e</i> = 0, halving the spacing to ULP<sup>−</sup>(2.0) = 2<sup>0−7</sup> = 2<sup>−7</sup> = <b>0.0078125</b>, so the preceding representable value is 2.0 − 0.0078125 = 1.9921875.</p>
+      <p>The midpoint below 2.0 is 2.0 − 2<sup>−8</sup> = 2.0 − 0.00390625 = 1.99609375. The midpoint above 2.0 is 2.0 + 2<sup>−7</sup> = 2.0 + 0.0078125 = 2.0078125. Because the mantissa of 2.0 ends in zero (even) while both neighbors 1.9921875 and 2.015625 end in one (odd), exact ties round to 2.0. Thus the closed deadzone that rounds straight back to 2.0 is <b>[1.99609375, 2.0078125]</b>.</p>
+      <p>Now compute the SGD step size: Δ<i>w</i> = <i>ηg</i> = (2 × 10<sup>−5</sup>) × 120 = <b>0.0024</b>. The exact real result is 2.0 − 0.0024 = 1.9976. Because 0.0024 &lt; 0.00390625 (only 61.4% of the downward half-ULP), 1.9976 lies well inside the deadzone, so native BF16 rounds it straight back to <b>2.0</b> (zero update). By contrast, FP32 has 23 mantissa bits, giving ULP<sup>+</sup>(2.0) = 2<sup>−22</sup> ≈ 2.384 × 10<sup>−7</sup> (about 65,536× finer), so FP32 updates accurately to <b>1.997600</b>. At <i>g</i> = 1, escaping stagnation requires strictly <b><i>η</i> &gt; 0.00390625</b> (2<sup>−8</sup>) downward, and strictly <b><i>η</i> &gt; 0.0078125</b> (2<sup>−7</sup>) upward. PyTorch confirms <code>bf16(2.0 − 2<sup>−8</sup>) = 2.0</code>, <code>bf16(next_below) = 1.9921875</code>, <code>bf16(2.0 + 2<sup>−7</sup>) = 2.0</code>, and <code>bf16(next_above) = 2.015625</code>.</p>
+      <p><b>Part (b): Unmasked versus masked loss on an 800-token dialogue.</b> Total unmasked cross-entropy sum is 160 × 4.0 + 640 × 1.0 = 640.0 + 640.0 = <b>1,280.0</b>. Dividing by 800 total tokens yields <i>L</i><sub>unmasked</sub> = 1,280.0 / 800 = <b>1.60</b>. Masking the 160 user tokens drops them from both numerator and denominator: <i>L</i><sub>masked</sub> = 640.0 / 640 = <b>1.00</b>. Notice two separate effects: first, the lower reported loss after masking (1.00 vs 1.60) does not by itself mean the model suddenly improved; it reflects removing harder-to-predict user query tokens (loss 4.0). Second, if average per-token gradient norms are equal, 160 / 800 = <b>20.0%</b> of unmasked update slots go toward predicting user queries rather than assistant completions (and if high-loss user tokens also carry larger gradients, their actual gradient-norm share exceeds 20%). Verified in <code>checks/ch07_checks.py</code>.</p>
+    </div></details>
+  </article>
+</section>
+
+<footer class="end">
+  <p>Companion page for Loubna Ben Allal et al., <i>The Smol Training Playbook: The Secrets to Building World-Class LLMs</i> (Hugging Face, Oct. 30, 2025), Chapter 7 “SFT Capabilities, Hyperparameters and Reasoning Mid-Training”, pp. 129–143 (PDF pp. 129–143). Every table, listing, chart coordinate, and blank PDF image slot verified directly on <code>p-129.png</code> through <code>p-143.png</code>. Deterministic checks: <code>checks/ch07_checks.py</code> (log: <code>data/ch07-checks-2026-12-21.txt</code>) and <code>code/ch07_examples.py</code> (log: <code>data/ch07-examples-2026-12-21.txt</code>), executed offline on Apple M3 Max arm64 CPU (no multi-GPU H100 or remote server runs).</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch07-data.js"></script>
+<script src="assets/ch07.js"></script>
+<script src="assets/ch07-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

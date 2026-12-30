@@ -1,0 +1,30 @@
+=== The Smol Training Playbook Ch 4 Checks (Apple M3 Max arm64 CPU) ===
+[adamw_l2] same-sign theta=2.0, g=0.01, lr=0.001, wd=0.1: AdamW_step=-0.001200 (res=1.05e-16), coupled_L2_step=-0.001000
+[adamw_l2] opp-sign theta=2.0, g=-0.01: AdamW_step=0.000800 (res=1.61e-16), coupled_L2_step=-0.001000
+[adamw_l2] mean decay step under noise of RMS g (decoupled -2.00e-04): g=0.01: coupled=-9.99e-04, g=0.1: coupled=-8.95e-04, g=1: coupled=-1.93e-04, g=10: coupled=-1.97e-05, g=100: coupled=-1.97e-06
+[muon_mlp] shared LR 0.02: SGD=1.4e-01, AdamW=1.0e-03, Muon=2.3e-02; tuned order Muon < SGD < AdamW on 8/8 random problems
+[muon] one iteration peaks at s=0.55 with p(s)=1.202
+[muon] NS5 64x48 sv_in=[0.0100, 1.0000] (scaled max=0.4219) -> sv_ns=[0.6819, 1.2016], scalar_vs_mat_err=8.70e-07
+[muon] gram_err_ns=0.3405, gram_err_exact=4.45e-07, cos_align_UVT=0.9838
+[muon_mlp] 80 steps cond~50 (WSD-25%, tuned grid): init=0.28963 -> SGD(lr=60.00)=0.000030, AdamW(lr=0.20)=0.000127, Muon(lr=0.10)=0.000019
+[schedules] T=30000, warmup=2000: mean LR/peak: cosine=0.5467, multistep_80_10_10=0.8083, deepseek_v2=0.6714, deepseek_v3=0.8040, wsd_10=0.9167, wsd_20=0.8667
+[schedules] analytical check: cos=0.5467, wsd10=0.9167, wsd20=0.8667
+[wsd_branch_demo] 20/32/45B (10%): WSD=50.2B vs Cosine=97.0B (saved 48.2%)
+[batch_var] rows:
+  B= 1 k= 1: grad_tr emp=3.9922 (th=4.0000), dw_tr const=0.000399, sqrt=0.000399, lin=0.000399
+  B= 4 k= 4: grad_tr emp=1.0169 (th=1.0000), dw_tr const=0.000102, sqrt=0.000407, lin=0.001627
+  B=16 k=16: grad_tr emp=0.2425 (th=0.2500), dw_tr const=0.000024, sqrt=0.000388, lin=0.006209
+  B=64 k=64: grad_tr emp=0.0616 (th=0.0625), dw_tr const=0.000006, sqrt=0.000394, lin=0.025233
+[synthetic_loglog] p.91 budgets (illustrative, missing PDF fig): LR slope=-0.143 (R2=0.9723), BS slope=0.306 (R2=0.9990)
+[sizing] SmolLM3 3B x 11T: C=1.980e+23 FLOPs, D/N=3666.7 (183.3x Chinchilla)
+[sizing] 384 H100 @30% MFU: 989 TFLOPS peak -> 20.11 d; 720 TFLOPS (p.199) -> 27.63 d (378.9 GPUs for 28 d)
+[lifecycle_smol] L_pred=2.0252; 20N rule eq-loss: N=25.23B, D=504.6B (C=7.64e+22 vs SmolLM3 1.98e+23, 2.59x train FLOPs), I*_20N=2.7T
+[lifecycle_smol] Approach-3 min-C eq-loss: N=12.15B, D=914.8B (D/N=75.3, C=6.67e+22, I*_A3=7.2T)
+[hoffmann_opt] 1e20: D/N=40.1, 1e21: D/N=50.2, 1e22: D/N=62.4, 1e23: D/N=78.1, 1e24: D/N=97.7, 1e25: D/N=122.3
+[ex1] ||B||_F=11.1803, s0=(0.8944, 0.4472) -> 1-step NS5=(0.8270, 1.1497); ratio 2.00 -> 0.719; dw_adamw=0.000200 (res=1.68e-16), dw_coupled=-0.000500
+[ex2] WSD 200/350/500B (15%): trunk=425.0B + decays=157.5B = 582.5B vs Cosine=1050.0B (saved 44.52%)
+[ex2] 20k/1k mean_lr/peak: cos=0.5475, wsd15=0.9000 (ratio=1.644); k=9: eta_sqrt=6.00e-04, eta_lin=1.80e-03, var_ratios=(0.111, 1.000, 9.000)
+[ex3] 2B x 8T: C=9.60e+22 FLOPs, D/N=4000 (200x Chinchilla), 256 H100s: 989TF@32%=13.71 d, 720TF@30%=20.09 d
+[ex3] 1B x 2T: L*=2.1916, eq-loss Chinchilla: N=6.63B, D=132.7B, C_over=1.200e+22 vs C_eq=5.282e+21 (2.27x), I*=0.60T tokens
+[wrote] books/smol-training-playbook/assets/ch04-data.js (49701 bytes)
+ALL CH04 CHECKS PASSED

@@ -1,0 +1,568 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Ch 1 · Single-GPU memory, activation recomputation, and gradient accumulation · The Ultra-Scale Playbook</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>Ultra-Scale</b> · Ch 1</a>
+  <nav aria-label="Sections">
+    <a href="#s1"><span>1</span>Overview</a>
+    <a href="#s2"><span>2</span>One GPU</a>
+    <a href="#s3"><span>3</span>Memory</a>
+    <a href="#s4"><span>4</span>Recomputation</a>
+    <a href="#s5"><span>5</span>Grad acc &amp; profiler</a>
+    <a href="#since">Since the book</a>
+    <a href="#recap">Recap</a>
+    <a href="#selfchecks">Self-checks</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Tazi et al., <i>The Ultra-Scale Playbook</i> (Hugging Face, 2025) · Chapter 1 · tiles 1–10</p>
+  <h1>Single-GPU memory, activation recomputation, and gradient accumulation</h1>
+  <p class="lede">Before sharding a language model across hundreds of GPUs, you must know exactly where every byte of HBM goes during a single training step. This chapter builds the complete single-GPU baseline: static weights, gradients, and AdamW states; quadratic Transformer activation memory; selective versus full activation recomputation; gradient accumulation; and reading PyTorch profiler traces.</p>
+  <p class="thesis">
+    <span class="c-q"><i>m</i><sub>static</sub> = 16<i>N</i> (or 20<i>N</i>)</span>
+    &nbsp;+&nbsp;
+    <span class="c-t"><i>m</i><sub>act</sub> = <i>L</i>·<i>s</i>·<i>b</i>·<i>h</i>·(34 + 5<i>a</i><i>s</i>/<i>h</i>)</span>
+    <small>Static states scale linearly with parameter count <i>N</i>, while un-checkpointed activations grow quadratically with sequence length <i>s</i>.</small>
+  </p>
+  <p>Colour key used across all scenes and widgets in this book: <span class="c-q">blue</span> marks parameters, weights <i>W</i>, and forward passes; <span class="c-h">orange</span> marks gradients and backward passes; <span class="c-u">purple</span> marks AdamW optimizer states (<i>m</i>, <i>v</i>) and weight updates; <span class="c-t">teal</span> marks activations and tokens; <span class="c-r">gold</span> marks communication collectives and recomputation work; <span class="c-n">green</span> marks overlap, savings, and MFU; <span class="c-bad">red</span> marks the 80 GiB HBM limit, OOM overflow, and idle stalls; and <span class="c-a">yellow</span> highlights active focus.</p>
+  <ol class="roadmap">
+    <li><a href="#s1"><span class="n">1</span><span>High-level overview and the three scaling bottlenecks<small>Memory, compute efficiency, communication overhead, and the 5D cheatsheet</small></span></a></li>
+    <li><a href="#s2"><span class="n">2</span><span>First steps: training on a single GPU<small>Forward, backward, AdamW step, and sample versus token batch sizes</small></span></a></li>
+    <li><a href="#s3"><span class="n">3</span><span>Memory usage in Transformers<small>Step-1 vs Step-2 OOM, 16<i>N</i>/20<i>N</i> static bytes, and Korthikanti activation memory</small></span></a></li>
+    <li><a href="#s4"><span class="n">4</span><span>Activation recomputation<small>Full vs selective checkpointing, FlashAttention, and the HFU versus MFU paradox</small></span></a></li>
+    <li><a href="#s5"><span class="n">5</span><span>Gradient accumulation and the PyTorch profiler<small>Exact micro-batch equivalence, pitfalls, and reading multi-stream traces</small></span></a></li>
+    <li><a href="#selfchecks"><span class="n">6</span><span>Companion self-checks<small>Three worked diagnostic problems with folded step-by-step solutions</small></span></a></li>
+  </ol>
+</header>
+
+<section id="s1">
+  <h2><span class="sec">1 · tiles 1–4</span>High-level overview and the three scaling bottlenecks</h2>
+  <p>The playbook opens with an empirical map of more than 4,100 scaling experiments across up to 512 GPUs (1 to 64 nodes of 8×H100). Every technique in the rest of the book trades among three competing constraints: <strong>memory usage</strong> (a hard wall: if a training step overflows HBM, the run crashes immediately), <strong>compute efficiency</strong> (keeping tensor cores busy on model FLOPs rather than memory stalls), and <strong>communication overhead</strong> (minimizing and overlapping transfers across fast intra-node NVLink and slower inter-node fabric).</p>
+
+  <figure id="s-overview" class="wide">
+    <figcaption><b>Scene 1</b>The three-way scaling trade-off and the playbook strategy cheatsheet</figcaption>
+  </figure>
+
+  <p>To navigate those trade-offs systematically, the playbook cheatsheet (tiles 3–4) prescribes a three-step workflow: first <strong>fit a single training step into GPU memory</strong>, next <strong>match the target global batch size</strong> (typically 4M to 60M tokens for LLM pretraining), and finally <strong>optimize end-to-end throughput</strong> by balancing sharding strategies against interconnect bandwidth. The table below previews how Chapter 1 anchors the full 5D parallelism stack covered in Chapters 2 through 6.</p>
+
+  <div class="tablewrap mid"><table class="data prose">
+    <thead>
+      <tr>
+        <th>Strategy</th>
+        <th>Memory reduced per GPU</th>
+        <th>Primary cost traded</th>
+        <th>Chapter</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Recomputation + Grad Acc</td>
+        <td>Activation tensors (dropping <i>O</i>(<i>s</i><sup>2</sup>) attention or full layer states) and micro-batch footprint</td>
+        <td>Extra forward FLOPs (+2.7% selective on GPT-3 at 2,048 tokens, +33.3% full) and serial micro-batch wall-clock</td>
+        <td>Ch 1</td>
+      </tr>
+      <tr>
+        <td>Data Parallel + ZeRO-1/2</td>
+        <td>Micro-batch per GPU (DP), FP32 optimizer states (ZeRO-1), and gradient shards (ZeRO-2)</td>
+        <td>Backward AllReduce or ReduceScatter plus parameter AllGather across DP ranks</td>
+        <td>Ch 2</td>
+      </tr>
+      <tr>
+        <td>ZeRO-3 / FSDP</td>
+        <td>All static states (weights, gradients, optimizer states) divided by DP degree</td>
+        <td>Per-layer parameter AllGather in forward and backward (3<i>Ψ</i> communication volume)</td>
+        <td>Ch 2</td>
+      </tr>
+      <tr>
+        <td>Tensor + Sequence (TP+SP)</td>
+        <td>Weight matrices and LayerNorm/Dropout activations divided by TP degree</td>
+        <td>High-bandwidth AllReduce / AllGather inside every layer (usually kept within one 8-GPU node)</td>
+        <td>Ch 3</td>
+      </tr>
+      <tr>
+        <td>Context Parallelism (CP)</td>
+        <td>Sequence activations divided by CP degree across long contexts</td>
+        <td>Ring Attention key/value point-to-point circulation overlapped with attention compute</td>
+        <td>Ch 4</td>
+      </tr>
+      <tr>
+        <td>Pipeline Parallelism (PP)</td>
+        <td>Model layers partitioned across stages (1/PP weights per GPU)</td>
+        <td>Warmup and cooldown pipeline bubbles plus stage-boundary activation transfers</td>
+        <td>Ch 5</td>
+      </tr>
+      <tr>
+        <td>Expert Parallelism (EP)</td>
+        <td>Mixture-of-Experts FFN weights partitioned across EP ranks</td>
+        <td>All-to-All token dispatch and combine collectives plus router load balance</td>
+        <td>Ch 6</td>
+      </tr>
+    </tbody>
+  </table></div>
+
+  <div class="note box">
+    <span class="tag">Local verification scope</span>
+    <p>Every analytical equation, PyTorch tensor-byte accounting check, gradient accumulation parity test, and recomputation hook sweep on this page is executed locally on an <strong>Apple M3 Max (arm64 CPU)</strong> using PyTorch 2.15.0 and NumPy 2.5.5 (<code>checks/ch01_checks.py</code>, <code>code/ch01_examples.py</code>). All 80 GiB H100 GPU capacity limits, 989 TFLOPS dense BF16 peak figures, and multi-node cluster traces are quoted directly from the playbook and clearly distinguished from local CPU measurements.</p>
+  </div>
+</section>
+
+<section id="s2">
+  <h2><span class="sec">2 · tiles 4–5</span>First steps: training on a single GPU</h2>
+  <p>A single training step on one GPU consists of three phases: a <strong>forward pass</strong> that propagates input tokens through the layers while storing intermediate activations, a <strong>backward pass</strong> that differentiates the scalar loss in reverse layer order to accumulate parameter gradients and free stored activations, and an <strong>optimizer step</strong> (typically AdamW) that updates weights using those gradients and its running moment estimates.</p>
+
+  <figure id="s-step" class="wide">
+    <figcaption><b>Scene 2</b>Single-GPU forward, backward, and AdamW optimizer loop mapped line by line</figcaption>
+  </figure>
+
+  <p>The <strong>batch size</strong> (<i>bs</i>, measured in input sequences) governs both optimization dynamics and hardware throughput. Small batches yield noisy gradient estimates and require many optimizer updates per epoch, whereas overly large batches spend more tokens per update with diminishing convergence gains per token (McCandlish et al., 2018; MiniMax-01 technical report, cited in tile 4). Because sequence lengths vary across runs, LLM pretraining papers standardize on <strong>batch size in tokens</strong> (<i>bst</i>):</p>
+
+  <p class="eq"><i>bst</i> = <i>bs</i> × <i>seq</i> <span class="no">(tile 5)</span></p>
+
+  <p>Modern pretraining typically targets 4M to 60M tokens per optimizer step. As the playbook notes on tiles 4–5, Llama 1 trained with roughly 4M tokens per batch over 1.4T tokens, while DeepSeek-V3/R1 ramped its batch size from 3,072 sequences to 15,360 sequences over the first 469B tokens (reaching roughly 60M tokens per step across 14T total tokens). Trying to push millions of tokens through a single GPU immediately runs into out-of-memory failures, so the next section accounts for every byte in HBM.</p>
+</section>
+
+<section id="s3">
+  <h2><span class="sec">3 · tiles 5–8</span>Memory usage in Transformers</h2>
+  <p>During training, GPU memory holds four primary tensor classes: <strong>model weights</strong>, <strong>gradients</strong>, <strong>optimizer states</strong>, and <strong>activations</strong> required by backpropagation. Two minor overheads also sit in HBM: CUDA kernel context (typically 1–2 GB, visible immediately after allocating a 1-element CUDA tensor) and caching-allocator fragmentation or temporary buffers. Neglecting those small constants leaves a clean analytical model that predicts OOM cliffs accurately.</p>
+
+  <h3>Dynamic memory profile and the Step-2 OOM trap</h3>
+  <p>Memory occupancy is not flat during a run. As the Llama 1B PyTorch profiler trace on tiles 5–6 demonstrates, activations climb during the forward pass and drop during the backward pass as gradients build up. More importantly, <strong>Step 1 looks different from Steps 2 onward</strong> for two reasons: the PyTorch caching allocator reserves block pools during Step 1, and AdamW allocates its first-moment (<i>m</i>) and second-moment (<i>v</i>) state tensors lazily during the first <code>optimizer.step()</code> call.</p>
+
+  <figure id="s-mem-trace" class="wide">
+    <figcaption><b>Scene 3</b>Dynamic GPU memory across Steps 1 and 2 showing lazy AdamW allocation</figcaption>
+  </figure>
+
+  <p>Our local PyTorch check (<code>checks/ch01_checks.py</code>) verifies this lazy allocation directly on a 65,536-parameter linear layer: AdamW holds <strong>0 bytes</strong> of optimizer state throughout Step 1 forward and backward, then allocates exactly <code>524,288 bytes = 8N</code> immediately after the first <code>optimizer.step()</code>. Consequently, a model like the 4.5B example in Scene 3 can complete Step 1 cleanly at 49.03 GiB and crash with OOM during Step 2 forward at 82.56 GiB.</p>
+
+  <h3>Static memory: weights, gradients, and optimizer states</h3>
+  <p>For a standard non-GLU decoder-only Transformer without fixed positional embeddings (tied input/output embeddings, hidden size <i>h</i>, vocabulary size <i>v</i>, and <i>L</i> layers), tile 6 writes the exact parameter count as:</p>
+
+  <p class="eq"><i>N</i> = <i>h</i>·<i>v</i> + <i>L</i>·(12<i>h</i><sup>2</sup> + 13<i>h</i>) + 2<i>h</i> <span class="no">(tile 6)</span></p>
+
+  <p>Each layer contributes 4<i>h</i><sup>2</sup> + 4<i>h</i> from Q, K, V, and output projections (with biases), 8<i>h</i><sup>2</sup> + 5<i>h</i> from the <i>h</i> → 4<i>h</i> → <i>h</i> feed-forward MLP, and 4<i>h</i> from two LayerNorms (summing to 12<i>h</i><sup>2</sup> + 13<i>h</i>). We verified this formula against an explicitly instantiated PyTorch module across three model dimensions (<i>L</i> = 2, 4, 6) with an exact integer residual of 0. At large <i>h</i>, the 12<i>L</i><i>h</i><sup>2</sup> term dominates. Note that modern GLU/SwiGLU architectures such as Llama replace the two-matrix MLP with a three-matrix gated MLP, raising the per-layer weight count to roughly 16<i>h</i><sup>2</sup> (used later in Appendix A2).</p>
+
+  <p>In full FP32 AdamW training, each parameter needs 4 bytes for weights, 4 bytes for gradients, and 8 bytes for FP32 momentum and variance (4 + 4), totaling <strong>16<i>N</i> bytes</strong>. In BF16/FP16 mixed-precision training, forward and backward compute use 2-byte weights and 2-byte gradients, while the optimizer keeps a 4-byte FP32 copy of the parameters (<strong>master weights</strong>) plus 8 bytes of FP32 AdamW moments so tiny weight updates do not underflow:</p>
+
+  <p class="eq"><i>m</i><sub>params</sub> = 2<i>N</i>, &nbsp; <i>m</i><sub>grad</sub> = 2<i>N</i> <span class="no">(tile 6)</span></p>
+  <p class="eq"><i>m</i><sub>master</sub> = 4<i>N</i>, &nbsp; <i>m</i><sub>opt</sub> = (4 + 4)<i>N</i> = 8<i>N</i></p>
+  <p class="eq"><i>m</i><sub>static, 16<i>N</i></sub> = 16<i>N</i> bytes <span class="no">(tiles 6–7)</span></p>
+  <p class="eq"><i>m</i><sub>static, 20<i>N</i></sub> = 20<i>N</i> bytes (+4<i>N</i> FP32 grad acc)</p>
+
+  <p>Mixed precision does not reduce static memory relative to FP32; it redistributes the same 16<i>N</i> bytes (and adds +4<i>N</i> to reach 20<i>N</i> when libraries like Nanotron accumulate gradients in FP32 to avoid BF16 summation loss). Its real wins are faster low-precision Tensor Core matrix multiplies and halved activation bytes.</p>
+
+  <figure id="s-static-mem" class="wide">
+    <figcaption><b>Scene 4</b>Static memory (16<i>N</i> vs 20<i>N</i>) across 1B, 7B, 70B, and 405B models</figcaption>
+  </figure>
+
+  <div class="tablewrap"><table class="data">
+    <thead>
+      <tr>
+        <th>Model size <i>N</i></th>
+        <th>16<i>N</i> (decimal GB)</th>
+        <th>16<i>N</i> (binary GiB)</th>
+        <th>20<i>N</i> (decimal GB)</th>
+        <th>20<i>N</i> (binary GiB)</th>
+        <th>Fits 80 GiB H100?</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr><td>1B</td><td>16.0 GB</td><td>14.90 GiB</td><td>20.0 GB</td><td>18.63 GiB</td><td>Yes (static only)</td></tr>
+      <tr><td>7B</td><td>112.0 GB</td><td>104.31 GiB</td><td>140.0 GB</td><td>130.39 GiB</td><td class="yes">No (OOM)</td></tr>
+      <tr><td>70B</td><td>1,120.0 GB</td><td>1,043.08 GiB</td><td>1,400.0 GB</td><td>1,303.85 GiB</td><td class="yes">No (OOM)</td></tr>
+      <tr><td>405B</td><td>6,480.0 GB</td><td>6,034.97 GiB</td><td>8,100.0 GB</td><td>7,543.71 GiB</td><td class="yes">No (OOM)</td></tr>
+    </tbody>
+  </table></div>
+  <p class="src">Verified in <code>checks/ch01_checks.py</code> against the playbook static table (tile 7). Decimal GB divides by 10<sup>9</sup>; binary GiB divides by 2<sup>30</sup> = 1,073,741,824.</p>
+
+  <div class="note book">
+    <span class="tag">Notes on source tiles 6–7</span>
+    <p>Three minor slips appear in the original text on tiles 6–7 (verified directly on <code>p-06.png</code> and <code>p-07.png</code>). First, the top callout box on tile 7 notes that storing gradients in FP32 adds <code>m<sub>params_fp32</sub> = 4 * N</code>, a copy-paste typo for <code>m<sub>grad_fp32</sub> = 4 * N</code> (and the preceding paragraph on tile 6 says "12 bytes" while the summary equation immediately below omits the 4<i>N</i> FP32 gradient copy and totals 16<i>N</i>). Second, the static table on tile 7 uses decimal GB (10<sup>9</sup> bytes), whereas the Llama-3.1 bar charts at the bottom of tile 7 and the recomputation chart on tile 8 divide by 2<sup>30</sup> (binary GiB) despite labeling the axis "GB memory". Third, the paragraph right below the activation equation on tile 7 writes that activation memory "scales linearly with both the sequence length and batch size", whereas the equation above it and the bar plots below it clearly scale linearly with <i>bs</i> and <strong>quadratically</strong> with <i>seq</i> once the attention term dominates.</p>
+  </div>
+
+  <h3>Activation memory and quadratic sequence explosion</h3>
+  <p>Unlike weights and optimizer states, activation memory depends directly on the input batch size <i>bs</i> and sequence length <i>seq</i>. Following Korthikanti et al. (2022) (cited on tile 7), the total BF16/FP16 activation footprint across all <i>L</i> Transformer layers without recomputation is:</p>
+
+  <p class="eq"><i>m</i><sub>act</sub> = <i>L</i> · <i>seq</i> · <i>bs</i> · <i>h</i> · (34 + <span class="fr"><span>5 · <i>n</i><sub>heads</sub> · <i>seq</i></span><span><i>h</i></span></span>) <span class="no">(tile 7)</span></p>
+  <p class="eq"><i>m</i><sub>act</sub> = <i>L</i>·<i>bs</i>·(34<i>h</i>·<i>seq</i> + 5<i>n</i><sub>heads</sub>·<i>seq</i><sup>2</sup>)</p>
+
+  <p>The linear coefficient <strong>34</strong> accounts for BF16/FP16 inputs saved for linear projections, LayerNorms, MLP activations, and 1-byte dropout masks (each scaled by <i>s</i>·<i>b</i>·<i>h</i>). The quadratic coefficient <strong>5·<i>n</i><sub>heads</sub>·<i>seq</i>/<i>h</i></strong> comes directly from self-attention: storing the (<i>b</i>, <i>n</i><sub>heads</sub>, <i>seq</i>, <i>seq</i>) softmax output (2 bytes), the attention dropout mask (1 byte), and the dropped-out weights that multiply <i>V</i> (2 bytes). The scores before the softmax are not kept, because the softmax derivative needs only its output. Setting the two terms equal reveals a sharp crossover sequence length <i>s</i><sup>*</sup> that depends only on the per-head dimension <i>d</i><sub>head</sub> = <i>h</i> / <i>n</i><sub>heads</sub>:</p>
+
+  <p class="eq"><i>s</i><sup>*</sup> = <span class="fr"><span>34<i>h</i></span><span>5<i>n</i><sub>heads</sub></span></span> = 6.8 · <i>d</i><sub>head</sub></p>
+
+  <p>For Llama-3.1-8B, 70B, 405B, and GPT-3-175B, every model has <i>d</i><sub>head</sub> = 128, so <i>s</i><sup>*</sup> = <strong>870.4 tokens</strong>. For Llama-3.2-1B (<i>h</i> = 2048, <i>n</i><sub>heads</sub> = 32, <i>d</i><sub>head</sub> = 64), the crossover drops in half to <strong>435.2 tokens</strong>. Tile 9 adds that long sequences weigh more on smaller models. That holds even at equal <i>d</i><sub>head</sub>: static memory grows as <i>Lh</i><sup>2</sup> and the attention term as <i>L</i>·<i>n</i><sub>heads</sub>·<i>seq</i><sup>2</sup>, so their ratio is proportional to <i>seq</i><sup>2</sup>/(<i>d</i><sub>head</sub>·<i>h</i>) and rises as <i>h</i> shrinks. Doubling <i>seq</i> always quadruples the attention term; past <i>s</i><sup>*</sup> that term is the larger one.</p>
+
+  <figure id="s-act-quad" class="wide">
+    <figcaption><b>Scene 5</b>Quadratic activation explosion in Llama-3.1-8B from 1k to 16k tokens</figcaption>
+  </figure>
+
+  <p>In full FP32 training, every 2-byte float activation doubles to 4 bytes while the 1-byte dropout masks stay 1 byte, turning the Korthikanti formula into <i>L</i>·<i>s</i>·<i>b</i>·<i>h</i>·(66 + 9<i>a</i><i>s</i>/<i>h</i>) (and full layer checkpoints into 4<i>L</i><i>s</i><i>b</i><i>h</i>), which explains why BF16 mixed precision roughly halves activation memory even when static 16<i>N</i> memory is unchanged. Toggle between FP32 and BF16 in the explorer below to inspect both regimes.</p>
+
+  <figure id="w-mem-budget" class="widget wide">
+    <figcaption><b>Explore</b>Single-GPU Transformer memory budget and H100 80 GiB OOM explorer</figcaption>
+  </figure>
+
+  <h3>Implementation example</h3>
+  <p>The listing below implements the exact non-GLU parameter count, static memory breakdown (16<i>N</i> and 20<i>N</i>), and Korthikanti activation equations under none, selective, and full recomputation.</p>
+  <p class="listing-cap"><b>Listing 1</b>Analytical Transformer static and activation memory model (<code>code/ch01_examples.py#mem_model</code>)</p>
+  <pre class="listing" data-lang="py" data-src="code/ch01_examples.py#mem_model">def transformer_params_non_glu(L: int, h: int, v: int) -&gt; int:
+    """Non-GLU Transformer parameter count (playbook tile 6, no fixed pos emb)."""
+    return h * v + L * (12 * h * h + 13 * h) + 2 * h
+
+
+def static_memory_bytes(num_params: int, mode: str = "bf16_16n") -&gt; dict[str, int]:
+    """Static training memory in bytes per GPU for AdamW (playbook tiles 6-7)."""
+    if mode == "fp32_16n":
+        return {"params": 4 * num_params, "grads": 4 * num_params,
+                "master": 0, "opt": 8 * num_params}
+    if mode == "bf16_16n":
+        return {"params": 2 * num_params, "grads": 2 * num_params,
+                "master": 4 * num_params, "opt": 8 * num_params}
+    if mode == "bf16_20n":
+        # BF16 weights + BF16 grads + FP32 master weights + FP32 grad acc + FP32 Adam m,v
+        return {"params": 2 * num_params, "grads": 6 * num_params,
+                "master": 4 * num_params, "opt": 8 * num_params}
+    raise ValueError(f"Unknown precision mode: {mode}")
+
+
+def activation_memory_bytes(
+    L: int, h: int, n_heads: int, seq: int, mbs: int, recompute: str = "none"
+) -&gt; dict[str, float]:
+    """BF16/FP16 activation memory from Korthikanti et al. (2022), playbook tiles 7-8.
+
+    Returns linear (34 * s*b*h), quadratic attention (5 * a*s^2*b), and total bytes.
+    """
+    lin = float(L * seq * mbs * h * 34)
+    quad = float(L * seq * mbs * 5 * n_heads * seq)
+    if recompute == "none":
+        return {"linear": lin, "quadratic": quad, "total": lin + quad}
+    if recompute == "selective":
+        # Discard the O(s^2) softmax output, dropout mask and dropped-out weights; keep 34*s*b*h linear ones
+        return {"linear": lin, "quadratic": 0.0, "total": lin}
+    if recompute == "full":
+        # Store only BF16 layer input hidden state (2 bytes * s * b * h per layer)
+        ckpt = float(L * seq * mbs * h * 2)
+        return {"linear": ckpt, "quadratic": 0.0, "total": ckpt}
+    raise ValueError(f"Unknown recompute mode: {recompute}")</pre>
+  <p>Running <code>code/ch01_examples.py</code> on Apple M3 Max reproduces every entry of the tile 7 table (16/20, 112/140, 1120/1400, 6480/8100 GB) and yields 1,348.00 GiB of activations for Llama-3.1-8B at <i>seq</i> = 16,384, <i>mbs</i> = 1 (68.00 GiB linear plus 1,280.00 GiB quadratic). In production codebases, the real engineering subtlety is that Korthikanti's formula assumes vanilla multi-head attention with dropout and standard LayerNorms; GQA, fused FlashAttention kernels, SwiGLU 3-matrix MLPs, and PyTorch allocator fragmentation shift exact HBM numbers by 5–20%, so practitioners pair this analytical model with a live 2-step memory snapshot.</p>
+</section>
+
+<section id="s4">
+  <h2><span class="sec">4 · tiles 8–9</span>Activation recomputation</h2>
+  <p><strong>Activation recomputation</strong> (also called gradient checkpointing or rematerialization) tames activation memory by discarding selected intermediate tensors during the forward pass and recomputing them on the fly during the backward pass from nearby saved checkpoints. Two strategies define the design spectrum on tile 8:</p>
+  <ul>
+    <li><strong>Full recomputation</strong> checkpoints only the input hidden state entering each Transformer layer (2·<i>s</i>·<i>b</i>·<i>h</i> bytes in BF16 per layer, reducing activations to 2<i>L</i><i>s</i><i>b</i><i>h</i>). During backward, every layer re-runs its forward pass before differentiating, adding one full forward pass (2<i>N</i><i>T</i> FLOPs on top of 6<i>N</i><i>T</i>, a <strong>33.3%</strong> FLOP increase, matching the playbook's 30–40% runtime overhead).</li>
+    <li><strong>Selective recomputation</strong> (Korthikanti et al., 2022) exploits the asymmetry between memory and FLOPs inside a Transformer layer. The softmax output, the dropout mask, and the dropped-out attention weights account for 5<i>n</i><sub>heads</sub><i>s</i><sup>2</sup><i>b</i> bytes yet require very few FLOPs to recompute compared to dense linear projections and MLPs. Discarding only attention intermediates eliminates the quadratic term while keeping the 34<i>s</i><i>b</i><i>h</i> linear checkpoints. On GPT-3 175B at <i>seq</i> = 2,048, the quadratic term is 5 × 96 × 2048 / 12288 = 80 out of 34 + 80 = 114, yielding an exact <strong>70.2%</strong> activation memory reduction at only <strong>2.7%</strong> compute cost (tile 8).</li>
+  </ul>
+
+  <p>The 2.7% belongs to that model at that length. Rerunning <i>QK</i><sup>T</sup> and the product with <i>V</i> costs 4<i>bs</i><sup>2</sup><i>h</i> FLOPs per layer, against 72<i>bsh</i><sup>2</sup> + 12<i>bs</i><sup>2</sup><i>h</i> for the whole training step of a non-GLU layer, so the overhead grows with <i>s</i>/<i>h</i>. By this count Llama-3.1-8B pays <strong>4.8%</strong> at 4,096 tokens, <strong>8.3%</strong> at 8,192 and <strong>13.3%</strong> at 16,384. The same count gives 0.9% for GPT-3. Korthikanti et al. print 2.7% because their Appendix A approximates the overhead as <i>s</i>/(6<i>h</i>), three times what the operations it lists add up to.</p>
+
+  <p>One more allowance is needed when you budget memory. The checkpoint totals count only what survives the forward pass. During backward, the layer being recomputed holds its full set of activations again. For Llama-3.1-8B at 8,192 tokens that is 354 / 32 = 11 GiB on top of the 2 GiB of checkpoints, so the peak under full recomputation is near 13 GiB.</p>
+
+  <figure id="s-recompute" class="wide">
+    <figcaption><b>Scene 6</b>No recomputation versus full and selective checkpointing across layers and real PyTorch measurements</figcaption>
+  </figure>
+
+  <p>Modern training stacks get selective recomputation automatically whenever they use <strong>FlashAttention</strong> (covered in Chapter 7): FlashAttention avoids writing the <i>O</i>(<i>s</i><sup>2</sup>) attention matrix to HBM during forward and recomputes attention tiles inside fast on-chip SRAM during backward. Because GPU HBM bandwidth is far scarcer than Tensor Core FLOPs, dropping those HBM reads and writes often makes each step <em>faster</em> in wall-clock time while slashing memory.</p>
+
+  <div class="tablewrap"><table class="data">
+    <thead>
+      <tr>
+        <th>Seq length <i>s</i></th>
+        <th>None (MB)</th>
+        <th>Selective (MB)</th>
+        <th>Selective cut</th>
+        <th>Full (MB)</th>
+        <th>Full cut</th>
+        <th>Max grad diff</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr><td>64</td><td>5.399</td><td>4.334</td><td>−19.7%</td><td>0.393</td><td>−92.7%</td><td>0.00e+00</td></tr>
+      <tr><td>128</td><td>12.927</td><td>8.667</td><td>−33.0%</td><td>0.786</td><td>−93.9%</td><td>0.00e+00</td></tr>
+      <tr><td>256</td><td>34.374</td><td>17.334</td><td>−49.6%</td><td>1.573</td><td>−95.4%</td><td>0.00e+00</td></tr>
+      <tr><td>512</td><td>102.826</td><td>34.669</td><td>−66.3%</td><td>3.146</td><td>−96.9%</td><td>0.00e+00</td></tr>
+    </tbody>
+  </table></div>
+  <p class="src">Measured locally on Apple M3 Max CPU (PyTorch 2.15.0, 4-layer causal Transformer, <i>h</i> = 128, <i>n</i><sub>heads</sub> = 8, <i>mbs</i> = 2) via <code>torch.autograd.graph.saved_tensors_hooks</code> using exact retained storage sizes (<code>untyped_storage().nbytes()</code>) in <code>checks/ch01_checks.py</code>. Doubling <i>s</i> from 256 to 512 scales dropped attention storage by an exact 4.000×.</p>
+
+  <h3>HFU versus MFU: measuring true training progress</h3>
+  <p>Recomputation creates a classic benchmarking trap explained on tile 9. If you count every floating-point operation the accelerator executes, including recomputed forward passes, and divide by step duration and peak hardware FLOPS, you get <strong>Hardware FLOPS Utilization (HFU)</strong>. If you count only the required forward and backward model FLOPs (6<i>N</i><i>T</i>, excluding recomputation), you get <strong>Model FLOPS Utilization (MFU)</strong>:</p>
+
+  <p class="eq">MFU = <span class="fr"><span>6<i>N</i><i>T</i></span><span><i>t</i><sub>step</sub> · <i>F</i><sub>peak</sub></span></span>, &nbsp; HFU = (1 + <i>r</i>) · MFU <span class="no">(tile 9)</span></p>
+
+  <p>Here <i>r</i> is the recomputation FLOP overhead fraction (0 for none, 0.027 for selective on GPT-3 at 2,048 tokens and more when <i>s</i>/<i>h</i> is larger, and 1/3 for full recomputation). Because of the (1 + <i>r</i>) factor, enabling full recomputation can push HFU <em>upward</em> while making end-to-end training <em>slower</em> (lower MFU). When comparing clusters, accelerators, or training recipes, MFU (and tokens per second) measures how fast the model trains on its data, rewarding hardware with enough memory to skip redundant passes. The step times in Scene 7 are invented to show the effect; only the two identities are exact.</p>
+
+  <figure id="s-hfu-mfu" class="wide">
+    <figcaption><b>Scene 7</b>HFU versus MFU across no recomputation, selective FlashAttention, and full checkpointing</figcaption>
+  </figure>
+
+  <h3>Implementation example</h3>
+  <p>The listing below instruments a 4-layer causal Transformer with <code>torch.utils.checkpoint.checkpoint(..., use_reentrant=False)</code> and <code>saved_tensors_hooks</code> to compare none, selective (attention-core only), and full block checkpointing.</p>
+  <p class="listing-cap"><b>Listing 2</b>Selective and full recomputation with PyTorch saved-tensor byte hooks (<code>code/ch01_examples.py#recompute</code>)</p>
+  <pre class="listing" data-lang="py" data-src="code/ch01_examples.py#recompute">class ToyAttention(nn.Module):
+    """Causal multi-head self-attention that builds the QK^T scores and the softmax output explicitly."""
+
+    def __init__(self, h: int, n_heads: int):
+        super().__init__()
+        assert h % n_heads == 0
+        self.h = h
+        self.n_heads = n_heads
+        self.d_head = h // n_heads
+        self.qkv = nn.Linear(h, 3 * h)
+        self.proj = nn.Linear(h, h)
+
+    def attn_core(self, q: torch.Tensor, k: torch.Tensor, v: torch.Tensor) -&gt; torch.Tensor:
+        # Materializes (b, a, s, s) scores and probabilities; autograd keeps the probabilities
+        b, a, s, d = q.shape
+        scores = torch.matmul(q, k.transpose(-2, -1)) * (1.0 / math.sqrt(d))
+        mask = torch.triu(torch.ones(s, s, device=q.device, dtype=torch.bool), diagonal=1)
+        scores = scores.masked_fill(mask, float("-inf"))
+        probs = F.softmax(scores, dim=-1)
+        out = torch.matmul(probs, v)
+        return out.transpose(1, 2).contiguous().view(b, s, self.h)
+
+    def forward(self, x: torch.Tensor, selective: bool = False) -&gt; torch.Tensor:
+        b, s, _ = x.shape
+        q, k, v = self.qkv(x).chunk(3, dim=-1)
+        q = q.view(b, s, self.n_heads, self.d_head).transpose(1, 2)
+        k = k.view(b, s, self.n_heads, self.d_head).transpose(1, 2)
+        v = v.view(b, s, self.n_heads, self.d_head).transpose(1, 2)
+        if selective:
+            ctx = checkpoint(self.attn_core, q, k, v, use_reentrant=False)
+        else:
+            ctx = self.attn_core(q, k, v)
+        return self.proj(ctx)
+
+
+class ToyBlock(nn.Module):
+    """Pre-norm Transformer block supporting none, selective, and full recomputation."""
+
+    def __init__(self, h: int, n_heads: int):
+        super().__init__()
+        self.ln1 = nn.LayerNorm(h)
+        self.attn = ToyAttention(h, n_heads)
+        self.ln2 = nn.LayerNorm(h)
+        self.fc1 = nn.Linear(h, 4 * h)
+        self.fc2 = nn.Linear(4 * h, h)
+
+    def forward_body(self, x: torch.Tensor, selective: bool = False) -&gt; torch.Tensor:
+        x = x + self.attn(self.ln1(x), selective=selective)
+        x = x + self.fc2(F.gelu(self.fc1(self.ln2(x))))
+        return x
+
+    def forward(self, x: torch.Tensor, mode: str = "none") -&gt; torch.Tensor:
+        if mode == "full":
+            return checkpoint(self.forward_body, x, False, use_reentrant=False)
+        return self.forward_body(x, selective=(mode == "selective"))
+
+
+def measure_saved_activations(
+    model: nn.Module, x: torch.Tensor, target: torch.Tensor, mode: str
+) -&gt; tuple[int, int, dict[str, torch.Tensor]]:
+    """Run forward + backward while recording unique non-parameter tensors saved by autograd."""
+    param_ptrs = {p.untyped_storage().data_ptr() for p in model.parameters()}
+    saved_bytes: dict[int, int] = {}
+
+    def pack(tensor: torch.Tensor) -&gt; torch.Tensor:
+        ptr = tensor.untyped_storage().data_ptr()
+        if ptr not in param_ptrs:
+            # Record full retained storage size so chunked q/k/v views are not undercounted
+            saved_bytes[ptr] = tensor.untyped_storage().nbytes()
+        return tensor
+
+    model.zero_grad(set_to_none=True)
+    with saved_tensors_hooks(pack, lambda t: t):
+        out = x
+        for blk in model:
+            out = blk(out, mode=mode)
+        loss = F.mse_loss(out, target)
+    loss.backward()
+    grads = {name: p.grad.detach().clone() for name, p in model.named_parameters()}
+    return sum(saved_bytes.values()), len(saved_bytes), grads</pre>
+  <p>In real LLM training, the tricky engineering details are random-number state preservation (dropout masks must be replayed deterministically during recomputation, which PyTorch handles via <code>preserve_rng_state=True</code>) and choosing <code>use_reentrant=False</code> so autograd hooks, DDP/FSDP backward hooks, and partial-graph checkpointing compose without silent gradient bugs.</p>
+</section>
+
+<section id="s5">
+  <h2><span class="sec">5 · tiles 9–10</span>Gradient accumulation and the PyTorch profiler</h2>
+  <p>Activation recomputation eliminates quadratic sequence blow-up, yet activations still scale linearly with micro-batch size. To reach multi-million-token global batch sizes without overflowing HBM, <strong>gradient accumulation</strong> splits one global batch of <i>gbs</i> sequences into <i>grad_acc</i> smaller micro-batches of size <i>mbs</i>:</p>
+
+  <p class="eq"><i>gbs</i> = <i>mbs</i> × <i>grad_acc</i>, &nbsp; <i>bst</i> = <i>gbs</i> × <i>seq</i> <span class="no">(tile 9)</span></p>
+
+  <p>For each micro-batch <i>k</i> = 1, …, <i>K</i> (where <i>K</i> = <i>grad_acc</i>), the GPU runs a forward and backward pass, adds the resulting parameter gradients into a persistent gradient buffer, and frees that micro-batch's activations before starting the next micro-batch. Dividing each micro-batch loss by <i>K</i> before calling <code>backward()</code> ensures that the accumulated buffer equals the exact arithmetic mean gradient over the full global batch:</p>
+
+  <p class="eq">∇<sub><i>θ</i></sub> <span class="fr"><span>1</span><span><i>gbs</i></span></span> Σ<sub><i>i</i>=1</sub><sup><i>gbs</i></sup> ℓ<sub><i>i</i></sub>(<i>θ</i>) = <span class="fr"><span>1</span><span><i>K</i></span></span> Σ<sub><i>k</i>=1</sub><sup><i>K</i></sup> ∇<sub><i>θ</i></sub> <span class="fr"><span>1</span><span><i>mbs</i></span></span> Σ<sub><i>j</i>∈<i>B</i><sub><i>k</i></sub></sub> ℓ<sub><i>j</i></sub>(<i>θ</i>)</p>
+
+  <figure id="s-grad-acc" class="wide">
+    <figcaption><b>Scene 8</b>Gradient accumulation loop, persistent gradient buffers, and verified equivalence pitfalls</figcaption>
+  </figure>
+
+  <p>Three practical subtleties matter immediately in code. First, as the margin note on tile 10 points out, gradient accumulation requires a <strong>persistent gradient buffer</strong> throughout all <i>K</i> micro-batches, whereas single-micro-batch training can overlap gradient creation with activation freeing. Second, exact mathematical equivalence holds for per-token normalizers (LayerNorm, RMSNorm) when every micro-batch averages over the same number of loss terms (padded batches with unequal token counts must be weighted by their counts), verified in <code>checks/ch01_checks.py</code> to <strong>2.24 × 10<sup>−8</sup></strong> across <i>K</i> = 2, 4, 8, but breaks dramatically under cross-sample BatchNorm (where <i>K</i> = 4 produces a <strong>93.01%</strong> relative gradient mismatch on our test network because micro-batch mean and variance differ from full-batch statistics). Third, forgetting to divide by <i>K</i> inflates gradient norms by exactly <i>K</i>×. AdamW alone hides the mistake, since <i>m</i>/√<i>v</i> does not change when every gradient is scaled by <i>K</i>; gradient clipping, SGD, and Adam with L2 regularization do not.</p>
+
+  <p>Above all, gradient accumulation has no free lunch: executing <i>K</i> micro-batches sequentially multiplies step wall-clock time by roughly <i>K</i>. Yet because those <i>K</i> micro-batches are completely independent forward/backward computations, running them in parallel across <i>K</i> GPUs yields <strong>Data Parallelism</strong> (Chapter 2).</p>
+
+  <figure id="w-grad-acc-lab" class="widget wide">
+    <figcaption><b>Explore</b>Gradient accumulation and recomputation trade-off lab</figcaption>
+  </figure>
+
+  <h3>Profiling GPU compute and communication</h3>
+  <p>Before scaling across multiple GPUs, tile 10 introduces <strong>PyTorch's built-in profiler</strong> (<code>torch.profiler.profile</code>). A Chrome/TensorBoard trace places CPU threads above GPU CUDA streams on a shared time axis, letting you verify four things immediately: whether the CPU launches kernels asynchronously fast enough to keep the GPU queue non-empty, whether compute kernels (e.g., stream 7) overlap with NCCL collective streams (e.g., streams 32 and 40), where exposed GPU idle gaps occur, and when host-device transfers or allocator calls stall the pipeline.</p>
+
+  <figure id="s-profiler" class="wide">
+    <figcaption><b>Scene 9</b>PyTorch profiler trace anatomy: asynchronous CPU launch, stream overlap, and idle stalls</figcaption>
+  </figure>
+
+  <p>Always configure a schedule such as <code>torch.profiler.schedule(wait=1, warmup=1, active=3)</code> so the trace skips the noisy Step-1 caching-allocator and JIT warmup phase and captures steady-state training. On our local Apple M3 Max CPU smoke test (<code>code/ch01_examples.py</code>, <code>active=2</code>, saved in <code>data/ch01-examples-2026-12-20.txt</code>), the identical schedule API records steady-state operator breakdown cleanly (top ops: <code>ProfilerStep*</code> at 643.9 µs self CPU, <code>Optimizer.step#AdamW.step</code> at 246.9 µs, and <code>aten::linear</code> at 199.4 µs), whereas multi-stream CUDA/NCCL overlap requires an NVIDIA GPU cluster trace as depicted on tile 10.</p>
+
+  <h3>Implementation example</h3>
+  <p>The listing below verifies exact gradient and post-AdamW weight parity between full-batch execution and <i>K</i>-step gradient accumulation, while exposing the <i>K</i>× gradient norm bug when loss scaling is omitted.</p>
+  <p class="listing-cap"><b>Listing 3</b>Gradient accumulation parity check against full-batch AdamW (<code>code/ch01_examples.py#grad_acc</code>)</p>
+  <pre class="listing" data-lang="py" data-src="code/ch01_examples.py#grad_acc">def run_full_batch_step(
+    model: nn.Module, x: torch.Tensor, y: torch.Tensor, lr: float = 1e-3
+) -&gt; tuple[dict[str, torch.Tensor], dict[str, torch.Tensor]]:
+    """Reference single-step forward + backward + AdamW update on full batch GBS."""
+    opt = torch.optim.AdamW(model.parameters(), lr=lr)
+    opt.zero_grad(set_to_none=True)
+    loss = F.mse_loss(model(x), y)
+    loss.backward()
+    grads = {n: p.grad.detach().clone() for n, p in model.named_parameters()}
+    opt.step()
+    weights = {n: p.detach().clone() for n, p in model.named_parameters()}
+    return grads, weights
+
+
+def run_grad_acc_step(
+    model: nn.Module,
+    x: torch.Tensor,
+    y: torch.Tensor,
+    grad_acc: int,
+    lr: float = 1e-3,
+    scale_loss: bool = True,
+) -&gt; tuple[dict[str, torch.Tensor], dict[str, torch.Tensor]]:
+    """Split GBS into grad_acc micro-batches; scale each loss by 1/grad_acc for exact parity."""
+    opt = torch.optim.AdamW(model.parameters(), lr=lr)
+    opt.zero_grad(set_to_none=True)
+    mbs = x.shape[0] // grad_acc
+    assert x.shape[0] == mbs * grad_acc
+    for k in range(grad_acc):
+        xk = x[k * mbs : (k + 1) * mbs]
+        yk = y[k * mbs : (k + 1) * mbs]
+        loss = F.mse_loss(model(xk), yk)
+        if scale_loss:
+            loss = loss / grad_acc
+        loss.backward()  # Gradients persist and accumulate in p.grad across micro-batches
+    grads = {n: p.grad.detach().clone() for n, p in model.named_parameters()}
+    opt.step()
+    weights = {n: p.detach().clone() for n, p in model.named_parameters()}
+    return grads, weights</pre>
+  <p>In distributed runs (Chapter 2), an additional engineering hazard appears when combining gradient accumulation with DDP: calling <code>backward()</code> inside the loop without a <code>model.no_sync()</code> context on the first <i>K</i> − 1 micro-batches synchronizes all gradients <i>K</i> times instead of once, on the final micro-batch, so <i>K</i> − 1 rounds of AllReduce are wasted.</p>
+</section>
+
+<section id="since">
+  <h2><span class="sec">Beyond the book · December 2026</span>Since the book</h2>
+  <p>The playbook was published in February 2025, and its single-GPU memory equations remain the exact foundation of modern LLM training. Three surrounding capabilities have matured since publication:</p>
+  <ul>
+    <li><strong>PyTorch Selective Activation Checkpointing (SAC)</strong>: Beyond manually wrapping attention modules in <code>checkpoint()</code> as in Listing 2, PyTorch 2.x exposes policy-based selective checkpointing (<code>torch.utils.checkpoint.create_selective_checkpoint_contexts</code>) so compilers and frameworks like TorchTitan can choose per-op save-versus-recompute policies automatically without rewriting model classes (TorchTitan and PyTorch SAC updates, 2024–2025, from memory, not checked).</li>
+    <li><strong>FlashAttention-3 and hardware-fused attention</strong>: On Hopper H100 GPUs, FlashAttention-3 (Shah et al., 2024, from memory, not checked) overlaps asynchronous TMA loads with WGMMA tensor-core warpgroups and supports FP8 attention, further widening the MFU advantage of selective SRAM recomputation over naive materialized attention.</li>
+    <li><strong>Low-precision optimizer states and FP8/FP4 activations</strong>: FP8 pretraining recipes (such as DeepSeek-V3's tilewise FP8 scaling, covered in Chapter 8) and Blackwell B200/GB200 NVFP4 tensor cores (2025, from memory, not checked) cut activation and GEMM operand bytes further, though the 16<i>N</i>/20<i>N</i> static AdamW bottleneck still drives ZeRO/FSDP and multi-GPU sharding.</li>
+  </ul>
+</section>
+
+<section id="recap">
+  <h2><span class="sec">Recap</span>What this chapter establishes</h2>
+  <ul>
+    <li><strong>Static training memory</strong> for AdamW totals <strong>16<i>N</i> bytes</strong> in FP32 or BF16 mixed precision (2<i>N</i> weights + 2<i>N</i> grads + 4<i>N</i> FP32 master weights + 8<i>N</i> FP32 momentum/variance), rising to <strong>20<i>N</i> bytes</strong> when accumulating gradients in FP32. Because AdamW creates its 8<i>N</i> state tensors lazily after the first optimizer step, memory fit must always be verified across at least two steps.</li>
+    <li><strong>Non-GLU parameter count</strong> is <i>N</i> = <i>h</i><i>v</i> + <i>L</i>(12<i>h</i><sup>2</sup> + 13<i>h</i>) + 2<i>h</i> (no fixed positional embeddings; GLU/SwiGLU models raise the per-layer coefficient toward 16<i>h</i><sup>2</sup>). Static states alone exceed 80 GiB of HBM above 5.4B parameters at 16<i>N</i>, or 4.3B at 20<i>N</i>.</li>
+    <li><strong>BF16/FP16 activation memory</strong> follows <i>m</i><sub>act</sub> = <i>L</i>·<i>s</i>·<i>b</i>·<i>h</i>·(34 + 5<i>a</i><i>s</i>/<i>h</i>), crossing from linear to quadratic dominance at <i>s</i><sup>*</sup> = 6.8·<i>d</i><sub>head</sub> (870 tokens for <i>d</i><sub>head</sub> = 128; 435 tokens for <i>d</i><sub>head</sub> = 64).</li>
+    <li><strong>Selective recomputation</strong> (and FlashAttention) eliminates the 5<i>a</i><i>s</i><sup>2</sup><i>b</i> attention term for a small FLOP cost that grows with <i>s</i>/<i>h</i> (2.7% on GPT-3 175B at 2,048 tokens, cutting activations 70.2%; about 8% on Llama-3.1-8B at 8,192), whereas <strong>full recomputation</strong> shrinks activations to 2<i>L</i><i>s</i><i>b</i><i>h</i> at +33.3% FLOPs. Always judge performance by <strong>MFU</strong> rather than <strong>HFU = (1 + <i>r</i>)·MFU</strong>.</li>
+    <li><strong>Gradient accumulation</strong> (<i>gbs</i> = <i>mbs</i> × <i>grad_acc</i>) keeps peak activations constant at 1× <i>mbs</i> and reproduces exact full-batch gradients under LayerNorm/RMSNorm when losses are divided by <i>grad_acc</i>, at the cost of a persistent gradient buffer and <i>K</i>× serial step time.</li>
+  </ul>
+</section>
+
+<section id="selfchecks">
+  <h2><span class="sec">Companion self-checks</span>Companion self-checks (the playbook has no end-of-chapter exercises)</h2>
+  <p>Tazi et al. (2025) include no numbered end-of-chapter exercises. The three worked self-checks below test every single-GPU memory, recomputation, and gradient accumulation mechanism from tiles 1–10. Work each problem by hand (or with the interactive explorers above) before opening its folded answer.</p>
+
+  <article class="ex" id="ex1">
+    <h3><span class="num">Self-Check 1</span><span>Diagnosing a Step-2 OOM on an 80 GiB H100</span><span class="where">Section 3 · tiles 5–7</span></h3>
+    <p class="q">You launch mixed-precision BF16 AdamW training of a 5.0B-parameter Transformer on a single 80 GiB H100 GPU. Forward activations for your micro-batch occupy 11.0 GiB, CUDA kernel context takes 1.5 GiB, and gradients are held in a persistent BF16 buffer. Use the <a href="#s-mem-trace">Step-1 vs Step-2 memory trace</a> and <a href="#w-mem-budget">Memory Budget Explorer</a> to determine: (a) peak HBM usage during Step 1 before the first <code>optimizer.step()</code>; (b) peak HBM usage during Step 2 under standard 16<i>N</i> mixed precision; and (c) how static memory changes if your training framework switches to 20<i>N</i> with FP32 gradient accumulation. Explain why Step 1 succeeds while Step 2 crashes.</p>
+    <details class="answer">
+      <summary>Show the worked answer</summary>
+      <div>
+        <p><strong>Setup and unit convention.</strong> Because an H100's 80 GiB HBM capacity is measured in binary gibibytes (1 GiB = 2<sup>30</sup> = 1,073,741,824 bytes), we convert every <i>k</i>·<i>N</i> byte count using <i>N</i> = 5.0 × 10<sup>9</sup> parameters divided by 2<sup>30</sup>. One byte per parameter equals 5.0 × 10<sup>9</sup> / 2<sup>30</sup> ≈ 4.65661 GiB.</p>
+        <p><strong>Part (a): Step-1 peak memory before the first optimizer step.</strong> During Step 1, PyTorch holds the BF16 model weights (2<i>N</i> = 9.31 GiB), the FP32 master weight copy (4<i>N</i> = 18.63 GiB), and the persistent BF16 gradient buffer (2<i>N</i> = 9.31 GiB), totaling 8<i>N</i> = 37.25 GiB of model tensors. Crucially, PyTorch's <code>AdamW</code> allocates its FP32 momentum (<i>m</i>) and variance (<i>v</i>) buffers lazily on the first call to <code>optimizer.step()</code>, so optimizer state occupies 0 GiB during Step 1 forward and backward. Adding 11.00 GiB of activations and 1.50 GiB of CUDA kernel context gives:</p>
+        <p class="eq">Peak<sub>Step 1</sub> = 37.25 + 11.00 + 1.50 = 49.75 GiB ≤ 80 GiB</p>
+        <p>Step 1 therefore reaches the end of its backward pass with 30.25 GiB to spare. The optimizer step that follows uses most of that: with the activations freed, memory settles at 74.51 + 1.50 = 76.01 GiB, which still fits, so Step 1 completes.</p>
+        <p><strong>Part (b): Step-2 peak under 16<i>N</i> mixed precision.</strong> At the end of Step 1, <code>optimizer.step()</code> allocates FP32 <i>m</i> (4<i>N</i> = 18.63 GiB) and FP32 <i>v</i> (4<i>N</i> = 18.63 GiB), adding 8<i>N</i> = 37.25 GiB permanently to HBM. Static tensors now total 16<i>N</i> = 74.51 GiB (80.0 GB decimal). When Step 2 runs its forward pass and rebuilds 11.00 GiB of activations on top of the static states and CUDA context, total memory reaches:</p>
+        <p class="eq">Peak<sub>Step 2 (16<i>N</i>)</sub> = 74.51 + 11.00 + 1.50 = 87.01 GiB &gt; 80 GiB</p>
+        <p>The run overflows HBM by 7.01 GiB and crashes mid-forward on Step 2, explaining the classic Step-2 OOM trap verified in <code>checks/ch01_checks.py</code>. The room left for activations is 80 − 76.01 = 3.99 GiB, so recomputation or a smaller micro-batch must bring them below that.</p>
+        <p><strong>Part (c): Switching to 20<i>N</i> with FP32 gradient accumulation.</strong> Adding a 4<i>N</i> FP32 gradient accumulation buffer adds another 18.63 GiB, pushing static memory alone to 20<i>N</i> = 93.13 GiB (100.0 GB decimal) and total Step-2 demand to 105.63 GiB. Once static memory alone exceeds 80 GiB, neither recomputation nor gradient accumulation can fit the model on a single GPU; multi-GPU sharding (ZeRO/FSDP, TP, or PP) becomes mandatory.</p>
+      </div>
+    </details>
+  </article>
+
+  <article class="ex" id="ex2">
+    <h3><span class="num">Self-Check 2</span><span>Sequence crossover, selective savings, and the HFU/MFU paradox</span><span class="where">Sections 3–4 · tiles 7–9</span></h3>
+    <p class="q">Consider Llama-3.1-70B (<i>L</i> = 80, <i>h</i> = 8192, <i>n</i><sub>heads</sub> = 64) at <i>seq</i> = 4,096 and <i>mbs</i> = 1 in BF16. Using <a href="#s-act-quad">Scene 5</a> and <a href="#s-hfu-mfu">Scene 7</a>: (a) compute the crossover sequence length <i>s</i><sup>*</sup> where quadratic attention activations equal linear activations; (b) compute exact BF16 activation memory in GiB under no recomputation, selective recomputation, and full recomputation, along with the percentage savings of each; and (c) suppose full recomputation achieves 52.0% HFU (<i>r</i> = 1/3) while selective recomputation achieves 44.0% HFU (<i>r</i> = 0.027). Which configuration actually trains faster, and by how many MFU percentage points?</p>
+    <details class="answer">
+      <summary>Show the worked answer</summary>
+      <div>
+        <p><strong>Part (a): Linear versus quadratic crossover length <i>s</i><sup>*</sup>.</strong> From Korthikanti's activation equation <i>m</i><sub>act</sub> = <i>L</i>·<i>s</i>·<i>b</i>·<i>h</i>·(34 + 5<i>a</i><i>s</i>/<i>h</i>), the linear term (34) equals the quadratic attention term (5<i>a</i><i>s</i>/<i>h</i>) when:</p>
+        <p class="eq"><i>s</i><sup>*</sup> = <span class="fr"><span>34 · 8192</span><span>5 · 64</span></span> = <span class="fr"><span>278,528</span><span>320</span></span> = 870.4 tokens</p>
+        <p>Because <i>h</i>/<i>a</i> = <i>d</i><sub>head</sub> = 128, the crossover <i>s</i><sup>*</sup> = 6.8 × 128 = 870.4 tokens is invariant across all models sharing 128-dimensional attention heads. At <i>seq</i> = 4,096, the sequence is 4.71× longer than <i>s</i><sup>*</sup>, so quadratic attention activations already outweigh the linear terms by nearly 5 to 1.</p>
+        <p><strong>Part (b): Exact activation memory in binary GiB.</strong> First compute the common factor <i>L</i>·<i>s</i>·<i>b</i>·<i>h</i> = 80 × 4096 × 1 × 8192 = 80 × 2<sup>12</sup> × 2<sup>13</sup> = 2.5 × 2<sup>30</sup> bytes = <strong>2.50 GiB</strong> exactly. Multiplying by the linear and quadratic per-layer byte factors gives:</p>
+        <p class="eq">Linear term = 34 × 2.50 GiB = 85.00 GiB</p>
+        <p class="eq">Quadratic = <span class="fr"><span>5 × 64 × 4096</span><span>8192</span></span> × 2.50 GiB = 400.00 GiB</p>
+        <p>Summing both gives <strong>485.00 GiB</strong> with no recomputation. Under <strong>selective recomputation</strong>, we discard the 400.00 GiB quadratic attention tensors and keep only the 85.00 GiB linear checkpoints, a saving of 400 / 485 = <strong>82.47%</strong>. Under <strong>full recomputation</strong>, we store only one BF16 input hidden state per layer (2 bytes × 2.50 GiB = <strong>5.00 GiB</strong>), a saving of 480 / 485 = <strong>98.97%</strong>. These are the bytes that survive the forward pass. In backward, one layer at a time also holds its recomputed tensors: 485 / 80 = 6.06 GiB under full recomputation, 400 / 80 = 5.00 GiB under selective, so the peaks to plan for are about 11.1 GiB and 90 GiB.</p>
+        <p><strong>Part (c): Comparing true training speed via MFU.</strong> Inverting HFU = (1 + <i>r</i>) · MFU yields MFU = HFU / (1 + <i>r</i>). For full recomputation (<i>r</i> = 1/3, so 1 + <i>r</i> = 4/3):</p>
+        <p class="eq">MFU<sub>full</sub> = <span class="fr"><span>52.0%</span><span>4/3</span></span> = 39.00%</p>
+        <p>For selective recomputation (<i>r</i> = 0.027, so 1 + <i>r</i> = 1.027):</p>
+        <p class="eq">MFU<sub>selective</sub> = <span class="fr"><span>44.0%</span><span>1.027</span></span> = 42.84%</p>
+        <p>Even though full recomputation reports an 8.0 percentage-point higher HFU (52.0% vs 44.0%), selective recomputation trains <strong>3.84 MFU percentage points faster</strong> (a 9.85% higher token throughput) because it avoids paying a 33.3% extra forward pass on every dense MLP and projection layer.</p>
+      </div>
+    </details>
+  </article>
+
+  <article class="ex" id="ex3">
+    <h3><span class="num">Self-Check 3</span><span>Gradient accumulation scaling, pitfalls, and equivalence limits</span><span class="where">Section 5 · tiles 9–10</span></h3>
+    <p class="q">A pretraining recipe targets a global batch size of <i>bst</i> = 4,194,304 tokens (2<sup>22</sup> tokens) at sequence length <i>seq</i> = 4,096. Your single GPU can fit at most <i>mbs</i> = 2 sequences in HBM. Using <a href="#s-grad-acc">Scene 8</a> and <a href="#w-grad-acc-lab">Widget 2</a>: (a) compute the required global batch size in sequences <i>gbs</i>, the accumulation step count <i>grad_acc</i>, and the factor by which peak activation memory drops compared to running the full batch at once; (b) explain mathematically what goes wrong if you omit <code>/ grad_acc</code> before <code>loss.backward()</code> under AdamW with gradient clipping; and (c) explain why exact gradient equivalence holds for Transformers using LayerNorm or RMSNorm yet fails for a network containing BatchNorm.</p>
+    <details class="answer">
+      <summary>Show the worked answer</summary>
+      <div>
+        <p><strong>Part (a): Batch splitting and activation memory reduction.</strong> Converting the token budget to input sequences gives:</p>
+        <p class="eq"><i>gbs</i> = <span class="fr"><span><i>bst</i></span><span><i>seq</i></span></span> = <span class="fr"><span>4,194,304</span><span>4,096</span></span> = 1,024 sequences</p>
+        <p>Since each forward/backward pass fits <i>mbs</i> = 2 sequences, the required number of sequential accumulation steps per optimizer update is:</p>
+        <p class="eq"><i>grad_acc</i> = <span class="fr"><span><i>gbs</i></span><span><i>mbs</i></span></span> = <span class="fr"><span>1,024</span><span>2</span></span> = 512 micro-batches</p>
+        <p>Because Korthikanti's activation memory is strictly linear in the active micro-batch size <i>mbs</i> (and each micro-batch frees its activations before the next begins), peak activation memory drops by exactly <strong>512×</strong> compared to a single full-batch forward pass of 1,024 sequences. Note that static weights, optimizer states, and the persistent gradient buffer do not shrink; only activation tensors shrink by 512×, while single-GPU step wall-clock stretches by roughly 512×.</p>
+        <p><strong>Part (b): Effect of omitting <code>/ grad_acc</code>.</strong> When each micro-batch loss uses mean reduction over <i>mbs</i> samples, summing <i>K</i> = 512 unscaled calls to <code>loss.backward()</code> produces <i>g</i><sub>bug</sub> = <i>K</i> · <i>g</i><sub>true</sub> = 512 · <i>g</i><sub>true</sub> (verified in <code>checks/ch01_checks.py</code> where the ratio is exact to 4 decimal places). One might think AdamW's scale-invariant ratio <i>m</i> / (√<i>v</i> + <i>ε</i>) cancels a constant factor <i>K</i>, and for plain AdamW that is nearly right: over 50 steps with <i>K</i> = 512, the final weights in our check differ by only 2 × 10<sup>−6</sup> of the distance traveled. The stabilizer <i>ε</i> counts for 512× less against √<i>v</i>, and decoupled weight decay is added outside the ratio, so its strength relative to the update is unchanged. Clipping is what breaks. With <code>clip_grad_norm_(1.0)</code>, a true norm of 0.01 becomes 5.12 and is cut to 1, so almost every step is clipped to the same norm. Large and small gradients then weigh equally in <i>m</i> and <i>v</i>, and the threshold no longer singles out spikes. Two optimizers are hurt even without clipping: SGD takes steps 512× too large, and Adam with L2 regularization, which adds <i>λ</i><i>θ</i> to the gradient before the ratio, loses almost all of its regularization (the same 50-step check moves its weights by 82% of the distance traveled).</p>
+        <p><strong>Part (c): LayerNorm/RMSNorm versus BatchNorm equivalence.</strong> Exact gradient accumulation relies on the global loss decomposing as an additive average of independent per-sample losses ℓ<sub><i>i</i></sub>(<i>θ</i>). LayerNorm and RMSNorm normalize across the hidden dimension of each individual token independently of all other sequences in the batch, so every micro-batch produces identical per-sample activations and gradients (verified to 2.24 × 10<sup>−8</sup> on Apple M3 Max). By contrast, BatchNorm computes mean and variance <em>across the batch dimension</em>: normalizing over <i>mbs</i> = 2 samples instead of 1,024 changes both the forward activations and the backward Jacobian coupling across samples, yielding a 93.01% gradient mismatch in our <i>K</i> = 4 PyTorch check.</p>
+      </div>
+    </details>
+  </article>
+</section>
+
+<footer class="end">
+  <p>Source: Nouamane Tazi, Ferdinand Mom, Haojun Zhao, Phuc Nguyen, Mohamed Mekkouri, Leandro von Werra, and Thomas Wolf, <i>The Ultra-Scale Playbook: Training LLMs on GPU Clusters</i> (Hugging Face, Feb 2025), Chapter 1 (tiles 1–10: high-level overview, single-GPU step, Transformer memory, activation recomputation, gradient accumulation, and PyTorch profiler). Analytical models and real PyTorch runs verified locally on Apple M3 Max arm64 CPU in <code>code/ch01_examples.py</code> (log <code>data/ch01-examples-2026-12-20.txt</code>) and <code>checks/ch01_checks.py</code> (log <code>data/ch01-checks-2026-12-20.txt</code>); H100 GPU capacities and multi-stream cluster traces are quoted from the playbook.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch01-data.js"></script>
+<script src="assets/ch01.js"></script>
+<script src="assets/ch01-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

@@ -1,0 +1,12 @@
+Ch 7 Verification Suite | Python 3.13.9 | arm64 | PyTorch 2.15.0 | NumPy 2.5.5
+Execution host: Apple M3 Max arm64 CPU (H100/A100 specs are inputs, not measurements).
+
+Check 1 PASS | H100 SXM5: 16896 CUDA cores, 528 Tensor Cores | Ridges: FP32=20.00, BF16=295.22, FP8=590.75 FLOP/B
+Check 2 PASS | Playbook ncu: naive 24.85 GB/s (84.85% excessive sectors) -> coalesced 234.57 GB/s (9.44x) -> tiled 410 GB/s (6.6 TFLOP/s, MIO stall ~9.2 cyc/warp) | sector rule gives both ncu counts exactly at N=4096 | FLOP/B coalesced 16.0, tiled 16.1 | ELU eager/fused traffic 5.25x
+Check 3 PASS | RMSNorm+SwiGLU traffic 11N vs 4N (2.75x), FP64 diff=1.78e-15 | M3 Max C: 1 float per 128 B line gives 56.6x less useful bandwidth, fusion speedup 1.29x
+Check 4-5 PASS | All 7 FA-1/FA-2 parity & exact byte-count checks matched (0-byte discrepancy).
+Check 6 PASS | Per-tensor FP8 E4M3 (Q,K) outlier RMSE: naive=9.6076e-02 -> Hadamard incoherent=1.8697e-02 (5.14x lower error) | Hopper pipeline overlap speedup=1.60x
+Check 7 PASS | SC1: H100 FP8 ridge=590.75 (Bt>=591), A100 BF16 ridge=153.02 (Bt>=307), 5-stage fusion 11N->3N (3.67x) | SC2 (N=16384,d=64): Std=2155.87MB, FA1=1614.81MB, FA2=541.07MB (causal 274.73MB, 7.85x < Std) | SC3: l1=1.320458, O=[1.1402, 1.1673], s16 waste=87.50%, 3-way div=33.33%
+Check 8 PASS | Wrote assets/ch07-data.js (13037 bytes).
+
+ALL 8 CH07 CHECKS PASSED.

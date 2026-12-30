@@ -1,0 +1,66 @@
+## A. eq. 143-144: cross-entropy = teacher entropy + forward KL; the gradients of both KL directions
+200 random (q, p) pairs, |V| from 2 to 199: max |H(q,p) - H(q) - KL(q||p)| = 2.7e-15
+d KL(q||p)/dz = p - q:  max |analytic - central difference| = 3.3e-10
+d KL(p||q)/dz = p (log p - log q - KL):  max |analytic - central difference| = 1.8e-10
+
+## B. fig. 39: a teacher's next-token logits softened by temperature
+tau = 0.5: p = [0.995, 0.004, 0.001, 0.0, 0.0, 0.0]  entropy 0.038 nats (max 1.792)
+tau = 1: p = [0.89, 0.054, 0.03, 0.006, 0.02, 0.0]  entropy 0.477 nats (max 1.792)
+tau = 2: p = [0.596, 0.147, 0.109, 0.049, 0.089, 0.011]  entropy 1.244 nats (max 1.792)
+tau = 4: p = [0.366, 0.182, 0.156, 0.105, 0.142, 0.05]  entropy 1.630 nats (max 1.792)
+
+## C. model collapse: re-estimate a Zipf vocabulary of facts from N samples of the previous generation
+real-data share 0.0: facts with any probability  gen 0 1000  gen 1 660  gen 10 255  gen 30 127 (+- 1.6);  mass beyond the top 100: 0.232 -> 0.234
+real-data share 0.1: facts with any probability  gen 0 1000  gen 1 660  gen 10 433  gen 30 421 (+- 2.0);  mass beyond the top 100: 0.232 -> 0.238
+real-data share 0.5: facts with any probability  gen 0 1000  gen 1 660  gen 10 625  gen 30 622 (+- 2.3);  mass beyond the top 100: 0.232 -> 0.234
+
+## D. forward against reverse KL, teacher = two bumps, student = one bump (cannot copy the teacher)
+forward  KL fit: mu 16.1, sd 13.27; student mass in tokens 16-23 0.268 (teacher 0.033)
+reverse  KL fit: mu 10.0, sd 3.03; student mass in tokens 16-23 0.034 (teacher 0.033)
+
+## E. exposure bias (eq. 147-148): two-state chain, on the teacher's path or off it
+eps = 0.001: L = 100 -> BC 4.887 off-path steps (eps L^2 / 2 = 4.950), DAgger 0.1000 (eps L = 0.1); log-log slope from L=10 to 100: BC 1.95, DAgger 1.00
+
+## F. offline KD (eq. 145) against on-policy distillation (eq. 149), exactly: bigram student, 2nd-order teacher
+2x2 off_fwd: forbidden 16.85% per token; P(clean 24) 0.015; coverage -1.511; entropy 1.511
+2x2 off_rev: forbidden 10.22% per token; P(clean 24) 0.099; coverage -1.653; entropy 1.331
+2x2 on_fwd: forbidden 16.83% per token; P(clean 24) 0.015; coverage -1.511; entropy 1.510
+2x2 on_rev: forbidden 2.53% per token; P(clean 24) 0.585; coverage -2.155; entropy 0.995
+offline_kd: forbidden tokens 16.85% per token; P(no slip in 24 tokens) 0.015; teacher log-prob of its tokens -3.033; its log-prob of teacher tokens -1.511; entropy 1.511; reverse KL to teacher 1.522 nats/token
+opd       : forbidden tokens 2.53% per token; P(no slip in 24 tokens) 0.585; teacher log-prob of its tokens -1.604; its log-prob of teacher tokens -2.155; entropy 0.995; reverse KL to teacher 0.609 nats/token
+teacher   : forbidden 0.017% per token; P(no slip in 24) 0.996; entropy 1.060
+P(no slip) against length L: L=1: KD 1.000 OPD 1.000, L=2: KD 1.000 OPD 1.000, L=4: KD 0.676 OPD 0.948, L=8: KD 0.313 OPD 0.863, L=12: KD 0.145 OPD 0.783, L=16: KD 0.068 OPD 0.710, L=24: KD 0.015 OPD 0.585, L=32: KD 0.003 OPD 0.481, L=48: KD 0.000 OPD 0.326, L=64: KD 0.000 OPD 0.221
+OPD: 200 damped iterations; largest change in the last one 1.7e-12
+
+## G. eq. 150: A_t = log pi_T(a_t) - log pi_theta(a_t) for a token sampled from the student
+E_student[A] = -2.06035 = -KL(student||teacher) = -2.06035;  200,000 samples: -2.0608 +- 0.0020
+E[A grad log pi] = -grad KL(pi||pi_T): max residual over 20 logits 5.8e-10
+
+## H. eq. 151: argmin_p sum_k w_k KL(p || q_k) is the normalised geometric mean of the teachers
+gradient descent against closed form: max |p_gd - geometric mean| = 2.2e-16; objective at the geometric mean 0.4597, at the arithmetic mixture 0.5319
+
+## I. human labels (noisy, unbiased) against AI labels (clean, biased toward length), linear reward model
+N =     10 labels: human 0.740 +- 0.036   AI 0.835 +- 0.016   human - AI -0.096 +- 0.040
+N =     20 labels: human 0.803 +- 0.029   AI 0.846 +- 0.010   human - AI -0.043 +- 0.031
+N =     50 labels: human 0.882 +- 0.017   AI 0.850 +- 0.006   human - AI +0.032 +- 0.017
+N =    100 labels: human 0.923 +- 0.009   AI 0.852 +- 0.004   human - AI +0.070 +- 0.010
+N =    200 labels: human 0.939 +- 0.008   AI 0.848 +- 0.003   human - AI +0.091 +- 0.008
+N =    500 labels: human 0.964 +- 0.004   AI 0.853 +- 0.002   human - AI +0.111 +- 0.004
+N =   1000 labels: human 0.977 +- 0.003   AI 0.852 +- 0.001   human - AI +0.126 +- 0.003
+N =   2000 labels: human 0.982 +- 0.002   AI 0.853 +- 0.001   human - AI +0.129 +- 0.002
+N =   5000 labels: human 0.989 +- 0.001   AI 0.853 +- 0.001   human - AI +0.135 +- 0.001
+N =  10000 labels: human 0.992 +- 0.001   AI 0.853 +- 0.000   human - AI +0.139 +- 0.001
+N =  20000 labels: human 0.995 +- 0.001   AI 0.853 +- 0.000   human - AI +0.142 +- 0.001
+predicted AI limit 1 - arctan(0.5)/pi = 0.8524
+
+## J. a judge asked k times: per-call noise averages out, a position bias needs the swapped order
+k =  1: one order 0.748   both orders 0.745
+k =  2: one order 0.742   both orders 0.745
+k =  4: one order 0.790   both orders 0.813
+k =  8: one order 0.816   both orders 0.869
+k = 16: one order 0.829   both orders 0.907
+k = 32: one order 0.832   both orders 0.934
+
+box results included: probe, topk, train
+
+wrote data/ch12-results.json (102581 bytes) and assets/ch12-data.js

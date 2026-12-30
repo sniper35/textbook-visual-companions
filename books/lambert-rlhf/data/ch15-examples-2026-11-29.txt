@@ -1,0 +1,15 @@
+# Chapter 15 examples (PyTorch 2.15.0)
+listing on Scene 3's sample: token log-probs [-0.4104, -0.4041, -0.8582] ref [-0.7955, -0.6283, -1.7773]; kl_approx 1.5283, kl_full 0.3650
+F.kl_div(ref_logprobs, logprobs, log_target=True) = sum pi (log pi - log pi_ref) = 0.3650; the other direction would be 0.3596
+40000 sampled sequences: mean kl_approx 0.2762 +- 0.0039 (exact KL 0.2753); sd per sequence 0.775
+40000 sampled sequences: mean kl_full 0.2763 +- 0.0005 (exact KL 0.2753); sd per sequence 0.101
+mask: completion-only k1 0.90, k3 0.1299; summing the prompt positions too gives -0.60
+kl_shaped_rewards: [0.0, 0.0, -0.01, -0.02, 1.985], total 1.9550 = 2 - 0.05 x 0.9
+one 8-way distribution: KL 0.9143; E[k3] 0.9143 (equal); |grad| of KL 0.4362, of E[k3 as loss] 0.5117, of E[k1 as loss] 1.1e-16; cosine(KL, k3-loss) 0.8004; E[grad of k3 as loss] = grad of KL(pi_ref || pi), max difference 1.1e-16
+grpo_kl_term on two tokens: 0.000478 (hand 0.000478)
+ppo_ptx_loss with policy loss 0: 24.9548 = 27.8 x NLL 0.8977
+dpo_nll_loss log p_w -60.0, log p_l -62.0: 1.5981
+dpo_nll_loss log p_w -66.0, log p_l -75.0: 1.4412
+DPO term alone: 0.5981 before and after both log-probs drop by 30
+margin loss at gap 1.5, ratings 0..3: small [0.4741, 0.3609, 0.2711, 0.2014], large [1.7014, 0.9741, 0.4741, 0.2014]
+all checks passed

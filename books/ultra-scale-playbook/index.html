@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>The Ultra-Scale Playbook (Hugging Face, 2025) · Visual Companion</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>Ultra-Scale</b> · Visual companion</a>
+  <nav aria-label="Library"><a href="../../index.html"><span>←</span>Library</a></nav>
+</div></div>
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Nouamane Tazi, Ferdinand Mom, Haojun Zhao, Phuc Nguyen, Mohamed Mekkouri, Leandro von Werra &amp; Thomas Wolf · Hugging Face (2025)</p>
+  <h1>The Ultra-Scale Playbook</h1>
+  <p class="lede">Nine visual companion pages covering distributed large language model training from a single GPU to 5D parallelism across multi-node clusters: Transformer memory budgets and recomputation, data parallelism and ZeRO/FSDP, tensor and sequence parallelism, context parallelism with Zig-Zag Ring Attention, 1F1B and DualPipe schedules, MoE expert parallelism, GPU kernel fusion and FlashAttention, FP16/BF16/FP8 mixed precision, and the collective and overlap appendices. Analytical formulas, shard layouts, schedules, and collectives are verified locally in Python and PyTorch CPU/gloo.</p>
+</header>
+<section id="chapters">
+  <h2><span class="sec">Contents · 9 pages</span>Chapters and Appendices</h2>
+  <ul class="book-list" id="chapter-list"></ul>
+</section>
+<footer class="end"><p>An independent companion to Nouamane Tazi et al., The Ultra-Scale Playbook: Training LLMs on GPU Clusters (Hugging Face, 2025), <a href="https://huggingface.co/spaces/nanotron/ultrascale-playbook">published by its authors</a> under Apache-2.0. It explains the work in its own words and pictures, is not endorsed by the authors or publisher, and may contain mistakes that are not theirs. Companion pages: CC BY-NC-SA 4.0.</p></footer>
+</main>
+<script src="book.js"></script>
+<script>
+(function () {
+  const about = {
+    ch01: 'High-level 5D overview, Transformer parameter, gradient, optimizer, and activation memory equations, full versus selective activation recomputation, HFU versus MFU, gradient accumulation, and PyTorch profiling traces.',
+    ch02: 'Naive data parallelism, backward-hook AllReduce overlap, gradient bucketing, global batch size scaling, and ZeRO-1, ZeRO-2, and ZeRO-3 (FSDP) memory sharding with prefetching and communication volume analysis.',
+    ch03: 'Column-linear and row-linear matrix sharding, MLP and MHA/MQA/GQA tensor parallelism, NVLink versus inter-node bandwidth cliffs, and sequence parallelism with conjugate f and g collectives for LayerNorm and Dropout.',
+    ch04: 'Long-context training across the full model, Ring Attention with overlapped KV circulation and online softmax, causal attention load imbalance, Zig-Zag token pairing, and AllGather versus P2P ring trade-offs.',
+    ch05: 'Layer partitioning across inter-node links, AFAB micro-batching and bubble ratio (p-1)/m, 1F1B activation memory bounds, interleaved virtual stages, Llama 3.1 depth-first/breadth-first tuning, Zero Bubble B/W splitting, and DualPipe.',
+    ch06: 'MoE expert parallelism with All-to-All dispatch and combine, node-bounded routing, comparing ZeRO-3 against pipeline parallelism, full 5D Transformer composition, configuration search methodology, and 4,000+ H100 cluster benchmarks.',
+    ch07: 'GPU compute and memory hierarchy (SMs, warps, registers, SRAM, L2, HBM), torch.compile, Triton, CUDA coalescing, shared-memory tiling, thread coarsening, warp divergence, fused kernels, and FlashAttention 1 to 3.',
+    ch08: 'IEEE FP32, FP16, BF16, and FP8 (E4M3, E5M2) dynamic range and ULP resolution, FP16 master weights and loss scaling, FP8 pretraining recipes (Transformer Engine, FP8-LM O3, DeepSeek-V3 tilewise scaling, Nanotron), and the Llama-3 4D mesh.',
+    appA: 'Appendix A0 collective primitives (Broadcast, Reduce, AllReduce, Gather, AllGather, Scatter, ReduceScatter, Ring AllReduce, Barrier, NCCL vs Gloo), A1 profiling, A2 typical LLM tensor scales, and A3 compute/communication overlap inequalities.'
+  };
+  document.getElementById('chapter-list').innerHTML = window.BOOK.pages.map(p => p[4] === false
+    ? `<li class="todo">${p[2]} · ${p[3]}<small>Not written yet. ${about[p[0]] || ''}</small></li>`
+    : `<li><a href="${p[1]}">${p[2]} · ${p[3]}</a><small>${about[p[0]] || ''}</small></li>`).join('');
+})();
+</script>
+</body>
+</html>

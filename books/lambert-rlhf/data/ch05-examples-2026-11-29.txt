@@ -1,0 +1,22 @@
+# Chapter 5 examples: self-test (CPU, seconds)
+eq17 vs eq18 over delta in [-20, 20]: max |diff| = 3.6e-15
+r_c = 1.2, r_r = 0.4: P = sigma(0.8) = 0.6900, loss = 0.3711; both shifted by +3: loss = 0.3711
+d loss / d r_c = -0.3100 = -(1 - sigma(0.8)) = -0.3100
+right padding: rewards [-0.3094, -0.2915] = each sequence alone [-0.3094, -0.2915]
+left padding, mask.sum(1) - 1 reads positions [4, 1] (last real tokens are at [4, 4]): rewards [-0.3094, -0.2193]
+left padding with last_token_index: rewards [-0.3094, -0.2915]
+toy BT training, 300 steps of 32 pairs: train loss 0.529 -> 0.446, margin 1.017 -> 1.359
+held-out eval on 200 pairs: accuracy 0.790 +- 0.029; the noisy labels cap any model at E[max(p, 1-p)] = 0.784
+untrained model on the same pairs: 0.530; trained minus untrained = 0.260 +- 0.043
+fig. 16 probabilities: mean = 0.9417; logits [2.44, 1.99, 2.94, 4.6, 3.48, 2.75]; eq. 20 sigma(mean logit) = 0.9541
+aggregations of the fig. 16 tokens: mean 0.9417, min 0.8800, product 0.6943, last_m 0.9667
+ORM loss 0.664020 = BCE written out by hand 0.664020 (8 completion tokens)
+PRM packing: ids [11, 12, 13, 99, 98, 14, 15, 99, 98, 16, 99, 98]
+             labels [-100, -100, -100, -100, 2, -100, -100, -100, 1, -100, -100, 0]
+PRM loss 1.087693 = mean CE at the 3 boundaries 1.087693
+margin loss at r_c - r_r = 2: m = 0 -> 0.1269, m = 3 -> 1.3133
+K = 4 and K = 9 prompts: 6 and 36 pairs; naive shuffling weights the second prompt 6x; grouped loss 0.5716, naive 0.6129
+Plackett-Luce, scores [2.0, 1.0, 0.5, -1.0]: P(ranking 0>1>2>3) = 0.2861; sum over all 24 rankings = 1.000000000000
+K = 2: -log P = 0.313262 = Bradley-Terry loss 0.313262
+judge_pair: always-[[A]] judge -> 0 (tie), consistent judge -> 1, swapped inputs -> -1
+all checks passed

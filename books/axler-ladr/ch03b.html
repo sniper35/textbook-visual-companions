@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Ch 3b · Linear Maps: Invertibility & Isomorphisms, Change of Basis, Products & Quotient Spaces, Dual Spaces, Annihilators & Dual Transpose (Sections 3D-3F): Axler LADR 4e Companion</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+.c-bd { color: #29ABCA; }
+.c-te { color: #49A88F; }
+.c-ge { color: #C78D46; }
+.w-auto-body { display: grid; gap: 12px; }
+.w-auto-body .controls label { display: inline-flex; gap: 8px; align-items: center; margin-right: 14px; flex-wrap: wrap; }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="index.html"><b>LADR 4e</b> · Ch 3b · Invertibility, Quotients & Duality</a>
+  <nav aria-label="Sections">
+    <a href="#s3d"><span>3D</span>Invertibility & Change of Basis</a>
+    <a href="#s3e"><span>3E</span>Products & Quotients</a>
+    <a href="#s3f"><span>3F</span>Duality & Annihilators</a>
+    <a href="#impl"><span>Py</span>Code</a>
+    <a href="#ex-pages"><span>Ex</span>Pages</a>
+    <a href="#since"><span>+</span>Since 2024</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Chapter 3 Part B · Linear Maps · Sections 3D-3F · Book pp. 82-118 · PDF pp. 96-132</p>
+  <h1>Invertible Linear Maps & Equal-Dimension Equivalence, Isomorphic Vector Spaces & dim L(V, W) = (dim V)(dim W), Matrix-Vector Action & Change of Basis A = C^{-1}BC, Products & Direct Sums, Quotient Spaces V/U & V/(null T) ~= range T, Dual Spaces V', Dual Maps T', Annihilators U^0, and M(T') = (M(T))^t</h1>
+  <p class="lede">Completing Chapter 3 across Sections 3D-3F (Book pp. 82-118, PDF pp. 96-132), Axler turns the Fundamental Theorem of Linear Maps (3.21) into three pillars of coordinate-free linear algebra: on equal finite dimensions, injectivity, surjectivity, and invertibility collapse into a single condition (3.65) and change of basis takes the similarity form A = C^{-1}BC (3.84); quotient spaces V/U of parallel translates prove dim(V/U) = dim V - dim U (3.105) and V/(null T) ~= range T (3.107); and dual spaces V' = L(V, F) pair annihilators U^0 with null T' = (range T)^0 and range T' = (null T)^0 (3.128, 3.130) to represent T' by the transpose matrix M(T') = (M(T))^t (3.132).</p>
+  <p class="thesis">Sections 3D-3F harvest the consequences of <code>dim <i>V</i> = dim null <i>T</i> + dim range <i>T</i></code>: when <span class="c-n"><code>dim <i>V</i> = dim <i>W</i> &lt; &infin;</code>, <i>T</i> is invertible &hArr; injective &hArr; surjective (3.65)</span>, <span class="c-q"><i>V</i> &cong; <i>W</i> &hArr; <code>dim <i>V</i> = dim <i>W</i></code> (3.70)</span>, and <span class="c-r">changing basis on <i>V</i> conjugates <code><i>A</i> = <i>C</i><sup>&minus;1</sup><i>BC</i></code> (3.84)</span>; <span class="c-u">products <code><i>V</i><sub>1</sub> &times; &hellip; &times; <i>V<sub>m</sub></i></code> test direct sums via <code>dim(&Sigma;<i>V<sub>k</sub></i>) = &Sigma; dim <i>V<sub>k</sub></i></code> (3.94)</span> while <span class="c-t">quotients <code><i>V</i>/<i>U</i></code> factor <i>T</i> into an isomorphism <code><i>V</i>/(null <i>T</i>) &cong; range <i>T</i></code> (3.107)</span>; and <span class="c-pi">duality maps <code><i>T</i>&prime;(&phi;) = &phi; &circ; <i>T</i> : <i>W</i>&prime; &rarr; <i>V</i>&prime;</code></span> with <span class="c-pi"><code>null <i>T</i>&prime; = (range <i>T</i>)<sup>0</sup></code>, <code>range <i>T</i>&prime; = (null <i>T</i>)<sup>0</sup></code>, and <code>&#8499;(<i>T</i>&prime;) = (&#8499;(<i>T</i>))<sup>t</sup></code> (3.128-3.132)</span>.</p>
+  <p class="src">Colour key: <span class="c-q">vector <i>v</i> &isin; <i>V</i>, domain basis &amp; coordinates &#8499;(<i>v</i>) (blue)</span> · <span class="c-t">codomain vector <i>w</i> &isin; <i>W</i>, image <i>Tv</i> &amp; range <i>T</i> (teal)</span> · <span class="c-r">linear map / operator <i>T</i> &amp; matrix &#8499;(<i>T</i>) (gold)</span> · <span class="c-n">scalar in <b>F</b>, norm, inner product, dim &amp; rank (green)</span> · <span class="c-u">subspace <i>U</i>, sum <i>U</i><sub>1</sub> + <i>U</i><sub>2</sub>, eigenspace &amp; projection <i>P<sub>U</sub>v</i> (purple)</span> · <span class="c-e">eigenvalue &lambda;, singular value <i>s<sub>k</sub></i> &amp; polynomial zero (pink)</span> · <span class="c-h">polynomial <i>p</i>(<i>z</i>) &amp; operator polynomial <i>p</i>(<i>T</i>) (orange)</span> · <span class="c-pi">functional &phi; &isin; <i>V</i>&prime;, dual/adjoint <i>T</i>&prime;, <i>T</i><sup>&lowast;</sup> &amp; form (maroon)</span> · <span class="c-bad">null <i>T</i>, dependent vector, residual &amp; failed hypothesis (red)</span>.</p>
+</header>
+
+<section id="s3d">
+  <h2><span class="sec">Section 3D · Book pp. 82-95 · PDF pp. 96-109</span>Invertible Maps, Bijectivity vs Equal-Dimension Equivalence, Isomorphisms & dim L(V, W), Matrix-Vector Action M(Tv) = M(T)M(v), and Change of Basis A = C^{-1}BC</h2>
+  <p>A linear map <code>T &isin; &#8466;(V, W)</code> is <b>invertible</b> if there exists <code>S &isin; &#8466;(W, V)</code> satisfying <code>ST = I<sub>V</sub></code> and <code>TS = I<sub>W</sub></code> (3.59); associativity forces uniqueness <code>S<sub>1</sub> = S<sub>1</sub>(TS<sub>2</sub>) = (S<sub>1</sub>T)S<sub>2</sub> = S<sub>2</sub></code>, justifying the notation <b><code>T<sup>&minus;1</sup></code></b> (3.60-3.61, illustrated in 3.62 by <code>T(x, y, z) = (&minus;y, x, 4z)</code> with <code>T<sup>&minus;1</sup>(x, y, z) = (y, &minus;x, z/4)</code>). In arbitrary dimension, <b><code>T</code> is invertible if and only if <code>T</code> is both injective and surjective</b> (3.63, checking directly that the set-theoretic inverse <i>S</i> is linear.). Neither half suffices on infinite-dimensional spaces (Example 3.64: multiplication by <code>x<sup>2</sup></code> on <code>&#8473;(<b>R</b>)</code> is injective without surjectivity, whereas the backward shift on <b>F</b><sup>&infin;</sup> is surjective without injectivity). Yet when <b><code>dim V = dim W &lt; &infin;</code></b>, Theorem 3.21 (<code>dim V = dim null T + dim range T</code>) collapses all three conditions into <b>Theorem 3.65: <code>T</code> invertible &hArr; <code>T</code> injective &hArr; <code>T</code> surjective</b>: letting Example 3.67 prove every polynomial <i>q</i> satisfies <code>((x<sup>2</sup> + 5x + 7)p)&Prime; = q</code> simply by observing <code>Tp = ((x<sup>2</sup> + 5x + 7)p)&Prime;</code> preserves <code>&#8473;<sub>m</sub>(<b>R</b>)</code> and has <code>null T = {0}</code>: and proving <b><code>ST = I &hArr; TS = I</code></b> on equal finite dimensions (3.68).</p>
+  <p>Calling an invertible linear map an <b>isomorphism</b> (3.69) formalizes vector-space relabeling: <b>two finite-dimensional spaces over <b>F</b> are isomorphic if and only if <code>dim V = dim W</code></b> (Theorem 3.70, pairing bases <code>&Sigma; c<sub>k</sub>v<sub>k</sub> &mapsto; &Sigma; c<sub>k</sub>w<sub>k</sub></code>). Fixing bases <code>v<sub>1</sub>, &hellip;, v<sub>n</sub></code> of <i>V</i> and <code>w<sub>1</sub>, &hellip;, w<sub>m</sub></code> of <i>W</i> makes <code>&#8499; : &#8466;(V, W) &rarr; <b>F</b><sup>m,n</sup></code> an isomorphism (3.71), immediately yielding <b><code>dim &#8466;(V, W) = (dim V)(dim W)</code></b> (3.72). Defining the <i>n</i>-by-1 column <b>matrix of a vector</b> <code>&#8499;(v) = (b<sub>1</sub>, &hellip;, b<sub>n</sub>)<sup>t</sup></code> from <code>v = b<sub>1</sub>v<sub>1</sub> + &hellip; + b<sub>n</sub>v<sub>n</sub></code> (3.73-3.74) gives <code>&#8499;(T)<sub>&middot;,k</sub> = &#8499;(Tv<sub>k</sub>)</code> (3.75), turns operator evaluation into matrix multiplication <b><code>&#8499;(Tv) = &#8499;(T)&#8499;(v)</code></b> (3.76), and proves the basis-free identity <b><code>dim range T = column rank of &#8499;(T)</code></b> (3.78).</p>
+  <p>For an operator <code>T &isin; &#8466;(V)</code> using a single basis on both input and output, Axler writes <code>&#8499;(T, (v<sub>1</sub>, &hellip;, v<sub>n</sub>))</code> (Book p. 90), defines the <i>n</i>-by-<i>n</i> <b>identity matrix</b> <i>I</i> and matrix inverse <code>A<sup>&minus;1</sup></code> (<code>AB = BA = I</code>, also called <i>nonsingular</i>, 3.79-3.80), restates <code>&#8499;(ST) = &#8499;(S)&#8499;(T)</code> with explicit bases (3.81), and observes that the two identity-operator change-of-coordinate matrices <code>&#8499;(I, u, v)</code> and <code>&#8499;(I, v, u)</code> are inverses of each other (3.82; Example 3.83 computes <code>[[4, 5], [2, 3]]<sup>&minus;1</sup> = [[3/2, &minus;5/2], [&minus;1, 2]]</code> on <b>F</b><sup>2</sup>). Chaining 3.81 twice yields the <b>change-of-basis similarity formula (Theorem 3.84)</b>: for <code>A = &#8499;(T, u)</code>, <code>B = &#8499;(T, v)</code>, and <code>C = &#8499;(I, u, v)</code> (whose columns express the <i>u</i>-basis in the <i>v</i>-basis), <b><code>A = C<sup>&minus;1</sup>BC</code></b>, along with <code>&#8499;(T<sup>&minus;1</sup>) = (&#8499;(T))<sup>&minus;1</sup></code> (3.86).</p>
+  <figure id="s-invertibility-equivalence-359-368" class="scene"><figcaption><b>Scene 1</b>3.59-3.68: Unique inverses, invertible means bijective, and the equal-dimension shortcut (3.65)</figcaption></figure>
+  <figure id="s-isomorphism-matrix-action-369-378" class="scene"><figcaption><b>Scene 2</b>3.69-3.78: Isomorphisms, dim L(V, <span class="keep">W) = mn</span>, and the matrix action <span class="keep">M(Tv) = M(T)M(v)</span></figcaption></figure>
+  <figure id="s-change-of-basis-formula-379-386" class="scene"><figcaption><b>Scene 3</b>3.79-3.86: Transition matrix C = M(I, <span class="keep">u, v)</span>, its inverse, and the similarity law A = C<sup>−1</sup>BC</figcaption></figure>
+  <figure id="w-equal-dim-ode-solver-365" class="widget wide"><figcaption><b>3.65 & 3.67 Polynomial Solver</b>Section 3D (3.65, 3.67 &amp; Exercise 3D.20): Interactive Equal-Dimension Differential-Operator Invertibility Solver on P<sub>2</sub>(R)</figcaption><div class="w-auto-body"></div></figure>
+  <figure id="w-change-of-basis-similarity-384" class="widget wide"><figcaption><b>3.83-3.84 A = C^{-1}BC Lab</b>Section 3D (3.82-3.84): Interactive Change-of-Basis Similarity Calculator A = C<sup>−1</sup> B C on F<sup>2</sup></figcaption><div class="w-auto-body"></div></figure>
+</section>
+<section id="s3e">
+  <h2><span class="sec">Section 3E · Book pp. 96-104 · PDF pp. 110-118</span>Products of Vector Spaces V_1 x .. x V_m, the Direct-Sum Dimension Criterion, Translates v + U, Quotient Spaces V/U, and V/(null T) ~= range T</h2>
+  <p>Given vector spaces <code>V<sub>1</sub>, &hellip;, V<sub>m</sub></code> over the same field <b>F</b>, their <b>product</b> <code>V<sub>1</sub> &times; &hellip; &times; V<sub>m</sub> = {(v<sub>1</sub>, &hellip;, v<sub>m</sub>) : v<sub>k</sub> &isin; V<sub>k</sub>}</code> is a vector space under slotwise addition and scaling (3.87-3.89; Example 3.90 emphasizes that <code><b>R</b><sup>2</sup> &times; <b>R</b><sup>3</sup></code> consists of length-2 pairs <code>((x<sub>1</sub>, x<sub>2</sub>), (x<sub>3</sub>, x<sub>4</sub>, x<sub>5</sub>))</code>, so <code><b>R</b><sup>2</sup> &times; <b>R</b><sup>3</sup> &ne; <b>R</b><sup>5</sup></code> as sets even though flattening gives a natural isomorphism). Embedding a basis of each <code>V<sub>k</sub></code> into slot <i>k</i> with zeros elsewhere (Example 3.91 on <code>&#8473;<sub>2</sub>(<b>R</b>) &times; <b>R</b><sup>2</sup></code>) proves <b><code>dim(V<sub>1</sub> &times; &hellip; &times; V<sub>m</sub>) = dim V<sub>1</sub> + &hellip; + dim V<sub>m</sub></code></b> (3.92). For subspaces <code>V<sub>1</sub>, &hellip;, V<sub>m</sub> &sube; V</code>, the surjective summation map <code>&Gamma;(v<sub>1</sub>, &hellip;, v<sub>m</sub>) = v<sub>1</sub> + &hellip; + v<sub>m</sub></code> is injective if and only if <code>V<sub>1</sub> + &hellip; + V<sub>m</sub></code> is a direct sum (3.93); applying Rank-Nullity (3.21) to <code>&Gamma;</code> immediately proves <b>Theorem 3.94: <code>V<sub>1</sub> + &hellip; + V<sub>m</sub></code> is a direct sum if and only if <code>dim(V<sub>1</sub> + &hellip; + V<sub>m</sub>) = dim V<sub>1</sub> + &hellip; + dim V<sub>m</sub></code></b> (fulfilling the promise from Book p. 48's set-vs-vector-space analogy table).</p>
+  <p>Dual to taking products is collapsing a subspace <code>U &sube; V</code> to zero. Writing <code>v + U = {v + u : u &isin; U}</code> for the <b>translate</b> (affine coset) of <i>U</i> by <i>v</i> (3.95-3.98; e.g., <code>(17, 20) + {(x, 2x)}</code> in 3.96 is the slope-2 line shifted 7 units right), the <b>quotient space</b> <code>V/U = {v + U : v &isin; V}</code> is the set of all parallel translates of <i>U</i> (3.99-3.100). Lemma 3.101 establishes that <b>two translates of a subspace are either identical or disjoint</b>: <b><code>v &minus; w &isin; U &hArr; v + U = w + U &hArr; (v + U) &cap; (w + U) &ne; &empty;</code></b>. That equivalence guarantees coset addition <code>(v + U) + (w + U) = (v + w) + U</code> and scaling <code>&lambda;(v + U) = (&lambda;v) + U</code> are independent of coset representatives, turning <code>V/U</code> into a vector space with zero element <code>0 + U = U</code> (3.102-3.103).</p>
+  <p>The surjective linear <b>quotient map</b> <code>&pi; : V &rarr; V/U</code> defined by <code>&pi;(v) = v + U</code> has <code>null &pi; = U</code> (3.104); applying 3.21 to <code>&pi;</code> yields a two-line proof of <b><code>dim(V/U) = dim V &minus; dim U</code></b> (3.105). Finally, for any <code>T &isin; &#8466;(V, W)</code>, modding out <code>null T</code> produces the well-defined induced linear map <b><code>T&#771; : V/(null T) &rarr; W</code></b> via <code>T&#771;(v + null T) = Tv</code> (3.106), which satisfies <code>T&#771; &circ; &pi; = T</code>, is injective (<code>null T~ = {0 + null T}</code>), has <code>range T&#771; = range T</code>, and therefore restricts codomain to an explicit <b>First Isomorphism Theorem <code>V/(null T) &cong; range T</code></b> (3.107).</p>
+  <figure id="s-products-and-direct-sums-387-394" class="scene"><figcaption><b>Scene 4</b>3.87-3.94: Product spaces, <span class="keep">dim(V<sub>1</sub> × ⋯ × V<sub>m</sub>) =</span> sum of <span class="keep">dim V<sub>k</sub></span>, and the direct-sum test</figcaption></figure>
+  <figure id="s-translates-quotient-space-395-3105" class="scene"><figcaption><b>Scene 5</b>3.95-3.105: Translates <span class="keep">v + U</span>, equal-or-disjoint cosets, and the quotient space V/U</figcaption></figure>
+  <figure id="s-induced-map-first-iso-3106-3107" class="scene"><figcaption><b>Scene 6</b>3.106-3.107: Factoring <span class="keep">T = T̃ ∘ π</span> through V/(null T) proves V/(null <span class="keep">T) ≅ range T</span></figcaption></figure>
+  <figure id="w-quotient-coset-and-induced-map" class="widget wide"><figcaption><b>3.96-3.107 Quotient V/U Lab</b>Section 3E (3.96, 3.101, 3.105 &amp; 3.107): Interactive Coset Equivalence <span class="keep">v + U = w + U</span> and Induced Isomorphism T̃ : V/(null <span class="keep">T) → range T</span></figcaption><div class="w-auto-body"></div></figure>
+</section>
+<section id="s3f">
+  <h2><span class="sec">Section 3F · Book pp. 105-118 · PDF pp. 119-132</span>Linear Functionals, Dual Space V' & Dual Basis, Dual Map T'(phi) = phi o T, Annihilator U^0, Null/Range Duality, and M(T') = (M(T))^t</h2>
+  <p>A linear map into the scalar field <code>&phi; &isin; &#8466;(V, <b>F</b>)</code> is called a <b>linear functional</b> on <i>V</i> (3.108-3.109: dot-product forms on <b>F</b><sup><i>n</i></sup>, point-derivative combinations <code>3p&Prime;(5) + 7p(4)</code>, and definite integrals <code>&int;<sub>0</sub><sup>1</sup> p</code>), and the space of all linear functionals is the <b>dual space</b> <b><code>V&prime; = &#8466;(V, <b>F</b>)</code></b> with <b><code>dim V&prime; = (dim V)(dim <b>F</b>) = dim V</code></b> (3.110-3.111). By the Linear Map Lemma (3.4), every basis <code>v<sub>1</sub>, &hellip;, v<sub>n</sub></code> of <i>V</i> determines a <b>dual basis</b> <code>&phi;<sub>1</sub>, &hellip;, &phi;<sub>n</sub> &isin; V&prime;</code> via Kronecker delta evaluation <code>&phi;<sub>j</sub>(v<sub>k</sub>) = 1</code> if <code>k = j</code> and <code>0</code> if <code>k &ne; j</code> (3.112-3.113), extracting basis coordinates automatically via <b><code>v = &phi;<sub>1</sub>(v)v<sub>1</sub> + &hellip; + &phi;<sub>n</sub>(v)v<sub>n</sub></code></b> (3.114) and forming a basis of <code>V&prime;</code> (3.116). Every <code>T &isin; &#8466;(V, W)</code> induces the arrow-reversing <b>dual map</b> <b><code>T&prime; &isin; &#8466;(W&prime;, V&prime;)</code></b> defined by precomposition <b><code>T&prime;(&phi;) = &phi; &circ; T</code></b> (3.118; on <code>Dp = p&prime;</code> in 3.119, <code>D&prime;</code> maps evaluation at 3 to derivative-at-3 and maps <code>&int;<sub>0</sub><sup>1</sup></code> to <code>p(1) &minus; p(0)</code>), obeying linearity and order reversal <b><code>(ST)&prime; = T&prime;S&prime;</code></b> (3.120; Axler reserves <code>T<sup>&lowast;</sup></code> for Chapter 7's inner-product adjoint).</p>
+  <p>To connect <code>null T&prime;</code> and <code>range T&prime;</code> back to <i>T</i> without inner products, Definition 3.121 introduces the <b>annihilator</b> of <code>U &sube; V</code>: <b><code>U<sup>0</sup> = {&phi; &isin; V&prime; : &phi;(u) = 0 for all u &isin; U}</code></b>, a subspace of <code>V&prime;</code> (3.122-3.124; e.g., <code>span(e<sub>1</sub>, e<sub>2</sub>)<sup>0</sup> = span(&phi;<sub>3</sub>, &phi;<sub>4</sub>, &phi;<sub>5</sub>)</code> in <code>(<b>R</b><sup>5</sup>)&prime;</code>). Applying 3.21 to the dual <code>i&prime; : V&prime; &rarr; U&prime;</code> of the subspace inclusion <code>i : U &rarr; V</code> (surjective by Exercise <code>3A.13</code>, with <code>null i&prime; = U<sup>0</sup></code>) proves <b><code>dim U<sup>0</sup> = dim V &minus; dim U</code></b> (3.125), whence <code>U<sup>0</sup> = {0} &hArr; U = V</code> and <code>U<sup>0</sup> = V&prime; &hArr; U = {0}</code> (3.127).</p>
+  <p>Four symmetric duality theorems immediately follow for finite-dimensional <i>V</i>, <i>W</i> and <code>T &isin; &#8466;(V, W)</code>: (1) <b><code>null T&prime; = (range T)<sup>0</sup></code></b> and <code>dim null T&prime; = dim null T + dim W &minus; dim V</code> (3.128, with 3.128a valid in all dimensions); (2) <b><code>T</code> is surjective &hArr; <code>T&prime;</code> is injective</b> (3.129); (3) <b><code>dim range T&prime; = dim range T</code></b> and <b><code>range T&prime; = (null T)<sup>0</sup></code></b> (3.130); and (4) <b><code>T</code> is injective &hArr; <code>T&prime;</code> is surjective</b> (3.131). Evaluating <code>(&psi;<sub>j</sub> &circ; T)(v<sub>k</sub>)</code> in dual bases <code>&phi;<sub>1</sub>, &hellip;, &phi;<sub>n</sub></code> and <code>&psi;<sub>1</sub>, &hellip;, &psi;<sub>m</sub></code> yields <code>C<sub>k,j</sub> = A<sub>j,k</sub></code>, proving <b>Theorem 3.132: <code>&#8499;(T&prime;) = (&#8499;(T))<sup>t</sup></code></b> and giving a pure-duality proof that <b><code>column rank(A) = dim range T = dim range T&prime; = column rank(A<sup>t</sup>) = row rank(A)</code></b> (3.133).</p>
+  <figure id="s-dual-space-basis-map-3108-3120" class="scene"><figcaption><b>Scene 7</b>3.108-3.120: Linear functionals, the dual basis <span class="keep">φ<sub>j</sub>(v<sub>k</sub>) = δ<sub>j,k</sub></span>, and the dual map T′</figcaption></figure>
+  <figure id="s-annihilator-dimension-3121-3127" class="scene"><figcaption><b>Scene 8</b>3.121-3.127: The annihilator U<sup>0</sup> and the proof that <span class="keep">dim U<sup>0</sup> = dim V − dim U</span></figcaption></figure>
+  <figure id="s-dual-null-range-transpose-3128-3133" class="scene"><figcaption><b>Scene 9</b>3.128-3.133: <span class="keep">null T′ = (range T)<sup>0</sup>, range T′ = (null T)<sup>0</sup></span>, and <span class="keep">M(T′) = M(T)<sup>t</sup></span></figcaption></figure>
+  <figure id="w-annihilator-dual-null-range-lab" class="widget wide"><figcaption><b>3.125-3.132 Duality Balance</b>Section 3F (3.125, 3.128, 3.130 &amp; 3.132): Interactive Dual Dimension &amp; Transpose Balance Explorer for T : V → W and T′ : W′ → V′</figcaption><div class="w-auto-body"></div></figure>
+  <figure id="w-solve-vs-inv-conditioning-lab" class="widget wide"><figcaption><b>3D Numerical Linear Solves</b>Section 3D Implementation Lab: Direct LU Solve <span class="keep">np.linalg.solve(H<sub>n</sub>, b)</span> vs Explicit Matrix Inverse <span class="keep">inv(H<sub>n</sub>)</span> @ <span class="keep">b</span> on Hilbert Matrices</figcaption><div class="w-auto-body"></div></figure>
+  <figure id="w-ch03b-table" class="widget wide"><figcaption><b>Summary</b>Verified Theorems, Dualities &amp; Isomorphisms Across Chapter 3 Part B (Sections 3D-3F)</figcaption><div class="tablewrap"><table class="data"><thead><tr><th>Section</th><th>Core Concept / Theorem</th><th>Verified Statement & Computational Meaning</th></tr></thead><tbody id="ch03b-summary-tbody"></tbody></table></div></figure>
+</section>
+
+<section id="impl">
+  <h2><span class="sec">Python & NumPy · Sections 3D & 3F</span>Implementation examples</h2>
+  <p>Translating Sections 3D and 3F into numerical code surfaces three essential lessons: <code>x = A^{-1} b</code> (3.80) should be computed via pivoted LU factorization <code>np.linalg.solve(A, b)</code> rather than <code>np.linalg.inv(A) @ b</code>, algebraic invertibility (<code>null T = {0}</code>, 3.65) must be paired with the condition number <code>kappa(A) = ||A|| ||A^{-1}||</code> in floating-point arithmetic, and dual maps on <code>1</code>-based spaces transpose cleanly via <code>M_T.T</code> (3.132):</p>
+  <p class="listing-cap"><b>Listing 3.3</b>Direct linear solve <code>np.linalg.solve(H, b)</code> versus explicit matrix inversion <code>np.linalg.inv(H) @ b</code> and condition-number amplification on <code>8 x 8</code> Hilbert systems</p>
+  <pre class="listing" data-lang="python" data-src="code/ch03b_examples.py#solve-vs-inv-and-conditioning">def solve_vs_explicit_inv_benchmark(n: int = 8) -&gt; dict[str, float]:
+    """Compare np.linalg.solve(H, b) against np.linalg.inv(H) @ b on an n-by-n Hilbert matrix."""
+    idx = np.arange(1, n + 1, dtype=float)
+    H = 1.0 / (idx[:, None] + idx[None, :] - 1.0)
+    x_true = np.ones(n, dtype=float)
+    b = H @ x_true
+    x_solve = np.linalg.solve(H, b)
+    x_inv = np.linalg.inv(H) @ b
+    cond2 = float(np.linalg.cond(H, 2))
+    err_solve = float(np.linalg.norm(x_solve - x_true) / np.linalg.norm(x_true))
+    err_inv = float(np.linalg.norm(x_inv - x_true) / np.linalg.norm(x_true))
+    return {"cond2": cond2, "rel_err_solve": err_solve, "rel_err_inv": err_inv}
+
+
+bench_h8 = solve_vs_explicit_inv_benchmark(8)
+assert bench_h8["cond2"] &gt; 1e10
+assert bench_h8["rel_err_solve"] &lt; 1e-5
+# Explicit inv(H) @ b suffers both extra flops (2 n^3 vs 2/3 n^3) and larger backward error
+assert bench_h8["rel_err_solve"] &lt;= bench_h8["rel_err_inv"]</pre>
+  <p>Numerical pitfalls: Forming <code>np.linalg.inv(A)</code> explicitly costs <code>2 n^3</code> flops (<code>3x</code> the <code>(2/3) n^3</code> flops of LU factorization in <code>np.linalg.solve</code>) and sacrifices backward stability (<code>||A x_solve - b||</code> stays near <code>O(eps ||A|| ||x||)</code>, whereas <code>||A (inv(A) @ b) - b||</code> can inflate by <code>kappa(A)</code>). When solving for many right-hand sides <code>b_1, .., b_k</code>, factor once via <code>scipy.linalg.lu_factor</code> / <code>lu_solve</code>.</p>
+  <p class="listing-cap"><b>Listing 3.4</b>Exact rational change-of-basis similarity <code>A = C^{-1} B C</code> (Example 3.83 & Theorem 3.84) and dual-map transpose verification <code>M(T') = M(T)^t</code> (Theorem 3.132 & Exercise 3F.14)</p>
+  <pre class="listing" data-lang="python" data-src="code/ch03b_examples.py#change-of-basis-and-duality-transpose">def inv2_q(C: list[list[Fraction]]) -&gt; list[list[Fraction]]:
+    """Exact 2x2 rational inverse verifying Definition 3.80 (C @ C_inv == I)."""
+    det = C[0][0] * C[1][1] - C[0][1] * C[1][0]
+    assert det != 0
+    return [[C[1][1] / det, -C[0][1] / det], [-C[1][0] / det, C[0][0] / det]]
+
+
+def matmul_q(A: list[list[Fraction]], B: list[list[Fraction]]) -&gt; list[list[Fraction]]:
+    m, inner, p = len(A), len(A[0]), len(B[0])
+    return [
+        [sum((A[j][r] * B[r][k] for r in range(inner)), Fraction(0)) for k in range(p)]
+        for j in range(m)
+    ]
+
+
+# Example 3.83 &amp; Theorem 3.84: u_1=(4,2), u_2=(5,3) vs standard v_1=(1,0), v_2=(0,1)
+C_383 = [[Fraction(4), Fraction(5)], [Fraction(2), Fraction(3)]]
+C_inv_383 = inv2_q(C_383)
+assert C_inv_383 == [[Fraction(3, 2), Fraction(-5, 2)], [Fraction(-1), Fraction(2)]]
+
+# Operator T(x, y) = (2x + y, 3x + 4y) has standard matrix B = M(T, v); compute A = M(T, u) = C^{-1} B C
+B_std = [[Fraction(2), Fraction(1)], [Fraction(3), Fraction(4)]]
+A_u = matmul_q(C_inv_383, matmul_q(B_std, C_383))
+# Direct check: T(u_1) = T(4,2) = (10, 20) = A_{1,1} u_1 + A_{2,1} u_2
+u1_img = [A_u[0][0] * 4 + A_u[1][0] * 5, A_u[0][0] * 2 + A_u[1][0] * 3]
+assert u1_img == [Fraction(10), Fraction(20)]
+
+# Section 3F Theorem 3.132 &amp; Exercise 3F.14: M(T') == M(T)^t on T(x,y,z) = (4x+5y+6z, 7x+8y+9z)
+M_T_3f14 = np.array([[4, 5, 6], [7, 8, 9]], dtype=int)
+# Dual basis evaluation: (T'(phi_j))(e_k) == phi_j(T e_k)
+M_T_dual = np.zeros((3, 2), dtype=int)
+for j in range(2):
+    for k in range(3):
+        e_k = np.eye(3, dtype=int)[k]
+        Te_k = M_T_3f14 @ e_k
+        M_T_dual[k, j] = Te_k[j]
+assert np.array_equal(M_T_dual, M_T_3f14.T)</pre>
+  <p>Numerical pitfalls: Over <code>C</code> (previewing Chapter 7), Axler's algebraic dual <code>M(T') = M(T)^t</code> (<code>A.T</code>, unconjugated transpose, 3.132) differs from the inner-product adjoint <code>M(T^*) = (M(T))^*</code> (<code>A.conj().T</code>, conjugate transpose, 7.10): confusing <code>.T</code> with <code>.conj().T</code> on complex matrices silently breaks Hermitian symmetry.</p>
+</section>
+
+<section id="ex-pages">
+  <h2><span class="sec">Exercises · Sections 3D-3F (76 Exercises)</span>Chapter Exercise Pages</h2>
+  <p>Complete rigorous proofs, counterexamples, and matrix/functional constructions for all 76 exercises in Sections 3D-3F appear across seven dedicated pages:</p>
+  <ul class="book-list">
+    <li><a href="ch03x8.html"><b>Ch 3x8 · Exercises 3D.1-3D.12</b> · (T^{-1})^{-1}=T, (ST)^{-1}=T^{-1}S^{-1}, basis criterion, S=ET / S=TE / E_2 T E_1 equivalences, dim {U <= null T}, and STU=I => T^{-1}=US.</a></li>
+    <li><a href="ch03x9.html"><b>Ch 3x9 · Exercises 3D.13-3D.24</b> · Inf-dim STU=I failure, RST surjective => S injective, dim null(T->ST), V~=L(F,V), basis-invariant M(T) <=> lambda I, ODE 3D.20, and AB=I => BA=I.</a></li>
+    <li><a href="ch03x10.html"><b>Ch 3x10 · Exercises 3E.1-3E.10</b> · Subspace graph test, product Hom isomorphisms, uniqueness of translate subspace U=W, parallel planes, affine combinations, and coset intersections.</a></li>
+    <li><a href="ch03x11.html"><b>Ch 3x11 · Exercises 3E.11-3E.19</b> · Inf-dim F^inf/U, affine hulls, finite-codimension splitting V ~= U x (V/U), splicing quotient/subspace bases, hyperplanes, and factoring T = S o pi.</a></li>
+    <li><a href="ch03x12.html"><b>Ch 3x12 · Exercises 3F.1-3F.11</b> · Surjective functionals, separating functionals, null phi <= null beta <=> beta=c phi, product duals, Taylor dual bases at 0 & 5, and dual expansions.</a></li>
+    <li><a href="ch03x13.html"><b>Ch 3x13 · Exercises 3F.12-3F.22</b> · Explicit dual maps on R^3->R^2 & P(R), T'=0<=>T=0, L(V,W)~=L(W',V'), double-annihilator recovery of U, and (U+W)^0 / (U cap W)^0 lattice laws.</a></li>
+    <li><a href="ch03x14.html"><b>Ch 3x14 · Exercises 3F.23-3F.33</b> · Span-annihilator equality, dual sampling operators, codimension of hyperplane intersections, predual bases, natural double dual V'', V'/U^0~=U', and (V/U)'~=U^0.</a></li>
+  </ul>
+</section>
+
+<section id="since">
+  <h2><span class="sec">Reverse-Mode Autodiff (VJP = Dual Map T'), Conditioning & Formalization · 2024-2026</span>Since the book</h2>
+  <p class="src">Numerical linear-algebra references, LAPACK conventions, and Lean 4 mathlib identifiers cited below that were not executed locally are summarized from memory, not checked.</p>
+  <p><b>Backpropagation (<code>VJP</code>) is Axler's dual map <code>T' : W' -> V'</code> (3.118, 3.132).</b> Every reverse-mode automatic differentiation engine (<code>PyTorch autograd</code>, <code>JAX jax.vjp</code>) implements Definition 3.118 and Theorem 3.120c verbatim: at an activation <code>v in V</code> where a layer's linearization (Frechet derivative) is <code>T = Df(v) in L(V, W)</code>, a scalar loss functional's gradient covector <code>phi = dL/dw in W'</code> pulls back via the <b>vector-Jacobian product</b> <code>T'(phi) = phi o T</code> (<code>M(T') = M(T)^t</code>), and composing layers <code>f = f_L o .. o f_1</code> reverses order <code>(T_L .. T_1)' = T_1' .. T_L'</code> (3.120c) so reverse accumulation evaluates <code>T'(phi)</code> in <code>O(1)</code> forward passes without ever materializing dense Jacobians. Meanwhile, preconditioned Krylov solvers (<code>GMRES</code>, <code>CG</code>) approximate <code>T^{-1} b</code> iteratively whenever <code>kappa(A)</code> or dimension <code>n > 10^5</code> makes dense LU (<code>O(n^3)</code>) infeasible.</p>
+  <p><b>Lean 4 mathlib formalization.</b> In Lean 4's <code>mathlib</code>, linear isomorphisms (3.69) are <code>V ≃ₗ[F] W</code> (<code>LinearEquiv</code>), equal-dimension injectivity-iff-surjectivity (3.65) is <code>LinearMap.injective_iff_surjective</code>, quotient spaces <code>V/U</code> and <code>V/(null T) ~= range T</code> (3.99, 3.107) are <code>Submodule.Quotient</code> and <code>LinearMap.quotKerEquivRange</code>, dual spaces <code>V'</code> and dual maps <code>T'</code> (3.110, 3.118) are <code>Module.Dual F V</code> and <code>LinearMap.dualMap</code>, annihilators <code>U^0</code> (3.121) are <code>Submodule.dualAnnihilator</code>, and natural evaluation into <code>V''</code> (Exercise 3F.32) is <code>Module.evalEquiv</code>.</p>
+</section>
+
+<footer class="end">
+  <p>Verified by <code>checks/ch03b_checks.py</code> (<code>data/ch03b-checks-2026-12-07.txt</code>). Throughout Axler 4e, <b>F</b> denotes <b>R</b> or <b>C</b>, lists are ordered tuples (not sets), inner products are linear in the first slot and conjugate-linear in the second, and PDF page = Book page + 14.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch03b-data.js"></script>
+<script src="assets/ch03b.js"></script>
+<script src="assets/ch03b-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

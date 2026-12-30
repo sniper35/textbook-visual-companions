@@ -1,0 +1,36 @@
+== fig55: Fig. 5.5, one decoding step after 'is'
+Pr: {'cute': np.float64(0.34), 'on': np.float64(0.32), 'sick': np.float64(0.21), 'are': np.float64(0.12), '.': np.float64(0.01)}  sum 1.0
+greedy: cute   beam K = 3: ['cute', 'on', 'sick']
+top-k (k = 3) renormalised: [0.3908, 0.3678, 0.2414]   printed in Fig. 5.5(c): [0.39, 0.36, 0.25]
+top-p (p = 0.6): cumulative [0.34, 0.66, 0.87, 0.99, 1.0] -> k_p = 2; renormalised [0.5152, 0.4848]   printed: [0.51, 0.49]
+
+== toy: Fig. 5.5 extended by one more step (second-step distributions are invented for the example)
+beam K = 1: best 'cute .' log Pr = -1.9951 (Pr = 0.1360); expansions scored 5
+beam K = 2: best 'on the' log Pr = -1.2448 (Pr = 0.2880); expansions scored 10
+beam K = 3: best 'on the' log Pr = -1.2448 (Pr = 0.2880); expansions scored 15
+beam K = 4: best 'on the' log Pr = -1.2448 (Pr = 0.2880); expansions scored 20
+beam K = 5: best 'on the' log Pr = -1.2448 (Pr = 0.2880); expansions scored 25
+greedy: 'cute .' log Pr = -1.9951 (Pr = 0.1360)
+exhaustive over all 25 two-token outputs: 'on the' Pr = 0.2880; runner-up 'cute .' Pr = 0.1360
+
+== temp: (5.32) on Fig. 5.5's distribution, logits u = log Pr
+beta =  0.05: [0.771, 0.229, 0.0, 0.0, 0.0]
+beta =   0.1: [0.644, 0.351, 0.005, 0.0, 0.0]
+beta =   0.5: [0.418, 0.37, 0.159, 0.052, 0.0]
+beta =   0.8: [0.362, 0.336, 0.198, 0.099, 0.004]
+beta =   1.0: [0.34, 0.32, 0.21, 0.12, 0.01]
+beta =   2.0: [0.284, 0.275, 0.223, 0.169, 0.049]
+beta =  10.0: [0.22, 0.218, 0.209, 0.198, 0.154]
+
+== spec: one speculative step, output distribution computed exactly, 2,000 random (p, q) over 8 tokens
+(a) Leviathan et al.: largest |output - p| over all trials and tokens = 3.3e-16 (the draft q itself is 0.563 from p in total variation, on average)
+(b) as printed: mean total variation from p = 0.527, from greedy arg max p = 0.203; differs from greedy in 88.4% of trials
+example p = [0.5, 0.3, 0.2], q = [0.2, 0.7, 0.1]: as printed, the draft is token 2 (q's arg max), accepted with probability 0.429, so the output is token 2 with probability 0.429 although p's arg max is token 1 and sampling from p would give token 2 with probability 0.30
+
+== cost: vector products in self-attention, one layer (Section 5.1.1)
+prompt   100, output   100: with a KV cache 30,100 products; recomputing everything 2,363,400 (79x)
+prompt  1000, output   100: with a KV cache 210,100 products; recomputing everything 110,543,400 (526x)
+prompt  1000, output  1000: with a KV cache 3,001,000 products; recomputing everything 2,336,334,000 (779x)
+prompt  8000, output  1000: with a KV cache 17,001,000 products; recomputing everything 72,350,334,000 (4256x)
+
+wrote data/ch05a-exact.json

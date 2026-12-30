@@ -1,0 +1,589 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>RLHF Chapter 5 Companion</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>RLHF</b> · Chapter 5</a>
+  <nav aria-label="Sections">
+    <a href="#s50"><span>5</span>Role</a>
+    <a href="#s51"><span>5.1</span>Bradley-Terry</a>
+    <a href="#s52"><span>5.2</span>Outcome</a>
+    <a href="#s53"><span>5.3</span>Process</a>
+    <a href="#s54"><span>5.4</span>Compared</a>
+    <a href="#s55"><span>5.5</span>Variants</a>
+    <a href="#s56"><span>5.6</span>Judges</a>
+    <a href="#s57"><span>5.7</span>Reading</a>
+    <a href="#since"><span>+</span>Since the book</a>
+    <a href="#lines"><span>≡</span>Recap</a>
+    <a href="#exercises"><span>5.8</span>Experiments</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Lambert, Reinforcement Learning from Human Feedback, web edition of 11 November 2026 · Chapter 5 · book pp. 39–55 · PDF pp. 39–55</p>
+  <h1>Reward modeling</h1>
+  <p class="lede">Nobody can write down a function that scores “a good answer”. People can look at two answers and say which they prefer. A reward model is a language model with a small head that learns to turn those comparisons into a number for any answer, and that number then stands in for the environment during reinforcement learning. This chapter is about how that model is built and trained, the variants that grade final answers and individual reasoning steps instead of preferences, and the option of asking another LLM to judge.</p>
+  <p class="thesis"><i>P</i>(<span class="c-n"><i>y<sub>c</sub></i></span> ≻ <span class="c-bad"><i>y<sub>r</sub></i></span> | <i>x</i>) = σ( <span class="c-r"><i>r</i><sub>θ</sub>(<i>y<sub>c</sub></i> | <i>x</i>)</span> − <span class="c-r"><i>r</i><sub>θ</sub>(<i>y<sub>r</sub></i> | <i>x</i>)</span> )
+    <small>The chance that the chosen answer is preferred is the logistic function of the gap between two scores. Fit the scores by maximum likelihood and you have a reward model.</small></p>
+  <p>Every scene can be played, stepped or scrubbed: <b>Play</b> runs it, <b>Next</b> and <b>Back</b> move one idea at a time, and the arrow keys do the same once a figure has focus. The colours are the ones every page of this companion uses: <span class="c-q">the policy being trained is blue</span>, <span class="c-t">a frozen model (the reference, a judge) is teal</span>, <span class="c-r">a reward or reward-model score is gold</span>, <span class="c-pi">a value function is rose</span>, <span class="c-u">the KL penalty, its weight <i>β</i> and a margin <i>m</i> are lavender</span>, <span class="c-n">a chosen completion or a correct answer is green</span>, <span class="c-bad">a rejected completion or a wrong answer is red</span>, <span class="c-e">sampling is pink</span>, and <span class="c-a">yellow marks what is being worked on now</span>. Prompt tokens, which carry no loss, are grey.</p>
+  <p>This chapter uses the book’s language-model notation: <i>x</i> is the prompt and <i>y</i> the completion; <i>y<sub>c</sub></i> and <i>y<sub>r</sub></i> are the chosen and rejected completions. The symbol θ in <i>r</i><sub>θ</sub> means the reward model’s own weights, not the policy’s. Measured numbers come from three scripts: <code>checks/ch05_bt.py</code> (numpy, a reward model with a known answer, log <code>data/ch05-bt-2026-11-29.txt</code>), <code>code/ch05_examples.py</code> (every listing on the page, with a self-test, log <code>data/ch05-examples-2026-11-29.txt</code>), and <code>checks/ch05_box_rm.py</code>, which runs the book’s own companion code on a GPU for the suggested experiments.</p>
+  <ol class="roadmap">
+    <li><a href="#s50"><span class="n">5</span><span>What a reward model is for<small>Fig. 14 as an animation: the reward model in the place of the environment</small></span></a></li>
+    <li><a href="#s51"><span class="n">5.1</span><span>Training a Bradley-Terry reward model<small>From strengths to a sigmoid, the loss in two forms, the book’s model line by line, and what training curves mean</small></span></a></li>
+    <li><a href="#s52"><span class="n">5.2</span><span>Outcome reward models<small>One correctness label copied onto every token</small></span></a></li>
+    <li><a href="#s53"><span class="n">5.3</span><span>Process reward models<small>Labels only where a reasoning step ends</small></span></a></li>
+    <li><a href="#s54"><span class="n">5.4</span><span>Comparing reward model types<small>Four heads on the same tokens, value functions, and how each is used at inference</small></span></a></li>
+    <li><a href="#s55"><span class="n">5.5</span><span>Other reward model variants<small>Margins, many comparisons per prompt, and Plackett–Luce rankings</small></span></a></li>
+    <li><a href="#s56"><span class="n">5.6</span><span>Generative reward modeling<small>An LLM as the judge, and why to ask it twice</small></span></a></li>
+    <li><a href="#s57"><span class="n">5.7</span><span>Further reading<small>The reward-model benchmarks, sorted</small></span></a></li>
+    <li><a href="#since"><span class="n">+</span><span>Since the book<small>The companion code since the print text; classifiers, judges, rubrics and verifiers</small></span></a></li>
+    <li><a href="#exercises"><span class="n">5.8</span><span>Suggested experiments 1–3<small>Run on the book’s own code at reduced size, with measured answers</small></span></a></li>
+  </ol>
+</header>
+
+<!-- ============================================================ 5 intro -->
+<section id="s50">
+  <h2><span class="sec">5 · book pp. 39–40 · PDF pp. 39–40</span>What a reward model is for</h2>
+  <p>In ordinary reinforcement learning the environment decides the reward: the game score, whether the robot fell over. In RLHF there is no such environment for “a helpful answer”. A reward model fills the gap. It takes a prompt and a completion and returns a scalar, and the RL algorithm treats that scalar as the reward. The difference from a real environment is that we build and train this one, from human preferences, and it can be wrong.</p>
+
+  <figure id="s-loop" class="wide"><figcaption><b>Scene 1</b>The reward model in the place of the environment (the book’s fig. 14)</figcaption></figure>
+
+  <p>The idea is older than language models. Reward models were proposed for studying the value-alignment problem, and the task is close to inverse reinforcement learning, which recovers a reward function from observed behaviour. RLHF’s version learns from comparisons instead of demonstrations. The standard model, called a Bradley-Terry reward model, is the main subject of the chapter; outcome and process reward models, which predict correctness instead of preference, come after it.</p>
+</section>
+
+<!-- ============================================================ 5.1 -->
+<section id="s51">
+  <h2><span class="sec">5.1 · book pp. 39–44 · PDF pp. 39–44</span>Training a Bradley-Terry reward model</h2>
+  <h3>From strengths to a sigmoid</h3>
+  <p>The Bradley-Terry model (Bradley and Terry, 1952) gives every item a hidden strength <i>p<sub>i</sub></i> &gt; 0 and says a judge prefers <i>i</i> to <i>j</i> with probability</p>
+  <p class="eq"><i>P</i>(<i>i</i> &gt; <i>j</i>) = <span class="fr"><span><i>p<sub>i</sub></i></span><span><i>p<sub>i</sub></i> + <i>p<sub>j</sub></i></span></span><span class="no">(12)</span></p>
+  <p>Observed preferences are noisy draws from these probabilities. Writing <i>p<sub>i</sub></i> = <i>e</i><sup><i>r<sub>i</sub></i></sup> lets the score <span class="c-r"><i>r<sub>i</sub></i></span> be any real number, and the probability becomes a function of the score gap alone:</p>
+  <p class="eq"><i>P</i>(<i>i</i> &gt; <i>j</i>) = <span class="fr"><span><i>e</i><sup><i>r<sub>i</sub></i></sup></span><span><i>e</i><sup><i>r<sub>i</sub></i></sup> + <i>e</i><sup><i>r<sub>j</sub></i></sup></span></span> = σ(<i>r<sub>i</sub></i> − <i>r<sub>j</sub></i>), &nbsp;&nbsp; σ(<i>z</i>) = <span class="fr"><span>1</span><span>1 + <i>e</i><sup>−<i>z</i></sup></span></span><span class="no">(13)</span></p>
+
+  <figure id="s-bt" class="wide"><figcaption><b>Scene 2</b>Strengths, scores and the logistic curve</figcaption></figure>
+
+  <p>A reward model supplies the scores. A language model reads the prompt <i>x</i> with a completion <i>y</i>, and a small linear head turns its final hidden state into <i>r</i><sub>θ</sub>(<i>y</i> | <i>x</i>). For two completions of the same prompt, the model’s probability that <i>y</i><sub>1</sub> is preferred is eq. (14), the same softmax over two scores. Dividing the top and bottom by exp <i>r</i><sub>θ</sub>(<i>y<sub>c</sub></i> | <i>x</i>), as the book does in eq. (15), gives σ(<i>r</i><sub>θ</sub>(<i>y<sub>c</sub></i> | <i>x</i>) − <i>r</i><sub>θ</sub>(<i>y<sub>r</sub></i> | <i>x</i>)).</p>
+  <p>The model is fit by maximum likelihood over the preference dataset 𝒟. Maximising the mean log-probability of the observed preferences is the same as minimising the mean negative log-likelihood:</p>
+  <p class="eq left">θ* = arg max<sub>θ</sub> 𝔼<sub>(<i>x</i>, <i>y<sub>c</sub></i>, <i>y<sub>r</sub></i>)∼𝒟</sub> [ log <i>P</i>(<i>y<sub>c</sub></i> &gt; <i>y<sub>r</sub></i> | <i>x</i>) ]<br>
+    &nbsp;&nbsp;&nbsp;&nbsp;= arg min<sub>θ</sub> 𝔼<sub>(<i>x</i>, <i>y<sub>c</sub></i>, <i>y<sub>r</sub></i>)∼𝒟</sub> [ −log σ( <span class="c-r"><i>r</i><sub>θ</sub>(<i>y<sub>c</sub></i> | <i>x</i>)</span> − <span class="c-r"><i>r</i><sub>θ</sub>(<i>y<sub>r</sub></i> | <i>x</i>)</span> ) ]<span class="no">(16)</span></p>
+  <p>The book stresses that the log comes before the average: maximising 𝔼[<i>P</i>] is a different problem from maximising 𝔼[log <i>P</i>]. The figure shows the difference on a single pair that was compared ten times.</p>
+
+  <figure id="w-meanp" class="widget wide"><figcaption><b>Explore</b>Why the log goes inside the average (p. 41)</figcaption></figure>
+
+  <h3>Two ways to write the loss</h3>
+  <p>The per-pair loss is the term inside eq. (16). Some codebases write it with log-sigmoid, others with softplus, log(1 + <i>e</i><sup><i>z</i></sup>):</p>
+  <p class="eq">ℒ(θ) = −log σ( <i>r</i><sub>θ</sub>(<i>y<sub>c</sub></i> | <i>x</i>) − <i>r</i><sub>θ</sub>(<i>y<sub>r</sub></i> | <i>x</i>) )<span class="no">(17)</span></p>
+  <p class="eq">ℒ(θ) = log( 1 + <i>e</i><sup><i>r</i><sub>θ</sub>(<i>y<sub>r</sub></i> | <i>x</i>) − <i>r</i><sub>θ</sub>(<i>y<sub>c</sub></i> | <i>x</i>)</sup> )<span class="no">(18)</span></p>
+  <p>With Δ = <i>r</i><sub>θ</sub>(<i>y<sub>c</sub></i> | <i>x</i>) − <i>r</i><sub>θ</sub>(<i>y<sub>r</sub></i> | <i>x</i>), the first is −log σ(Δ) = log(1 + <i>e</i><sup>−Δ</sup>), which is the second. Move the two scores and watch the loss and its gradient.</p>
+
+  <figure id="w-bt" class="widget wide"><figcaption><b>Explore</b>The pairwise loss, its gradient, and a margin</figcaption></figure>
+
+  <div class="note box">
+    <span class="tag">Checked · <code>checks/ch05_bt.py</code>, section 1 · 2026-11-29</span>
+    <p>Over Δ from −30 to 30: eq. (13)’s two forms differ by at most 2.2 × 10⁻¹⁶, eqs. (17) and (18) by at most 3.6 × 10⁻¹⁵, and adding 3 to both scores changes the probability by at most 7 × 10⁻²⁶. These are rounding errors: the identities hold exactly.</p>
+  </div>
+  <div class="note book">
+    <span class="tag">A reading note · pp. 39 and 42</span>
+    <p>Page 39 says a reward model outputs “a probability of a certain input being ‘of high quality’”, and p. 42 that it outputs “the relative likelihood that the piece of text is chosen as a single logit”. Both are loose. Eq. (13) is unchanged when a constant is added to every score, so a single score such as 1.70 has no probabilistic meaning on its own: the same model with 5 added to its head’s bias fits the data identically. A probability appears only for a <em>pair</em> of completions, as σ of their gap. This is also why reward-model scores are often normalised before RL.</p>
+  </div>
+
+  <h3>5.1.1 The default architecture</h3>
+  <p>In open tooling the usual implementation looks like Hugging Face’s <code>AutoModelForSequenceClassification</code>: a pretrained language model with a linear head that maps the hidden state at the last real token (the end-of-sequence token) to one number. The chosen and rejected completions are scored in two separate forward passes; the loss is the only place they meet, and it depends only on the difference of the two scores (the book’s fig. 15).</p>
+
+  <h3>5.1.2 Implementation example</h3>
+  <p>The book’s listing on pp. 42–43 is short: find each row’s last real token, read the hidden state there, apply the head, and apply eq. (17) to the two batches. The scene runs it on two preference pairs with numbers you can check.</p>
+
+  <figure id="s-btcode" class="wide"><figcaption><b>Scene 3</b>The book’s reward model and loss, one line at a time</figcaption></figure>
+
+  <p>Here is the same code, runnable. <code>TinyLM</code> in the file stands in for <code>AutoModelForCausalLM</code> (a causal model small enough to train on a laptop in a second); everything else is in the book’s shape, with a shape comment on each line.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch05_examples.py</code> · eqs. (17) and (18)</p>
+  <pre class="listing" data-lang="py" data-src="code/ch05_examples.py#bt_loss"># rewards_chosen, rewards_rejected: (B,) one score per sequence, r(y_c | x) and r(y_r | x)
+def bt_loss(rewards_chosen, rewards_rejected):
+    """Eq. (17): -log sigma(r_c - r_r), averaged over the batch."""
+    return -F.logsigmoid(rewards_chosen - rewards_rejected).mean()
+
+
+def bt_loss_softplus(rewards_chosen, rewards_rejected):
+    """Eq. (18): log(1 + exp(r_r - r_c)). The same number, written with softplus."""
+    return F.softplus(rewards_rejected - rewards_chosen).mean()</pre>
+  <p class="listing-cap"><b>Code</b><code>code/ch05_examples.py</code> · the book’s <code>BradleyTerryRewardModel</code></p>
+  <pre class="listing" data-lang="py" data-src="code/ch05_examples.py#bt_model">class BradleyTerryRewardModel(nn.Module):
+    """The book's scalar reward model (p. 43): an LM plus a linear head on the last token."""
+
+    def __init__(self, base_lm):
+        super().__init__()
+        self.lm = base_lm                                    # e.g. AutoModelForCausalLM
+        self.head = nn.Linear(self.lm.config.hidden_size, 1)
+
+    def _sequence_rep(self, hidden, attention_mask):
+        # hidden: (B, L, H); attention_mask: (B, L), 1 = real token, 0 = padding
+        lengths = attention_mask.sum(dim=1) - 1              # (B,) last real token
+        batch_idx = torch.arange(hidden.size(0), device=hidden.device)   # (B,)
+        return hidden[batch_idx, lengths]                    # (B, H), right padding only
+
+    def forward(self, input_ids, attention_mask):
+        outputs = self.lm(input_ids=input_ids, attention_mask=attention_mask,
+                          output_hidden_states=True, return_dict=True)
+        hidden = outputs.hidden_states[-1]                   # (B, L, H)
+        seq_repr = self._sequence_rep(hidden, attention_mask)   # (B, H)
+        return self.head(seq_repr).squeeze(-1)               # (B,) one reward each</pre>
+  <p class="listing-cap"><b>Code</b><code>code/ch05_examples.py</code> · a training loop</p>
+  <pre class="listing" data-lang="py" data-src="code/ch05_examples.py#bt_train">def train_reward_model(model, pairs, steps=300, batch_size=32, lr=1e-2, seed=0):
+    """Bradley-Terry training. pairs: list of (chosen_ids, rejected_ids) token lists."""
+    g = torch.Generator().manual_seed(seed)
+    opt = torch.optim.AdamW(model.parameters(), lr=lr)
+    history = []
+    for step in range(steps):
+        idx = torch.randint(len(pairs), (batch_size,), generator=g)
+        ids_c, mask_c = pad_right([pairs[i][0] for i in idx])     # (B, L_c)
+        ids_r, mask_r = pad_right([pairs[i][1] for i in idx])     # (B, L_r)
+        rewards_chosen = model(ids_c, mask_c)                     # (B,)
+        rewards_rejected = model(ids_r, mask_r)                   # (B,)
+        loss = bt_loss(rewards_chosen, rewards_rejected)
+        opt.zero_grad()
+        loss.backward()
+        opt.step()
+        margin = (rewards_chosen - rewards_rejected).detach()     # (B,)
+        acc = (margin &gt; 0).float().mean().item()
+        history.append((loss.item(), acc, margin.mean().item()))
+    return history                                   # (loss, accuracy, margin) per step</pre>
+  <p class="src">The self-test prints: −log σ(0.8) = 0.3711 for scores 1.2 and 0.4, the same after adding 3 to both, and ∂ℒ/∂<i>r<sub>c</sub></i> = −0.3100 = −(1 − σ(0.8)). Trained for 300 steps on a toy task whose labels are drawn from a known Bradley-Terry model, the reward model reaches 79.0% ± 2.9 on 200 held-out pairs, where the noise in the labels caps any model at 78.4%. Log: <code>data/ch05-examples-2026-11-29.txt</code>.</p>
+  <p>The loss is two lines and the model is twenty. The engineering, as the book says, is in the data loader (tokenising each pair with the chat template, dropping pairs that become identical after truncation, batching chosen and rejected sides consistently) and in distributed training. One detail in the listing bites in practice:</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch05_examples.py</code> · the last real token, for any padding side</p>
+  <pre class="listing" data-lang="py" data-src="code/ch05_examples.py#last_token">def last_token_index(attention_mask):
+    """Index of the last real token in each row, for right OR left padding.
+
+    attention_mask.sum(1) - 1 is right only for right padding. Generation pads on
+    the left, and a reward model scoring fresh samples then reads a middle token.
+    """
+    L = attention_mask.size(1)
+    pos = torch.arange(L, device=attention_mask.device).expand_as(attention_mask)
+    return (pos * attention_mask).argmax(dim=1)              # (B,) last position with 1</pre>
+  <div class="note book">
+    <span class="tag">Checked against the book · p. 43, by running it</span>
+    <p><code>attention_mask.sum(dim=1) - 1</code> is the index of the last real token only when padding is on the right. Batches produced for generation are usually padded on the left, and then the line reads a token from the middle of the sequence. In the self-test, a two-row batch padded on the left gives index 1 instead of 4 for the shorter row, and its reward changes from −0.2915 to −0.2193; <code>last_token_index</code> gives 4 and the right reward for either padding side. The listing’s docstring also promises a fallback “if no mask, last token” that the code does not implement: <code>forward</code> requires the mask. The book’s companion repository pads on the right, so its own training is not affected.</p>
+  </div>
+
+  <h3>What the training curves mean</h3>
+  <p>The first suggested experiment asks you to watch “whether the reward margin between chosen and rejected responses grows”. Before running it on a real model, it helps to see a case where the right answer is known. <code>checks/ch05_bt.py</code> builds one: completions are random 256-dimensional feature vectors, the true reward is a fixed linear function of them, and each preference label is drawn from eq. (13) with the true scores. So the label noise is real, and the best accuracy any model can reach on 4,000 held-out pairs is computable in advance: 𝔼[max(<i>p</i>, 1 − <i>p</i>)] = 72.3% (the true score itself gets 72.8% on the particular labels drawn). A linear reward model is trained on only 1,000 pairs for four epochs, at three learning rates.</p>
+
+  <figure id="w-synth" class="widget wide"><figcaption><b>Measured</b>A reward model with a known answer: margin, accuracy and held-out loss</figcaption></figure>
+
+  <div class="note box">
+    <span class="tag">Measured · 1,000 training pairs, 256 features · numpy · 2026-11-29</span>
+    <div class="tablewrap"><table class="data">
+      <thead><tr><th>Learning rate</th><th>Lowest held-out loss (at epoch)</th><th>After 4 epochs: held-out loss · accuracy · training margin</th></tr></thead>
+      <tbody>
+        <tr><td>0.002</td><td>0.621 (2.4)</td><td>0.627 · 64.6% · 0.80</td></tr>
+        <tr><td>0.01</td><td>0.668 (1.0)</td><td>0.787 · 63.5% · 1.61</td></tr>
+        <tr><td>0.05</td><td>0.693 (0, before training)</td><td>1.806 · 61.3% · 3.89</td></tr>
+      </tbody>
+    </table></div>
+    <p class="src">The true score has held-out loss 0.536 and accuracy 72.8%. Log: <code>data/ch05-bt-2026-11-29.txt</code>, section 3.</p>
+  </div>
+  <p>Three things to take to the real experiment. First, the margin grows in every run, fastest at the learning rate that does worst: a growing margin says the model is separating its training pairs, not that it ranks new pairs better. The held-out loss is the honest curve. Second, with 1,000 pairs and many parameters the model overfits within a few epochs; at learning rate 0.01 the held-out loss is lowest at the end of the first epoch and rises after, which is the book’s reason for training reward models for one epoch. At the smallest rate the best point comes later, so “one epoch” is a rule of thumb tied to the learning rate, not a law. Third, every run stays well below the 72% ceiling: 1,000 noisy pairs are not enough to pin down 256 weights. Real preference data has the same structure, with annotator disagreement as the noise: InstructGPT’s labellers agreed with each other on 72.6% ± 1.5% of comparisons (Ouyang et al., 2022). A reward model scored against labels like these has a ceiling of the same kind, though nobody can compute it exactly for real data.</p>
+</section>
+
+<!-- ============================================================ 5.2 -->
+<section id="s52">
+  <h2><span class="sec">5.2 · book pp. 44–47 · PDF pp. 44–47</span>Outcome reward models</h2>
+  <p>For tasks with checkable answers, such as maths, an <b>outcome reward model</b> (ORM) learns whether a completion is correct instead of which of two completions people prefer. Each completion is labelled on its own, 1 if its final answer is right and 0 if not, by a verifier or by the dataset, so no pairs are needed. The book traces the idea to the GSM8K verifiers of Cobbe et al. (2021), which predicted correctness after every token and were trained jointly with the language-modelling loss, and to Lightman et al. (2023, <i>Let’s Verify Step by Step</i>), whose ORM is the canonical one followed here: a per-token predictor trained with cross-entropy, without the language-modelling term.</p>
+  <p>Formally the label <i>r</i> ∈ {0, 1} of a completion <i>s</i> of <i>T</i> tokens is the target at every token, with <i>p</i><sub>θ</sub>(<i>s<sub>t</sub></i>) = σ(<i>w</i><sub>θ</sub>(<i>s<sub>t</sub></i>)) the probability predicted from token <i>t</i>’s logit:</p>
+  <p class="eq">ℒ<sub>token</sub>(θ) = −𝔼<sub>(<i>s</i>, <i>r</i>)∼𝒟</sub> [ <span class="fr"><span>1</span><span><i>T</i></span></span> Σ<sub><i>t</i>=1</sub><sup><i>T</i></sup> ( <i>r</i> log <i>p</i><sub>θ</sub>(<i>s<sub>t</sub></i>) + (1 − <i>r</i>) log(1 − <i>p</i><sub>θ</sub>(<i>s<sub>t</sub></i>)) ) ]<span class="no">(19)</span></p>
+  <p>A simpler sequence-level form pools first and squashes once, with <i>p̄</i><sub>θ</sub>(<i>s</i>) = σ( (1/<i>T</i>) Σ<sub><i>t</i></sub> <i>w</i><sub>θ</sub>(<i>s<sub>t</sub></i>) ):</p>
+  <p class="eq">ℒ<sub>CE</sub>(θ) = −𝔼<sub>(<i>s</i>, <i>r</i>)∼𝒟</sub> [ <i>r</i> log <i>p̄</i><sub>θ</sub>(<i>s</i>) + (1 − <i>r</i>) log(1 − <i>p̄</i><sub>θ</sub>(<i>s</i>)) ]<span class="no">(20)</span></p>
+
+  <figure id="s-orm" class="wide"><figcaption><b>Scene 4</b>One outcome label, copied onto every completion token</figcaption></figure>
+
+  <p>The scene makes the book’s caution concrete. Because every token carries the outcome label, the ORM never learns which token went wrong; it learns, at each prefix, the chance that completions starting this way end correct. Identical prefixes appear in correct and wrong completions with opposite labels, which is why the book calls the per-token signal noisy. Figs. 16 and 17 of the book show inference and training; Scene 4 uses fig. 16’s probabilities, and its response score of 0.94 is their mean, 0.9417.</p>
+
+  <h3>Implementation example</h3>
+  <p class="listing-cap"><b>Code</b><code>code/ch05_examples.py</code> · the book’s <code>OutcomeRewardModel</code> (p. 46)</p>
+  <pre class="listing" data-lang="py" data-src="code/ch05_examples.py#orm_model">class OutcomeRewardModel(nn.Module):
+    """The book's ORM (p. 46): one logit per token, trained toward the 0/1 outcome."""
+
+    def __init__(self, base_lm):
+        super().__init__()
+        self.lm = base_lm
+        self.head = nn.Linear(self.lm.config.hidden_size, 1)
+
+    def forward(self, input_ids, attention_mask=None, labels=None):
+        # labels: (B, L), -100 on prompt tokens, the outcome on every completion token
+        hidden = self.lm(input_ids=input_ids, attention_mask=attention_mask,
+                         output_hidden_states=True).hidden_states[-1]   # (B, L, H)
+        logits = self.head(hidden).squeeze(-1)               # (B, L) a logit per token
+        if labels is None:
+            return None, logits
+        mask = labels != -100                                # (B, L) completion only
+        loss = F.binary_cross_entropy_with_logits(           # eq. (19)
+            logits[mask], labels[mask].float())
+        return loss, logits</pre>
+  <p class="listing-cap"><b>Code</b><code>code/ch05_examples.py</code> · pooling per-token scores into one (p. 51)</p>
+  <pre class="listing" data-lang="py" data-src="code/ch05_examples.py#orm_aggregate">def aggregate_orm(p, how="mean", m=3, tau=0.5):
+    """Pool per-token correctness probabilities p: (T,) into one score (p. 51)."""
+    if how == "mean":
+        return p.mean()
+    if how == "min":                                         # tail risk
+        return p.min()
+    if how == "product":                                     # = exp(sum log p_t)
+        return torch.exp(torch.log(p).sum())
+    if how == "last_m":
+        return p[-m:].mean()
+    if how == "flag":                                        # 1 if any p_t &lt; tau
+        return (p &lt; tau).any().float()
+    raise ValueError(how)
+
+
+def orm_sequence_prob(logits):
+    """Eq. (20): sigma of the MEAN logit, not the mean of the probabilities."""
+    return torch.sigmoid(logits.mean())</pre>
+  <p class="src">Self-test: on a batch with 8 completion tokens the class’s loss, 0.664020, equals binary cross-entropy written out by hand. On fig. 16’s six probabilities: mean 0.9417, eq. (20) 0.9541, minimum 0.8800, product 0.6943, mean of the last three 0.9667.</p>
+  <p>Two things make ORMs hard in practice. The labels are only as good as the verifier, and answer extraction from free text fails in boring ways. And the data must contain both outcomes for the same prompts: a model trained on prompts that are always solved, or never, learns the prompt’s difficulty instead of the completion’s quality. The book’s companion code now trains its ORM on stored rollouts of Qwen3-0.6B on GSM8K, several per prompt, and ranks completions by the probability at the final token (see <a href="#since">Since the book</a>).</p>
+</section>
+
+<!-- ============================================================ 5.3 -->
+<section id="s53">
+  <h2><span class="sec">5.3 · book pp. 47–49 · PDF pp. 47–49</span>Process reward models</h2>
+  <p>A <b>process reward model</b> (PRM) scores each step of a chain of thought. Its labels say whether each step is correct, and they sit at the end of the step, usually on a separator token. Following Lightman et al. (2023), a binary PRM minimises a cross-entropy over the <i>K</i> annotated steps, where <i>y<sub>s<sub>i</sub></sub></i> ∈ {0, 1} grades step <i>s<sub>i</sub></i> and <i>r</i><sub>θ</sub>(<i>s<sub>i</sub></i> | <i>x</i>, <i>s</i><sub>&lt;<i>i</i></sub>) is the predicted probability that it is valid given the prompt and the earlier steps:</p>
+  <p class="eq">ℒ<sub>PRM</sub>(θ) = −𝔼<sub>(<i>x</i>, <i>s</i>)∼𝒟</sub> [ Σ<sub><i>i</i>=1</sub><sup><i>K</i></sup> ( <i>y<sub>s<sub>i</sub></sub></i> log <i>r</i><sub>θ</sub>(<i>s<sub>i</sub></i> | <i>x</i>, <i>s</i><sub>&lt;<i>i</i></sub>) + (1 − <i>y<sub>s<sub>i</sub></sub></i>) log(1 − <i>r</i><sub>θ</sub>(<i>s<sub>i</sub></i> | <i>x</i>, <i>s</i><sub>&lt;<i>i</i></sub>)) ) ]<span class="no">(21)</span></p>
+  <p>The PRM800K labels behind most open PRMs have three values, −1 (wrong), 0 (neutral) and +1 (right), and the book’s listing trains a three-class head on them. The scene follows that version: Hugging Face TRL’s label packing, then the cross-entropy at the boundaries.</p>
+
+  <figure id="s-prm" class="wide"><figcaption><b>Scene 5</b>Labels only where a step ends</figcaption></figure>
+
+  <div class="note book">
+    <span class="tag">Two versions of one model · pp. 48–49</span>
+    <p>Eq. (21) is a binary cross-entropy with labels in {0, 1}. The listings on pp. 48–49 and the book’s fig. 18 train three classes, −1, 0 and +1, mapped to class indices 0, 1, 2. Both are in use; they are not the same loss. With three classes a “neutral” step is its own target, where the binary form has to decide whether neutral counts as valid. The companion repository uses the three-class form.</p>
+  </div>
+
+  <h3>Implementation example</h3>
+  <p class="listing-cap"><b>Code</b><code>code/ch05_examples.py</code> · step labels, TRL-style (p. 48)</p>
+  <pre class="listing" data-lang="py" data-src="code/ch05_examples.py#prm_labels">def prm_labels(steps_ids, step_labels, separator_ids):
+    """TRL-style packing (p. 48): each step's grade sits on its separator's last token.
+
+    steps_ids: one token list per step; step_labels: -1, 0 or +1 per step.
+    Returns flat input_ids and labels, -100 everywhere but the step boundaries.
+    """
+    to_class = {-1: 0, 0: 1, 1: 2}                           # the book's map, p. 49
+    input_ids, labels = [], []
+    for ids, lab in zip(steps_ids, step_labels):
+        step = ids + separator_ids
+        input_ids += step
+        labels += [-100] * (len(step) - 1) + [to_class[lab]]
+    return input_ids, labels</pre>
+  <p class="listing-cap"><b>Code</b><code>code/ch05_examples.py</code> · the book’s <code>ProcessRewardModel</code> (p. 49)</p>
+  <pre class="listing" data-lang="py" data-src="code/ch05_examples.py#prm_model">class ProcessRewardModel(nn.Module):
+    """The book's PRM (p. 49): a 3-class head on every token, trained at step ends."""
+
+    def __init__(self, base_lm, num_classes=3):
+        super().__init__()
+        self.lm = base_lm
+        self.head = nn.Linear(self.lm.config.hidden_size, num_classes)
+
+    def forward(self, input_ids, attention_mask=None, labels=None):
+        hidden = self.lm(input_ids=input_ids, attention_mask=attention_mask,
+                         output_hidden_states=True).hidden_states[-1]   # (B, L, H)
+        logits = self.head(hidden)                           # (B, L, 3)
+        if labels is None:
+            return None, logits
+        mask = labels != -100                                # (B, L) boundaries only
+        loss = F.cross_entropy(logits[mask], labels[mask])   # (n, 3) against (n,)
+        return loss, logits</pre>
+  <p class="src">Self-test: three steps of 3, 2 and 1 tokens with a two-token separator pack into 12 tokens with labels <code>[-100, -100, -100, -100, 2, -100, -100, -100, 1, -100, -100, 0]</code>; the model’s loss equals the mean cross-entropy at the 3 boundaries, 1.087693.</p>
+  <p>The difficulty is the labels. PRM800K is 800,000 step grades written by people; most later PRMs replace the people with Monte Carlo estimates (roll out from each step and count how often the answer comes out right) or with an LLM judge, and how much those shortcuts cost is an open question (see <a href="#since">Since the book</a>). The separator also has to be a token sequence that never occurs inside a step, or labels land in the wrong place.</p>
+</section>
+
+<!-- ============================================================ 5.4 -->
+<section id="s54">
+  <h2><span class="sec">5.4 · book pp. 49–52 · PDF pp. 49–52</span>Comparing reward model types (and value functions)</h2>
+  <p>All four models in the book’s Table 2 are a language model with a small head, and three of them produce an output at every token. What separates them is the question the head answers and where its training targets come from.</p>
+
+  <figure id="s-heads" class="wide"><figcaption><b>Scene 6</b>Four heads on the same tokens</figcaption></figure>
+
+  <div class="tablewrap"><table class="data prose">
+    <thead><tr><th>Model</th><th>Predicts</th><th>Trained on</th><th>Head</th></tr></thead>
+    <tbody>
+      <tr><td><span class="c-r">Reward model</span></td><td>one quality score <i>r</i><sub>θ</sub>(<i>x</i>, <i>y</i>) per sequence</td><td>pairs (or <i>N</i>-way rankings) of completions to the same prompt, contrastive loss</td><td>linear, on the last-token hidden state</td></tr>
+      <tr><td><span class="c-r">Outcome RM</span></td><td>the probability the answer is correct, at every token</td><td>each completion labelled alone, e.g. by a verifier; no pairs needed</td><td>per-token binary cross-entropy; the outcome label repeated</td></tr>
+      <tr><td><span class="c-r">Process RM</span></td><td>a score for each reasoning step, at step ends</td><td>step-level annotations</td><td>per-token head, step correctness −1, 0, 1</td></tr>
+      <tr><td><span class="c-pi">Value function</span></td><td>the expected return from the current state</td><td>regression to returns at every position</td><td>scalar regression head, per token</td></tr>
+    </tbody>
+  </table></div>
+  <p class="src">The book’s Table 2, p. 50, lightly condensed.</p>
+  <p>The book adds two caveats. With a discount of 1, as is usual in language-model RL, a value function is close to an ORM, with a different loss. And a PRM can be supervised from rollouts out of intermediate states; if the loss uses per-step labels it is still a PRM. A Bradley-Terry model trained on correct-against-wrong pairs of the same problem is not an ORM: its loss is still the pairwise one.</p>
+
+  <h3>ORM against value function</h3>
+  <p>An ORM predicts, at each token, whether the completion will end correct, from fixed offline labels. A value function predicts the remaining return <i>V</i>(<i>s<sub>t</sub></i>) = 𝔼[ Σ<sub><i>k</i>≥<i>t</i></sub> γ<sup><i>k</i>−<i>t</i></sup> <i>r<sub>k</sub></i> | <i>s<sub>t</sub></i> ], from rollouts of the current policy, refit as the policy changes, and is used to compute advantages <i>A<sub>t</sub></i> = <i>R̂<sub>t</sub></i> − <i>V<sub>t</sub></i> (Chapter 6).</p>
+  <div class="note book">
+    <span class="tag">A reading note · p. 51</span>
+    <p>The book connects the two through a dense per-token reward “𝟙[token is correct]”, with the ORM learning <i>r<sub>t</sub></i> and the value head the remaining sum. The ORM of eq. (19) is not trained on per-token correctness, though; its target at every token is the sequence’s outcome. A cleaner link, by the arithmetic of the definition: if the only reward is 1 at the end for a correct answer and γ = 1, then <i>V</i>(<i>s<sub>t</sub></i>) = 𝔼[<i>r<sub>T</sub></i> | <i>s<sub>t</sub></i>] = <i>P</i>(correct | prefix) under the policy. That is the quantity an ORM’s per-token output estimates under whatever policy generated its training rollouts. They coincide when that policy is the current one, and drift apart as RL moves the policy away from the data the ORM was trained on.</p>
+  </div>
+
+  <h3>5.4.1 Inference across reward model types</h3>
+  <p>Once trained, a Bradley-Terry RM gives one scalar, used to rerank <i>k</i> completions (best-of-<i>N</i>) or as the terminal reward for RL. A PRM is aggregated over steps: the mean, the minimum (fail on the first bad step), or a weighted sum favouring later steps; it can also prune branches during search. A value function’s outputs are baselines for advantages, not scores. An ORM gives a probability per token, and the book lists several ways to pool them into one number:</p>
+
+  <figure id="w-agg" class="widget wide"><figcaption><b>Explore</b>Pooling an outcome model’s per-token probabilities</figcaption></figure>
+
+  <p>The book’s one-line summary: RM, “how good is this whole answer?”; ORM, “does this answer end up correct?”; PRM, “are the reasoning steps sound?”; value, “how much reward remains from here?”.</p>
+</section>
+
+<!-- ============================================================ 5.5 -->
+<section id="s55">
+  <h2><span class="sec">5.5 · book pp. 52–53 · PDF pp. 52–53</span>Other reward model variants</h2>
+  <p>The pairwise loss has been modified in many papers. None of the modifications has become standard; the three below are the ones famous models used.</p>
+  <h3>5.5.1 Preference margin loss</h3>
+  <p>When labellers rate each completion on a scale, say 1 to 5, binarising to chosen and rejected throws away how strong the preference was. Llama 2 (Touvron et al., 2023) kept it as a margin <span class="c-u"><i>m</i>(<i>y<sub>c</sub></i>, <i>y<sub>r</sub></i>)</span> inside the sigmoid:</p>
+  <p class="eq">ℒ(θ) = −log σ( <i>r</i><sub>θ</sub>(<i>y<sub>c</sub></i> | <i>x</i>) − <i>r</i><sub>θ</sub>(<i>y<sub>r</sub></i> | <i>x</i>) − <span class="c-u"><i>m</i>(<i>y<sub>c</sub></i>, <i>y<sub>r</sub></i>)</span> )<span class="no">(22)</span></p>
+  <p>With ratings 5 and 2 the margin is 3: the loss behaves as if the gap were 3 smaller, so it keeps pushing until the chosen score leads by well over 3. Set <i>m</i> in the <a href="#w-bt">loss figure</a> above to see the curve shift right. At a gap of 2 the loss is 0.127 without a margin and 1.313 with <i>m</i> = 3 (self-test). Llama 3 (Dubey et al., 2024) dropped the margin after seeing diminishing returns at scale.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch05_examples.py</code> · eq. (22)</p>
+  <pre class="listing" data-lang="py" data-src="code/ch05_examples.py#margin_loss">def margin_loss(rewards_chosen, rewards_rejected, margin):
+    """Eq. (22), Llama 2: the chosen score must lead by `margin` before the loss eases.
+
+    margin: (B,), e.g. the gap in 1-5 ratings, so ratings 5 and 2 give margin 3.
+    """
+    return -F.logsigmoid(rewards_chosen - rewards_rejected - margin).mean()</pre>
+
+  <h3>5.5.2 Balancing multiple comparisons per prompt</h3>
+  <p>InstructGPT (Ouyang et al., 2022) had labellers rank <i>K</i> = 4 to 9 completions per prompt, which yields C(<i>K</i>, 2) pairs: 6 for <i>K</i> = 4 and 36 for <i>K</i> = 9. These pairs share a prompt and are strongly correlated. Shuffled into the dataset one by one, they made the reward model overfit, and a prompt with more completions dominated the loss. The fix is to put all of a prompt’s pairs in one batch and average them, so every prompt contributes one grouped update:</p>
+  <p class="eq">ℒ(θ) = − <span class="fr"><span>1</span><span>C(<i>K</i>, 2)</span></span> 𝔼<sub>(<i>x</i>, <i>y<sub>c</sub></i>, <i>y<sub>r</sub></i>)∼𝒟</sub> log σ( <i>r</i><sub>θ</sub>(<i>y<sub>c</sub></i> | <i>x</i>) − <i>r</i><sub>θ</sub>(<i>y<sub>r</sub></i> | <i>x</i>) )<span class="no">(23)</span></p>
+
+  <figure id="w-groups" class="widget wide"><figcaption><b>Explore</b>How much of the loss each prompt controls</figcaption></figure>
+
+  <div class="note book">
+    <span class="tag">A notation note · eq. (23), p. 53</span>
+    <p>As printed, 1/C(<i>K</i>, 2) is a constant in front of an expectation over pairs, and a constant factor reweights nothing. The weighting the text describes needs the factor inside: an expectation over prompts of the average over that prompt’s C(<i>K</i><sub><i>x</i></sub>, 2) pairs, with <i>K</i><sub><i>x</i></sub> depending on the prompt. InstructGPT writes the loss the same way as the book; the code below implements the text. On one prompt with 4 ranked completions and one with 9, the grouped loss is 0.5716 and the pair-by-pair loss 0.6129 (self-test, random scores), so the two are different objectives.</p>
+  </div>
+  <p class="listing-cap"><b>Code</b><code>code/ch05_examples.py</code> · eq. (23), grouped by prompt</p>
+  <pre class="listing" data-lang="py" data-src="code/ch05_examples.py#grouped_pairs">def grouped_bt_loss(scores_per_prompt, rankings):
+    """Eq. (23), InstructGPT: average a prompt's C(K, 2) pairs, so each prompt counts once.
+
+    scores_per_prompt: list of (K_i,) reward tensors; rankings: index lists, best first.
+    """
+    per_prompt = []
+    for r, order in zip(scores_per_prompt, rankings):
+        pairs = list(itertools.combinations(order, 2))       # (better, worse) pairs
+        better = torch.tensor([a for a, _ in pairs])
+        worse = torch.tensor([b for _, b in pairs])
+        per_prompt.append(-F.logsigmoid(r[better] - r[worse]).mean())   # 1 / C(K, 2)
+    return torch.stack(per_prompt).mean()                    # every prompt weight 1</pre>
+
+  <h3>5.5.3 K-wise loss function</h3>
+  <p>A ranking of <i>K</i> completions can be modelled whole instead of being cut into pairs. Starling 7B and 34B (Zhu et al., 2023) used the Plackett–Luce model (Plackett, 1975; Luce, 1959): with prompt <i>s<sup>i</sup></i>, completions <i>a</i><sub>0</sub><sup><i>i</i></sup>, …, <i>a</i><sub><i>K</i>−1</sub><sup><i>i</i></sup> and the labellers’ ranking σ<sup><i>i</i></sup>, where σ<sup><i>i</i></sup>(0) is the most preferred,</p>
+  <p class="eq"><i>P</i>(σ<sup><i>i</i></sup> | <i>s<sup>i</sup></i>, <i>a</i><sub>0</sub><sup><i>i</i></sup>, …, <i>a</i><sub><i>K</i>−1</sub><sup><i>i</i></sup>) = <span style="font-size:1.3em">Π</span><sub><i>k</i>=0</sub><sup><i>K</i>−1</sup> <span class="fr"><span>exp( <i>r</i><sub>θ⋆</sub>(<i>s<sup>i</sup></i>, <i>a</i><sup><i>i</i></sup><sub>σ<sup><i>i</i></sup>(<i>k</i>)</sub>) )</span><span>Σ<sub><i>j</i>=<i>k</i></sub><sup><i>K</i>−1</sup> exp( <i>r</i><sub>θ⋆</sub>(<i>s<sup>i</sup></i>, <i>a</i><sup><i>i</i></sup><sub>σ<sup><i>i</i></sup>(<i>j</i>)</sub>) )</span></span><span class="no">(24)</span></p>
+  <p>Read it as a sequence of draws: pick the best from all <i>K</i> by a softmax over scores, remove it, pick the next from what is left.</p>
+
+  <figure id="s-pl" class="wide"><figcaption><b>Scene 7</b>Plackett–Luce: pick the best, remove it, repeat</figcaption></figure>
+
+  <p class="listing-cap"><b>Code</b><code>code/ch05_examples.py</code> · eq. (24) as a loss</p>
+  <pre class="listing" data-lang="py" data-src="code/ch05_examples.py#plackett_luce">def plackett_luce_nll(scores, ranking):
+    """Eq. (24), Starling: -log P(ranking). Pick the best of the rest, remove it, repeat.
+
+    scores: (K,) rewards; ranking: indices, most preferred first.
+    """
+    r = scores[torch.tensor(ranking)]                        # (K,) in ranked order
+    # stage k: log-softmax over the items still in the pool, at the item chosen
+    tail_lse = torch.logcumsumexp(r.flip(0), dim=0).flip(0)  # (K,) logsumexp of r[k:]
+    return -(r - tail_lse).sum()</pre>
+  <p class="src">Self-test and <code>checks/ch05_bt.py</code>, section 5: with scores 2, 1, 0.5, −1 the probabilities of all 24 rankings sum to 1 to twelve decimal places, the given ranking has probability 0.2861, and for <i>K</i> = 2 the loss equals the Bradley-Terry loss (0.313262 both ways).</p>
+</section>
+
+<!-- ============================================================ 5.6 -->
+<section id="s56">
+  <h2><span class="sec">5.6 · book pp. 53–54 · PDF pp. 53–54</span>Generative reward modeling (LLM-as-a-judge)</h2>
+  <p>Preference data is expensive, so a large line of work prompts an existing language model to act as the judge: instructions, the user’s question and two answers, much as a human labeller would see them. The book prints the MT-Bench judge prompt (Zheng et al., 2023), which asks for a short explanation and then a verdict in the form [[A]], [[B]] or [[C]] for a tie, and tells the judge to ignore the order of the answers, their length and the assistants’ names. MT-Bench led to AlpacaEval, Arena-Hard and WildBench, and many groups began to build preference data with judges in place of reward models.</p>
+
+  <figure id="s-judge" class="wide"><figcaption><b>Scene 8</b>Ask the judge twice, with the answers swapped</figcaption></figure>
+
+  <p>Generative reward models, including judges trained for the purpose, are now a field of their own. On reward-model benchmarks at the time of the book’s sources they trailed trained classifier reward models, which the book takes as evidence that reward modelling still matters. Its practical tip is to sample the judge at temperature 0 to cut the variance of its ratings. Temperature 0 makes a verdict repeatable; it does nothing about bias, which is what the swap in Scene 8 is for.</p>
+  <h3>Implementation example</h3>
+  <p class="listing-cap"><b>Code</b><code>code/ch05_examples.py</code> · a pairwise judge with an order swap</p>
+  <pre class="listing" data-lang="py" data-src="code/ch05_examples.py#judge">JUDGE_TEMPLATE = (
+    "[System]\nPlease act as an impartial judge and evaluate the quality of the "
+    "responses provided by two AI assistants to the user question displayed below. "
+    "... Output your final verdict by strictly following this format: \"[[A]]\" if "
+    "assistant A is better, \"[[B]]\" if assistant B is better, and \"[[C]]\" for a tie.\n"
+    "[User Question]\n{question}\n"
+    "[The Start of Assistant A's Answer]\n{answer_a}\n[The End of Assistant A's Answer]\n"
+    "[The Start of Assistant B's Answer]\n{answer_b}\n[The End of Assistant B's Answer]"
+)
+
+
+def parse_verdict(text):
+    """The last [[A]], [[B]] or [[C]] in the judge's reply; None if it never commits."""
+    pos, v = max((text.rfind(f"[[{v}]]"), v) for v in "ABC")
+    return v if pos &gt;= 0 else None
+
+
+def judge_pair(llm, question, y1, y2):
+    """Ask twice with the answers swapped. Agreeing verdicts win; anything else ties.
+
+    llm(prompt) -&gt; str is any chat model at temperature 0.
+    Returns +1 if y1 wins, -1 if y2 wins, 0 for a tie.
+    """
+    ask = lambda a, b: parse_verdict(llm(JUDGE_TEMPLATE.format(
+        question=question, answer_a=a, answer_b=b)))
+    s1 = {"A": 1, "B": -1}.get(ask(y1, y2), 0)               # y1 shown as A
+    s2 = {"A": -1, "B": 1}.get(ask(y2, y1), 0)               # y1 shown as B
+    return s1 if s1 == s2 else 0</pre>
+  <p class="src">Self-test: a judge that always answers [[A]] returns a tie; a consistent judge returns +1, and −1 when the inputs are swapped.</p>
+  <p>The code is the easy part. The cost is two calls per pair at a frontier model’s price, and the hard part is measuring the judge: how often it agrees with people on your data, and which biases it has (position, length, its own style). A judge’s verdicts are labels like any other and need the held-out evaluation of Experiment 3.</p>
+</section>
+
+<!-- ============================================================ 5.7 -->
+<section id="s57">
+  <h2><span class="sec">5.7 · book p. 54 · PDF p. 54</span>Further reading</h2>
+  <p>Reward modelling became an academic field of its own in 2024, starting with benchmarks. RewardBench (Lambert et al., 2024) gave common infrastructure; later evaluations test either accuracy on pairs with a known right answer or agreement with LLM judges and with downstream results. The book groups the newer benchmarks:</p>
+  <div class="tablewrap"><table class="data prose">
+    <thead><tr><th>Kind</th><th>Benchmarks named on p. 54</th></tr></thead>
+    <tbody>
+      <tr><td>General chat preferences</td><td>RMB, RewardBench 2, Preference Proxy Evaluations, RM-Bench</td></tr>
+      <tr><td>Specialised text</td><td>M-RewardBench (multilingual), RAG-RewardBench, ReWordBench (typos), RewardMATH, AceMath-RewardBench</td></tr>
+      <tr><td>Process RMs</td><td>PRM Bench, ProcessBench; visual: VisualProcessBench, ViLBench</td></tr>
+      <tr><td>Agentic RMs</td><td>Agent-RewardBench, CUARewardBench</td></tr>
+      <tr><td>Multimodal</td><td>MJ-Bench, Multimodal RewardBench, VL RewardBench, VLRMBench</td></tr>
+    </tbody>
+  </table></div>
+  <p>For training methods it points to aspect-conditioned reward models, high-quality human preference datasets, scaling studies and debiasing of preference data. Every one of these benchmarks reports an accuracy on a few hundred to a few thousand pairs, so the question of Experiment 3, how big a difference such an eval can resolve, applies to the leaderboards too.</p>
+</section>
+
+<!-- ============================================================ since -->
+<section id="since">
+  <h2><span class="sec">Beyond the book · written 2026-11-29</span>Since the book</h2>
+  <p class="src">Post-book developments and external citations below that were not opened locally are summarized from memory, not checked.</p>
+  <p>The PDF is dated 11 November 2026, so this section is mostly about the code that goes with it and about where practice stood in the work the chapter cites. I checked the companion repository directly. For the literature I rely on my own reading, which runs to mid-2026; anything later is not covered, and I say where a claim is my judgment.</p>
+
+  <h3>The companion code has moved past the printed commands</h3>
+  <p>I cloned <code>github.com/natolambert/rlhf-book</code> at commit <code>b0926fd</code> (18 November 2026). Its <code>code/CHANGELOG.md</code> records changes to <code>reward_models/</code> that the chapter’s text does not reflect:</p>
+  <ul>
+    <li>All three trainers now take a YAML file and nothing else on the command line (PR #502 and #507 in August 2026 for the preference RM and ORM; PR #523 for the PRM). The book’s command for the PRM in Experiment 2, <code>train_prm --samples 500 --epochs 2</code>, therefore fails; see the note in Experiment 2.</li>
+    <li>The ORM now trains <code>Qwen/Qwen3-0.6B</code> on stored, verifier-labelled GSM8K rollouts of that same model and ranks completions by the probability at the final token, keeping the masked per-token loss (PR #517, #524).</li>
+    <li>The preference RM drops pairs whose chosen and rejected token ids are identical after truncation to 512 tokens; the changelog says about 7% of the default 5,000-pair slice. My run dropped 143 of 2,000, also 7%.</li>
+    <li>The October 2026 errata list five fixes to Chapter 5 (the per-token head description, set braces in eq. 19, “continues to be inspired by”, a stray parenthesis in the PRM predictor, “Hugging Face”). All five are already in this PDF.</li>
+  </ul>
+
+  <h3>Classifiers, judges, rubrics and verifiers</h3>
+  <p>The notes for this book asked whether classifier reward models or LLM judges and rubrics lead now. Up to mid-2026 the honest answer is that each won a different domain.</p>
+  <ul>
+    <li><b>Verifiable tasks dropped learned reward models.</b> DeepSeek-R1 (Guo et al., 2025) trained its reasoning with rule-based accuracy and format rewards and said it avoided neural outcome and process reward models because of reward hacking and cost. Reinforcement learning with verifiable rewards, named in Tülu 3 (Lambert et al., 2024), became the default for maths and code, and Chapter 7 of this book is about it. This is established.</li>
+    <li><b>Classifier reward models kept their lead on reward-model benchmarks.</b> Skywork-Reward-V2 (Liu et al., 2025) trained Bradley-Terry classifiers from 0.6B to 8B parameters on 26 million curated preference pairs and reported the top scores on seven benchmarks, RewardBench 2 among them. RewardBench 2 (Malik et al., 2025) itself moved to a best-of-four format, with one correct completion among four, so chance is 25%, and reported that its scores track best-of-<i>N</i> results downstream.</li>
+    <li><b>Judges became reasoning models.</b> Several 2025 papers train the judge to think before its verdict and scale it at inference by sampling several critiques: DeepSeek-GRM (Liu et al., 2025), RM-R1 (Chen et al., 2025) and J1 (Whitehouse et al., 2025). They close much of the gap the book describes between generative and classifier reward models; by how much on any one benchmark is a moving number.</li>
+    <li><b>Rubrics and checklists for the open-ended rest.</b> Rubrics as Rewards (Gunjal et al., 2025) and checklist feedback (Viswanathan et al., 2025) have a judge score answers against prompt-specific criteria, which gives RL a reward on tasks with no single right answer. Chapter 12 of this book covers rubrics.</li>
+    <li><b>Process reward models were questioned.</b> ProcessBench (Zheng et al., 2024) found that prompted critic models located the first wrong step better than the open PRMs it tested, and Qwen’s report on building PRMs (Zhang et al., 2025) found that labels from Monte Carlo rollouts generalised worse than labels from an LLM judge or from people, and that judging PRMs by best-of-<i>N</i> accuracy alone can mislead.</li>
+  </ul>
+  <p>My reading, not an established result: in 2026 a pipeline uses a verifier where an answer can be checked, an LLM judge with a rubric for open-ended prompts, and a Bradley-Terry classifier where preference data is plentiful and the reward must be cheap enough to query millions of times. The pairwise loss of eq. (17) also sits inside DPO (Chapter 8), so it outlived the separate reward model in many recipes. The theory has been questioned too: Sun, Shen and Ton (2025) argue that Bradley-Terry is one of several losses that preserve the ordering a reward model needs, and propose classification-based alternatives.</p>
+</section>
+
+<!-- ============================================================ recap -->
+<section id="lines">
+  <h2><span class="sec">Recap</span>The chapter in seven lines</h2>
+  <ol>
+    <li>A reward model is a language model with a scalar head; during RL it plays the environment, and it is learned, so it can be wrong.</li>
+    <li>Bradley-Terry: <i>P</i>(<i>y<sub>c</sub></i> ≻ <i>y<sub>r</sub></i>) = σ(<i>r<sub>c</sub></i> − <i>r<sub>r</sub></i>). Only score differences mean anything.</li>
+    <li>The loss is −log σ(Δ), equally log(1 + <i>e</i><sup>−Δ</sup>); its push on a pair is 1 − σ(Δ), largest on pairs ranked wrong.</li>
+    <li>A growing margin is not progress; held-out loss and accuracy are, and with little data the model overfits after about an epoch.</li>
+    <li>An ORM copies one correctness label onto every completion token; a PRM puts a label only at each step’s end.</li>
+    <li>A value function has the ORM’s shape but on-policy targets, and serves as a baseline, not a reward.</li>
+    <li>Margins, per-prompt averaging and Plackett–Luce change what the pairwise loss counts; an LLM judge replaces the model and must be asked in both orders.</li>
+  </ol>
+</section>
+
+<!-- ============================================================ exercises -->
+<section id="exercises">
+  <h2><span class="sec">5.8 · book pp. 54–55 · PDF pp. 54–55</span>Suggested experiments</h2>
+  <p>The book’s exercises are three experiments with its companion code in <code>code/reward_models/</code>. I ran them on one RTX 5080 shared with other jobs, from the repository at commit <code>b0926fd</code>, with each trainer started from the book’s own YAML file and only the fields named below changed. The driver is <code>checks/ch05_box_rm.py</code>; its results are <code>data/ch05-box-bt.json</code>, <code>data/ch05-box-bt-full.json</code>, <code>data/ch05-box-orm.json</code>, <code>data/ch05-box-prm.json</code> and <code>data/ch05-box-cli.json</code>, and <code>checks/ch05_bt.py</code> copies them into the page’s data. Each answer says what to watch first, then what the run showed.</p>
+
+  <article class="ex" id="ex1">
+    <h3><span class="num">Experiment 1</span>Train a Bradley-Terry reward model on UltraFeedback<span class="where">book pp. 54–55 · PDF pp. 54–55</span></h3>
+    <p class="q">Run <code>train_preference_rm</code> with <code>reward_models/configs/preference_rm.yaml</code>. Watch whether the margin between chosen and rejected rewards grows in the logs, then vary <code>samples</code>, <code>lr</code> and <code>model_id</code> to see when the signal becomes noisy or unstable.</p>
+    <p>The picture is the <a href="#w-synth">synthetic training figure</a> of Section 5.1, where the right answer is known, and <a href="#s-btcode">Scene 3</a> for what the trainer computes. Before running, predict: which learning rate makes the margin grow fastest, and is that the best reward model?</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>What I ran.</b> The book’s config trains <code>Qwen/Qwen3-0.6B-Base</code> on 5,000 UltraFeedback pairs for 2 epochs. I used 2,000 pairs for 1 epoch (1,671 training and 186 validation pairs once the 7% of pairs that become identical after truncation are dropped), micro-batches of 1 with 16 accumulation steps instead of 2 × 8 (the same 16 pairs per update), and validation every 10 updates; the rest is the config’s: maximum length 512, warm-up then linear decay, seed 123. The GPU was shared, and a full fine-tune (about 13 GB) kept running out of memory, so the sweep freezes the token embeddings (155M of the 596M weights) and turns on gradient checkpointing, which recomputes activations without changing the result. One run at learning rate 5 × 10⁻⁶ did get a card with every weight trainable; it scored 68.6% on the held-out pairs against 67.8% for the same setting with frozen embeddings, a difference well inside the noise. I varied the learning rate over 5 × 10⁻⁶, the config’s 5 × 10⁻⁵ and 5 × 10⁻⁴, and ran 500 pairs at the default rate. I did not vary <code>model_id</code>: a larger model did not fit beside the other jobs, and the trainer offers no smaller Qwen3. Each run took 7 to 9 minutes; the 500-pair run took 1.5.</p>
+      <figure class="widget wide" id="c-ex1"><figcaption><b>Measured</b>Validation curves of the companion trainer, reduced size</figcaption></figure>
+      <div class="tablewrap" id="t-ex1"></div>
+      <p class="src">Held-out: 185 UltraFeedback pairs from positions 5,000–5,199 of the trainer’s own shuffle, which no run trained on (Experiment 3 describes the eval). Held-out accuracy ± one standard error; “vs lr 5e-5” is the paired difference from the config’s model on the same pairs, in points; “Margin” is the mean held-out score gap. Logs: <code>data/ch05-box-bt.json</code>, <code>data/ch05-box-bt-full.json</code>.</p>
+      <p><b>Does the margin grow?</b> Yes, in every run: the validation margin goes from about 0.1–0.3 after 10 updates to 0.6–0.8 after one epoch. It grows unevenly. At the config’s learning rate it jumps to 1.64 at update 70 and falls back to 0.55 ten updates later, while validation accuracy barely moves (73% to 71%). That is the noise the book asks you to look for: the margin is an average of score gaps that the model can inflate on a few pairs, and it is not the quantity that matters. Validation loss is steadier: it ends at 0.62, 0.52 and 0.56 for the three learning rates, so by that measure the config’s 5 × 10⁻⁵ is the best of the three and 5 × 10⁻⁶ has not finished learning.</p>
+      <p><b>Does the learning rate matter?</b> Less than the evals can show. On the 185 held-out pairs the three models score 67.8%, 65.7% and 63.8%, each ± 3.5 points, and the paired differences from the default are +2.2 ± 3.2 and −1.9 ± 3.2 points: noise. None of the three diverged; 5 × 10⁻⁴ was the noisiest in validation, which is where “unstable” would show first. With 500 pairs (26 updates) the model reaches 63.0%, 2.7 ± 3.8 points below the 2,000-pair model, again inside the noise. A longer run would separate these; this size cannot.</p>
+      <p><b>What the model learned.</b> Every trained model beats the untrained one (the base model with a fresh head, 51.1%) by about 15 points: 14.6 ± 5.0 for the default. The baseline that matters more is “the longer response wins”, which scores 59.2% on the same pairs without any model. The default reward model beats it by 6.5 ± 3.2 points, about two standard errors. So a good part of what a small reward model trained on UltraFeedback picks up is available from length alone. Section 5.1’s synthetic figure said to expect exactly this kind of reading: margins that grow, accuracies in the 60s, and differences that need more pairs than a quick eval has.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex2">
+    <h3><span class="num">Experiment 2</span>Outcome against process supervision<span class="where">book p. 55 · PDF p. 55</span></h3>
+    <p class="q">Train the GSM8K outcome reward model (<code>train_orm</code> with <code>orm.yaml</code>) and the PRM800K process reward model (<code>train_prm --samples 500 --epochs 2</code>). Compare what each can score: the ORM should tell correct from incorrect final answers, the PRM should score intermediate steps.</p>
+    <p>The picture is <a href="#s-heads">Scene 6</a>: the ORM row against the PRM row. Before running, decide what number would show that each model learned something, and what a model that learned nothing would score on it.</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <div class="note book">
+        <span class="tag">Checked against the repository · p. 55</span>
+        <p>The PRM command as printed fails. At commit <code>b0926fd</code>, <code>python -m reward_models.train_prm --samples 500 --epochs 2</code> exits with status 2 and <code>train_prm.py: error: the following arguments are required: --config</code>. Since PR #523 (August 2026) the PRM takes only a YAML file. I ran it with <code>prm.yaml</code> and <code>samples: 500</code>, <code>epochs: 2</code> set in the config, which is what the printed command intends.</p>
+      </div>
+      <p><b>What to watch.</b> For the ORM, the trainer reports two numbers on held-out prompts: how often the rollout it scores highest is correct (best-of-<i>N</i>), and how often it scores a correct rollout above a wrong one of the same prompt. A model that learned nothing gets the random-pick rate on the first and 50% on the second. For the PRM it reports step accuracy, which has to be read against the share of the most common grade.</p>
+      <p><b>The outcome model.</b> <code>orm.yaml</code> trains <code>Qwen/Qwen3-0.6B</code> on 2,000 GSM8K prompts with up to 100 stored rollouts each, at up to 2,048 tokens. I ran 200 prompts × 8 rollouts at 1,024 tokens, with the config’s learning rate 1 × 10⁻⁵ and one epoch: 31 updates, 2 minutes. A larger run, 800 prompts × 16 rollouts, never got a GPU with room for it in 30 minutes of retrying and was stopped, so this answer rests on the small run.</p>
+      <div class="tablewrap" id="t-ex2"></div>
+      <div id="ex2-orm-text"><p>The small run learned the base rate and nothing else. Qwen3-0.6B gets 92% of these validation rollouts right, and the ORM gives correct and wrong rollouts the same average probability (0.930 against 0.931). Its top pick is correct 86% of the time, below the 93% of picking a rollout at random, and it ranks a correct rollout above a wrong one of the same prompt in 36% of the right-and-wrong pairs within a prompt, below chance, but there are only a few dozen such pairs in 18 prompts, so that is noise. The chart shows why: along a correct and a wrong rollout of one prompt, the per-token probabilities sit near 0.9 for both. Two features of the data make this hard. Almost every prompt is solved, so there are few right-and-wrong pairs to learn from; and a third of all rollouts are longer than 1,024 tokens and were dropped, which removes long rollouts, more of which are likely to be wrong (I did not measure that).</p></div>
+      <figure class="widget wide" id="c-ex2o"><figcaption><b>Measured</b>The trained ORM along one correct and one wrong rollout of the same validation prompt</figcaption></figure>
+      <p><b>The process model.</b> With <code>samples: 500</code> and <code>epochs: 2</code>, PRM800K gives 2,347 training and 207 validation chunks of at most 12 steps; training took 9.4 minutes. Validation step accuracy rose from 45% after 25 updates to 57% after two epochs, with swings of ± 4 points between evaluations. The confusion table shows what that accuracy is made of.</p>
+      <div class="tablewrap" id="t-ex2p"></div>
+      <p>The PRM learned something real: 57.4% against 44.8% for always answering “right”, and it catches 46% of the wrong steps. It never predicts “neutral” (5 of 346), and it calls 54% of the wrong steps right. On the test trace below, a problem it never saw, it gives the last wrong step its highest “wrong” probability (0.49), but rates the first wrong step, a bad factorisation, as right with 0.85. That is a 0.6B model after 294 updates; Lightman et al. trained a far larger model on all 800,000 grades.</p>
+      <figure class="widget wide" id="c-ex2p"><figcaption><b>Measured</b>The trained PRM on a PRM800K test trace, step by step</figcaption></figure>
+      <p><b>The comparison the book asks for.</b> The ORM can only say how likely a completion is to end correct, so it can rank whole answers and nothing finer; the PRM gives a grade at each step, so it can point at where a trace went wrong, as in the last rows above. Both are harder to train well than the Bradley-Terry model of Experiment 1: the ORM’s signal is one bit per completion and depends on having right and wrong rollouts of the same prompts, and the PRM needs step grades that someone had to write.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex3">
+    <h3><span class="num">Experiment 3</span>A small held-out reward-model eval<span class="where">book p. 55 · PDF p. 55</span></h3>
+    <p class="q">Write an evaluation of 50 to 200 examples for <code>reward_models/</code> that reports accuracy or preference-pair ordering without a full training run, small enough to use while tuning hyperparameters.</p>
+    <p>The picture: the error bar such an eval puts on an accuracy. Before opening the answer, use it to decide how large a difference between two reward models a 200-pair eval can detect.</p>
+    <figure id="w-se" class="widget wide"><figcaption><b>Picture</b>One accuracy, and how sure you can be of it</figcaption></figure>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>The eval.</b> Score held-out pairs that no run trained on, and report three things: the fraction where the chosen completion scores higher (ties count half), its standard error, and, when comparing two reward models, the difference <em>on the same pairs</em> with the standard error of that difference. The last is the part most quick evals leave out.</p>
+      <p class="listing-cap"><b>Code</b><code>code/ch05_examples.py</code> · the eval</p>
+      <pre class="listing" data-lang="py" data-src="code/ch05_examples.py#heldout_eval">def pairwise_eval(rewards_chosen, rewards_rejected):
+    """Held-out preference accuracy with its standard error. Ties count as half right.
+
+    rewards_chosen, rewards_rejected: (N,) scores of N held-out pairs.
+    """
+    margin = (rewards_chosen - rewards_rejected).float()         # (N,)
+    correct = (margin &gt; 0).float() + 0.5 * (margin == 0).float()  # (N,) 1, 0.5 or 0
+    n = correct.numel()
+    acc = correct.mean().item()
+    se = correct.std().item() / math.sqrt(n)                     # ~ sqrt(acc(1-acc)/n)
+    return {"n": n, "accuracy": acc, "se": se,
+            "mean_margin": margin.mean().item(), "correct": correct}
+
+
+def paired_difference(correct_a, correct_b):
+    """Accuracy of A minus B on the SAME pairs, with the standard error of the gap."""
+    d = correct_a - correct_b                                    # (N,) per-pair gaps
+    return d.mean().item(), d.std().item() / math.sqrt(d.numel())</pre>
+      <p>For UltraFeedback, I took the 200 pairs at positions 5,000 to 5,199 of the trainer’s own seeded shuffle, which no run reaches, since the runs use the first 2,000; 15 of them become identical after truncation and are dropped, leaving 185. Scoring 185 pairs with a 0.6B model takes seconds, so it fits inside a tuning loop. Two baselines belong in the table: the untrained model (the base model with a fresh head) and “the longer completion wins”, which needs no model at all.</p>
+      <p><b>How many pairs.</b> One accuracy near 70% on 200 pairs has a standard error of 3.2 points, so its two-standard-error bar is ± 6.5 points: such an eval separates a reward model from chance, not two reasonable reward models from each other. Comparing on the same pairs helps a great deal, because two reward models built on one backbone agree on most pairs and only the disagreements carry information. A simulation makes it concrete:</p>
+      <figure class="widget wide" id="c-ex3"><figcaption><b>Measured</b>Telling a 75% reward model from a 70% one</figcaption></figure>
+      <p>With 200 pairs the better model scores higher in 96% of evals, but its lead is larger than two standard errors in only 44% when the comparison is paired, and in 8% when the two accuracies are compared as if they came from different pairs. Detecting a 5-point gap reliably takes about 500 pairs, paired. So the book’s 50 to 200 examples are enough to catch a broken run or a large regression while tuning, and too few to rank close models.</p>
+      <p><b>On the real reward models.</b> The table in Experiment 1 is this eval run on the box. Every number there carries ± 3.3 to 3.7 points. It separates the trained models from the untrained one (14.6 ± 5.0 points, paired) and, just, from the length baseline (6.5 ± 3.2), and it cannot order the three learning rates, whose paired differences are about 2 ± 3 points. That is the predicted behaviour of a 185-pair eval, observed. For tuning, report the paired difference and its standard error, add the “longer wins” baseline so that a model which learned only length is caught, and use a few hundred more pairs when the candidates are close.</p>
+    </div></details>
+  </article>
+</section>
+
+<footer class="end">
+  <p>Companion to Chapter 5 of Nathan Lambert, <i>Reinforcement Learning from Human Feedback</i> (web edition of 11 November 2026; print edition Manning, 2026). The text paraphrases the book and reproduces its listings only where a scene steps through them. Measurements: <code>checks/ch05_bt.py</code> (numpy 2.0.0), <code>code/ch05_examples.py</code> (PyTorch, CPU) and <code>checks/ch05_box_rm.py</code> (the book’s companion code at commit b0926fd, PyTorch 2.14.1 with CUDA 13.0, one RTX 5080), 2026-11-29.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/ch05-data.js"></script>
+<script src="assets/ch05.js"></script>
+<script src="assets/ch05-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

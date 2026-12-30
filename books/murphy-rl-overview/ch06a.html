@@ -1,0 +1,530 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Murphy RL Chapter 6a Companion: RL for LLMs</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+  .k-state { color: #58C4DD; } .k-act { color: #FF862F; } .k-rew { color: #F0AC5F; } .k-val { color: #83C167; } .k-pol { color: #5CD0B3; }
+  .k-adv { color: #E07BD2; } .k-model { color: #CAA3E8; } .k-off { color: #ECABC1; } .k-bad { color: #FC6255; }
+  .eq.parts { white-space: normal; } .eq.parts > span { display: inline-block; white-space: nowrap; margin: 0 0.12em; }
+  .widget .scroll svg { min-width: 0; }
+  @media (max-width: 700px) { .tablewrap table.data th, .tablewrap table.data td, .tablewrap table.data td:first-child { white-space: normal; padding: 7px 6px; } }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>Murphy RL</b> · Chapter 6a</a>
+  <nav aria-label="Sections">
+    <a href="#s621"><span>6.1</span>Setup</a>
+    <a href="#s622"><span>6.2.2</span>Reward models</a>
+    <a href="#s623"><span>6.2.3</span>Thinking</a>
+    <a href="#s624"><span>6.2.4</span>Single turn</a>
+    <a href="#s625"><span>6.2.5</span>Multi-turn</a>
+    <a href="#s626"><span>6.2.6</span>Assistance</a>
+    <a href="#since"><span>+</span>Since the book</a>
+    <a href="#recap"><span>+</span>Recap</a>
+    <a href="#exercises"><span>?</span>Self-checks</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Murphy, Reinforcement Learning: An Overview (arXiv 2412.05265v5, December 2025) · Chapter 6, Sections 6.1 and 6.2 · pp. 147–160 (PDF pages are the same)</p>
+  <h1>RL for LLMs</h1>
+  <p class="lede">A language model is a policy that writes one token at a time. This page asks what the methods of Chapter 3 become for such a policy: where the reward comes from, what the popular algorithms really add up, and which of their steps change the goal. We use a language model with fifteen possible responses, so that every expectation is a sum we can carry out.</p>
+  <p class="thesis">∇<i>J</i> = E[<i>R</i> ∇ log π(response)] = E[∑<sub><i>t</i></sub> Adv<sub><i>t</i></sub> ∇ log π(token<sub><i>t</i></sub>)]<small>One response or many tokens: the gradient is the same. The methods differ in the number that they put in front.</small></p>
+  <p>Colours, as in the whole book: <span class="k-state">prompts and prefixes</span>, <span class="k-act">tokens and responses</span>, <span class="k-rew">rewards</span>, <span class="k-val">values and fitted scores</span>, <span class="k-pol">the policy</span>, <span class="k-adv">advantages</span>, <span class="k-off">the reference policy</span>, <span class="k-model">a second model or proxy</span>, <span class="k-bad">a bad outcome</span>. Yellow marks what a step is about. A chip at the top left of each scene says whether an action is a token or a whole response.</p>
+  <ol class="roadmap">
+    <li><a href="#s621"><span class="n">6.1</span><span>Setup and the toy<small>Prompts, tokens, responses, a verifier</small></span></a></li>
+    <li><a href="#s622"><span class="n">6.2.2</span><span>Reward models<small>What comparisons can and cannot tell</small></span></a></li>
+    <li><a href="#s624"><span class="n">6.2.4</span><span>Single-turn algorithms<small>PPO, GRPO, RLOO, DPO and best of N on one small problem</small></span></a></li>
+    <li><a href="#s625"><span class="n">6.2.5</span><span>Multi-turn RL<small>Masks, credit, discounts</small></span></a></li>
+    <li><a href="#s626"><span class="n">6.2.6</span><span>The assistance game<small>When asking is the best action</small></span></a></li>
+    <li><a href="#exercises"><span class="n">?</span><span>Five self-checks<small>GRPO by hand, a leaking critic, three win rates, a tilt, a gap in the data</small></span></a></li>
+  </ol>
+</header>
+
+<!-- ============================================================ 6.1, 6.2.1 -->
+<section id="s621">
+  <h2><span class="sec">6.1 and 6.2.1 · p. 147</span>RL fine-tuning</h2>
+  <p>Pre-training fits a model to a fixed body of text. In the terms of this book that is behaviour cloning. <b>Supervised fine-tuning</b> (SFT) continues in the same way with collected pairs of prompt and response. <b>RL fine-tuning</b> (RLFT) lets the model write its own responses and improves it with a reward. The survey gives three reasons to prefer it: checking an answer is often easier than writing one, a model can learn to think before it answers, and it can go beyond the examples that people can supply.</p>
+  <p>All pictures on this page use one small model. It has three tokens and writes at most three digits.</p>
+  <figure id="s-views" class="wide"><figcaption><b>Scene 1</b>One prompt, fifteen responses, two ways to name the action</figcaption></figure>
+  <p>Everything said about this toy is computed exactly, unless a sample is mentioned. What is said about large models, and about the methods named on this page, is the survey’s account. Where we opened a paper ourselves, the text says how far we read it.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch06a_examples.py</code> · the toy: responses, probabilities, scores</p>
+  <pre class="listing" data-lang="py" data-src="code/ch06a_examples.py#toy">TOKENS = ['1', '2', 'eos']
+# 15 responses, '' is eos at once; 7 prefixes with a choice, because after 3 digits eos is forced
+RESPONSES = [''.join(t) for n in range(4) for t in itertools.product('12', repeat=n)]
+PREFIXES = [y for y in RESPONSES if len(y) &lt; 3]
+REF = np.tile(np.log([0.5, 0.3, 0.2]), (7, 1))       # logits theta[prefix, token], reference policy
+
+
+def steps(y):
+    """The (state, action) pairs of response y, token by token."""
+    pairs = [(PREFIXES.index(y[:t]), TOKENS.index(c)) for t, c in enumerate(y)]
+    return pairs + ([(PREFIXES.index(y), 2)] if len(y) &lt; 3 else [])
+
+
+def token_policy(theta):
+    e = np.exp(theta - theta.max(-1, keepdims=True))
+    return e / e.sum(-1, keepdims=True)
+
+
+def response_probs(theta):
+    """(6.9): the probability of a response is the product over its tokens."""
+    pi = token_policy(theta)
+    return np.array([np.prod([pi[s, a] for s, a in steps(y)]) for y in RESPONSES])
+
+
+def scores(theta):
+    """score[y] = gradient of log pi(y) in all 21 logits, a sum over the tokens of y."""
+    pi, out = token_policy(theta), np.zeros((15, 7, 3))
+    for i, y in enumerate(RESPONSES):
+        for s, a in steps(y):
+            out[i, s] -= pi[s]
+            out[i, s, a] += 1
+    return out.reshape(15, 21)
+
+
+def correct(target):
+    """The verifier: 1 if the digits add up to the target."""
+    return np.array([float(sum(map(int, y)) == target) for y in RESPONSES])</pre>
+</section>
+
+<!-- ============================================================ 6.2.2 -->
+<section id="s622">
+  <h2><span class="sec">6.2.2 · pp. 148–149</span>Reward models</h2>
+  <p><b>Verifiable rewards</b> (RLVR). For mathematics and code a program can often decide: compare the answer, run the unit tests. The reward is 0 or 1. Our verifier is of this kind.</p>
+  <p><b>Process or outcome.</b> A <b>process reward model</b> scores partial responses, <i>R</i>(<i>s<sub>t</sub></i>). An <b>outcome reward model</b> scores the finished one only, a sparse reward. The survey notes that a process model is related to a value function and is typically harder to learn. The two are not the same: a value depends on the policy that will finish the response. In Scene 1 the prefix “1” is worth 0.31 under the reference policy. Under a perfect policy it would be worth 1.</p>
+  <h3>6.2.2.3 Learning from human preferences (RLHF)</h3>
+  <p>For a poem or a summary there is no verifier. People are asked which of two responses they prefer, and the <b>Bradley-Terry</b> model turns a score <i>r</i>(<i>x</i>, <i>y</i>) into a probability of choice:</p>
+  <p class="eq parts"><span><i>p</i>(<i>y<sub>w</sub></i> &gt; <i>y<sub>l</sub></i>) =</span> <span>σ( <span class="k-val"><i>r</i>(<i>x</i>, <i>y<sub>w</sub></i>)</span> − <span class="k-val"><i>r</i>(<i>x</i>, <i>y<sub>l</sub></i>)</span> )</span> <span class="no">(6.1)</span></p>
+  <figure id="s-bt" class="wide"><figcaption><b>Scene 2</b>What comparisons identify, and what they leave open</figcaption></figure>
+  <div class="note book">
+    <span class="tag">Which objective · p. 148</span>
+    <p>Equations (6.2) and (6.3) maximise the mean of the <i>probability</i> σ(<i>r<sub>w</sub></i> − <i>r<sub>l</sub></i>). The text then says “equivalently” and minimises the mean of −<i>log</i> σ in (6.4) and (6.5). The two are not equivalent. Take one pair whose first response wins 70 percent of the time, with score gap <i>d</i>. The mean probability is 0.3 + 0.4 σ(<i>d</i>). It grows for ever, so the best gap is infinite. The mean log-probability has its maximum at <i>d</i> = log(7/3) = 0.85, where σ(<i>d</i>) = 0.70.</p>
+    <p>The likelihood of independent comparisons is a product, and its logarithm is a sum of logs. So (6.4) and (6.5) are right, and (6.2) and (6.3) lack the log. <a href="../lambert-rlhf/ch05.html#w-meanp">The RLHF companion</a> meets the same step in another book.</p>
+  </div>
+  <p>With ties, (6.6) and (6.7) add log <i>p</i>(<i>y</i><sub>1</sub> &gt; <i>y</i><sub>2</sub>) <i>p</i>(<i>y</i><sub>1</sub> &lt; <i>y</i><sub>2</sub>) for each tie. That counts a tie as one win for each side, which pulls the two scores together. This expression has to be maximised, unlike the loss in (6.4) that carries the same letter. As a model of three outcomes it does not add up: at equal scores the three terms are ½, ½ and ¼.</p>
+  <p>Three consequences for the next sections. A policy trained on one prompt’s scores must not depend on their level, and the methods with a baseline taken from the group do not. A score far from the compared responses is a guess. And the scores are fitted to choices, so they inherit what the raters like: length and confident tone, for example, if that is what wins. <a href="../lambert-rlhf/ch05.html">Chapter 5 of the RLHF companion</a> trains such models and shows other variants.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch06a_examples.py</code> · Newton’s method for the scores</p>
+  <pre class="listing" data-lang="py" data-src="code/ch06a_examples.py#bt">def fit_bradley_terry(i, j, wins, losses, n_items, ridge=0.0, X=None):
+    """Scores r that maximise sum of wins * log sigma(r_i - r_j) + losses * log sigma(r_j - r_i).
+    X: optional features, then r = X w. The likelihood sees only differences: the mean is 0."""
+    X = np.eye(n_items) if X is None else X
+    d, w = X[i] - X[j], np.zeros(X.shape[1])                    # d: one row for each compared pair
+    for _ in range(100):                                        # Newton steps
+        p = 1 / (1 + np.exp(-d @ w))
+        slope = d.T @ (wins - (wins + losses) * p) - ridge * w
+        curve = (d * ((wins + losses) * p * (1 - p))[:, None]).T @ d + ridge * np.eye(len(w))
+        step = np.linalg.lstsq(curve, slope, rcond=None)[0]     # lstsq: flat along (1, ..., 1)
+        w = w + step
+        if np.abs(step).max() &lt; 1e-11:
+            break
+    r = X @ w
+    return r - r.mean()</pre>
+  <h3>6.2.2.4 and 6.2.2.5 Feedback from models</h3>
+  <p><b>RLAIF</b> lets an LLM give the preferences or the scores. This is an <b>LLM as judge</b>. In <b>constitutional AI</b> (Anthropic, 2022) its prompt is a list of principles. A <b>generative reward model</b> writes its reasons before the score. The text can be used too: GEPA (Agrawal and others, 2025) mutates prompts for a frozen model with such feedback.</p>
+</section>
+
+<!-- ============================================================ 6.2.3 -->
+<section id="s623">
+  <h2><span class="sec">6.2.3 · pp. 149–150</span>Agents which “think”</h2>
+  <p>A <b>chain of thought</b> is a run of tokens before the answer. It can be asked for in the prompt, or it can be trained: let the model write as many tokens as it likes, and reward the final answer only. The survey’s example is DeepSeek-R1-Zero (January 2025), a strong base model trained with GRPO on mathematics and code with known answers. It also reports a dispute. The model seemed to acquire long reasoning and self-reflection during RL. According to several papers, the base model had such patterns already, and RL brought them out.</p>
+  <p><b>6.2.3.3 Thinking as marginal likelihood.</b> Only the answer <i>y</i> is judged, so the thought <i>z</i> is a latent variable and what counts is</p>
+  <p class="eq parts"><span><i>p</i>(<i>y</i> | <i>x</i>) =</span> <span>∑<sub><i>z</i></sub> <i>p</i>(<i>y</i>, <i>z</i> | <i>x</i>)</span></p>
+  <p>Read the toy that way: the digits are the thought and their sum is the answer. Then <i>p</i>(3 | make 3) = 0.03 + 0.03 + 0.125 = 0.185 sums over three thoughts. The gradient of log <i>p</i> weighs them by their share of the success, 0.162, 0.162 and 0.676. Thoughts that already lead to the answer are strengthened in proportion to how common they are. RL on the same model does this too, since ∇<i>p</i> = <i>p</i> ∇log <i>p</i>.</p>
+  <p>The survey maximises <i>p</i>(<i>y</i> | <i>x</i>) itself, and then the two views are the same. With the usual log they still agree on the direction for one prompt, and differ when there are several: the mean of log <i>p</i> gives a hard prompt the weight 1/<i>p</i>. If one model can solve all prompts, both have the same optimum. On the way there, and when prompts compete, they differ. We return to these weights in <a href="#s-weight">Scene 7</a>.</p>
+  <p><b>6.2.3.5 Agentic AI.</b> Many “agent” systems are one LLM with several prompts, joined by a workflow that people designed. The survey points out that such agents have no reward functions of their own. They are modules of one agent, unlike the players of <a href="ch05a.html">Chapter 5</a>. RL can improve these workflows too.</p>
+</section>
+
+<!-- ============================================================ 6.2.4 -->
+<section id="s624">
+  <h2><span class="sec">6.2.4 · pp. 150–157</span>Algorithms for single-turn RL</h2>
+  <h3>6.2.4.1 Problem setup</h3>
+  <p>One prompt <i>s</i>, one response <b><i>a</i></b> = (<i>a</i><sub>1</sub>, …, <i>a<sub>T</sub></i>), one reward. The goal is the mean reward, and the probability of a response is the product over its tokens:</p>
+  <p class="eq parts"><span><i>J</i>(θ) = E<sub><i>s</i>, <b><i>a</i></b> ~ π<sub>θ</sub></sub>[<span class="k-rew"><i>R</i>(<i>s</i>, <b><i>a</i></b>)</span>],</span> <span><span class="k-pol">π<sub>θ</sub>(<b><i>a</i></b> | <i>s</i>)</span> = ∏<sub><i>t</i></sub> <span class="k-pol">π<sub>θ</sub>(<i>a<sub>t</sub></i> | <i>s</i>, <i>a</i><sub>1:<i>t</i>−1</sub>)</span></span> <span class="no">(6.8, 6.9)</span></p>
+  <p>As a bandit, the prompt is the state and the response is the action. As an MDP, the state is the text so far and the action is a token. The general theory is on <a href="ch03a.html#s31">the page on policy gradients</a>. Here we check that both views give one gradient.</p>
+  <figure id="s-grad" class="wide"><figcaption><b>Scene 3</b>One gradient, computed in both views</figcaption></figure>
+  <p>We repeated the comparison for 1,000 random policies and random rewards. The largest difference in any component was 3 · 10<sup>−16</sup>.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch06a_examples.py</code> · the gradient in both views</p>
+  <pre class="listing" data-lang="py" data-src="code/ch06a_examples.py#views">def gradient_as_bandit(theta, R):
+    """Action = whole response: one state, fifteen actions."""
+    return (response_probs(theta) * R) @ scores(theta)
+
+
+def values(theta, R):
+    """V[prefix], backed up from the ends (the reward comes with the last token)."""
+    V = {y: R[i] for i, y in enumerate(RESPONSES) if len(y) == 3}
+    pi = token_policy(theta)
+    for y in sorted(PREFIXES, key=len, reverse=True):
+        q = [V[y + '1'], V[y + '2'], R[RESPONSES.index(y)]]
+        V[y] = pi[PREFIXES.index(y)] @ q
+    return V
+
+
+def gradient_as_mdp(theta, R):
+    """Action = token: the policy gradient theorem, a sum over states and tokens."""
+    V, pi, g = values(theta, R), token_policy(theta), np.zeros((7, 3))
+    for s, y in enumerate(PREFIXES):
+        reach = np.prod([pi[u, a] for u, a in steps(y)[:len(y)]])
+        q = np.array([V[y + '1'], V[y + '2'], R[RESPONSES.index(y)]])
+        g[s] = reach * pi[s] * (q - V[y])
+    return g.ravel()</pre>
+  <div class="note book">
+    <span class="tag">Three formulas on p. 151</span>
+    <p><b>The product after (6.10), and (6.11): the state index.</b> Equation (6.10) builds <i>s<sub>t</sub></i> by appending <i>a<sub>t</sub></i> to <i>s</i><sub><i>t</i>−1</sub>. So <i>s<sub>t</sub></i> contains <i>a<sub>t</sub></i>, and the policy chooses <i>a<sub>t</sub></i> in <i>s</i><sub><i>t</i>−1</sub>. The product after (6.10) and the objective (6.11) have π(<i>a<sub>t</sub></i> | <i>s<sub>t</sub></i>), the convention in which <i>s<sub>t</sub></i> comes before <i>a<sub>t</sub></i>. Either convention is fine, the mixture is not. In addition (6.11) leaves <i>s</i><sub><i>t</i>−1</sub> free. With the states of (6.10) it should read</p>
+    <p class="eq parts"><span><i>J</i> = E<sub><i>s</i><sub>0</sub></sub>[ ∑<sub><i>t</i></sub> ∑<sub><i>s</i><sub><i>t</i>−1</sub></sub> <i>p</i><sub>θ</sub>(<i>s</i><sub><i>t</i>−1</sub>)</span> <span>∑<sub><i>a<sub>t</sub></i></sub> π<sub>θ</sub>(<i>a<sub>t</sub></i> | <i>s</i><sub><i>t</i>−1</sub>) <i>R</i>(<i>s</i><sub><i>t</i>−1</sub>, <i>a<sub>t</sub></i>) ]</span></p>
+    <p><b>(6.13), the clip.</b> It prints min(ρ<i>A</i> clip(ρ<i>A</i>)): a comma is missing, and the clip holds the product. The ratio has to be clipped and then multiplied by <i>A</i>, as in (3.92) and as the survey itself writes in (6.21). For <i>A</i> = 2, ϵ = 0.2 and ρ = 1 the printed clip would return 1.2, a constant, and a good response would get no gradient at all.</p>
+    <p><b>(6.18), the baseline.</b> It prints <i>b<sub>n</sub></i> = <i>V</i>(<i>s<sub>n</sub></i> + <b><i>a</i></b><sub><i>n</i></sub>), the value of the full sequence. A baseline must not depend on the action. The value of a finished response is its own reward, so an exact <i>V</i> of this kind makes every advantage 0. In the bandit case the baseline is <i>V</i>(<i>s<sub>n</sub></i>). The notation may come from code, where the critic is run once over the full sequence and returns one value for each prefix. <a href="#sc2">Self-check 2</a> looks at what happens if this is taken literally.</p>
+  </div>
+  <p><b>Staying close to the reference.</b> Pure reward maximisation can overfit the reward function. So a penalty is added for leaving π<sub>ref</sub>, usually the model before RL:</p>
+  <p class="eq parts"><span>max<sub>π</sub> E<sub>π</sub>[<span class="k-rew"><i>R</i></span>] − β <i>D</i><sub>KL</sub>(<span class="k-pol">π</span> || <span class="k-off">π<sub>ref</sub></span>),</span> <span>π*(<i>y</i> | <i>x</i>) = <span class="k-off">π<sub>ref</sub>(<i>y</i> | <i>x</i>)</span> exp(<span class="k-rew"><i>R</i>(<i>x</i>, <i>y</i>)</span>/β) / <i>Z</i>(<i>x</i>)</span> <span class="no">(6.48, 6.41)</span></p>
+  <figure id="s-tilt" class="wide"><figcaption><b>Scene 4</b>The KL-regularised optimum, computed</figcaption></figure>
+  <p>Two remarks. The optimum follows in one line from (6.40): the objective is β log <i>Z</i> − β <i>D</i><sub>KL</sub>(π || π*), so it is largest at π = π*. And β has the unit of the reward. If a new reward model gives scores ten times as large, β has to grow tenfold to mean the same. <a href="ch03c.html">Chapter 3c</a> derives the same tilt from inference.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch06a_examples.py</code> · the tilted policy, and best of N</p>
+  <pre class="listing" data-lang="py" data-src="code/ch06a_examples.py#tilt">def kl(p, q):
+    on = p &gt; 0
+    return float((p[on] * np.log(p[on] / q[on])).sum())
+
+
+def tilted(ref, R, beta):
+    """(6.41): the policy with the largest E[R] - beta KL(pi || ref), and that value, beta log Z."""
+    top = R.max()
+    w = ref * np.exp((R - top) / beta)
+    return w / w.sum(), top + beta * np.log(w.sum())
+
+
+def best_of_n(ref, R, N):
+    """The exact distribution of the best of N draws; ties are broken by the first draw."""
+    q, below = np.zeros_like(ref), 0.0
+    for level in np.unique(R):
+        on = R == level
+        p = ref[on].sum()
+        q[on] = ref[on] / p * ((below + p) ** N - below ** N)
+        below += p
+    return q</pre>
+
+  <h3>6.2.4.2 to 6.2.4.6 PPO, GRPO, Dr. GRPO, RLOO</h3>
+  <p>The methods share one gradient estimate and differ in the advantage of a response. <b>PPO</b> learns a critic, a second network. <b>GRPO</b> (Shao and others, 2024) avoids it: draw a group of <i>J</i> responses to each prompt and use the group’s own mean and standard deviation. <b>RLOO</b> (Ahmadian and others, 2024) compares each response with the others only.</p>
+  <figure id="s-group" class="wide"><figcaption><b>Scene 5</b>One group of four, five advantages</figcaption></figure>
+  <figure id="w-group" class="widget wide"><figcaption><b>Explore</b>Any four rewards</figcaption></figure>
+  <p class="listing-cap"><b>Code</b><code>code/ch06a_examples.py</code> · one number for each response</p>
+  <pre class="listing" data-lang="py" data-src="code/ch06a_examples.py#advantages">def advantages(R, how, V=None):
+    """R has shape [prompts, J]: J responses to each prompt. One number per whole response."""
+    mean = R.mean(1, keepdims=True)
+    J = R.shape[1]
+    if how == 'reinforce':
+        return R
+    if how == 'critic':                                         # PPO as a bandit, V = V(prompt)
+        return R - V
+    if how == 'dr_grpo':
+        return R - mean
+    if how == 'rloo':
+        return R - (R.sum(1, keepdims=True) - R) / (J - 1)      # = (R - mean) J / (J - 1)
+    if how == 'grpo':
+        return (R - mean) / (R.std(1, keepdims=True) + 1e-8)    # all equal: 0 / 1e-8 = 0</pre>
+  <div class="note book">
+    <span class="tag">Indices in RLOO · p. 153</span>
+    <p>In (6.26) the sum runs over “<i>j</i> ≠ <i>i</i>” with no <i>i</i> in the formula, and in (6.27) over “<i>j</i> ≠ <i>n</i>”, where <i>n</i> is the prompt. The mean that leaves out response <i>j</i> has to carry the index <i>j</i>:</p>
+    <p class="eq parts"><span>μ<sub><i>nj</i></sub> = 1/(<i>J</i> − 1) ∑<sub><i>i</i> ≠ <i>j</i></sub> <i>R<sub>ni</sub></i>,</span> <span>Â<sub><i>nj</i></sub> = <i>R<sub>nj</sub></i> − μ<sub><i>nj</i></sub></span></p>
+    <p>The symbol μ<sub><i>n</i></sub> stands for the full mean in (6.25) and for the leave-one-out mean in (6.26) and (6.28). “The batch” in the line below (6.26) is the group of one prompt. The conclusion is right: RLOO is <i>J</i>/(<i>J</i> − 1) times Dr. GRPO.</p>
+  </div>
+  <p>Which of these updates points along ∇<i>J</i>, and how much do they scatter? With 15 responses there are 15<sup>4</sup> = 50,625 possible groups of four, and we can list them.</p>
+  <figure id="s-cloud" class="wide"><figcaption><b>Scene 6</b>The update from one group, and its exact mean</figcaption></figure>
+  <div class="tablewrap"><table class="data">
+    <thead><tr><th>Advantage</th><th>Mean update</th><th>Noise, <i>p</i> = 0.185</th><th>Noise, <i>p</i> = 0.9</th></tr></thead>
+    <tbody><tr><td>REINFORCE</td><td>∇<i>J</i></td><td>1.91</td><td>5.63</td></tr><tr><td>exact critic</td><td>∇<i>J</i></td><td>1.71</td><td>3.61</td></tr><tr><td>RLOO</td><td>∇<i>J</i></td><td>2.03</td><td>3.81</td></tr><tr><td>Dr. GRPO</td><td>0.75 ∇<i>J</i></td><td>2.03</td><td>3.81</td></tr><tr><td>GRPO, no 1/|<b><i>a</i></b>|, σ divides by <i>J</i></td><td>1.66 ∇<i>J</i>, 1.69 ∇<i>J</i></td><td>2.02</td><td>3.83</td></tr></tbody>
+  </table></div>
+  <p>Noise is the root of the total variance divided by the length of the mean update, for one group of four and rewards of 0 and 1. It does not change when an update is rescaled, so it compares what is left after the step size has been tuned. We raised <i>p</i> for “make 3” by tilting the policy towards success: REINFORCE is quieter than RLOO up to <i>p</i> = 0.5, about equal at 0.7, and much louder at 0.9. The turning point depends on the prompt. For “make 4” the two are equal already under the reference policy, at <i>p</i> = 0.24.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch06a_examples.py</code> · mean and variance by listing all groups</p>
+  <pre class="listing" data-lang="py" data-src="code/ch06a_examples.py#exact_update">def exact_update(theta, R, how, J=4, per_length=False):
+    """Mean and total variance of (1/J) sum_j A_j grad log pi(y_j), by listing all 15^J groups."""
+    p, S = response_probs(theta), scores(theta)
+    if per_length:                                              # 1/|a| of (6.21), eos included
+        S = S / np.array([[len(y) + 1] for y in RESPONSES])
+    group = np.array(list(itertools.product(range(15), repeat=J)))
+    weight = p[group].prod(1)
+    A = advantages(R[group], how, V=p @ R)
+    g = (A[:, :, None] * S[group]).mean(1)                      # one estimate per possible group
+    mean = weight @ g
+    return mean, float(weight @ ((g - mean) ** 2).sum(1))</pre>
+  <p><b>The length factor.</b> GRPO averages over the tokens of a response, the factor 1/|<b><i>a</i></b>| in (6.21), “to ensure that long sequences don’t dominate the loss”. The policy gradient has no such factor. In the toy it lowers the cosine with ∇<i>J</i> to 0.89, and to 0.80 for the graded reward. The survey introduces Dr. GRPO as dropping only the standard deviation, and cites the same paper in footnote 7 against the length factor. The paper (Liu and others, <a href="https://arxiv.org/abs/2503.20783">2025</a>, which we read in part) drops both terms and blames the length factor for ever longer wrong answers: a long wrong answer is punished less per token.</p>
+  <p><b>What the division by σ does.</b> The survey’s two remarks pull in opposite directions. On p. 152 the division lets a hard prompt still cause an update. On p. 153 it is a <b>difficulty bias</b>. For rewards 0 and 1 the effect can be computed. Let <i>p</i> be the chance of success and <i>k</i> the number of successes in a group. Then</p>
+  <p class="eq parts"><span>E[GRPO update] = <span class="k-adv"><i>w</i>(<i>p</i>)</span> ∇<i>p</i>,</span> <span><span class="k-adv"><i>w</i>(<i>p</i>)</span> = E[σ<sub><i>k</i></sub>] / (<i>p</i>(1 − <i>p</i>)),</span> <span>σ<sub><i>k</i></sub> = √((<i>k</i>/<i>J</i>)(1 − <i>k</i>/<i>J</i>))</span></p>
+  <p>On this page the standard deviation of a group divides by <i>J</i>. The survey does not say which divisor it means. With <i>J</i> − 1, the default of <code>torch.std</code>, every GRPO advantage and every factor <i>w</i> is smaller by √((<i>J</i> − 1)/<i>J</i>), and the comparison between prompts stays the same.</p>
+  <figure id="s-weight" class="wide"><figcaption><b>Scene 7</b>Difficulty, group size and silent groups</figcaption></figure>
+  <p><a href="#sc1">Self-check 1</a> derives the formula. The surprise is how much depends on <i>J</i>. With groups of two or three the factor does not depend on <i>p</i> at all. With eight the hardest prompts get at most √7/1.86 = 1.43 times the weight of an even one. With 64 it is four times.</p>
+  <figure id="w-weight" class="widget wide"><figcaption><b>Explore</b>Two prompts of different difficulty</figcaption></figure>
+  <p>The survey also says that a small σ “can result in unstable gradients”. With rewards 0 and 1 the smallest positive σ is √(<i>J</i> − 1)/<i>J</i>, so no advantage exceeds √(<i>J</i> − 1) (divisor <i>J</i>). With real-valued scores there is no such limit on the noise that is amplified: four scores of 0.50, 0.50, 0.50 and 0.51 also get the advantages 1.73 and −0.58. Try it in the figure above with 0.05 steps.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch06a_examples.py</code> · the clipped token-level loss in PyTorch</p>
+  <pre class="listing" data-lang="py" data-src="code/ch06a_examples.py#grpo_loss">def grpo_loss(logp, logp_old, mask, R, eps=0.2):
+    """(6.19) to (6.21) for one prompt. logp, logp_old, mask: [J, T] for sampled tokens; R: [J]."""
+    A = (R - R.mean()) / (R.std(correction=0) + 1e-8)           # one number per response ...
+    A = A[:, None]                                              # ... shared by all its tokens
+    ratio = (logp - logp_old).exp()                             # one ratio per token
+    term = torch.min(ratio * A, ratio.clamp(1 - eps, 1 + eps) * A)
+    per_response = (term * mask).sum(1) / mask.sum(1)           # Dr. GRPO: divide by a constant
+    return -per_response.mean()</pre>
+  <p>The self-test averages the autograd gradient of this loss over all groups of two and finds the update that we listed. In a real system the difficulty lies elsewhere: the log-probabilities of the sampler and of the trainer must agree, the mask must cover exactly the tokens that were sampled, and the old log-probabilities must be stored when sampling. Raschka’s Chapter 6 companion builds the full loop.</p>
+
+  <h3>6.2.4.4 to 6.2.4.8 Relatives</h3>
+  <div class="tablewrap"><table class="data prose">
+    <thead><tr><th>Method</th><th>What it changes, according to the survey</th><th>What we can add</th></tr></thead>
+    <tbody>
+      <tr><td><b>DAPO</b> (Yu and others, 2025)</td><td>Two clip limits, 1 − 0.2 and 1 + 0.28. A rare token that did well may grow further before it is clipped, which is meant to protect exploration.</td><td>Only the upper limit matters for a positive advantage, as in <a href="ch03b.html#s-clip">the PPO scene</a>.</td></tr>
+      <tr><td><b>GSPO</b> (Zheng and others, 2025)</td><td>One ratio for the whole response, the geometric mean of its token ratios (6.24).</td><td>The clip then acts on the unit that the reward judges.</td></tr>
+      <tr><td><b>REINFORCE++</b> (Hu and others, 2025)</td><td>One mean and one standard deviation for the whole batch (6.29), or the group’s mean and then the batch’s standard deviation (6.31).</td><td>For our six prompts, four responses each and σ with the divisor 24, the factors in front of ∇<i>p</i> are 2.73 to 2.80 with (6.29) and 2.36 to 2.58 with (6.31). They are almost equal. The survey’s word “unbiased” holds up to this small spread and an overall scale.</td></tr>
+      <tr><td><b>VinePPO</b> (Kazemnejad and others, 2024)</td><td>Restart from a prefix and average <i>K</i> new endings. This estimates the value of the prefix without a critic.</td><td>It aims at the token credit of <a href="#s-grad">Scene 3</a>. The group’s mean is an unbiased estimate for the prompt. For the prefix “2”, worth 0.1, it is not: its mean is 0.185.</td></tr>
+    </tbody>
+  </table></div>
+  <h4>Does the choice of advantage matter for training?</h4>
+  <p>We trained the toy on all six prompts with four responses per prompt and batch, for 60 batches. The verifier errs in 10 percent of its verdicts. All arms use the same loss and differ in the advantage only. The critic is a running mean of a prompt’s rewards, so it also uses earlier batches; the group methods see the current group only. Each arm got the same 33 step sizes, a factor of 1.19 apart, on the same 800 seeds, and the best mean at the end chose the step size. No best value lies at the edge of the range. Then two new batches of 1,000 seeds were run.</p>
+  <figure id="w-train" class="widget wide"><figcaption><b>Measured</b>Five advantages after equal tuning</figcaption></figure>
+  <p>REINFORCE has a baseline problem that a shift reveals: pay 1 and 2 in place of 0 and 1, and it ends at 0.79 and 0.78 after one pass, 0.68 in both batches after four. The group methods do not notice such a shift, because it cancels. On rewards of 0 and 1 the gaps are small. With one pass the critic ends 0.004 ± 0.001 above RLOO and above GRPO (paired, all 2,000 seeds). On 2,000 further seeds the lead was 0.003 ± 0.001 and 0.004 ± 0.001, and it stayed positive when we moved either step size by one value. RLOO and GRPO do not differ within the noise, and RLOO is not clearly ahead of plain REINFORCE (0.0025 ± 0.0013). With four passes the paired gaps between the critic, RLOO and GRPO are 0.0003 or less, with standard errors of 0.0015 or less, and plain REINFORCE is 0.027 ± 0.002 behind.</p>
+  <p>Without verifier errors (one pass, tuned in the same way) the four arms with rewards 0 and 1 end at 0.996 or more, three of them at the largest step size we tried. REINFORCE with rewards 1 and 2 still ends at 0.86.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch06a_examples.py</code> · the loop behind the figure</p>
+  <pre class="listing" data-lang="py" data-src="code/ch06a_examples.py#loop">S_AT = np.array([[(steps(y) + [(0, 0)] * 3)[t][0] for t in range(3)] for y in RESPONSES])
+A_AT = np.array([[(steps(y) + [(0, 0)] * 3)[t][1] for t in range(3)] for y in RESPONSES])
+MASK = np.array([[float(t &lt; len(steps(y))) for t in range(3)] for y in RESPONSES])
+GOLD = np.array([correct(t) for t in range(1, 7)])              # six prompts: make 1, ..., make 6
+
+
+def train(how, lr, seeds, batches=60, J=4, passes=1, eps=0.2, flip=0.1, shift=0.0):
+    """Policy gradient on six prompts, clipped token-level loss; only the advantage differs.
+    The verifier errs with probability flip. Returns P(correct), exact, [batch, seed, prompt]."""
+    n, rng = len(seeds), np.random.default_rng(seeds)
+    theta = np.tile(REF, (n, 6, 1, 1))                          # [seed, prompt, prefix, token]
+    V, curve = None, []
+    run, prompt = np.arange(n)[:, None, None], np.arange(6)[None, :, None]
+    at = (run[..., None], prompt[..., None])
+
+    def success(pi):
+        probs = np.where(MASK &gt; 0, pi[..., S_AT, A_AT], 1).prod(-1)
+        return probs, (probs * GOLD).sum(-1)
+
+    for _ in range(batches):
+        pi_old = token_policy(theta)
+        probs, good = success(pi_old)
+        curve.append(good)
+        u = rng.random((n, 6, J, 1))
+        y = np.minimum((probs.cumsum(-1)[:, :, None] &lt; u).sum(-1), 14)      # whole responses
+        R = GOLD[prompt, y]
+        R = np.where(rng.random(R.shape) &lt; flip, 1 - R, R) + shift
+        flat = R.reshape(-1, J)
+        A = advantages(flat, how, V=0 if V is None else V.reshape(-1, 1))
+        A = A.reshape(R.shape)[..., None]
+        V = R.mean(-1) if V is None else V + 0.2 * (R.mean(-1) - V)         # the critic, a table
+        s, a = S_AT[y], A_AT[y]
+        for _ in range(passes):
+            pi = token_policy(theta)
+            ratio = pi[(*at, s, a)] / pi_old[(*at, s, a)]
+            live = np.where(A &gt; 0, ratio &lt; 1 + eps, ratio &gt; 1 - eps)        # not clipped
+            push = A * ratio * live * MASK[y] / J
+            g = np.zeros_like(theta)
+            np.add.at(g, (*at, s, a), push)
+            theta += lr * (g - g.sum(-1, keepdims=True) * pi)               # d log pi = e_a - pi
+    curve.append(success(token_policy(theta))[1])
+    return np.array(curve)</pre>
+
+  <h3>6.2.4.9 Adding a KL regulariser</h3>
+  <p>In practice the penalty enters through the reward of each token, as in (6.32), and the KL is estimated from the sampled tokens. The survey lists three estimators, due to Schulman.</p>
+  <figure id="s-k" class="wide"><figcaption><b>Scene 8</b>Three estimators, one of them only sometimes quiet</figcaption></figure>
+  <div class="note book">
+    <span class="tag">The ratio in k3 · p. 154</span>
+    <p>The text samples <i>a</i> ~ <i>q</i> and sets <i>r</i> = <i>q</i>/<i>p</i>. With this <i>r</i>, (6.33) is right, and (6.34) does not care, but (6.35), <i>k</i><sub>3</sub> = (<i>r</i> − 1) − log <i>r</i>, does not have the KL as its mean. The added term must have mean 0 under <i>q</i>, and that holds for <i>p</i>/<i>q</i> − 1. Take <i>q</i> = (½, ½) and <i>p</i> = (¼, ¾). The KL is 0.144. The printed formula has the mean 0.189. With <i>r</i> = <i>q</i>/<i>p</i> the estimator is</p>
+    <p class="eq parts"><span><i>k</i><sub>3</sub> = (1/<i>r</i> − 1) + log <i>r</i></span></p>
+    <p>and its mean is 0.144. The printed form is correct if <i>r</i> means <i>p</i>/<i>q</i>. This is a well-placed trap: near <i>q</i> = <i>p</i> the two agree to second order, and only a larger KL shows the error.</p>
+  </div>
+  <p>The last step of the scene is a warning for code. If the KL estimate is part of the <i>reward</i>, it is a number and the policy gradient handles the rest. This is (6.32). If it is part of the <i>loss</i> and is differentiated, the result depends on the estimator: <i>k</i><sub>1</sub> gives 0 on average, <i>k</i><sub>3</sub> the gradient of the KL in the other order, and only <i>k</i><sub>2</sub> the one we want. We checked this for the toy to within 10<sup>−10</sup>. Tang and Munos (<a href="https://arxiv.org/abs/2506.09477">2025</a>; we read the main text, not the appendices) prove it. They add that a loss made of token KLs along a sampled response misses the effect of early tokens on later ones.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch06a_examples.py</code> · the estimators, with r = q/p</p>
+  <pre class="listing" data-lang="py" data-src="code/ch06a_examples.py#kl_estimators">def kl_estimates(logq, logp):
+    """Schulman's estimators of KL(q || p), samples y ~ q. With the survey's r = q/p, k3 has 1/r."""
+    log_r = logq - logp
+    k1 = log_r
+    k2 = 0.5 * log_r ** 2
+    k3 = torch.expm1(-log_r) + log_r                            # (1/r - 1) + log r, never negative
+    return k1, k2, k3</pre>
+
+  <h3>6.2.4.10 Direct preference optimisation (DPO)</h3>
+  <p>With a reward model we would fit scores first and then tilt. DPO (Rafailov and others, 2023) does both at once. Solve (6.41) for the reward and put it into (6.1):</p>
+  <p class="eq parts"><span><span class="k-rew"><i>R</i>*(<i>x</i>, <i>y</i>)</span> = β log( <span class="k-pol">π*(<i>y</i> | <i>x</i>)</span> / <span class="k-off">π<sub>ref</sub>(<i>y</i> | <i>x</i>)</span> ) + β log <i>Z</i>(<i>x</i>)</span> <span class="no">(6.42)</span></p>
+  <p class="eq parts"><span><i>L</i>(θ) = −E[ log σ(</span> <span>β log (<span class="k-pol">π<sub>θ</sub>(<i>y<sub>w</sub></i> | <i>x</i>)</span> / <span class="k-off">π<sub>ref</sub>(<i>y<sub>w</sub></i> | <i>x</i>)</span>)</span> <span>− β log (<span class="k-pol">π<sub>θ</sub>(<i>y<sub>l</sub></i> | <i>x</i>)</span> / <span class="k-off">π<sub>ref</sub>(<i>y<sub>l</sub></i> | <i>x</i>)</span>) ) ]</span> <span class="no">(6.45)</span></p>
+  <figure id="s-dpo" class="wide"><figcaption><b>Scene 9</b>From the optimum to a loss, and what the loss does not see</figcaption></figure>
+  <p>The survey names one downside of DPO: it learns from preferences only. The scene shows a second. The loss constrains the compared responses, relative to each other, and nothing else. A reward model has gaps in the same places, but there one can at least sample from the current policy, look at what it now prefers, and collect new comparisons. The survey’s footnote 8 mentions a variant with a χ<sup>2</sup> divergence that is meant to be robust here. <a href="../lambert-rlhf/ch08.html#s-displace">The RLHF companion</a> shows, for a small real model, runs in which the log-probability of both the chosen and the rejected answer falls, and <a href="../smol-training-playbook/ch08.html">the Smol playbook’s Chapter 8</a> compares preference losses in practice.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch06a_examples.py</code> · the DPO loss</p>
+  <pre class="listing" data-lang="py" data-src="code/ch06a_examples.py#dpo_loss">def dpo_loss(logp_w, logp_l, ref_w, ref_l, beta):
+    """(6.45). Each argument is a log-probability of a whole response, summed over its tokens."""
+    margin = beta * ((logp_w - ref_w) - (logp_l - ref_l))       # beta log Z(x) has cancelled
+    return -F.logsigmoid(margin).mean()</pre>
+
+  <h3>6.2.4.11 Sampling from the optimum at inference time</h3>
+  <p>The tilted policy (6.41) is also a posterior. Let <i>O</i> be the event that the response is good and set <i>p</i>(<i>O</i> = 1 | <i>x</i>, <i>y</i>) = exp(<i>R</i>/β). Then π* is π<sub>ref</sub> conditioned on <i>O</i>. For this to be a probability, <i>R</i> must not exceed 0. Subtracting a constant from the reward arranges that and does not change π*. So instead of training one can sample: from many draws keep the good ones.</p>
+  <figure id="s-bon" class="wide"><figcaption><b>Scene 10</b>Best of N, and what sharpening means</figcaption></figure>
+  <p><b>Twisted SMC</b> spends the samples better. It grows several responses in parallel, predicts from each prefix how good the ending will be, and copies the promising ones. The prediction plays the part of the value function in Scene 1. <a href="ch04a.html">Chapter 4a</a> covers sequential Monte Carlo.</p>
+  <p>The survey warns that the result can get worse as <i>N</i> grows. That cannot happen to the score that is maximised, only to what the score stands for. To see it one needs two scores, a <b>proxy</b> that is optimised and a <b>gold</b> score that is not. Gao, Schulman and Hilton (<a href="https://arxiv.org/abs/2210.10760">2022</a>; we read the abstract) measured this for language models, with a fixed reward model in the role of the gold score. The experiment below is ours and has no neural network in it.</p>
+  <figure id="s-over" class="wide"><figcaption><b>Scene 11</b>Over-optimisation, with the cause isolated</figcaption></figure>
+  <p>The numbers are means of 200 reward models ± standard error, each fitted with a ridge penalty of 1 on its weights. A Bradley-Terry score has no zero of its own: in the table of the scene the empty response has proxy 0, in the curves and below the mean of the reference policy is 0. A second batch of 200 puts the peak at −2.18 ± 0.02 and the end at −4.22 ± 0.18, so the height of the peak is settled to about 0.1 and the depth of the fall only roughly. The fall is a mean: a reward model that happens to value a 1 more than a 2 ends at eight 1s, sum 8, which is almost right. In the first batch 117 of the 200 models end below their value at the peak, in the second 141.</p>
+  <figure id="w-over" class="widget wide"><figcaption><b>Measured</b>Features, data and pressure</figcaption></figure>
+  <p>β does two things here. A larger β stops the climb before the peak is passed, at the price of a policy that stays near the reference. It does not repair the proxy. <a href="../lambert-rlhf/ch14.html">Chapter 14 of the RLHF companion</a> repeats the experiment with learned rewards and tries ensembles.</p>
+
+  <h3>6.2.4.12 Fine-tuning as amortised sampling</h3>
+  <p>Sampling at inference time is slow. Training moves the cost forward: fit π<sub>θ</sub> to π* once. The distance to be minimised can be taken in either order, and with a policy that is too simple to reach π* the order decides what is lost.</p>
+  <figure id="s-dir" class="wide"><figcaption><b>Scene 12</b>Mode seeking and mode covering</figcaption></figure>
+  <div class="note book">
+    <span class="tag">Two words · p. 156</span>
+    <p>The section proposes to minimise <i>D</i><sub>KL</sub>(π<sub>θ</sub> || π*) “and then sampling from π*”. After training we sample from π<sub>θ</sub>: avoiding the slow sampling from π* is the purpose. Below (6.50) the term log <i>p</i><sub>ref</sub>(<i>O</i> = 1) is called independent of “the function being optimized (namely π*)”. The function being optimised is π<sub>θ</sub>. Equations (6.50) and (6.51) themselves are right.</p>
+  </div>
+  <p>Fitting by the inclusive KL needs samples of π*, for example from best of <i>N</i>, and is then plain maximum likelihood. The survey gives its advantage: less loss of diversity and of older abilities. It adds a limit of both: they respect a constraint on average only. A hard constraint has to be enforced when the response is produced.</p>
+</section>
+
+<!-- ============================================================ 6.2.5 -->
+<section id="s625">
+  <h2><span class="sec">6.2.5 · pp. 157–159</span>Algorithms for multi-turn RL</h2>
+  <p>With tools or a partner in a dialogue the model no longer writes the whole episode. The environment answers, perhaps at random. It has a state, and some actions cannot be undone. Then this is an MDP proper, and a bandit view of one long response no longer fits.</p>
+  <figure id="s-multi" class="wide"><figcaption><b>Scene 13</b>What is masked, and where credit goes</figcaption></figure>
+  <p><b>RAGEN</b> (Wang and others, 2025) rolls out whole episodes of thinking and action tokens and uses the mean over them as the baseline. The survey sees two problems for long tasks. The context keeps growing. And the return of a whole episode is a noisy signal for each of its many actions. <b>Turn-level training</b> (Chen and others, 2025) cuts the context to a short window and learns a critic, so that <a href="ch03a.html#s-gae">generalised advantage estimation</a> can be used. <b>ReBN</b> (Liu and others, 2025) goes without a critic and normalises the returns of all turns in the batch, (6.53).</p>
+  <p><b>Invalid actions</b> need a rule: cut the episode there, restart from the state before the error, or replace the action by a legal one and go on. In the last case the replacement was not drawn from the policy. Its log-probability does not belong in the loss, for the same reason as the tool’s tokens.</p>
+  <p>A detail on p. 158: the “loss” (6.52) is the average of <i>A</i> log π, without a minus sign. This is an objective to be maximised. Its negative is the loss.</p>
+  <p><b>Self-play</b> (6.2.5.4). In red-teaming one LLM looks for a prompt with a bad response and another defends, a zero-sum game with the reward model as referee. The survey says that at the equilibrium the defender’s responses to these prompts have a reward of at least 0, which means safe. That needs a safe response to exist for every prompt, a refusal for example. SPIRAL (2025) trains one model in simple games such as Kuhn poker. Its baseline is a running mean of the return for each game and each role. <a href="ch05a.html#s-kuhn">Chapter 5a</a> solves that game and shows why a role needs its own baseline: the first player’s value is −1/18.</p>
+</section>
+
+<!-- ============================================================ 6.2.6 -->
+<section id="s626">
+  <h2><span class="sec">6.2.6 · p. 160</span>Alignment and the assistance game</h2>
+  <p>A reward that leaves something out will be exploited. The survey tells of the sorcerer’s apprentice, whose broom was never told to stop, and of a bounty on cobras that led people to breed them. <b>Goodhart’s law</b> puts it in one line: when a measure becomes a target, it ceases to be a good measure. <a href="#s-over">Scene 11</a> was a case in numbers.</p>
+  <p>Russell’s proposal (2019) is to stop treating the reward as known. Human and machine play a cooperative game with partial information, a <a href="ch05a.html">Dec-POMDP</a>. The machine’s goal is the human’s reward function, which only the human knows. What the human does is evidence about it.</p>
+  <figure id="s-ask" class="wide"><figcaption><b>Scene 14</b>When asking is the best action</figcaption></figure>
+  <p>In this picture a question is an information-gathering action like any other, and it is worth its price while the answer can still change the decision. The same machine with a fixed reward function has no reason to ask: in its model there is nothing left to learn.</p>
+</section>
+
+<section id="since">
+  <h2><span class="sec">Since the book · written 22 December 2026</span>What has changed</h2>
+  <p>The source is a year old. We looked for work on the points that this page computes.</p>
+  <ul>
+    <li><b>The division by σ.</b> Bay and Yearick, <a href="https://arxiv.org/abs/2607.00152">GRPO, Dr. GRPO, and DAPO Are Three Operations on One Number</a> (June 2026; read in part), derive the same finite-group identity as Scene 7 and the limit 2 arcsin √<i>p</i>, and give the group size that a prompt of given difficulty needs. Ge and co-authors, <a href="https://arxiv.org/abs/2601.23135">Why GRPO Needs Normalization</a> (January 2026, revised October 2026; abstract only), argue the other side: the division acts like an adaptive step size. They report a gain at 1.5 billion parameters and no statistically clear difference at 7 billion.</li>
+    <li><b>Weights by design.</b> Heckel, Soltanolkotabi and Thrampoulidis, <a href="https://arxiv.org/abs/2602.11128">Asymmetric Prompt Weighting for Reinforcement Learning with Verifiable Rewards</a> (February 2026; abstract only), choose the weight of a prompt on purpose and favour those with few successes. According to the abstract this helps most when RL starts from a base model.</li>
+    <li><b>Gaps in preference data.</b> An older result that the survey does not discuss: Song and co-authors, <a href="https://arxiv.org/abs/2406.01462">The Importance of Online Data</a> (2024; abstract only), prove that offline contrastive methods such as DPO need data that cover all responses, while online methods get by with less.</li>
+  </ul>
+</section>
+
+<section id="recap">
+  <h2><span class="sec">Recap</span>What to carry into the next page</h2>
+  <ul>
+    <li>Token view and response view have the same gradient. They differ in how one sample’s credit is spread, and exact token credit has less noise.</li>
+    <li>Preferences fix differences of scores among compared responses to one prompt. They leave open a constant per prompt, the offset between groups that were never compared, and the lead of a response that always wins.</li>
+    <li>The optimum of E[<i>R</i>] − β KL(π || π<sub>ref</sub>) is π<sub>ref</sub> exp(<i>R</i>/β)/<i>Z</i>. The order in the KL is part of the definition.</li>
+    <li>REINFORCE, an exact critic and RLOO have the mean update ∇<i>J</i>. Dr. GRPO has (<i>J</i> − 1)/<i>J</i> of it. For rewards 0 and 1 and one prompt, GRPO without the length factor has <i>w</i>(<i>p</i>) times it, and changing the divisor in σ only rescales <i>w</i>. With graded rewards, or with 1/|<b><i>a</i></b>|, the direction changes too.</li>
+    <li>If all rewards of a group are equal, the group methods are silent. REINFORCE and a critic are not, except that REINFORCE is silent when all rewards are 0.</li>
+    <li>In our tuned comparison a baseline mattered as soon as rewards were shifted. Which baseline mattered little: the final means of the critic, RLOO and GRPO differ by less than 0.01.</li>
+    <li><i>k</i><sub>3</sub> is unbiased and quiet only while the policy is near its reference. Differentiated as a loss, it follows the KL in the other order.</li>
+    <li>DPO reaches the closed-form optimum if all pairs are compared. Outside the compared responses its loss says nothing.</li>
+    <li>Pressure on a proxy keeps raising it; in our toy it levels off near 4. In our toy the gold score fell because the proxy lacked a feature, and more data of the same kind did not help.</li>
+    <li>In multi-turn RL the environment’s tokens are read and not trained on.</li>
+  </ul>
+  <p>The next page, <a href="ch06b.html">Chapter 6b</a>, turns the question round and uses LLMs inside RL. It then builds a training loop.</p>
+</section>
+
+<!-- ============================================================ self-checks -->
+<section id="exercises">
+  <h2><span class="sec">Self-checks</span>Five questions of our own</h2>
+  <p>The survey has no exercises; these are the companion’s own. Pencil and paper are enough.</p>
+
+  <article class="ex" id="sc1">
+    <h3><span class="num">Self-check 1</span>GRPO with two answers per prompt<span class="where">Sections 6.2.4.3 and 6.2.4.6, pp. 152–153</span></h3>
+    <p class="q">Rewards are 0 or 1 and a prompt is solved with probability <i>p</i>. (a) For groups of <i>J</i> = 2, list the possible groups and GRPO’s advantages, with a standard deviation that divides by <i>J</i>. (b) Compute the expected update, without the length factor and without a clip. Is there a difficulty bias? (c) Generalise to any <i>J</i>, and find the factor for very hard prompts. (d) In an interview you are asked: “All eight rewards of a group are equal. What does GRPO do, and does that make the estimate biased?”</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>(a)</b> Two wrong or two right: the rewards equal their mean, all advantages are 0. One of each, with probability 2<i>p</i>(1 − <i>p</i>): the mean is ½, the standard deviation is ½, and the advantages are +1 and −1.</p>
+      <p><b>(b)</b> Let <i>g</i><sub>1</sub> be the mean of ∇log π over right responses and <i>g</i><sub>0</sub> over wrong ones. The mean over all responses is 0, so <i>p g</i><sub>1</sub> + (1 − <i>p</i>) <i>g</i><sub>0</sub> = 0. The gradient of the success probability is ∇<i>p</i> = <i>p g</i><sub>1</sub>. Together</p>
+      <p class="eq"><i>g</i><sub>1</sub> − <i>g</i><sub>0</sub> = <i>g</i><sub>1</sub>/(1 − <i>p</i>) = ∇<i>p</i>/(<i>p</i>(1 − <i>p</i>))</p>
+      <p>A mixed group contributes ½(<i>g</i><sub>1</sub> − <i>g</i><sub>0</sub>) on average. Its probability is 2<i>p</i>(1 − <i>p</i>), so the expected update is exactly ∇<i>p</i>. With two answers per prompt this GRPO is unbiased and has no difficulty bias. With the divisor <i>J</i> − 1 the standard deviation is 0.71, the advantages are ±0.71 and the update is 0.71 ∇<i>p</i>: shorter, and still without a difficulty bias.</p>
+      <p><b>(c)</b> With <i>k</i> successes the right responses get (1 − <i>k</i>/<i>J</i>)/σ<sub><i>k</i></sub> and the wrong ones −(<i>k</i>/<i>J</i>)/σ<sub><i>k</i></sub>. Adding up and dividing by <i>J</i> gives (<i>k</i>/<i>J</i>)(1 − <i>k</i>/<i>J</i>)/σ<sub><i>k</i></sub> = σ<sub><i>k</i></sub> times (<i>g</i><sub>1</sub> − <i>g</i><sub>0</sub>). So</p>
+      <p class="eq"><i>w</i>(<i>p</i>) = E[σ<sub><i>k</i></sub>]/(<i>p</i>(1 − <i>p</i>))</p>
+      <p>For small <i>p</i> only <i>k</i> = 1 matters. It has probability about <i>Jp</i> and σ<sub>1</sub> = √(<i>J</i> − 1)/<i>J</i>. With the divisor <i>J</i> the factor tends to √(<i>J</i> − 1): 1 for two answers, 1.73 for four, 2.65 for eight, 7.94 for 64. For <i>J</i> = 3 both mixed groups have σ = √2/3, and the factor is √2 for all <i>p</i>. The bias needs at least two different positive values of σ, that is <i>J</i> ≥ 4.</p>
+      <p><b>(d)</b> It does nothing: the numerators are 0, and a small constant in the denominator avoids 0/0. Silence by itself is no bias. RLOO is silent in the same groups and is unbiased, because the mixed groups make up for it. The cost is wasted samples. With <i>p</i> = 0.027 and <i>J</i> = 8, 80 percent of the groups are silent. If the reward were graded, a tiny spread would be blown up to full size, which is worse than silence.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="sc2">
+    <h3><span class="num">Self-check 2</span>Find the bug<span class="where">Section 6.2.4.2, p. 151</span></h3>
+    <p class="q">A colleague trains with the bandit form of PPO on single-turn problems with a deterministic verifier. The value loss falls to almost 0 within a few hundred steps. The mean reward stops rising at about the same time. (a) What is wrong in the code below? (b) Suppose the critic has learned <i>V</i> = <i>p</i> + λ(<i>R</i> − <i>p</i>), a mixture of the prompt’s true value <i>p</i> and the reward. What is the expected policy update? (c) What would you look for in the logs? (d) Give two repairs.</p>
+    <p class="listing-cap"><b>Code</b><code>code/ch06a_examples.py</code> · as written</p>
+    <pre class="listing" data-lang="py" data-src="code/ch06a_examples.py#bug">def policy_loss_as_written(model, prompt_and_answer, answer_mask, logp, R):
+    """One response per prompt. prompt_and_answer: [B, T] token ids; R: [B]."""
+    hidden = model.body(prompt_and_answer)                      # [B, T, d]
+    V = model.value_head(hidden[:, -1]).squeeze(-1)             # [B], the baseline
+    A = (R - V).detach()
+    value_loss = (V - R).pow(2).mean()
+    policy_loss = -(A * (logp * answer_mask).sum(1)).mean()
+    return policy_loss + 0.5 * value_loss</pre>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>(a)</b> The critic reads <code>hidden[:, -1]</code>, the state after the last token. By then it has seen the whole answer. What it learns is the value of the finished response, <i>V</i>(<i>s</i> + <b><i>a</i></b>) of (6.18), and with a deterministic verifier that is the reward itself. The better the critic, the closer <i>R</i> − <i>V</i> is to 0.</p>
+      <p><b>(b)</b> The advantage is <i>R</i> − <i>p</i> − λ(<i>R</i> − <i>p</i>) = (1 − λ)(<i>R</i> − <i>p</i>). The mean of (<i>R</i> − <i>p</i>)∇log π is ∇<i>J</i>, so the expected update is (1 − λ)∇<i>J</i>. At first training looks healthy, then the gradient fades out while the critic improves. With another kind of leak it can be worse. In general an action-dependent baseline <i>b</i>(<b><i>a</i></b>) turns the update into the gradient of E[<i>R</i> − <i>b</i>] with <i>b</i> held fixed. If the critic has learned that long answers tend to be right, the policy is pushed towards short ones.</p>
+      <p><b>(c)</b> Three signs. The value loss goes far below the variance of the reward within a prompt, <i>p</i>(1 − <i>p</i>). No honest critic can do that, because it does not know which response will be drawn. The spread of the advantages goes to 0. And the size of the policy gradient falls although <i>p</i> is still far from 1.</p>
+      <p>A direct test: give the critic two responses to the same prompt. In the bandit form its value must be the same for both.</p>
+      <p><b>(d)</b> Read the value at the last token of the prompt, before the first sampled token. Or go to the token view: take one value for each position, from the hidden state <i>before</i> token <i>t</i> is chosen, and form an advantage for each token. An offset by one position brings the leak back, since the state after token <i>t</i> knows <i>a<sub>t</sub></i>.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="sc3">
+    <h3><span class="num">Self-check 3</span>Three win rates<span class="where">Section 6.2.2.3, p. 148</span></h3>
+    <p class="q">Raters prefer response A to B in 80 of 100 comparisons and B to C in 60 of 100. (a) Give Bradley-Terry scores with C at 0. (b) What does the model predict for A against C? (c) You collect 100 comparisons of A and C, and A wins only 60. What are the maximum likelihood scores now, and what do you conclude? (d) A fourth response D has never been compared, and another prompt has its own scores. What may be said about D, and about which prompt has the better answers?</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>(a)</b> The score gap is the log-odds. A leads B by log(80/20) = 1.386 and B leads C by log(60/40) = 0.405. With C at 0 the scores are 1.792, 0.405 and 0. Two gaps, two numbers: the fit is exact.</p>
+      <p><b>(b)</b> Odds multiply along the chain: 4 · 1.5 = 6. So A beats C with probability 6/7 = 0.857.</p>
+      <p><b>(c)</b> Three rates now have to be explained by two gaps. At the maximum of the likelihood each response’s expected number of wins equals the observed one. A has 80 + 60 = 140 wins, B has 20 + 60 = 80, C has 40 + 40 = 80. B and C have the same number of wins against the same opponents, so their scores are equal. A then needs 200 σ(<i>r</i>) = 140, so σ = 0.7 and <i>r</i> = log(7/3) = 0.847. The scores are 0.847, 0 and 0.</p>
+      <p>The model now predicts 0.70, 0.50 and 0.70 where the raters gave 0.80, 0.60 and 0.60. With 100 comparisons each the standard error of a rate is about 0.05, so all three predictions miss by about two standard errors, and there is only one degree of freedom to spare. A single score for each response does not describe these raters well. Perhaps they judge by different criteria, or different people judged different pairs. More data of the same kind will not remove the misfit.</p>
+      <p><b>(d)</b> About D the data say nothing. A network would still output a number for it, taken from responses that look similar. Scores of two prompts cannot be compared either: adding 10 to all scores of one prompt changes no preference. If a training batch mixes prompts and uses raw scores without a baseline for each prompt, this arbitrary level enters the update. The group’s mean removes it, and so does the critic’s value of the prompt once it has been learned.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="sc4">
+    <h3><span class="num">Self-check 4</span>A tilt by hand<span class="where">Sections 6.2.4.10 and 6.2.4.11, pp. 154–156</span></h3>
+    <p class="q">The reference gives a good response with probability 0.1 and a bad one with 0.9. The rewards are 1 and 0. (a) Find the optimal policy for β = 1 and β = 0.5, and the β at which both responses are equally likely. (b) Show that the value of the objective at the optimum is β log <i>Z</i>, and check it for β = 1. (c) How large can the KL get? (d) A third response has reward 100 and probability 0 under the reference. What happens to it, and does sampling-based RL behave in the same way?</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>(a)</b> The weights are 0.1 e<sup>1/β</sup> and 0.9. For β = 1 the good response gets 0.2718/(0.2718 + 0.9) = 0.232. For β = 0.5 it gets 0.7389/1.6389 = 0.451. They are equal when e<sup>1/β</sup> = 9, so β = 1/log 9 = 0.455. In odds: the tilt multiplies the odds of 1/9 by e<sup>1/β</sup>.</p>
+      <p><b>(b)</b> From (6.41), log(π*/π<sub>ref</sub>) = <i>R</i>/β − log <i>Z</i>. Take the mean under π* and multiply by β:</p>
+      <p class="eq">β KL(π* || π<sub>ref</sub>) = E<sub>π*</sub>[<i>R</i>] − β log <i>Z</i></p>
+      <p>So E[<i>R</i>] − β KL = β log <i>Z</i>. For β = 1, <i>Z</i> = 1.1718 and log <i>Z</i> = 0.1586. Directly: the KL is 0.232 log 2.32 + 0.768 log 0.853 = 0.195 − 0.122 = 0.073, and 0.232 − 0.073 = 0.159.</p>
+      <p>The reference itself has the objective 0.1. The optimum is a little better, 0.159, and pays 0.073 of its reward of 0.232 as penalty.</p>
+      <p><b>(c)</b> As β goes to 0 the policy always gives the good response, and the KL tends to log(1/0.1) = 2.30. No tilt of this reference can cost more, since the best response has probability 0.1. In general the limit is minus the log of the reference probability of the set of best responses.</p>
+      <p><b>(d)</b> It keeps probability 0 for every β &gt; 0. A policy that gave it any probability would have an infinite KL. RL from samples has the same blind spot for another reason: a response that is never drawn is never rewarded. There it is a matter of numbers. A response with probability 10<sup>−9</sup> is not excluded in theory, and it will not be found in practice. This is why the reference model matters so much, and it fits the papers cited on p. 150, which find that RL brings out patterns that the base model already has.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="sc5">
+    <h3><span class="num">Self-check 5</span>A response nobody compared<span class="where">Section 6.2.4.10, pp. 154–155</span></h3>
+    <p class="q">There are three responses with reference probabilities A 0.5, B 0.3 and C 0.2. The data compare only A and B, and A wins 75 percent of the time. β = 1. (a) What does minimising the DPO loss require of the policy? (b) Which policies reach the minimum? (c) The policy has one logit for each response and starts at the reference. Where does gradient descent end, and what happens to C? (d) C was in truth the best response. What would you change?</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>(a)</b> The loss is smallest when the model’s preference probability is 0.75. So the argument of the sigmoid must be log 3 = 1.099:</p>
+      <p class="eq">log(π(A)/0.5) − log(π(B)/0.3) = log 3</p>
+      <p>This gives π(A)/π(B) = 3 · 0.5/0.3 = 5. It is a condition on one ratio.</p>
+      <p><b>(b)</b> All policies with π(A) = 5 π(B), whatever C has. For any <i>c</i> between 0 and 1 the policy (5(1 − <i>c</i>)/6, (1 − <i>c</i>)/6, <i>c</i>) has the same loss. The value of <i>c</i> is not part of what DPO was asked.</p>
+      <p><b>(c)</b> The gradient of the loss is some number times (1, −1, 0) in the three logits, because the normaliser cancels in the ratio. So the logit of A rises by δ, that of B falls by δ, and that of C stays. The gap must grow by log 3, so δ = 0.549 and the factors are √3 and 1/√3. The unnormalised weights are 0.866, 0.173 and 0.2, with the sum 1.239. The policy is 0.699, 0.140 and 0.161.</p>
+      <p>C fell from 0.2 to 0.161, although no rater ever saw it. Nothing pushed it down. The mass gained by A had to come from somewhere, and a softmax takes it from everybody. With shared token logits the side effect can be larger and can have either sign: in <a href="#s-dpo">Scene 9</a> the best responses lost almost 80 percent, and 222, which was not compared either and is poor, fell only from 0.027 to 0.013.</p>
+      <p><b>(d)</b> The loss cannot know it. Add pairs that contain C. The most direct way is to sample from the current policy, have the samples compared, and repeat, which is DPO with online data. A penalty that keeps π near the reference outside the data would stop the drift, but it would not find out that C is good. An early stop has the same limit. If a verifier exists, use a method that takes rewards.</p>
+    </div></details>
+  </article>
+</section>
+
+<footer class="end">
+  <p>Companion to Chapter 6, Sections 6.1 and 6.2, of Kevin P. Murphy, <i>Reinforcement Learning: An Overview</i>, arXiv 2412.05265v5 (December 2025), pp. 147–160. The text paraphrases the survey. The digit toy, its rewards, the simulated raters, the longer toy with the proxy, the tool example and the request with two readings are ours. Every number comes from <code>checks/ch06a_checks.py</code> (log: <code>data/ch06a-checks-2026-12-22.txt</code>), <code>checks/ch06a_train.py</code> (results: <code>data/ch06a-train-2026-12-22.json</code>) or <code>code/ch06a_examples.py</code> (log: <code>data/ch06a-examples-2026-12-22.txt</code>), or is worked out on the page. See also <a href="../lambert-rlhf/ch06a.html">the RLHF companion, Chapter 6</a>, for the policy-gradient methods with neural networks, and Raschka’s Chapter 7 for improvements to GRPO in code.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch06a-data.js"></script>
+<script src="assets/ch06a.js"></script>
+<script src="assets/ch06a-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

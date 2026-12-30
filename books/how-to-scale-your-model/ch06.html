@@ -1,0 +1,832 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>How to Scale Your Model · Chapter 6 Companion</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+  .sel-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px 14px; margin-bottom: 8px; }
+  .sel-grid label { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12.5px; }
+  .sel-grid label > span { white-space: nowrap; }
+  .sel-grid select { background: #141824; color: #e6eaf2; border: 1px solid #2c3347; border-radius: 4px; padding: 3px 8px; font-family: var(--mono); font-size: 12px; min-width: 112px; }
+  .ctrl .btns button.on, .ctrl .btns button[aria-pressed="true"] { background: #22324d; border-color: #58c4dd; color: #ffffff; font-weight: 600; }
+  .chk-row { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; font-size: 12.5px; margin: 6px 0; }
+  .chk-row label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+  .rng-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 8px 16px; margin-bottom: 8px; }
+  .rng-row label { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
+  .rng-row input[type=range] { flex: 1; }
+  .rng-row output { min-width: 54px; text-align: right; font-family: var(--mono); font-size: 12px; color: #e6eaf2; }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>Scaling TPUs</b> · Chapter 6</a>
+  <nav aria-label="Sections">
+    <a href="#s61"><span>6.1</span>LLaMA 3</a>
+    <a href="#s62"><span>6.2</span>Params &amp; FLOPs</a>
+    <a href="#s63"><span>6.3</span>Sharding 70B</a>
+    <a href="#since"><span>+</span>Since the book</a>
+    <a href="#recap"><span>=</span>Recap</a>
+    <a href="#exercises"><span>?</span>Exercises</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Jacob Austin, Sholto Douglas, Roy Frostig et al., How to Scale Your Model (Google DeepMind, 2025) · Chapter 6 · book pp. 72–76 · PDF pp. 73–77</p>
+  <h1>Training LLaMA 3 on TPUs</h1>
+  <p class="lede">Chapter 6 puts the accounting rules of Chapter 4 and the sharding rooflines of Chapter 5 through a concrete end-to-end systems design: taking LLaMA 3-70B directly from its public HuggingFace <code>config.json</code>, counting its exact parameters, FLOPs, and HBM footprint, and mapping a 4M-token training batch onto a full 8,960-chip TPU v5p pod without falling off the ICI communication cliff.</p>
+  <p class="thesis"><span class="c-u"><i>P</i><sub>70B</sub> = 70.55B</span>, &nbsp;&nbsp; <span class="c-n">FLOPs<sub>15T</sub> &approx; 6.30 &times; 10<sup>24</sup></span> &rarr; 44.3 d on 1 pod, &nbsp;&nbsp; <span class="c-r"><span class="fr"><span><i>B</i></span><span><i>N</i></span></span> &ge; <span class="fr"><span>2 &middot; 2550<sup>2</sup></span><span><i>F</i></span></span> = 453.6</span>
+    <small>On an 8,960-chip TPU v5p pod at a 4M-token batch size (468.1 tokens/chip), HBM is plentiful (2.42 GB/chip) while pure 3D FSDP is 1.82&times; ICI communication-bound; mixing 2-axis FSDP (DP &times; SP) with 1-axis Tensor Parallelism clears the 453.6-token floor and restores compute-bound training.</small></p>
+  <p>Every scene can be played, stepped, or scrubbed. Colours: <span class="c-n">green for compute-bound regimes, MXU FLOPs/s <i>C</i>, and <i>T</i><sub>math</sub></span>, <span class="c-bad">red for communication-bound regimes, <i>T</i><sub>comms</sub>, and quadratic attention cost</span>, <span class="c-u">purple for weight matrices (<i>W</i><sub>Q</sub>, <i>W</i><sub>K</sub>, <i>W</i><sub>V</sub>, <i>W</i><sub>O</sub>, <i>W</i><sub>gate</sub>, <i>W</i><sub>up</sub>, <i>W</i><sub>down</sub>)</span>, <span class="c-q">blue for activations, batch tokens, and gradient checkpoints</span>, <span class="c-h">orange for ICI collectives and SiLU gating</span>, <span class="c-t">teal for the FSDP / data-parallel mesh axis <i>X</i> and GQA KV heads</span>, <span class="c-r">gold for the Tensor-Parallel mesh axis <i>Y</i> and roofline ridge points</span>, <span class="c-e">pink for inter-pod DCN links and Pipeline-Parallel axis <i>Z</i></span>, <span class="c-pi">maroon for fp32 Adam optimizer states and the 96 GB HBM wall</span>, and <span class="c-a">yellow for active highlights, unreduced <code>{U_Y}</code> partials, and selected operating points</span>.</p>
+  <div class="note box"><span class="tag">Where the numbers come from</span><p>Every parameter count, FLOP budget, HBM waterfall, quadratic sharding root, TPU v5p slice sweep, book-slip audit, and worked exercise on this page is verified deterministically by <code>checks/ch06_checks.py</code> (log: <code>data/ch06-checks-2026-12-20.txt</code>) and <code>code/ch06_examples.py</code> (log: <code>data/ch06-examples-2026-12-20.txt</code>) locally on <b>Apple M3 Max (arm64)</b> using Python 3.13, NumPy 2.5.5, SciPy 1.18.1, and JAX 0.12.1. The scaled-down LLaMA 3 decoder block (RMSNorm, RoPE, GQA, and 3-matrix SwiGLU MLP) executes for real on <b>8 virtual XLA CPU devices</b> via <code>jax.shard_map</code> on a 2D (<code>FSDP=4, TP=2</code>) mesh and matches unsharded <code>jax.value_and_grad</code> to 7.08 &times; 10<sup>&minus;8</sup> (loss) and 5.42 &times; 10<sup>&minus;7</sup> (all 8 gradients). TPU v5p pod peak FLOPs/s (4.59 &times; 10<sup>14</sup>), HBM capacity (96 GB), ICI bandwidth (1.8 &times; 10<sup>11</sup> B/s bidirectional), and DCN host bandwidth (2.5 &times; 10<sup>10</sup> B/s) are analytical hardware specifications from Chapter 2 (p. 19) and Chapter 5 (p. 67); no physical Cloud TPU v5p pod exists in this local environment.</p></div>
+  <ol class="roadmap">
+    <li><a href="#s61"><span class="n">6.1</span><span>What does LLaMA 3 look like?<small>Reading LLaMA 3-70B directly from HuggingFace <code>config.json</code>, SwiGLU 3-matrix MLP, GQA 8&times; KV compression, RoPE, and untied embeddings</small></span></a></li>
+    <li><a href="#s62"><span class="n">6.2</span><span>Counting parameters, FLOPs, and training HBM<small>Exact 70.55B parameter audit, linear 6<i>P</i> vs causal attention FLOPs, 6.30 yottaFLOPs, 44.3 days on 1 pod, and the 21.67 TB HBM waterfall</small></span></a></li>
+    <li><a href="#s63"><span class="n">6.3</span><span>How to shard LLaMA 3-70B for training<small>Why pure DP caps at 1,024 chips, why 3D FSDP stalls at 468.1 tok/chip, mixed FSDP + TP quadratic optimization, 256 to 8,960-chip sweep, and two interactive simulators</small></span></a></li>
+    <li><a href="#exercises"><span class="n">6.4</span><span>Worked problems (Exercises 6.1 and 6.2)<small>Multi-pod scaling of LLaMA 3-70B on 4 pods and LLaMA 3.1-405B on 8 pods with full folded derivations</small></span></a></li>
+  </ol>
+</header>
+
+<!-- ================================================================== 6.1 -->
+<section id="s61">
+  <h2><span class="sec">6.1 · book p. 72 · PDF p. 73</span>What does LLaMA 3 look like?</h2>
+  <p>The LLaMA 3 herd (Dubey et al., 2024) ships three dense decoder-only models: 8B, 70B, and 405B. Chapter 6 works through LLaMA 3-70B in full detail and leaves the 405B configuration to Exercise 6.2. Every dimension needed for systems accounting lives in the public HuggingFace <code>config.json</code> file, with no hidden architecture constants.</p>
+
+  <div class="tablewrap">
+    <table class="data prose">
+      <thead><tr><th>Hyperparameter</th><th><code>config.json</code> Key</th><th>LLaMA 3-8B</th><th>LLaMA 3-70B</th><th>Architectural Role</th></tr></thead>
+      <tbody>
+        <tr><td><i>n</i><sub>layers</sub> (<i>L</i>)</td><td><code>num_hidden_layers</code></td><td>32</td><td><b>80</b></td><td>Stacked pre-norm decoder blocks</td></tr>
+        <tr><td><i>d</i><sub>model</sub> (<i>D</i>)</td><td><code>hidden_size</code></td><td>4,096</td><td><b>8,192</b></td><td>Residual stream width; RMSNorm (<code>eps = 1e-5</code>)</td></tr>
+        <tr><td><i>d</i><sub>ff</sub> (<i>F</i>)</td><td><code>intermediate_size</code></td><td>14,336</td><td><b>28,672</b></td><td>SwiGLU hidden width (exact ratio <i>F</i> / <i>D</i> = 3.5)</td></tr>
+        <tr><td><i>n</i><sub>heads</sub> (<i>N</i>)</td><td><code>num_attention_heads</code></td><td>32</td><td><b>64</b></td><td>Query heads (<i>N</i> &middot; <i>H</i> = <i>D</i>)</td></tr>
+        <tr><td><i>n</i><sub>kv_heads</sub> (<i>K</i>)</td><td><code>num_key_value_heads</code></td><td>8</td><td><b>8</b></td><td>GQA shared KV heads (group size <i>G</i> = <i>N</i> / <i>K</i> = 8 in 70B)</td></tr>
+        <tr><td><i>d</i><sub>qkv</sub> (<i>H</i>)</td><td><i>D</i> / <i>N</i> (derived)</td><td>128</td><td><b>128</b></td><td>Per-head dimension with RoPE base &theta; = 500,000</td></tr>
+        <tr><td><i>n</i><sub>embeddings</sub> (<i>V</i>)</td><td><code>vocab_size</code></td><td>128,256</td><td><b>128,256</b></td><td>Untied input and output tables (<code>tie_word_embeddings: false</code>)</td></tr>
+        <tr><td>Activation</td><td><code>hidden_act</code></td><td><code>silu</code></td><td><b><code>silu</code></b></td><td>SwiGLU gated MLP using 3 matrices: <i>W</i><sub>gate</sub>, <i>W</i><sub>up</sub>, <i>W</i><sub>down</sub></td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <p>Three design choices shape every scaling calculation that follows. First, LLaMA 3 uses a <b>SwiGLU 3-matrix gated MLP</b> (<code>hidden_act: "silu"</code>), multiplying <i>W</i><sub>gate</sub>[<i>D, F</i>] and <i>W</i><sub>up</sub>[<i>D, F</i>] before contracting back through <i>W</i><sub>down</sub>[<i>F, D</i>], for <b>3<i>DF</i></b> parameters per layer. Second, <b>Grouped Query Attention (GQA)</b> shares <i>K</i> = 8 key-value heads across <i>N</i> = 64 query heads (<i>G</i> = 8), shrinking <i>W</i><sub>K</sub>, <i>W</i><sub>V</sub>, and the inference KV cache by 8&times; while constraining tensor parallelism <i>Y</i> to divide <i>K</i> = 8 if we want zero KV-head replication. Third, the 128,256-token BPE vocabulary uses <b>untied</b> input and output embedding matrices (2<i>VD</i> parameters), and rotary positional embeddings (RoPE, &theta; = 500,000) add zero learnable weights.</p>
+
+  <div class="note book"><span class="tag">Slip in the book (p. 72)</span><p>The mapping graphic on book p. 72 (PDF p. 73) prints the row label <code>ffw_multiplier (F // D)</code> beside the value <code>3.5</code>. In Python, integer floor division <code>28672 // 8192</code> evaluates to <code>3</code>; the exact floating-point ratio is <i>F</i> / <i>D</i> = 28,672 / 8,192 = <b>3.5</b>.</p></div>
+
+  <figure id="s-llama3-anatomy" class="wide"><figcaption><b>Scene 1</b>Mapping LLaMA 3-70B <code>config.json</code> fields to the 80-layer GQA + SwiGLU decoder block and untied embeddings</figcaption></figure>
+</section>
+
+<!-- ================================================================== 6.2 -->
+<section id="s62">
+  <h2><span class="sec">6.2 · book pp. 73–74 · PDF pp. 74–75</span>Counting parameters, FLOPs, and training HBM</h2>
+
+  <h3>Exact parameter count: 70.55B vs nominal 70B</h3>
+  <p>Applying Chapter 4's per-layer accounting formulas to LLaMA 3-70B gives exact integer counts that we verify by two independent routes in <code>checks/ch06_checks.py</code> (closed-form expressions and summing an explicit 723-tensor layer manifest):</p>
+
+  <div class="tablewrap">
+    <table class="data">
+      <thead><tr><th>Component</th><th>Exact Formula</th><th>Exact Count</th><th>Share</th><th>Book p. 73</th></tr></thead>
+      <tbody>
+        <tr><td>SwiGLU MLP (FFW)</td><td><i>L</i> &middot; 3 &middot; <i>D</i> &middot; <i>F</i> = 80 &middot; 3 &middot; 8,192 &middot; 28,672</td><td>56,371,445,760 (56.37B)</td><td>79.90%</td><td>56.3e9</td></tr>
+        <tr><td>GQA Attention</td><td><i>L</i> &middot; (2<i>DNH</i> + 2<i>DKH</i>)</td><td>12,079,595,520 (12.08B)</td><td>17.12%</td><td>12e9</td></tr>
+        <tr><td>Untied Embeddings</td><td>2 &middot; <i>V</i> &middot; <i>D</i> = 2 &middot; 128,256 &middot; 8,192</td><td>2,101,346,304 (2.10B)</td><td>2.98%</td><td>2.1e9</td></tr>
+        <tr><td>RMSNorm vectors</td><td>(2<i>L</i> + 1) &middot; <i>D</i> = 161 &middot; 8,192</td><td>1,318,912 (0.0013B)</td><td>0.002%</td><td>omitted</td></tr>
+        <tr><td><b>Total Parameters</b></td><td>FFW + Attention + Vocab + RMSNorm</td><td><b>70,553,706,496 (70.55B)</b></td><td><b>100%</b></td><td><b>70.4e9</b></td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <p>The three SwiGLU MLP matrices alone hold <b>79.90%</b> of the entire model (56.37B of 70.55B parameters). That concentration justifies Chapter 5 and Section 6.3's central approximation: if you size FSDP and Tensor Parallelism to keep the MLP block compute-bound, you have addressed four-fifths of the model's weights and linear FLOPs. (For comparison, LLaMA 3-8B totals 8,030,261,248 parameters: 5.64B MLP at 70.2%, 1.34B attention at 16.7%, and 1.05B untied embeddings at 13.1%.)</p>
+
+  <div class="note book"><span class="tag">Two minor slips on book p. 73</span><p>First, the parameter table on book p. 73 writes <code>3 (for gelu + out-projection)</code>; as the <code>config.json</code> screenshot on p. 72 shows, LLaMA 3 uses <code>"hidden_act": "silu"</code> (SwiGLU, not GeGLU), though both gated MLPs use three [<i>D, F</i>] matrices. Second, 56,371,445,760 was truncated to <code>56.3e9</code> rather than rounded to <code>56.4e9</code>, and 12,079,595,520 rounded to <code>12e9</code>, giving <code>70.4e9</code> instead of the exact <code>70.552e9</code> dense matmul count (<code>70.554e9</code> including RMSNorm).</p></div>
+
+  <h3>Per-token FLOPs, causal attention overhead, and 15T-token compute</h3>
+  <p>Under the Chapter 4 reverse-mode rule (2 forward + 4 backward = 6 FLOPs per parameter per token), LLaMA 3-70B performs 6 &times; 70 &times; 10<sup>9</sup> = <b>4.20 &times; 10<sup>11</sup> FLOPs/token</b> nominally (exact dense matmuls: 6 &times; 70.552 &times; 10<sup>9</sup> = <b>4.233 &times; 10<sup>11</sup> FLOPs/token</b>). Self-attention dot products <i>QK</i><sup>T</sup> and <i>PV</i> add 12<i>LTD</i> FLOPs/token without causal masking, or <b>6<i>LTD</i></b> with causal lower-triangular masking (Flash Attention skips the masked upper triangle): at <i>T</i> = 4,096 this adds 16.1 GFLOPs/token (3.7% of total FLOPs), rising to 32.2 GFLOPs/token (7.1%) at <i>T</i> = 8,192 and only reaching 50/50 parity with linear projections at <i>T</i> = <i>P</i><sub>dense</sub> / (<i>LD</i>) = <b>107,654 tokens</b> (53,827 unmasked).</p>
+
+  <figure id="s-param-flop-share" class="wide"><figcaption><b>Scene 2</b>Exact 70.55B parameter share and how linear 6<i>P</i> FLOPs compare with causal quadratic attention from <i>T</i> = 4K to 128K</figcaption></figure>
+
+  <p>From per-token FLOPs we immediately obtain the full pretraining compute budget on <i>D</i><sub>tok</sub> = 15 &times; 10<sup>12</sup> tokens (using TPU v5p peak bf16 throughput <i>C</i> = 4.59 &times; 10<sup>14</sup> FLOPs/s from Chapter 2, p. 19):</p>
+  <p class="eq"><span class="c-n"><i>T</i><sub>1 chip, 100%</sub></span> = <span class="fr"><span>4.20 &times; 10<sup>11</sup></span><span>4.59 &times; 10<sup>14</sup></span></span> = 0.915 ms/tok &nbsp;&rarr;&nbsp; <span class="fr"><span>6.30 &times; 10<sup>24</sup></span><span>4.59 &times; 10<sup>14</sup></span></span> = 1.373 &times; 10<sup>10</sup> s &approx; <b>435 years</b>.</p>
+  <p class="eq"><span class="c-n"><i>T</i><sub>1 pod, 40% MFU</sub></span> = <span class="fr"><span>6.30 &times; 10<sup>24</sup></span><span>8,960 &times; 4.59 &times; 10<sup>14</sup> &times; 0.40</span></span> = 3.830 &times; 10<sup>6</sup> s = <b>44.32 days</b> &nbsp;(exact 70.55B: 44.67 days).</p>
+  <p>Notice the hypothesis behind 44.3 days: every chip in the 16 &times; 20 &times; 28 = 8,960-chip TPU v5p pod must sustain 40% MFU in bfloat16, meaning communication over ICI must remain hidden behind MXU compute.</p>
+
+  <figure id="s-compute-budget" class="wide"><figcaption><b>Scene 3</b>Log-log wall-clock scaling from 1 TPU v5p (435 years at 100% MFU) to a full 8,960-chip pod (44.3 days at 40% MFU)</figcaption></figure>
+
+  <h3>Training memory waterfall and minimum chip count</h3>
+  <p>To find the minimum cluster size that fits LLaMA 3-70B at a global batch of <i>B</i> = 4M tokens without microbatching, sum the three HBM consumers (assuming bfloat16 parameters at 2 bytes/param, float32 Adam moments <i>m, v</i> at 8 bytes/param, and <i>k</i> bfloat16 activation checkpoints of shape [<i>B, D</i>] per layer across <i>L</i> = 80 layers):</p>
+
+  <div class="tablewrap">
+    <table class="data">
+      <thead><tr><th>Memory Consumer</th><th>Formula (Book Decimal <i>B</i> = 4 &times; 10<sup>6</sup>)</th><th>3 ckpts / layer</th><th>4 ckpts / layer</th><th>4 ckpts (Exact 70.55B, <i>B</i> = 4 Mi)</th></tr></thead>
+      <tbody>
+        <tr><td>bf16 Weights</td><td>2 &middot; <i>P</i></td><td>140.0 GB</td><td>140.0 GB</td><td>141.1 GB</td></tr>
+        <tr><td>fp32 Adam <i>m, v</i></td><td>8 &middot; <i>P</i> (+4<i>P</i> if fp32 master: +282 GB)</td><td>560.0 GB</td><td>560.0 GB</td><td>564.4 GB</td></tr>
+        <tr><td>Activation Checkpoints</td><td>2 &middot; <i>D</i> &middot; <i>B</i> &middot; <i>k</i> &middot; <i>L</i></td><td>15.73 TB</td><td><b>20.97 TB</b></td><td>21.99 TB</td></tr>
+        <tr><td><b>Global Total HBM</b></td><td>Weights + Adam + Checkpoints</td><td>16.43 TB</td><td><b>21.67 TB</b></td><td>22.70 TB</td></tr>
+        <tr><td>Min TPU v5p chips (96 GB)</td><td>Total / 96 GB</td><td>172 chips (171.1)</td><td><b>226 chips (225.7)</b></td><td>237 chips (236.4)</td></tr>
+        <tr><td>Per-chip on 8,960 chips</td><td>Total / 8,960</td><td>1.83 GB (1.9%)</td><td><b>2.42 GB (2.5%)</b></td><td>2.53 GB (2.6%)</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <p>Activation checkpoints account for <b>96.8%</b> of total cluster memory at 4 checkpoints per layer, yet once spread across an 8,960-chip pod the footprint drops to just <b>2.42 GB per chip</b> (2.5% of TPU v5p's 96 GB HBM). Even saving 12 checkpoints per layer consumes only 7.10 GB per chip (7.44 GB at binary <i>B</i> = 4 Mi). Conversely, training on the HBM-minimum 225 chips would take 44.3 &times; 8,960 / 225 = <b>1,752 days (4.80 years)</b> at 40% MFU. We deploy multi-thousand-chip pods for aggregate FLOPs/s, not because HBM capacity forces us to.</p>
+
+  <div class="note book"><span class="tag">Coupled editing slips on book p. 74</span><p>Three coupled discrepancies appear on book p. 74 (PDF p. 75) where an earlier 3-checkpoint draft was partially updated to 4 checkpoints:</p><p>1. The Question specifies <b>4</b> checkpoints per layer, whereas the Answer sentence and table formula print <b>3</b> (<code>2 * 8192 * 4e6 * 3 * 80</code>). Evaluated literally, 3 checkpoints gives <b>15.73 TB</b> (16.43 TB total, 171.1 chips), whereas the table's printed <code>20.9 TB</code> (exact 20.97 TB, 21.67 TB total, 225.7 chips) comes from <b>4</b> checkpoints per layer.</p><p>2. Below the table, the book computes <code>21.6e12 / 96e9 = 225 TPUs</code>, then immediately writes <code>44 days * 8960 / 171 = 1752 days. That's 6 and a half years.</code> In fact, 171 is the stale chip count from the 3-checkpoint draft: 44 &times; 8,960 / 171 = <b>2,305 days (6.31 years)</b>, whereas 44 &times; 8,960 / 225 = <b>1,752 days (4.80 years)</b>.</p><p>3. At the bottom of p. 74, the opening sentence of Section 6.3 writes <code>4M token batch size (1024 sequences of length 8192 per batch)</code>. Because 1,024 &times; 8,192 = 8,388,608 (<b>8M tokens</b>), this contradicts 4M; the very next page (p. 75) states the consistent initial pretraining setting: <b>1,024 sequences of length 4,096</b> (4,194,304 tokens).</p></div>
+
+  <figure id="s-hbm-waterfall" class="wide"><figcaption><b>Scene 4</b>Global HBM waterfall (21.67 TB), per-chip pod usage (2.42 GB / 96 GB), and reconciliation of the book p. 74 checkpoint slips</figcaption></figure>
+
+  <h3>Implementation example</h3>
+  <p class="listing-cap">Exact LLaMA 3 parameter, FLOP, and HBM accounting verified against a 723-tensor layer manifest (<code>code/ch06_examples.py#llama3_accounting</code>).</p>
+  <pre class="listing" data-lang="py" data-src="code/ch06_examples.py#llama3_accounting">def llama3_accounting(
+    cfg: LlamaConfig,
+    batch_tokens: int = 4 * 1024 * 1024,
+    seq_len: int = 4096,
+    ckpts_per_layer: int = 4,
+    include_fp32_master: bool = False,
+) -&gt; dict[str, float]:
+    """Exact parameter count, per-token FLOPs, and global HBM footprint for a LLaMA 3 model."""
+    # SwiGLU gated MLP uses three [D, F] matrices per layer: W_gate, W_up, W_down.
+    ffw_params = cfg.L * 3 * cfg.D * cfg.F
+    # GQA attention: W_Q [D, N*H], W_O [N*H, D], W_K [D, K*H], W_V [D, K*H].
+    attn_params = cfg.L * (2 * cfg.D * cfg.N * cfg.H + 2 * cfg.D * cfg.K * cfg.H)
+    # Untied input embedding + output unembedding head.
+    vocab_mult = 1 if cfg.tied_embeddings else 2
+    vocab_params = vocab_mult * cfg.V * cfg.D
+    # Pre-attention + pre-MLP RMSNorm per layer plus final RMSNorm.
+    norm_params = (2 * cfg.L + 1) * cfg.D
+
+    dense_params = ffw_params + attn_params + vocab_params
+    total_params = dense_params + norm_params
+
+    # Linear training FLOPs per token: 6 * P (2 forward + 4 backward).
+    linear_flops_per_tok = 6.0 * dense_params
+    # Attention QK^T and PV matmuls: 12 * L * T * N * H full, halved for causal masking.
+    attn_flops_full_per_tok = 12.0 * cfg.L * seq_len * cfg.N * cfg.H
+    attn_flops_causal_per_tok = 0.5 * attn_flops_full_per_tok
+
+    # Memory footprint: bf16 params (2B), fp32 Adam m,v (8B, +4B if fp32 master copy),
+    # and bf16 gradient checkpoints [B, D] saved ckpts_per_layer times per layer.
+    param_bytes = 2.0 * total_params
+    opt_bytes_per_param = 12.0 if include_fp32_master else 8.0
+    opt_bytes = opt_bytes_per_param * total_params
+    ckpt_bytes = 2.0 * cfg.D * batch_tokens * ckpts_per_layer * cfg.L
+    total_hbm_bytes = param_bytes + opt_bytes + ckpt_bytes
+
+    return {
+        "ffw_params": float(ffw_params),
+        "attn_params": float(attn_params),
+        "vocab_params": float(vocab_params),
+        "norm_params": float(norm_params),
+        "dense_params": float(dense_params),
+        "total_params": float(total_params),
+        "ffw_share": ffw_params / total_params,
+        "attn_share": attn_params / total_params,
+        "vocab_share": vocab_params / total_params,
+        "linear_flops_per_tok": linear_flops_per_tok,
+        "attn_flops_causal_per_tok": attn_flops_causal_per_tok,
+        "attn_flops_full_per_tok": attn_flops_full_per_tok,
+        "param_bytes": param_bytes,
+        "opt_bytes": opt_bytes,
+        "ckpt_bytes": ckpt_bytes,
+        "total_hbm_bytes": total_hbm_bytes,
+    }</pre>
+  <p>Running <code>code/ch06_examples.py</code> locally on Apple M3 Max (log: <code>data/ch06-examples-2026-12-20.txt</code>) confirms 70.55B parameters (79.9% FFW, 17.1% attention, 3.0% vocab), 4.23 &times; 10<sup>11</sup> linear FLOPs/token, and 22.70 TB HBM at binary <i>B</i> = 4,194,304 tokens and 4 checkpoints/layer (21.67 TB at decimal 4 &times; 10<sup>6</sup> tokens). In production training code, the subtle engineering trap is optimizer precision and gradient-accumulation buffers: keeping fp32 master weights alongside bf16 forward weights adds 4 bytes/param (+282 GB globally), and unsharded temporary activation buffers inside attention or cross-entropy logits ([<i>B</i><sub>local</sub>, <i>V</i>] over 128K vocabulary) can spike per-chip HBM far above the steady-state checkpoint estimate unless logits are chunked or vocabulary-sharded.</p>
+</section>
+
+<!-- ================================================================== 6.3 -->
+<section id="s63">
+  <h2><span class="sec">6.3 · book pp. 74–75 · PDF pp. 75–76</span>How to shard LLaMA 3-70B for training</h2>
+  <p>We now map LLaMA 3-70B with a 4 Mi-token global batch (<i>B</i> = 4,194,304 tokens = 1,024 sequences of length 4,096) onto a full 16 &times; 20 &times; 28 TPU v5p pod (<i>N</i> = 8,960 chips, single-axis ICI intensity &alpha; = <i>C</i> / <i>W</i><sub>ICI,bidi</sub> = 4.59 &times; 10<sup>14</sup> / 1.8 &times; 10<sup>11</sup> = <b>2,550 tokens/chip</b>). Following Chapter 5's playbook, we test the simplest parallelism schemes first and escalate only when a roofline forces us to.</p>
+
+  <h3>Attempt 1 and Attempt 2: Pure DP and 3D FSDP + Sequence Parallelism</h3>
+  <p><b>Pure batch-only FSDP (no sequence sharding)</b> fails immediately for a structural reason: <i>B</i> = 4 Mi tokens at <i>T</i> = 4,096 contains only <b>1,024 sequences</b>. Sharding only the batch dimension puts at most 1 sequence on each of 1,024 chips, leaving 7,936 chips (88.6% of the pod) idle.</p>
+  <p><b>3D FSDP over batch and sequence (context parallelism)</b> unlocks all 8,960 chips, giving a per-chip batch size of <i>B</i> / <i>N</i> = 4,194,304 / 8,960 = <b>468.1 tokens/chip</b>. Because a TPU v5p pod is a 3D torus, dedicating all <i>n</i><sub>axes</sub> = 3 ICI axes to FSDP lowers the compute-bound threshold from &alpha; = 2,550 to &alpha; / 3 = <b>850 tokens/chip</b>. Even with all three axes, 468.1 &lt; 850: FSDP weight AllGather and gradient ReduceScatter take 850 / 468.1 = <b>1.816&times;</b> longer than the MXU math, dropping effective MFU from 40% to <b>22.0%</b> and stretching the 44.3-day run to <b>80.5 days</b>.</p>
+  <p><b>What the 40% stands for.</b> These two numbers, and every MFU and day count below, divide 40% by the roofline ratio. That treats 40% as one efficiency factor that slows chips and links alike. At full link speed the communication roofline caps MFU at 1 / 1.816 = 55%, which is above 40%. So if the missing 60% is all on-chip loss (data movement, memory stalls) and collectives overlap perfectly, the same run could still reach 40%. Read 22.0% and 80.5 days as the estimate for equal derating, and the ratio 1.816 as the part that follows from the hardware alone.</p>
+
+  <figure id="s-fsdp-limits" class="wide"><figcaption><b>Scene 5</b>Batch-only DP capping at 1,024 chips, and 3D FSDP landing solidly in the red ICI-bound zone at 468.1 &lt; 850 tokens/chip</figcaption></figure>
+
+  <h3>Attempt 3: Mixed 2-Axis FSDP (<i>X</i>) + 1-Axis Tensor Parallelism (<i>Y</i>)</h3>
+  <p>Dedicating <i>M</i><sub>X</sub> = 2 torus axes to FSDP (<i>X</i>-way, combining data and sequence parallelism) and the remaining orthogonal <i>M</i><sub>Y</sub> = 1 axis to Megatron Tensor Parallelism (<i>Y</i> = <i>N</i> / <i>X</i>) lowers the critical per-chip batch size dramatically because TP shards the weights along <i>F</i> = 28,672 (cutting FSDP weight traffic by <i>Y</i>&times;) while TP activation collectives depend only on <i>Y</i> / <i>F</i>. From Chapter 5 Section 5.1.4 and Appendix C (assuming conservative additive ICI times <i>T</i><sub>FSDP</sub> + <i>T</i><sub>TP</sub> &le; <i>T</i><sub>math</sub>):</p>
+  <p class="eq"><span class="c-r"><span class="fr"><span><i>B</i></span><span><i>N</i></span></span></span> &ge; <span class="fr"><span>4 &alpha;<sup>2</sup></span><span><i>M</i><sub>X</sub> <i>M</i><sub>Y</sub> <i>F</i></span></span> = <span class="fr"><span>2 &middot; 2550<sup>2</sup></span><span>28,672</span></span> = <b>453.6 tokens/chip</b>.</p>
+  <p>Because our actual per-chip batch is 468.1 &gt; 453.6 (+3.2% margin), the quadratic discriminant is positive and a compute-bound interval [<i>X</i><sub>&minus;</sub>, <i>X</i><sub>+</sub>] exists:</p>
+  <p class="eq"><i>X</i><sub>&plusmn;</sub> = <span class="fr"><span><i>B</i></span><span>2550</span></span> &plusmn; <span class="fr"><span>&radic;(<i>B</i><sup>2</sup> <i>F</i><sup>2</sup> &minus; 2 &middot; 2550<sup>2</sup> <i>F B N</i>)</span><span>2550 &middot; <i>F</i></span></span></p>
+  <p class="eq"><i>X</i><sub>opt</sub> = &radic;<span style="text-decoration:overline;">(2<i>BN</i> / <i>F</i>)</span> = <b>1,619</b> &nbsp;(<i>Y</i><sub>opt</sub> = 5.53, &nbsp;min ratio = 0.9844).</p>
+  <p>With exact <i>B</i> = 4,194,304, the compute-bound window is <i>X</i> &isin; [<b>1,355</b>, <b>1,935</b>], reaching minimum communication ratio <i>T</i><sub>comms</sub> / <i>T</i><sub>math</sub> = &radic;(453.6 / 468.1) = <b>0.9844</b> at <i>X</i><sub>opt</sub> = 1,619 (independently confirmed in <code>checks/ch06_checks.py</code> via both NumPy polynomial roots and SciPy <code>minimize_scalar</code> to relative error &lt; 10<sup>&minus;6</sup>). Using the book's rounded <i>B</i> = 4.19 &times; 10<sup>6</sup> gives the upper root <i>X</i><sub>+</sub> = 1,643 + 284 = <b>1,927</b> printed on p. 75.</p>
+
+  <div class="tablewrap">
+    <table class="data">
+      <thead><tr><th>Pod / Slice Topology</th><th>Split (<i>X</i> FSDP, <i>Y</i> TP)</th><th><i>T</i><sub>FSDP</sub> / <i>T</i><sub>math</sub></th><th><i>T</i><sub>TP</sub> / <i>T</i><sub>math</sub></th><th>Additive Sum</th><th>Overlapped Max</th><th>15T Days (Add / Ovl)</th></tr></thead>
+      <tbody>
+        <tr><td>8,960 (3D FSDP)</td><td>(8,960, 1) on 3 axes</td><td>1.816</td><td>0.000</td><td><span class="c-bad">1.816</span></td><td><span class="c-bad">1.816</span></td><td>80.5 / 80.5 d</td></tr>
+        <tr><td>8,192 (16 &times; 16 &times; 32)</td><td><b>(2,048, 4)</b> = 1024 DP &times; 2 SP &times; 4 TP</td><td>0.623</td><td>0.356</td><td><span class="c-n"><b>0.978</b></span></td><td><span class="c-n">0.623</span></td><td>48.5 / 48.5 d</td></tr>
+        <tr><td>8,960 (16 &times; 20 &times; 28)</td><td><b>(2,240, 4)</b> on 2+1 axes</td><td>0.681</td><td>0.356</td><td><span class="c-h">1.037</span></td><td><span class="c-n"><b>0.681</b></span></td><td>46.0 / 44.3 d</td></tr>
+        <tr><td>8,960 (16 &times; 20 &times; 28)</td><td><b>(1,120, 8)</b> on 2+1 axes</td><td>0.340</td><td>0.711</td><td><span class="c-h">1.052</span></td><td><span class="c-n"><b>0.711</b></span></td><td>46.6 / 44.3 d</td></tr>
+        <tr><td>8,960 (non-divisible <i>K</i>)</td><td>(1,792, 5) on 2+1 axes</td><td>0.545</td><td>0.445</td><td><span class="c-n">0.989</span></td><td><span class="c-n">0.545</span></td><td>44.3 d (5 &nmid; <i>K</i>=8)</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="note book"><span class="tag">Factorization nuance on book p. 75</span><p>Book p. 75 evaluates the upper root <i>X</i><sub>+</sub> &approx; 1,927, rounds it up to <code>2048-way FSDP and 4-way model parallelism</code>, and summarizes this in the Takeaway as <code>1024-way data parallelism, 2-way sequence parallelism, and 4-way tensor parallelism</code>. Notice two subtleties: first, 1,024 &times; 2 &times; 4 = <b>8,192 chips</b> (a power-of-two 16 &times; 16 &times; 32 slice, strictly compute-bound at ratio 0.978), not 8,960 chips. Second, on all 8,960 chips (16 &times; 20 &times; 28), keeping <i>Y</i> = 4 forces <i>X</i> = 2,240, which sits slightly above the conservative additive window (ratio 1.037, 3.7% comms-bound). In practice, because FSDP runs on two torus axes and TP runs on the orthogonal third axis, their ICI links overlap cleanly: max(0.681, 0.356) = <b>0.681 &lt; 1</b> (and for <i>Y</i> = 8, max(0.340, 0.711) = <b>0.711 &lt; 1</b>), keeping the full 8,960-chip pod compute-bound. Both columns price the TP group as a closed ring. That needs a <i>Y</i>-long wrapped axis, which the optical switches can provide (book p. 64 does this for an 8-long axis). Four neighbours on a 16-chip axis have no wraparound link: their TP collectives cost 1.5&times; (0.534 instead of 0.356), and the additive ratio for (2,240, 4) rises to 1.21.</p></div>
+
+  <figure id="s-mixed-quadratic" class="wide"><figcaption><b>Scene 6</b>U-shaped mixed FSDP + TP communication curve on 8,960 chips, feasible window [1,355, 1,935], and discrete pod factorizations</figcaption></figure>
+
+  <h3>Mapping the 2D sharded LLaMA 3 block to JAX <code>shard_map</code></h3>
+  <p>Inside each decoder layer, 2D mixed sharding partitions activations by batch/sequence along <i>X</i> while keeping GQA heads (<i>N</i> = 64, <i>K</i> = 8) and the SwiGLU hidden dimension (<i>F</i> = 28,672) partitioned along <i>Y</i>. Requiring <i>Y</i> &mid; <i>K</i> (so <i>Y</i> &isin; {1, 2, 4, 8}) avoids duplicating key-value heads across tensor-parallel ranks. Only two collectives cross the fast <i>Y</i> axis per layer (one after <i>W</i><sub>O</sub> and one after <i>W</i><sub>down</sub>), while FSDP AllGathers weights along <i>X</i> with zero parameter duplication across the 2D mesh.</p>
+
+  <figure id="s-torus-3d-mapping" class="wide"><figcaption><b>Scene 7</b>Code-mapped 2D (FSDP = <i>X</i>, TP = <i>Y</i>) GQA + SwiGLU decoder block on a 3D torus mesh, verified on 8 virtual XLA CPU devices</figcaption></figure>
+
+  <h3>Implementation examples</h3>
+  <p class="listing-cap">Analytical TPU v5p sharding roofline, HBM capacity, pipeline bubble, and multi-pod DCN simulator (<code>code/ch06_examples.py#tpu_sharding_simulator</code>).</p>
+  <pre class="listing" data-lang="py" data-src="code/ch06_examples.py#tpu_sharding_simulator">def simulate_tpu_v5p_training(
+    cfg: LlamaConfig,
+    n_chips: int = 8960,
+    batch_tokens: int = 4 * 1024 * 1024,
+    fsdp_x: int = 2240,
+    tp_y: int = 4,
+    pp_z: int = 1,
+    dcn_dp: int = 1,
+    m_x: int = 2,
+    m_y: int = 1,
+    microbatches: int = 16,
+    ckpts_per_layer: int = 4,
+    zero_stage: int = 3,
+    overlap_axes: bool = False,
+    nominal_mfu: float = 0.40,
+    total_tokens: float = 15e12,
+    use_nominal_70b: bool = False,
+) -&gt; dict[str, float | str | bool]:
+    """Roofline and HBM simulator for LLaMA 3 training on TPU v5p slices or multi-pod clusters.
+
+    Validates that fsdp_x * tp_y * pp_z * dcn_dp == n_chips and guards boundary cases
+    (n_chips=1, fsdp_x=1, tp_y=1, pp_z=1, dcn_dp=1, OOM detection). Accounts for
+    per-microbatch ZeRO-3 AllGather when pp_z &gt; 1 and the per-microbatch HBM roofline.
+    """
+    n_chips = max(1, int(n_chips))
+    fsdp_x = max(1, int(fsdp_x))
+    tp_y = max(1, int(tp_y))
+    pp_z = max(1, int(pp_z))
+    dcn_dp = max(1, int(dcn_dp))
+    m_x = max(1, int(m_x))
+    m_y = max(1, int(m_y))
+    microbatches = max(1, int(microbatches))
+
+    if fsdp_x * tp_y * pp_z * dcn_dp != n_chips:
+        raise ValueError(
+            f"Chip product mismatch: fsdp_x({fsdp_x}) * tp_y({tp_y}) * "
+            f"pp_z({pp_z}) * dcn_dp({dcn_dp}) = {fsdp_x * tp_y * pp_z * dcn_dp} != n_chips({n_chips})"
+        )
+
+    C = TPU_V5P["bf16_flops"]
+    W_ici = TPU_V5P["ici_bidi"]
+    alpha = C / W_ici  # 2550.0 tokens per chip per single ICI axis
+    i_hbm = C / TPU_V5P["hbm_bw"]  # 163.93 tokens per chip HBM roofline ridge
+    b_dcn_pod = TPU_V5P["chips_per_host"] * C / TPU_V5P["dcn_host_bw"]  # 73,440 tokens/pod
+
+    # Effective batch seen by each pipeline stage (after cross-pod DP split).
+    stage_batch = batch_tokens / dcn_dp
+    # Per-chip tokens inside a stage (for FSDP + TP).
+    stage_chips = fsdp_x * tp_y
+    tokens_per_chip = batch_tokens / n_chips
+    tokens_per_fsdp_shard = stage_batch / fsdp_x
+    # Under pipeline parallelism (pp_z &gt; 1), each microbatch holds stage_batch / microbatches.
+    eff_mb = microbatches if pp_z &gt; 1 else 1
+    tokens_per_chip_mb = tokens_per_fsdp_shard / eff_mb
+
+    # Per-layer MLP compute vs ICI communication ratios (Ch 5 Sec 5.1.4 and Ch 6 Sec 6.3):
+    #   ZeRO-3 without PP: T_fsdp / T_math = (alpha / m_x) / (stage_batch / fsdp_x).
+    #   ZeRO-3 WITH PP (pp_z &gt; 1): weights must be AllGathered on every microbatch,
+    #     multiplying FSDP communication by microbatches (tokens_per_chip_mb denominator).
+    #   ZeRO-1 (DP grad AllReduce once per global step): amortized over full stage_batch.
+    fsdp_denom = tokens_per_chip_mb if (zero_stage == 3 and pp_z &gt; 1) else tokens_per_fsdp_shard
+    ratio_fsdp = 0.0 if fsdp_x == 1 else (alpha / m_x) / max(fsdp_denom, 1e-9)
+    ratio_tp = 0.0 if tp_y == 1 else (tp_y * alpha) / (m_y * cfg.F)
+
+    if overlap_axes:
+        ici_ratio = max(ratio_fsdp, ratio_tp)
+    else:
+        ici_ratio = ratio_fsdp + ratio_tp
+
+    # Per-microbatch HBM roofline ratio (weights loaded from HBM per microbatch):
+    ratio_hbm_mb = i_hbm / max(tokens_per_chip_mb, 1e-9)
+
+    # Cross-pod DCN DP ratio (only active if dcn_dp &gt; 1):
+    ratio_dcn_dp = 0.0 if dcn_dp == 1 else b_dcn_pod / max(stage_batch, 1e-9)
+
+    # Cross-pod DCN PP activation transfer ratio (only active if pp_z &gt; 1):
+    if pp_z == 1:
+        ratio_dcn_pp = 0.0
+        bubble_frac = 0.0
+    else:
+        hosts_per_stage = stage_chips / TPU_V5P["chips_per_host"]
+        w_dcn_stage_uni = 0.5 * hosts_per_stage * TPU_V5P["dcn_host_bw"]
+        act_bytes_fwd = 2.0 * stage_batch * cfg.D
+        t_pp_comm = act_bytes_fwd / max(w_dcn_stage_uni, 1.0)
+        acct_tmp = llama3_accounting(cfg, batch_tokens=batch_tokens, ckpts_per_layer=ckpts_per_layer)
+        stage_params = acct_tmp["dense_params"] / pp_z
+        t_stage_fwd = (2.0 * stage_params * stage_batch) / (stage_chips * C)
+        ratio_dcn_pp = t_pp_comm / max(t_stage_fwd, 1e-12)
+        bubble_frac = (pp_z - 1.0) / (microbatches + pp_z - 1.0)
+
+    comm_ratio = max(ici_ratio, ratio_dcn_dp, ratio_dcn_pp, ratio_hbm_mb)
+    compute_bound = comm_ratio &lt;= 1.0
+
+    # Effective utilization: roofline slowdown max(1, comm_ratio) times pipeline efficiency.
+    slowdown = max(1.0, comm_ratio)
+    eff_mfu = nominal_mfu * (1.0 - bubble_frac) / slowdown
+
+    # HBM per chip breakdown:
+    acct = llama3_accounting(cfg, batch_tokens=batch_tokens, ckpts_per_layer=ckpts_per_layer)
+    # Weights: sharded by (pp_z * tp_y * fsdp_x) in ZeRO-3, or (pp_z * tp_y) in ZeRO-1.
+    weight_denom = (pp_z * tp_y * fsdp_x) if zero_stage == 3 else (pp_z * tp_y)
+    # Grads buffer (bf16) + optimizer states (fp32 m,v = 8B/param) sharded across full stage.
+    opt_denom = pp_z * tp_y * fsdp_x
+    hbm_weights_gb = acct["param_bytes"] / weight_denom / 1e9
+    hbm_grads_gb = (0.0 if zero_stage == 3 else acct["param_bytes"] / weight_denom) / 1e9
+    hbm_opt_gb = acct["opt_bytes"] / opt_denom / 1e9
+    # Activations: sharded by (dcn_dp * fsdp_x * tp_y * pp_z); with 1F1B pipelining, peak
+    # in-flight microbatches on stage 0 is min(microbatches, pp_z) instead of full batch.
+    if pp_z &gt; 1:
+        act_scale = min(microbatches, pp_z) / microbatches
+    else:
+        act_scale = 1.0
+    hbm_acts_gb = (acct["ckpt_bytes"] / (dcn_dp * fsdp_x * tp_y * pp_z)) * act_scale / 1e9
+    hbm_total_gb = hbm_weights_gb + hbm_grads_gb + hbm_opt_gb + hbm_acts_gb
+    oom = hbm_total_gb &gt; (TPU_V5P["hbm_bytes"] / 1e9)
+
+    # Total FLOPs and training duration:
+    p_eff = 70e9 if (use_nominal_70b and cfg.name == "LLaMA 3-70B") else acct["dense_params"]
+    total_flops = 6.0 * p_eff * total_tokens
+    step_flops = 6.0 * p_eff * batch_tokens
+    t_math_step_s = step_flops / (n_chips * C)
+    t_step_roofline_s = t_math_step_s * slowdown / max(1.0 - bubble_frac, 1e-6)
+    t_step_real_s = step_flops / (n_chips * C * eff_mfu)
+    days_to_train = total_flops / (n_chips * C * eff_mfu) / 86400.0
+
+    # Mixed FSDP + TP critical per-chip batch size (M_X=2, M_Y=1):
+    b_crit_mixed = (4.0 * alpha * alpha) / (m_x * m_y * cfg.F)
+
+    return {
+        "n_chips": float(n_chips),
+        "tokens_per_chip": tokens_per_chip,
+        "tokens_per_chip_mb": tokens_per_chip_mb,
+        "b_crit_mixed": b_crit_mixed,
+        "ratio_fsdp": ratio_fsdp,
+        "ratio_tp": ratio_tp,
+        "ici_ratio": ici_ratio,
+        "ratio_hbm_mb": ratio_hbm_mb,
+        "ratio_dcn_dp": ratio_dcn_dp,
+        "ratio_dcn_pp": ratio_dcn_pp,
+        "comm_ratio": comm_ratio,
+        "bubble_frac": bubble_frac,
+        "compute_bound": compute_bound,
+        "eff_mfu": eff_mfu,
+        "hbm_weights_gb": hbm_weights_gb,
+        "hbm_grads_gb": hbm_grads_gb,
+        "hbm_opt_gb": hbm_opt_gb,
+        "hbm_acts_gb": hbm_acts_gb,
+        "hbm_total_gb": hbm_total_gb,
+        "oom": oom,
+        "t_math_step_s": t_math_step_s,
+        "t_step_roofline_s": t_step_roofline_s,
+        "t_step_real_s": t_step_real_s,
+        "days_to_train": days_to_train,
+    }</pre>
+
+  <p class="listing-cap">Executable 2D (<code>FSDP=4, TP=2</code>) LLaMA 3 decoder block (RMSNorm + RoPE + GQA + SwiGLU) verified against unsharded <code>jax.value_and_grad</code> on 8 virtual XLA CPU devices (<code>code/ch06_examples.py#llama3_block_shard_map</code>).</p>
+  <pre class="listing" data-lang="py" data-src="code/ch06_examples.py#llama3_block_shard_map">def run_llama3_2d_shard_map(
+    B: int = 4,
+    T: int = 16,
+    D: int = 64,
+    F: int = 224,
+    N: int = 8,
+    K: int = 2,
+    seed: int = 606,
+) -&gt; dict[str, float | tuple[int, ...]]:
+    """Scaled-down LLaMA 3 block (RMSNorm + RoPE + GQA + SwiGLU) on 8 XLA CPU devices.
+
+    Uses a 2D mesh (FSDP X=4, TP Y=2), matching F/D = 3.5 and GQA ratio N/K = 4.
+    Verifies forward output and reverse-mode gradients of all 7 weight matrices
+    against unsharded jax.value_and_grad.
+    """
+    assert len(jax.devices()) == 8
+    H = D // N
+    G = N // K
+    mesh = Mesh(np.array(jax.devices()).reshape(4, 2), axis_names=("X", "Y"))
+    S = lambda *axes: NamedSharding(mesh, P(*axes))
+
+    keys = jax.random.split(jax.random.PRNGKey(seed), 10)
+    x_ref = jax.random.normal(keys[0], (B, T, D), dtype=jnp.float32) * 0.5
+    gamma1 = jnp.ones((D,), dtype=jnp.float32)
+    gamma2 = jnp.ones((D,), dtype=jnp.float32)
+
+    wq_ref = jax.random.normal(keys[1], (D, N, H), dtype=jnp.float32) / math.sqrt(D)
+    wk_ref = jax.random.normal(keys[2], (D, K, H), dtype=jnp.float32) / math.sqrt(D)
+    wv_ref = jax.random.normal(keys[3], (D, K, H), dtype=jnp.float32) / math.sqrt(D)
+    wo_ref = jax.random.normal(keys[4], (N, H, D), dtype=jnp.float32) / math.sqrt(D)
+
+    w_gate_ref = jax.random.normal(keys[5], (D, F), dtype=jnp.float32) / math.sqrt(D)
+    w_up_ref = jax.random.normal(keys[6], (D, F), dtype=jnp.float32) / math.sqrt(D)
+    w_down_ref = jax.random.normal(keys[7], (F, D), dtype=jnp.float32) / math.sqrt(F)
+
+    # Precompute RoPE sin/cos tables (theta = 500000.0 as in LLaMA 3 config.json).
+    pos = jnp.arange(T, dtype=jnp.float32)[:, None]
+    freqs = 1.0 / (500000.0 ** (jnp.arange(0, H, 2, dtype=jnp.float32) / H))[None, :]
+    ang = pos * freqs
+    cos_t = jnp.cos(ang)[None, :, None, :]  # [1, T, 1, H/2]
+    sin_t = jnp.sin(ang)[None, :, None, :]
+
+    def apply_rope(arr):
+        a0, a1 = arr[..., 0::2], arr[..., 1::2]
+        o0 = a0 * cos_t - a1 * sin_t
+        o1 = a0 * sin_t + a1 * cos_t
+        return jnp.stack([o0, o1], axis=-1).reshape(arr.shape)
+
+    def rms_norm(arr, g, eps=1e-5):
+        rms = jnp.sqrt(jnp.mean(arr * arr, axis=-1, keepdims=True) + eps)
+        return (arr / rms) * g
+
+    causal_mask = jnp.tril(jnp.ones((T, T), dtype=jnp.bool_))[None, None, None, :, :]
+
+    def unsharded_loss(x, wq, wk, wv, wo, wg, wu, wd):
+        h = rms_norm(x, gamma1)
+        q = apply_rope(jnp.einsum("btd,dnh-&gt;btnh", h, wq)).reshape(B, T, K, G, H)
+        k = apply_rope(jnp.einsum("btd,dkh-&gt;btkh", h, wk))
+        v = jnp.einsum("btd,dkh-&gt;btkh", h, wv)
+        scores = jnp.einsum("btkgh,bskh-&gt;bkgts", q, k) / math.sqrt(H)
+        scores = jnp.where(causal_mask, scores, -1e9)
+        probs = jax.nn.softmax(scores, axis=-1)
+        ctx = jnp.einsum("bkgts,bskh-&gt;btkgh", probs, v).reshape(B, T, N, H)
+        attn_out = jnp.einsum("btnh,nhd-&gt;btd", ctx, wo)
+        r1 = x + attn_out
+
+        h2 = rms_norm(r1, gamma2)
+        ff = jax.nn.silu(h2 @ wg) * (h2 @ wu)
+        out = r1 + (ff @ wd)
+        return 0.5 * jnp.mean(out * out)
+
+    loss_ref, grads_ref = jax.value_and_grad(unsharded_loss, argnums=(0, 1, 2, 3, 4, 5, 6, 7))(
+        x_ref, wq_ref, wk_ref, wv_ref, wo_ref, w_gate_ref, w_up_ref, w_down_ref
+    )
+
+    # 2D sharding: batch B on X (FSDP=4), heads (N, K) and F on Y (TP=2), D on X for weights.
+    x_sh = jax.device_put(x_ref, S("X", None, None))
+    wq_sh = jax.device_put(wq_ref, S("X", "Y", None))
+    wk_sh = jax.device_put(wk_ref, S("X", "Y", None))
+    wv_sh = jax.device_put(wv_ref, S("X", "Y", None))
+    wo_sh = jax.device_put(wo_ref, S("Y", None, "X"))
+    wg_sh = jax.device_put(w_gate_ref, S("X", "Y"))
+    wu_sh = jax.device_put(w_up_ref, S("X", "Y"))
+    wd_sh = jax.device_put(w_down_ref, S("Y", "X"))
+
+    @jax.shard_map(
+        mesh=mesh,
+        in_specs=(
+            P("X", None, None),
+            P("X", "Y", None),
+            P("X", "Y", None),
+            P("X", "Y", None),
+            P("Y", None, "X"),
+            P("X", "Y"),
+            P("X", "Y"),
+            P("Y", "X"),
+        ),
+        out_specs=P(),
+        check_vma=False,
+    )
+    def sharded_loss_body(x_l, wq_l, wk_l, wv_l, wo_l, wg_l, wu_l, wd_l):
+        # FSDP AllGather of weights along X; heads &amp; F stay sharded along TP axis Y.
+        wq_f = jax.lax.all_gather(wq_l, "X", axis=0, tiled=True)  # [D, N/Y, H]
+        wk_f = jax.lax.all_gather(wk_l, "X", axis=0, tiled=True)  # [D, K/Y, H]
+        wv_f = jax.lax.all_gather(wv_l, "X", axis=0, tiled=True)  # [D, K/Y, H]
+        wo_f = jax.lax.all_gather(wo_l, "X", axis=2, tiled=True)  # [N/Y, H, D]
+
+        h = rms_norm(x_l, gamma1)
+        b_loc = x_l.shape[0]
+        k_loc = wk_f.shape[1]
+        n_loc = wq_f.shape[1]
+        q = apply_rope(jnp.einsum("btd,dnh-&gt;btnh", h, wq_f)).reshape(b_loc, T, k_loc, G, H)
+        k = apply_rope(jnp.einsum("btd,dkh-&gt;btkh", h, wk_f))
+        v = jnp.einsum("btd,dkh-&gt;btkh", h, wv_f)
+        scores = jnp.einsum("btkgh,bskh-&gt;bkgts", q, k) / math.sqrt(H)
+        scores = jnp.where(causal_mask, scores, -1e9)
+        probs = jax.nn.softmax(scores, axis=-1)
+        ctx = jnp.einsum("bkgts,bskh-&gt;btkgh", probs, v).reshape(b_loc, T, n_loc, H)
+        attn_partial = jnp.einsum("btnh,nhd-&gt;btd", ctx, wo_f)  # [B/X, T, D]{U_Y}
+        attn_out = jax.lax.psum(attn_partial, "Y")  # TP AllReduce
+        r1 = x_l + attn_out
+
+        # SwiGLU gated MLP: W_gate[D_X, F_Y], W_up[D_X, F_Y], W_down[F_Y, D_X].
+        wg_f = jax.lax.all_gather(wg_l, "X", axis=0, tiled=True)
+        wu_f = jax.lax.all_gather(wu_l, "X", axis=0, tiled=True)
+        wd_f = jax.lax.all_gather(wd_l, "X", axis=1, tiled=True)
+        h2 = rms_norm(r1, gamma2)
+        ff = jax.nn.silu(h2 @ wg_f) * (h2 @ wu_f)  # [B/X, T, F/Y]
+        mlp_partial = ff @ wd_f  # [B/X, T, D]{U_Y}
+        out = r1 + jax.lax.psum(mlp_partial, "Y")
+
+        # Mean over global [B, T, D]; sum across FSDP axis X (Y holds identical replicated out).
+        local_sum = 0.5 * jnp.sum(out * out) / float(B * T * D)
+        return jax.lax.psum(local_sum, "X")
+
+    def sharded_loss_fn(x, wq, wk, wv, wo, wg, wu, wd):
+        return sharded_loss_body(x, wq, wk, wv, wo, wg, wu, wd)
+
+    loss_sh, grads_sh = jax.value_and_grad(sharded_loss_fn, argnums=(0, 1, 2, 3, 4, 5, 6, 7))(
+        x_sh, wq_sh, wk_sh, wv_sh, wo_sh, wg_sh, wu_sh, wd_sh
+    )
+
+    names = ["dx", "dwq", "dwk", "dwv", "dwo", "dw_gate", "dw_up", "dw_down"]
+    errs: dict[str, float | tuple[int, ...]] = {
+        "loss_ref": float(loss_ref),
+        "loss_sh": float(loss_sh),
+        "loss_rel_err": float(jnp.abs(loss_sh - loss_ref) / jnp.maximum(jnp.abs(loss_ref), 1e-12)),
+        "w_gate_local_shape": tuple(wg_sh.addressable_shards[0].data.shape),
+        "wq_local_shape": tuple(wq_sh.addressable_shards[0].data.shape),
+    }
+    max_grad_err = 0.0
+    for nm, g_r, g_s in zip(names, grads_ref, grads_sh):
+        g_s_np = np.asarray(g_s)
+        g_r_np = np.asarray(g_r)
+        rel = float(np.linalg.norm(g_s_np - g_r_np) / max(np.linalg.norm(g_r_np), 1e-12))
+        errs[f"{nm}_rel_err"] = rel
+        max_grad_err = max(max_grad_err, rel)
+    errs["max_grad_rel_err"] = max_grad_err
+    return errs</pre>
+  <p>Executed locally on Apple M3 Max (8 virtual XLA CPU devices, JAX 0.12.1; log: <code>data/ch06-examples-2026-12-20.txt</code>), the 2D sharded LLaMA 3 block confirms local shard shapes <code>w_gate = (16, 112)</code> and <code>wq = (16, 4, 8)</code>, loss relative error <code>7.08e-08</code>, and maximum gradient relative error <code>5.42e-07</code> across all 8 tensors (<code>x</code> plus all 7 weight matrices, within 5&times; float32 machine epsilon; repeat median 70.9 ms, IQR 8.1 ms over 5 runs). In real TPU training code (MaxText / Paxml), two further optimizations cut communication or hide it (not measured here): fusing the sequence-parallel <code>ReduceScatter</code>/<code>AllGather</code> on RMSNorm (so residual activations also shard by <i>Y</i>, matching Chapter 5 Section 5.1.4) and explicitly overlapping the next layer's FSDP weight <code>AllGather</code> with the current layer's MXU matmuls inside <code>jax.lax.scan</code>.</p>
+
+  <figure id="w-sharding-hbm" class="widget wide">
+    <figcaption><b>Explore 1</b>LLaMA 3-70B TPU v5p Sharding &amp; HBM Budget Explorer (inspect HBM fit, OOM walls, ICI ratios, and 15T-token duration)</figcaption>
+    <div class="ctrl">
+      <div class="btns">
+        <button type="button" data-w1-preset="pod_mixed" aria-pressed="true" class="on">8,960 pod (2240&times;4)</button>
+        <button type="button" data-w1-preset="pod_fsdp" aria-pressed="false">8,960 pod (3D FSDP)</button>
+        <button type="button" data-w1-preset="slice_8192" aria-pressed="false">8,192 slice (2048&times;4)</button>
+        <button type="button" data-w1-preset="slice_256" aria-pressed="false">256 slice (tight HBM)</button>
+        <button type="button" data-w1-preset="single_oom" aria-pressed="false">1 chip (OOM check)</button>
+      </div>
+      <div class="sel-grid">
+        <label><span>TPU v5p chips <i>N</i></span>
+          <select id="w1-chips">
+            <option value="1">1</option>
+            <option value="64">64</option>
+            <option value="256">256</option>
+            <option value="512">512</option>
+            <option value="1024">1,024</option>
+            <option value="2048">2,048</option>
+            <option value="4096">4,096</option>
+            <option value="8192">8,192</option>
+            <option value="8960" selected>8,960 (1 pod)</option>
+          </select>
+        </label>
+        <label><span>Global batch <i>B</i></span>
+          <select id="w1-batch">
+            <option value="1">1 Mi tok</option>
+            <option value="2">2 Mi tok</option>
+            <option value="4" selected>4 Mi tok</option>
+            <option value="8">8 Mi tok</option>
+            <option value="16">16 Mi tok</option>
+          </select>
+        </label>
+        <label><span>Tensor parallel <i>Y</i></span>
+          <select id="w1-tp">
+            <option value="1">1 (no TP)</option>
+            <option value="2">2</option>
+            <option value="4" selected>4</option>
+            <option value="8">8</option>
+            <option value="16">16</option>
+          </select>
+        </label>
+        <label><span>Pipeline stages <i>Z</i></span>
+          <select id="w1-pp">
+            <option value="1" selected>1 (no PP)</option>
+            <option value="2">2</option>
+            <option value="4">4</option>
+            <option value="8">8</option>
+          </select>
+        </label>
+        <label><span>Checkpoints / layer</span>
+          <select id="w1-ckpts">
+            <option value="1">1</option>
+            <option value="3">3</option>
+            <option value="4" selected>4</option>
+            <option value="8">8</option>
+            <option value="12">12</option>
+          </select>
+        </label>
+        <label><span>ZeRO sharding</span>
+          <select id="w1-zero">
+            <option value="3" selected>ZeRO-3 (FSDP)</option>
+            <option value="1">ZeRO-1 (DP)</option>
+          </select>
+        </label>
+      </div>
+      <div class="chk-row">
+        <label><input type="checkbox" id="w1-ovl"> Overlap FSDP &amp; TP on orthogonal torus axes (<code>max</code> instead of <code>sum</code>)</label>
+      </div>
+    </div>
+    <div class="scroll"><svg id="w1-svg" viewBox="0 0 840 310" width="840" height="310" role="img" aria-label="LLaMA 3-70B TPU v5p HBM and ICI roofline explorer"></svg></div>
+    <div id="w1-readout" class="readout"><p>Adjust slice size, batch size, or parallelism axes above to inspect HBM fit and ICI roofline ratios.</p></div>
+  </figure>
+
+  <h3>TPU v5p slice sweep (256 to 8,960 chips) and the LLaMA 3 batch ramp</h3>
+  <p>Sweeping TPU v5p slice sizes from 256 to 8,960 chips at <i>B</i> = 4 Mi tokens shows where pure FSDP breaks down, and what a batch ramp like Meta's would buy on TPUs. Meta raised the batch size from 4M (4K context, first 252M tokens) to 8M (8K context, up to 2.87T tokens) and finally 16M tokens (Dubey et al., 2024). Its runs used GPUs, so the TPU ratios below were not its reason:</p>
+
+  <div class="tablewrap">
+    <table class="data">
+      <thead><tr><th>TPU v5p Slice <i>N</i></th><th><i>B</i> / <i>N</i> (4 Mi)</th><th>3D FSDP Ratio &amp; MFU</th><th>Best Mixed (<i>X</i>, <i>Y</i>)</th><th>Mixed Ratio &amp; MFU</th><th>HBM / chip</th><th>15T Days (Best)</th></tr></thead>
+      <tbody>
+        <tr><td>256</td><td>16,384</td><td>0.052 (40.0%)</td><td>(256, 1)</td><td>0.052 (40.0%)</td><td>88.7 GB</td><td>1,551 d</td></tr>
+        <tr><td>512</td><td>8,192</td><td>0.104 (40.0%)</td><td>(512, 1)</td><td>0.104 (40.0%)</td><td>44.3 GB</td><td>776 d</td></tr>
+        <tr><td>1,024</td><td>4,096</td><td>0.208 (40.0%)</td><td>(1,024, 1)</td><td>0.208 (40.0%)</td><td>22.2 GB</td><td>388 d</td></tr>
+        <tr><td>2,048</td><td>2,048</td><td>0.415 (40.0%)</td><td>(2,048, 1)</td><td>0.415 (40.0%)</td><td>11.1 GB</td><td>194 d</td></tr>
+        <tr><td>4,096</td><td>1,024</td><td>0.830 (40.0%)</td><td>(1,024, 4)</td><td>0.667 (40.0%)</td><td>5.54 GB</td><td>97.0 d</td></tr>
+        <tr><td>8,192</td><td>512.0</td><td><span class="c-bad">1.660 (24.1%)</span></td><td><b>(2,048, 4)</b></td><td><span class="c-n"><b>0.978 (40.0%)</b></span></td><td>2.77 GB</td><td>48.5 d</td></tr>
+        <tr><td>8,960 (1 pod)</td><td>468.1</td><td><span class="c-bad">1.816 (22.0%)</span></td><td><b>(2,240, 4)</b></td><td>1.037 (38.6%; 40% ovl)</td><td>2.53 GB</td><td>46.0 d (44.3 ovl)</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <p>Two practical boundaries stand out in this sweep. At the small end (256 chips), per-chip HBM reaches <b>88.7 GB / 96 GB</b>, barely clearing the capacity wall without microbatching. At the large end (8,192 and 8,960 chips), pure 3D FSDP loses nearly half its MFU at <i>B</i> = 4 Mi, whereas ramping global batch to 8 Mi (936.2 tokens/chip &gt; 850) or 16 Mi (1,872.5 tokens/chip, ratio 0.454) returns even pure 3D FSDP to full 40% MFU across the entire pod.</p>
+
+  <figure id="s-slice-sweep" class="wide"><figcaption><b>Scene 8</b>Effective MFU across TPU v5p slice sizes (256 to 8,960 chips) for 4M, 8M, and 16M token batches</figcaption></figure>
+
+  <figure id="w-roofline-batch" class="widget wide">
+    <figcaption><b>Explore 2</b>Step-Time, MFU Roofline &amp; Batch-Size Tradeoff Simulator (sweep global batch <i>B</i>, sequence length <i>T</i>, and slice size <i>N</i>)</figcaption>
+    <div class="ctrl">
+      <div class="rng-row">
+        <label>Global batch <i>B</i>
+          <input type="range" id="w2-batch" min="0" max="28" step="1" value="16">
+          <output id="w2-batch-val">4.0 Mi</output>
+        </label>
+        <label>Nominal compute MFU
+          <input type="range" id="w2-mfu" min="30" max="55" step="1" value="40">
+          <output id="w2-mfu-val">40%</output>
+        </label>
+      </div>
+      <div class="sel-grid">
+        <label><span>TPU v5p slice <i>N</i></span>
+          <select id="w2-chips">
+            <option value="1024">1,024</option>
+            <option value="2048">2,048</option>
+            <option value="4096">4,096</option>
+            <option value="8192">8,192</option>
+            <option value="8960" selected>8,960 (1 pod)</option>
+          </select>
+        </label>
+        <label><span>Sequence length <i>T</i></span>
+          <select id="w2-seq">
+            <option value="2048">2,048</option>
+            <option value="4096" selected>4,096</option>
+            <option value="8192">8,192</option>
+            <option value="16384">16,384</option>
+            <option value="32768">32,768</option>
+          </select>
+        </label>
+      </div>
+      <div class="chk-row">
+        <label><input type="checkbox" id="w2-ovl"> Overlap orthogonal FSDP &amp; TP axes</label>
+      </div>
+    </div>
+    <div class="scroll"><svg id="w2-svg" viewBox="0 0 840 320" width="840" height="320" role="img" aria-label="Step-time and MFU vs global batch size simulator"></svg></div>
+    <div id="w2-readout" class="readout"><p>Move the batch-size slider left and right of the vertical critical batch markers to see pure 3D FSDP stall while mixed FSDP + TP preserves MFU.</p></div>
+  </figure>
+</section>
+
+<!-- ================================================================== Since -->
+<section id="since">
+  <h2><span class="sec">Updated December 2026</span>Since the book</h2>
+  <p>The source PDF build is dated February 2025. Several hardware, architectural, and software developments affect how practitioners train LLaMA-class models at pod scale today:</p>
+  <ul>
+    <li><b>Batch-size and context-length curriculum:</b> In LLaMA 3 pretraining (Dubey et al., 2024), Meta started at 4M tokens (4K context) only for the first 252M tokens before doubling to 8M (8K context) and then 16M tokens for over 80% of the 15T-token run, followed by long-context continuation up to 128K tokens where quadratic attention accounts for over half of per-token FLOPs and Ring Attention / Context Parallelism becomes mandatory.</li>
+    <li><b>Newer accelerator fabrics:</b> Google TPU v6e (Trillium, already in the Chapter 2 spec table with 256 &times; 256 MXUs and 920 TFLOPs/s bf16, raising <i>C</i> / <i>W</i><sub>ICI</sub> to 5,111 and doubling per-chip critical batch sizes) and TPU7x Ironwood (2,307 TFLOPs/s bf16 and six ICI links of 200 GB/s each, both directions counted, per <code>docs.cloud.google.com/tpu/docs/tpu7x</code>, read 2026-12-22; with <i>W</i><sub>ICI</sub> as one such link, the convention behind v5p's 2,550 and v6e's 5,111, <i>C</i> / <i>W</i><sub>ICI</sub> is 11,535), alongside NVIDIA Blackwell GB200 NVL72 racks expanding fast intra-domain NVLink cliques from 8 to 72 GPUs (NVIDIA, 2025, from memory, not checked), shift the exact crossover between Tensor Parallelism, FSDP, and Pipeline Parallelism.</li>
+    <li><b>Fine-grained MoE and overlapped pipelining:</b> Frontier open-weights runs increasingly replace dense 70B+ MLPs with sparse Mixture-of-Experts layers, Multi-head Latent Attention (MLA), and FP8 training, combined with bidirectional DualPipe scheduling to hide inter-pod communication behind backward compute (DeepSeek-AI, 2024, from memory, not checked).</li>
+    <li><b>JAX partitioning stack:</b> <code>jax.shard_map</code> is now a top-level function (used here on JAX 0.12.1; JAX 0.8.0 deprecated the <code>jax.experimental</code> spelling), and the Shardy partitioner has been the default instead of GSPMD since JAX 0.7.0 in July 2025 (JAX changelog, read 2026-12-22).</li>
+  </ul>
+</section>
+
+<!-- ================================================================== Recap -->
+<section id="recap">
+  <h2><span class="sec">Summary</span>Chapter 6 recap</h2>
+  <ul>
+    <li><b>MLP weights dominate dense LLMs:</b> In LLaMA 3-70B (<i>L</i> = 80, <i>D</i> = 8,192, <i>F</i> = 28,672, <i>N</i> = 64, <i>K</i> = 8, <i>H</i> = 128, <i>V</i> = 128,256), the three SwiGLU MLP matrices hold 56.37B of the exact 70.55B parameters (79.9%), justifying MLP-centric roofline analysis at 4K to 8K context lengths (where causal attention adds 3.7% to 7.1% extra FLOPs).</li>
+    <li><b>FLOPs, not HBM, drive pod scale:</b> Training on 15T tokens requires 6.30 &times; 10<sup>24</sup> FLOPs (44.3 days on one 8,960-chip TPU v5p pod at 40% MFU, assuming compute-bound execution). Under 4 checkpoints/layer and a 4M-token batch, global HBM is 21.67 TB (226 chips minimum, taking 4.80 years), shrinking to just 2.42 GB/chip on a full pod.</li>
+    <li><b>Pure DP and 3D FSDP stall on 1 pod at 4M tokens:</b> Batch-only DP caps at 1,024 sequences (4M / 4K), and 3D FSDP + sequence parallelism delivers 468.1 tokens/chip &lt; 850, a communication ratio of 1.82&times; (22.0% MFU if links are derated by the same 40% as the chips).</li>
+    <li><b>Mixed 2-axis FSDP + 1-axis TP restores compute saturation:</b> Checking 468.1 &gt; 2 &middot; 2550<sup>2</sup> / 28,672 = 453.6 opens the feasible window <i>X</i> &isin; [1,355, 1,935] (<i>X</i><sub>opt</sub> = 1,619). On 8,192 chips, (2,048, 4) hits ratio 0.978; on 8,960 chips, (2,240, 4) and (1,120, 8) sit at 1.037 and 1.052 additively and drop to 0.681 and 0.711 when orthogonal torus axes overlap.</li>
+  </ul>
+</section>
+
+<!-- ================================================================== 6.4 Exercises -->
+<section id="exercises">
+  <h2><span class="sec">6.4 · book p. 76 · PDF p. 77</span>Worked Problems</h2>
+  <p>Chapter 12 prints no solutions for Chapter 6, so both exercises below are derived independently from first principles and verified in <code>checks/ch06_checks.py</code>. Use Scene 9 to frame the multi-pod fabrics before opening each folded answer.</p>
+
+  <figure id="s-ex-prompts" class="wide"><figcaption><b>Scene 9</b>Visual setup for Exercises 6.1 (4 pods, LLaMA 3-70B) and 6.2 (8 pods, LLaMA 3.1-405B) without giving away solutions</figcaption></figure>
+
+  <article class="ex" id="ex-6-1">
+    <h3>Exercise 6.1 · Scaling LLaMA 3-70B to 4 pods <span class="pg">book p. 76 · PDF p. 77</span></h3>
+    <p>Suppose we want to train LLaMA 3-70B on <b>4 TPU v5p pods</b> (4 &times; 8,960 = 35,840 chips) with the same global batch size (<i>B</i> = 4M tokens). What parallelism scheme should we use? Will the run be compute-bound or communication-bound? Roughly how long will 15T tokens take to train? <em>Make sure to use the correct roofline bound.</em></p>
+
+    <details class="answer"><summary>Worked answer (click to open)</summary>
+      <p><b>1. Setup and ideal compute-only lower bound.</b> Four TPU v5p pods give <i>N</i> = 4 &times; 8,960 = 35,840 chips connected across pods by Data Center Network (DCN) links (2.5 &times; 10<sup>10</sup> B/s per 4-chip host, giving a pure-DP DCN threshold of <i>B</i><sub>pod,DCN</sub> = 4 &middot; 4.59 &times; 10<sup>14</sup> / 2.5 &times; 10<sup>10</sup> = <b>73,440 tokens/pod</b> from Chapter 5 Section 5.1.6). Keeping global batch fixed at <i>B</i> = 4 Mi = 4,194,304 tokens yields only <i>B</i> / <i>N</i> = <b>117.03 tokens/chip</b>. If we could maintain 40% MFU across all 4 pods, training 15T tokens (6.30 &times; 10<sup>24</sup> nominal FLOPs) would take 44.32 / 4 = <b>11.08 days</b> (11.17 days with exact 70.55B parameters). The critical question is whether communication lets us achieve that compute roofline.</p>
+
+      <p><b>2. Strategy A: 4-way DCN Data Parallelism across pods + intra-pod mixed FSDP + TP.</b> Splitting the batch 4 ways across pods assigns each pod <i>B</i><sub>pod</sub> = 1,048,576 tokens. Check DCN first: 1,048,576 &gg; 73,440 (DCN gradient AllReduce is only 7.0% of compute, completely hidden). Now check <b>intra-pod ICI</b>: inside each 8,960-chip pod, per-chip batch is <i>B</i><sub>pod</sub> / 8,960 = <b>117.03 tokens/chip</b>, which is 3.88&times; <em>below</em> the mixed FSDP + TP compute-bound floor <i>b</i><sub>crit</sub> = 2 &middot; 2550<sup>2</sup> / 28,672 = <b>453.58 tokens/chip</b>. Optimizing the continuous intra-pod split gives <i>X</i><sub>opt,pod</sub> = &radic;(2 &middot; 1,048,576 &middot; 8,960 / 28,672) = 809.5 and <i>Y</i><sub>opt,pod</sub> = 11.07, with minimum additive communication ratio <i>T</i><sub>comms</sub> / <i>T</i><sub>math</sub> = &radic;(453.58 / 117.03) = <b>1.969&times;</b> (for discrete power-of-two <i>Y</i> = 8, <i>X</i> = 1,120: 1.362 + 0.711 = <b>2.073&times;</b>; for <i>Y</i> = 16, <i>X</i> = 560: 0.681 + 1.423 = 2.104&times;). Because <i>T</i><sub>comms</sub> &gt; <i>T</i><sub>math</sub>, the exercise's hint applies directly: we must use the <b>communication roofline</b> <i>T</i><sub>step</sub> = max(<i>T</i><sub>math</sub>, <i>T</i><sub>comms</sub>) = <i>T</i><sub>comms</sub>. Effective MFU collapses from 40% to 40% / 1.969 = <b>20.3%</b> (19.3% discrete), stretching wall-clock time to 11.08 &times; 1.969 = <b>21.8 days</b> (<b>23.0 days</b> at discrete <i>X</i> = 1,120, <i>Y</i> = 8). As in Section 6.3, this derates the links by the same 40% as the chips. With links at full speed the cap is 1 / 1.969 = 51% MFU (8.7 days), so the true answer lies between 11.1 days (all loss on chip, perfect overlap) and about 22 days.</p>
+
+      <p><b>3. Strategy B: 4-way DCN Pipeline Parallelism across pods + intra-pod ZeRO-1 DP + TP.</b> Instead of splitting the batch across the 4 pods, shard the <i>L</i> = 80 layers into <b><i>Z</i> = 4 pipeline stages of 20 layers per pod</b> using 1F1B microbatching (<i>M</i> = 16 microbatches of 256 Ki tokens = 64 sequences each). Every pod now processes the <b>full <i>B</i> = 4,194,304-token batch</b> across its 20 local layers, restoring the single-pod batch density of 468.1 tokens/chip inside each pod. Crucially, to avoid paying FSDP weight AllGather on every microbatch, use <b>ZeRO-1 (DP + TP)</b> inside each pod (keeping the 20 local layers' bf16 weights replicated across <i>X</i> and sharded by <i>Y</i> = 8, with optimizer states sharded across all 8,960 chips and gradient AllReduce executed once per global step). Check all four constraints:</p>
+      <ul>
+        <li><b>HBM capacity per chip:</b> 20 layers hold 17.64B parameters. With <i>Y</i> = 8 TP and ZeRO-1, bf16 weights take 4.41 GB, bf16 gradient buffer takes 4.41 GB, sharded fp32 Adam states take 0.016 GB, and 1F1B stores at most <i>Z</i> = 4 in-flight microbatches (0.15 GB of checkpoints), totaling just <b>8.99 GB / 96 GB HBM</b>.</li>
+        <li><b>Per-microbatch HBM roofline:</b> On TPU v5p, <i>I</i><sub>HBM</sub> = 4.59 &times; 10<sup>14</sup> / 2.8 &times; 10<sup>12</sup> = 163.9 tokens/chip. With <i>X</i> = 1,120 and <i>M</i> = 16, each microbatch delivers 4,194,304 / (16 &times; 1,120) = <b>234.1 tokens/chip &gt; 163.9</b>, staying HBM compute-bound.</li>
+        <li><b>Cross-pod DCN PP activation transfer:</b> Sending [<i>B, D</i>] in bf16 (68.7 GB forward) across one pod boundary at unidirectional DCN bandwidth (2,240 hosts &times; 1.25 &times; 10<sup>10</sup> B/s = 2.8 &times; 10<sup>13</sup> B/s) takes 2.45 ms, just <b>6.8%</b> of the 36.0 ms forward compute of 20 layers.</li>
+        <li><b>Intra-pod ICI and pipeline bubble:</b> Inside each pod, (<i>X</i> = 1,120, <i>Y</i> = 8) has <i>T</i><sub>DP</sub> / <i>T</i><sub>math</sub> = 0.340 and <i>T</i><sub>TP</sub> / <i>T</i><sub>math</sub> = 0.711 (strictly compute-bound at <b>0.711 &lt; 1</b> when orthogonal axes overlap, or 1.052 additively). The 1F1B pipeline bubble for <i>Z</i> = 4, <i>M</i> = 16 is (<i>Z</i> &minus; 1) / (<i>M</i> + <i>Z</i> &minus; 1) = 3 / 19 = <b>15.8%</b>. Effective MFU is 40% &times; (16 / 19) = <b>33.7%</b> (32.0% additive), cutting total training time to <b>13.2 days</b> (13.8 days additive).</li>
+      </ul>
+
+      <div class="tablewrap">
+        <table class="data">
+          <thead><tr><th>4-Pod Scheme (<i>N</i> = 35,840, <i>B</i> = 4 Mi)</th><th>Regime</th><th>ICI / DCN Ratio</th><th>Bubble</th><th>Eff. MFU</th><th>HBM / chip</th><th>15T Days</th></tr></thead>
+          <tbody>
+            <tr><td>Ideal compute-only baseline</td><td>Reference</td><td>&le; 1.00</td><td>0%</td><td>40.0%</td><td>0.63 GB</td><td>11.1 d</td></tr>
+            <tr><td>4-way DCN DP + cont. Mixed</td><td><span class="c-bad">ICI comms-bound</span></td><td>1.969 (DCN 0.07)</td><td>0%</td><td>20.3%</td><td>0.69 GB</td><td>21.8 d</td></tr>
+            <tr><td>4-way DCN DP + (1120, 8)</td><td><span class="c-bad">ICI comms-bound</span></td><td>2.073 (DCN 0.07)</td><td>0%</td><td>19.3%</td><td>0.69 GB</td><td>23.0 d</td></tr>
+            <tr><td><b>4-way DCN PP + Z1 (1120, 8) ovl</b></td><td><span class="c-n"><b>Compute + bubble</b></span></td><td>0.711 (DCN 0.068)</td><td>15.8%</td><td><b>33.7%</b></td><td>8.99 GB</td><td><b>13.2 d</b></td></tr>
+            <tr><td>4-way DCN PP + Z1 (1120, 8) add</td><td>Near-compute</td><td>1.052 (DCN 0.068)</td><td>15.8%</td><td>32.0%</td><td>8.99 GB</td><td>13.8 d</td></tr>
+            <tr><td>4-way PP on 4 &times; 8,192 (2048, 4)</td><td><span class="c-n">Strict compute</span></td><td>0.978 (DCN 0.068)</td><td>20.0% (M=12)</td><td>32.0%</td><td>17.88 GB</td><td>15.2 d</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p><b>Conclusion:</b> Without pipelining, scaling LLaMA 3-70B to 4 pods at fixed 4M batch is <b>ICI communication-bound by ~2&times;</b> (taking ~22 to 23 days under the communication roofline). Switching the inter-pod axis to <b>4-way Pipeline Parallelism with intra-pod ZeRO-1 DP + TP</b> keeps every pod compute-bound at ~9 GB HBM/chip and completes 15T tokens in <b>~13.2 to 13.8 days</b> (or, if optimization allows, quadrupling global batch to 16M tokens makes even pure 4-way DCN DP compute-bound in 11.1 days).</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-6-2">
+    <h3>Exercise 6.2 · LLaMA 3.1-405B <span class="pg">book p. 76 · PDF p. 77</span></h3>
+    <p>1. Using the LLaMA 3.1-405B <code>config.json</code>, build a hyperparameter table matching Section 6.1, compute its exact total parameter count, FLOPs per training step, and total FLOPs for 15T tokens.<br>
+    2. Suppose we train LLaMA 3.1-405B on <b>8 TPU v5p pods</b> (8 &times; 8,960 = 71,680 chips). What parallelism scheme should we use, will the run be compute-bound or communication-bound, and how long will training take?</p>
+
+    <details class="answer"><summary>Worked answer (click to open)</summary>
+      <p><b>Part 1: LLaMA 3.1-405B architecture, parameters, and FLOPs.</b> Reading directly from <code>meta-llama/Llama-3.1-405B/config.json</code> gives the following hyperparameters (SwiGLU <code>silu</code> MLP, GQA with <i>G</i> = 16 query heads per KV head, untied embeddings, RoPE &theta; = 500,000):</p>
+
+      <div class="tablewrap">
+        <table class="data">
+          <thead><tr><th>Hyperparameter</th><th>Symbol</th><th>LLaMA 3.1-405B Value</th><th>Parameter Contribution</th><th>Exact Count (Share)</th></tr></thead>
+          <tbody>
+            <tr><td>Layers</td><td><i>L</i></td><td>126</td><td>SwiGLU MLP: <i>L</i> &middot; 3<i>DF</i></td><td>329,772,957,696 (81.25%)</td></tr>
+            <tr><td>Model width</td><td><i>D</i></td><td>16,384</td><td>GQA Attn: <i>L</i>(2<i>DNH</i> + 2<i>DKH</i>)</td><td>71,873,593,344 (17.71%)</td></tr>
+            <tr><td>MLP width (3.25<i>D</i>)</td><td><i>F</i></td><td>53,248</td><td>Untied Vocab: 2<i>VD</i></td><td>4,202,692,608 (1.04%)</td></tr>
+            <tr><td>Query / KV heads</td><td><i>N</i> / <i>K</i></td><td>128 / 8 (<i>G</i> = 16)</td><td>RMSNorm: (2<i>L</i> + 1)<i>D</i></td><td>4,145,152 (0.001%)</td></tr>
+            <tr><td>Head dim / Vocab</td><td><i>H</i> / <i>V</i></td><td>128 / 128,256</td><td><b>Total Parameters</b></td><td><b>405,853,388,800 (405.85B)</b></td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <ul>
+        <li><b>FLOPs per token:</b> Linear projections burn 6 &times; <i>P</i><sub>dense</sub> = 6 &times; 405,849,243,648 = <b>2.435 &times; 10<sup>12</sup> FLOPs/token</b> (nominal 6 &times; 405B = 2.430 &times; 10<sup>12</sup>). At <i>T</i> = 8,192, causal dot-product attention adds 6<i>LTD</i> = 6 &times; 126 &times; 8,192 &times; 16,384 = <b>1.015 &times; 10<sup>11</sup> FLOPs/token</b> (+4.17%, an even smaller share than in 70B because <i>D</i> doubled to 16,384).</li>
+        <li><b>FLOPs per training step:</b> At LLaMA 3-405B's main pretraining batch size of <b><i>B</i> = 16 Mi = 16,777,216 tokens</b> (2,048 sequences of 8,192), one step executes 2.435 &times; 10<sup>12</sup> &times; 16,777,216 = <b>4.085 &times; 10<sup>19</sup> FLOPs/step</b> (at <i>B</i> = 4 Mi = 4,194,304 tokens: <b>1.021 &times; 10<sup>19</sup> FLOPs/step</b>).</li>
+        <li><b>Total FLOPs for 15T tokens:</b> Linear projections alone require 2.435 &times; 10<sup>12</sup> &times; 15 &times; 10<sup>12</sup> = <b>3.653 &times; 10<sup>25</sup> FLOPs</b> (36.53 yottaFLOPs; nominal 3.645 &times; 10<sup>25</sup>). Including 8K causal attention brings the total to <b>3.805 &times; 10<sup>25</sup> FLOPs</b>, closely matching the ~3.8 &times; 10<sup>25</sup> FLOPs reported in Dubey et al. (2024).</li>
+      </ul>
+
+      <p><b>Part 2: Training LLaMA 3.1-405B on 8 TPU v5p pods (71,680 chips).</b> Notice how 405B's wider MLP (<i>F</i> = 53,248) transforms the ICI roofline: maximum compute-bound Tensor Parallelism nearly doubles to <i>Y</i><sub>max</sub> = 53,248 / 2,550 = <b>20.88</b> (allowing clean 8-way or 16-way TP), and the mixed FSDP + TP critical per-chip batch size drops by almost half to <i>b</i><sub>crit</sub> = 2 &middot; 2550<sup>2</sup> / 53,248 = <b>244.23 tokens/chip</b>. Because Exercise 6.2 does not specify whether <i>B</i> stays at 4 Mi or uses 405B's actual 16 Mi pretraining batch, we evaluate both regimes against the ideal compute-only baseline at 40% MFU: 3.653 &times; 10<sup>25</sup> / (71,680 &times; 4.59 &times; 10<sup>14</sup> &times; 0.40) = <b>32.12 days</b> (33.46 days including 8K causal attention).</p>
+
+      <ul>
+        <li><b>Case A (<i>B</i> = 16 Mi = 16,777,216 tokens, LLaMA 3-405B's main schedule):</b> Per-chip batch is <i>B</i> / 71,680 = <b>234.06 tokens/chip</b>, just 4.2% below 244.23. Under 8-way DCN DP + intra-pod (<i>X</i> = 1,120, <i>Y</i> = 8), DCN DP is negligible (<i>B</i><sub>pod</sub> = 2.10M &gg; 73,440, ratio 0.035), while intra-pod ICI sits at 1.064 additively (<b>34.2 days</b>) and <b>0.681 &lt; 1</b> if orthogonal axes overlap (<b>32.1 days</b>). To guarantee strict additive compute-boundedness with exact layer balance (126 = 2 &times; 63 layers), pair <b>2-way DCN Pipeline Parallelism &times; 4-way DCN Data Parallelism</b> across the 8 pods with intra-pod <b>ZeRO-1 (<i>X</i> = 560 DP, <i>Y</i> = 16 TP)</b> (exact 16 &times; 20 &times; 28 pod factorization: 16 on TP, 20 &times; 28 = 560 on DP; note <i>Y</i> = 16 replicates each of the <i>K</i> = 8 KV heads twice, negligible next to the 330B MLP). Why specifically ZeRO-1 (560, 16)? Two traps rule out alternatives: ZeRO-3 + PP with <i>M</i> = 16 microbatches must re-gather weights on every microbatch, multiplying FSDP traffic by 16&times; (ratio <b>5.45</b>, 199 days), while ZeRO-1 at (1,120, 8) holds 63 layers' weights plus gradients at <b>102.13 GB &gt; 96 GB (OOM)</b>. With ZeRO-1 (560, 16), per-chip HBM halves to <b>51.40 GB / 96 GB</b>, every microbatch delivers 4,194,304 / (16 &times; 560) = <b>468.1 tokens/chip &gt; <i>I</i><sub>HBM</sub> = 163.9</b> (HBM ratio 0.35), additive intra-pod ICI is 0.170 + 0.766 = <b>0.936 &lt; 1</b> (strictly compute-bound), DCN DP is 1.75%, DCN PP is 1.2%, and the 2-stage pipeline bubble at <i>M</i> = 16 is 1 / 17 = <b>5.88%</b>, giving <b>37.65% effective MFU</b> and <b>34.1 days</b> (35.6 days with 8K attention).</li>
+        <li><b>Case B (<i>B</i> = 4 Mi = 4,194,304 tokens, holding Section 6.3's batch fixed):</b> Per-chip batch falls to <b>58.51 tokens/chip</b> (4.17&times; below 244.23). Pure 8-way DCN DP is heavily <b>ICI communication-bound</b> by &radic;(244.23 / 58.51) = <b>2.043&times;</b> continuously (2.128&times; at discrete <i>X</i> = 560, <i>Y</i> = 16, stretching training to <b>68.4 days</b>). Switching to <b>8-way DCN Pipeline Parallelism across the 8 pods</b> (placing 16 layers on inner pods and 15 + embeddings on end pods) restores the full 4.194M tokens inside every pod. Crucially, check the <b>per-microbatch HBM roofline</b> at <i>M</i> = 32 microbatches: choosing (<i>X</i> = 1,120, <i>Y</i> = 8) delivers only 4,194,304 / (32 &times; 1,120) = <b>117.0 tokens/chip &lt; <i>I</i><sub>HBM</sub> = 163.9</b> (1.40&times; HBM-bound, slowing to 54.8 days). Instead, using <b>ZeRO-1 (<i>X</i> = 560 DP, <i>Y</i> = 16 TP)</b> doubles per-microbatch density to 4,194,304 / (32 &times; 560) = <b>234.1 tokens/chip &gt; 163.9</b> (HBM ratio 0.70 &lt; 1), keeps additive intra-pod ICI strictly compute-bound at <b>0.936 &lt; 1</b>, uses just <b>12.97 GB / 96 GB HBM</b>, and with bubble 7 / 39 = 17.95% (effective MFU 32.8%) finishes in <b>39.2 days</b> (46.2 days at <i>M</i> = 16), saving nearly a full month over 8-way DP.</li>
+      </ul>
+
+      <div class="tablewrap">
+        <table class="data">
+          <thead><tr><th>8-Pod Scheme for 405B (<i>N</i> = 71,680)</th><th>Global <i>B</i></th><th>Regime</th><th>ICI / HBM<sub>mb</sub></th><th>HBM / chip</th><th>Bubble</th><th>Eff. MFU</th><th>15T Days</th></tr></thead>
+          <tbody>
+            <tr><td>Ideal compute-only baseline (linear 6<i>P</i>)</td><td>Any</td><td>Reference</td><td>&le; 1.00</td><td>n/a</td><td>0%</td><td>40.0%</td><td>32.1 d</td></tr>
+            <tr><td>8-way DCN DP + (1120, 8) additive</td><td>16 Mi</td><td>Borderline comms</td><td>1.064 / 0.09</td><td>4.32 GB</td><td>0%</td><td>37.6%</td><td>34.2 d</td></tr>
+            <tr><td>8-way DCN DP + (1120, 8) overlapped</td><td>16 Mi</td><td><span class="c-n">Compute-bound</span></td><td>0.681 / 0.09</td><td>4.32 GB</td><td>0%</td><td>40.0%</td><td>32.1 d</td></tr>
+            <tr><td>2-way PP &times; 4-way DP + Z3 (1120, 8)</td><td>16 Mi</td><td><span class="c-bad">16&times; AG stall</span></td><td>5.831 / 0.70</td><td>0.71 GB</td><td>5.9%</td><td>6.5%</td><td>199.0 d</td></tr>
+            <tr><td>2-way PP &times; 4-way DP + Z1 (1120, 8)</td><td>16 Mi</td><td><span class="c-bad">HBM OOM</span></td><td>0.724 / 0.70</td><td><span class="c-bad">102.1 GB</span></td><td>5.9%</td><td>n/a</td><td>OOM</td></tr>
+            <tr><td><b>2-way PP &times; 4-way DP + Z1 (560, 16)</b></td><td><b>16 Mi</b></td><td><span class="c-n"><b>Strict compute</b></span></td><td><b>0.936 / 0.35</b></td><td><b>51.4 GB</b></td><td>5.9%</td><td><b>37.6%</b></td><td><b>34.1 d</b></td></tr>
+            <tr><td>8-way DCN DP + (560, 16) additive</td><td>4 Mi</td><td><span class="c-bad">ICI comms-bound</span></td><td>2.128 / 0.18</td><td>1.42 GB</td><td>0%</td><td>18.8%</td><td>68.4 d</td></tr>
+            <tr><td>8-way DCN PP (<i>M</i>=32) + Z1 (1120, 8)</td><td>4 Mi</td><td><span class="c-bad">HBM<sub>mb</sub>-bound</span></td><td>0.724 / <span class="c-bad">1.40</span></td><td>25.7 GB</td><td>17.9%</td><td>23.4%</td><td>54.8 d</td></tr>
+            <tr><td><b>8-way DCN PP (<i>M</i>=32) + Z1 (560, 16)</b></td><td><b>4 Mi</b></td><td><span class="c-n"><b>Compute + bubble</b></span></td><td><b>0.936 / 0.70</b></td><td><b>13.0 GB</b></td><td>17.9%</td><td><b>32.8%</b></td><td><b>39.2 d</b></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p><b>Conclusion:</b> At LLaMA 3-405B's actual 16M-token batch, 8 TPU v5p pods run <b>compute-bound</b> in <b>~32 to 34 days</b> (35.6 days with 8K causal attention) using 2-way PP &times; 4-way DP across pods and ZeRO-1 (<i>X</i> = 560, <i>Y</i> = 16) inside each pod (51.4 GB HBM). Even if constrained to 4M tokens, 8-way cross-pod pipelining with ZeRO-1 (560, 16) clears both the ICI and per-microbatch HBM rooflines and finishes in <b>~39 days</b> instead of 68 days.</p>
+    </details>
+  </article>
+</section>
+
+<footer class="foot">
+  <p>Chapter 6 companion to Austin et al., <em>How to Scale Your Model: A Systems View of LLMs on TPUs</em> (Google DeepMind, 2025). Every number verified by <code>checks/ch06_checks.py</code> and <code>code/ch06_examples.py</code> on Apple M3 Max (8 virtual XLA CPU devices).</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch06-data.js"></script>
+<script src="assets/ch06.js"></script>
+<script src="assets/ch06-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

@@ -1,0 +1,90 @@
+== HuggingFaceH4/zephyr-7b-beta: template 410 chars; pirate prompt 55 tokens; matches book: True
+<|system|>
+You are a friendly chatbot who always responds in the style of a pirate</s>
+<|user|>
+How many helicopters can a human eat in one sitting?</s>
+<|assistant|>
+
+== allenai/OLMo-2-0425-1B-SFT: template 508 chars; pirate prompt 43 tokens; matches book: False
+<|endoftext|><|system|>
+You are a friendly chatbot who always responds in the style of a pirate
+<|user|>
+How many helicopters can a human eat in one sitting?
+<|assistant|>
+
+"<|endoftext|><|user|>\nHow are you doing?\n<|assistant|>\nI'm just a computer program, so I don't have feelings, but I'm functioning as expected. How can I assist you today?<|endoftext|>"
+== Qwen/Qwen3-0.6B: template 4168 chars; pirate prompt 39 tokens; matches book: None
+<|im_start|>system
+You are a friendly chatbot who always responds in the style of a pirate<|im_end|>
+<|im_start|>user
+How many helicopters can a human eat in one sitting?<|im_end|>
+<|im_start|>assistant
+
+<|im_start|>system
+# Tools
+
+You may call one or more functions to assist with the user query.
+
+You are provided with function signatures within <tools></tools> XML tags:
+<tools>
+{"type": "function", "function": {"name": "get_weather", "description": "Current temperature in a city, in Celsius.", "parameters": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}}}
+</tools>
+
+For each function call, return a json object with function name and arguments within <tool_call></tool_call> XML tags:
+<tool_call>
+{"name": <function-name>, "arguments": <args-json-object>}
+</tool_call><|im_end|>
+<|im_start|>user
+Is it warmer in Lisbon or Oslo right now?<|im_end|>
+<|im_start|>assistant
+<think>
+I need both temperatures. Call the tool twice.
+</think>
+
+<tool_call>
+{"name": "get_weather", "arguments": {"city": "Lisbon"}}
+</tool_call>
+<tool_call>
+{"name": "get_weather", "arguments": {"city": "Oslo"}}
+</tool_call><|im_end|>
+<|im_start|>user
+<tool_response>
+{"city": "Lisbon", "celsius": 17}
+</tool_response>
+<tool_response>
+{"city": "Oslo", "celsius": -3}
+</tool_response><|im_end|>
+<|im_start|>assistant
+
+' a human eat in one sitting?<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n'
+== openai/gpt-oss-20b: template 16714 chars; pirate prompt 100 tokens; matches book: None
+<|start|>system<|message|>You are ChatGPT, a large language model trained by OpenAI.
+Knowledge cutoff: 2024-06
+Current date: 2026-11-29
+
+Reasoning: medium
+
+# Valid channels: analysis, commentary, final. Channel must be included for every message.<|end|><|start|>developer<|message|># Instructions
+
+You are a friendly chatbot who always responds in the style of a pirate
+
+<|end|><|start|>user<|message|>How many helicopters can a human eat in one sitting?<|end|><|start|>assistant
+<|start|>system<|message|>You are ChatGPT, a large language model trained by OpenAI.
+Knowledge cutoff: 2024-06
+Current date: 2026-11-29
+
+Reasoning: medium
+
+# Valid channels: analysis, commentary, final. Channel must be included for every message.
+Calls to these tools must go to the commentary channel: 'functions'.<|end|><|start|>developer<|message|># Tools
+
+## functions
+
+namespace functions {
+
+// Current temperature in a city, in Celsius.
+type get_weather = (_: {
+city: string,
+}) => any;
+
+} // namespace functions<|end|><|start|>user<|message|>Is it warmer in Lisbon or Oslo right now?<|end|><|start|>assistant<|channel|>analysis<|message|>I need both temperatures. Call the tool twice.<|end|><|start|>assistant to=functions.get_weather<|channel|>commentary json<|message|>{"city": "Lisbon"}<|call|><|start|>functions.get_weather to=assistant<|channel|>commentary<|message|>"{\"city\": \"Lisbon\", \"celsius\": 17}"<|end|><|start|>functions.get_weather to=assistant<|channel|>commentary<|message|>"{\"city\": \"Oslo\", \"celsius\": -3}"<|end|><|start|>assistant

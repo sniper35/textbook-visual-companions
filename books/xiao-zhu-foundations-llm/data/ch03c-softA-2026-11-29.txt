@@ -1,0 +1,23 @@
+# ch03c softA · 2026-11-29 · torch 2.15.0 · 2 CPU threads
+Task A: reverse, no instruction
+400 steps of Adam, batch 64, gradient norm clipped at 1; exact match on 500 held-out inputs; inputs ':z>' with tokens at positions 16+
+  pilot (seed 99, mean over sizes [4, 16]) prompt: lr 0.01 -> 0.322  lr 0.03 -> 0.729  lr 0.1 -> 0.842  lr 0.3 -> 0.500  lr 1 -> 0.500   chose 0.1
+  pilot (seed 99, mean over sizes [4, 16]) prefix: lr 0.01 -> 0.498  lr 0.03 -> 0.504  lr 0.1 -> 0.501  lr 0.3 -> 0.877  lr 1 -> 0.959   chose 1 (edge of the grid)
+  pilot (seed 99, mean over sizes [1, 4]) lora  : lr 0.001 -> 0.075  lr 0.003 -> 0.515  lr 0.01 -> 0.727  lr 0.03 -> 0.787  lr 0.1 -> 0.290   chose 0.03
+  pilot (seed 99, mean over sizes [0]) full  : lr 0.0001 -> 0.976  lr 0.0003 -> 1.000  lr 0.001 -> 1.000  lr 0.003 -> 1.000   chose 0.0003
+  prompt size  1       64 trained numbers   accuracy 0.029 ± 0.013   seeds 0.054, 0.016, 0.016
+  prompt size  2      128 trained numbers   accuracy 0.064 ± 0.053   seeds 0.002, 0.170, 0.020
+  prompt size  4      256 trained numbers   accuracy 0.891 ± 0.018   seeds 0.870, 0.926, 0.876
+  prompt size  8      512 trained numbers   accuracy 0.665 ± 0.331   seeds 1.000, 0.002, 0.992
+  prompt size 16    1,024 trained numbers   accuracy 0.667 ± 0.333   seeds 1.000, 0.000, 1.000
+  prefix size  1      128 trained numbers   accuracy 0.026 ± 0.013   seeds 0.000, 0.040, 0.038
+  prefix size  2      256 trained numbers   accuracy 0.277 ± 0.069   seeds 0.200, 0.216, 0.414
+  prefix size  4      512 trained numbers   accuracy 0.841 ± 0.086   seeds 0.676, 0.962, 0.886
+  prefix size  8    1,024 trained numbers   accuracy 0.878 ± 0.109   seeds 0.974, 0.660, 1.000
+  prefix size 16    2,048 trained numbers   accuracy 0.551 ± 0.292   seeds 0.652, 0.002, 1.000
+  lora   size  1      512 trained numbers   accuracy 0.559 ± 0.193   seeds 0.178, 0.798, 0.702
+  lora   size  4    2,048 trained numbers   accuracy 0.968 ± 0.022   seeds 0.924, 0.996, 0.984
+  full   size  0  108,191 trained numbers   accuracy 1.000 ± 0.000   seeds 1.000, 1.000, 1.000
+  prompt n=4 with tokens at positions 4+ (the naive placement): 0.008, 0.012, 0.020
+  learned soft prompt (n=4, seed 1): nearest tokens 't' (cos 0.39), 'w' (cos 0.29), '>' (cos 0.31), 't' (cos 0.39); norms 16.8, 16.0, 16.5, 13.6 vs mean token norm 7.77; median nearest-neighbour cosine among real tokens 0.20
+# 252 s

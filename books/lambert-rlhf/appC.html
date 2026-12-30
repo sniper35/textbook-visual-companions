@@ -1,0 +1,358 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>RLHF Appendix C Companion</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>RLHF</b> · Appendix C</a>
+  <nav aria-label="Sections">
+    <a href="#sC1"><span>C.1</span>Compute</a>
+    <a href="#sC2"><span>C.2</span>Eval variance</a>
+    <a href="#sC3"><span>C.3</span>Training variance</a>
+    <a href="#sC4"><span>C.4</span>Bad jobs</a>
+    <a href="#since"><span>+</span>Since the book</a>
+    <a href="#lines"><span>≡</span>Recap</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Lambert, Reinforcement Learning from Human Feedback (web edition, 11 November 2026) · Appendix C · book pp. 247–249 · PDF pp. 247–249</p>
+  <h1>Practical issues</h1>
+  <p class="lede">The last pages of the book are a list of lessons from running post-training at scale: what it costs, how noisy the evaluations are, how teams squeeze the most out of a recipe whose result varies from run to run, and how to tell a broken job from a recipe that is merely not good enough. The book states them in prose. This page puts a number on each, from the Olmo 3 figures the book quotes and from a small post-training run that is cheap enough to repeat dozens of times.</p>
+  <p class="thesis">measured score = <span class="c-q">quality of this run</span> + <span class="c-e">evaluation noise</span> &nbsp;→&nbsp; of a lead you see, the real part is <span class="c-q"><i>τ</i></span><sup>2</sup> / (<span class="c-q"><i>τ</i></span><sup>2</sup> + <span class="c-e"><i>σ</i></span><sup>2</sup>)
+    <small><i>τ</i> is how much runs of one recipe really differ, <i>σ</i> how much the evaluation wobbles. When <i>σ</i> is larger, picking the best-looking run mostly picks luck.</small></p>
+  <p>Every scene can be played, stepped or scrubbed: <b>Play</b> runs it, <b>Next</b> and <b>Back</b> move one idea at a time, and the arrow keys do the same once a scene has focus. <b>Notation.</b> The appendix has no equations of its own. I write <i>n</i> for the number of prompts in a benchmark, <i>k</i> for the samples drawn per prompt (the book’s “Avg@32” is <i>k</i> = 32), <i>p<sub>i</sub></i> for the chance the model solves prompt <i>i</i>, <i>τ</i> for the spread of true quality between training seeds and <i>σ</i> for the spread of an evaluation between reruns. Scores are in points (percent). <b>Colours</b> keep the meaning they have on every page of this companion: <span class="c-q">the model being trained, its runs and its real quality are blue</span>, <span class="c-r">an evaluation score is gold</span>, <span class="c-e">sampling and noise are pink</span>, <span class="c-t">a frozen reference, here the stable evaluations and the starting checkpoint, is teal</span>, <span class="c-u">hyperparameters such as the learning rate are lavender</span>, <span class="c-pi">an average over runs is rose</span>, <span class="c-n">a solved prompt or a kept run is green</span>, <span class="c-bad">a failed prompt, lost time or a broken run is red</span>, and <span class="c-a">yellow marks what is being worked on</span>. Numbers labelled “measured” come from <code>checks/appC_toy.py</code> and <code>checks/appC_evalnoise.py</code>; their logs are <code>data/appC-toy-2026-11-29.txt</code> and <code>data/appC-evalnoise-2026-11-29.txt</code>. The appendix has no suggested experiments, so this page has no exercise section.</p>
+  <ol class="roadmap">
+    <li><a href="#sC1"><span class="n">C.1</span><span>Compute costs of post-training<small>Developing a recipe against applying it, and the Olmo 3 accounting in GPU-hours</small></span></a></li>
+    <li><a href="#sC2"><span class="n">C.2</span><span>Evaluation variance<small>Where a benchmark’s noise comes from, Table 10 checked against a binomial model, and reruns</small></span></a></li>
+    <li><a href="#sC3"><span class="n">C.3</span><span>Managing training performance variance<small>Learning-rate sweeps, seeds and the winner’s curse, and model merging, measured on a small run</small></span></a></li>
+    <li><a href="#sC4"><span class="n">C.4</span><span>Identifying bad training jobs<small>Evaluations that post-training should not move, and how far a broken job moves them</small></span></a></li>
+    <li><a href="#since"><span class="n">+</span><span>Since the book<small>Newer compute accounting, error bars on evals, batch-invariant inference, merging in recipes</small></span></a></li>
+    <li><a href="#lines"><span class="n">≡</span><span>Recap<small>The appendix in six lines</small></span></a></li>
+  </ol>
+</header>
+
+<!-- ============================================================ C.1 -->
+<section id="sC1">
+  <h2><span class="sec">C.1 · book p. 247 · PDF p. 247</span>Compute costs of post-training</h2>
+  <p>The book separates two costs. The larger one is <b>developing</b> a recipe: trying data mixes, algorithms and hyperparameters until something works. It “can easily be 10X to 100X the compute of the final few training runs”; for Tülu 3 the team ran on the order of thousands of experiments and evaluations at the 7B scale before the final model. The smaller one, and the one people can measure, is <b>applying</b> a finished recipe: several seeds, careful evaluation, and the engineering headaches of a large job.</p>
+  <p>For the second cost the book quotes the Olmo 3 report’s account of training Olmo 3 Think 32B. Its numbers are wall-clock hours and GPU counts. Multiplying them out puts every stage in one unit, the GPU-hour, and the scene draws each stage as a rectangle whose height is GPUs and whose width is hours, so that area is compute.</p>
+
+  <figure id="s-compute" class="wide"><figcaption><b>Scene 1</b>The Olmo 3 Think 32B post-training runs, drawn as GPUs × hours</figcaption></figure>
+
+  <div class="note box">
+    <span class="tag">Checked · <code>checks/appC_evalnoise.py</code> · 2026-11-29</span>
+    <div class="tablewrap"><table class="data">
+      <thead><tr><th>Stage</th><th>GPUs × hours</th><th>GPU-hours</th></tr></thead>
+      <tbody>
+        <tr><td>SFT, 4 learning rates</td><td>4 × 256 × 36</td><td>36,864</td></tr>
+        <tr><td>Evaluation, merging</td><td>? × 12</td><td>not stated</td></tr>
+        <tr><td>DPO, one sweep job</td><td>64 × 18</td><td>1,152 per job</td></tr>
+        <tr><td>Final RL, Olmo 3</td><td>? × ~120</td><td>not stated</td></tr>
+        <tr><td>More RL, Olmo 3.1</td><td>224 × 504</td><td>112,896</td></tr>
+        <tr><td>Whole project (report)</td><td>1,024 × 1,344</td><td>1,376,256</td></tr>
+      </tbody>
+    </table></div>
+    <p class="src">Stages from book p. 247; the last row from the Olmo 3 report (Olmo Team, 2025), which prices it at $2 an hour: $2.75M. The number of DPO jobs is not given, and at least 24 of the RL hours were lost to instability. The report gives the split of the 56 days as about 47 for pretraining (with midtraining and long context) and about 9 for post-training, and says pretraining used over 90% of the compute. Log: <code>data/appC-evalnoise-2026-11-29.txt</code>.</p>
+  </div>
+
+  <p>Two things follow from the table. First, a sweep is the normal unit of work: the SFT stage ran four complete trainings to keep one, and the DPO stage did the same with its own sweep. Second, as reinforcement learning grows, the cost moves from compute to <b>time</b>. The extra RL that turned Olmo 3 into Olmo 3.1 used three times the GPU-hours of the whole SFT sweep, but took fourteen times as long on the calendar (504 hours against 36). A likely reason is that one RL run is a sequence of generate-then-update steps that cannot be split into independent jobs the way a sweep can; the report does not say why 224 GPUs were used. The book’s phrase is “a substantial cost in <em>time</em> more than in total compute.”</p>
+
+  <h3>Implementation example</h3>
+  <p>The accounting is one multiplication per stage. Writing it down as code is still worth doing: a budget spreadsheet that people edit by hand drifts, and a function with named arguments keeps the parallel jobs, the GPUs per job and the hours apart.</p>
+  <p class="listing-cap"><b>Code</b><code>code/appC_examples.py</code> · GPU-hours of each stage</p>
+  <pre class="listing" data-lang="py" data-src="code/appC_examples.py#gpu_hours">def gpu_hours(jobs, gpus, hours):
+    """Compute of a stage: parallel jobs x GPUs per job x wall-clock hours."""
+    return jobs * gpus * hours
+
+# Olmo 3 Think 32B, as quoted on p. 247 (Olmo Team, 2025)
+sft = gpu_hours(jobs=4, gpus=256, hours=36)          # 4 learning rates in parallel: 36,864 GPU-h
+dpo_one_job = gpu_hours(jobs=1, gpus=64, hours=18)   # one sweep job; the number of jobs is not given
+olmo31 = gpu_hours(jobs=1, gpus=224, hours=21 * 24)  # the extra RL for Olmo 3.1: 112,896 GPU-h
+cluster = gpu_hours(jobs=1, gpus=1024, hours=56 * 24)  # the whole project's cluster time (report)
+cost_usd = 2.0 * cluster                             # at $2 per H100-hour: about $2.75M</pre>
+  <p class="src">The self-test asserts 36,864, 1,152, 112,896 and 1,376,256 GPU-hours and $2.75M. Log: <code>data/appC-examples-2026-11-29.txt</code>.</p>
+  <p>The hard part is not the arithmetic. It is that the large cost, development, is never logged as one number: it is spread over hundreds of small jobs started by different people, many of them killed early. Teams that want the 10× to 100× ratio for themselves have to tag every job with the project it served, from the first day.</p>
+</section>
+
+<!-- ============================================================ C.2 -->
+<section id="sC2">
+  <h2><span class="sec">C.2 · book pp. 247–248 · PDF pp. 247–248</span>Evaluation variance</h2>
+  <p>Reasoning models are evaluated by sampling at a temperature above zero, because that is how they get their best scores. Sampling makes every evaluation a random number: run the same checkpoint on the same benchmark twice and the scores differ. How much they differ depends on the benchmark: how many prompts it has, how the difficulty of its prompts is spread, and how brittle the model is.</p>
+  <p>The simplest model of this is worth having in your head. Prompt <i>i</i> is solved with some probability <i>p<sub>i</sub></i>. A prompt the model always solves (<i>p</i> = 1) or never solves (<i>p</i> = 0) contributes no noise at all. Only prompts in between do, each with variance <i>p<sub>i</sub></i>(1 − <i>p<sub>i</sub></i>), largest at <i>p</i> = ½. With <i>k</i> samples per prompt and the score in points,</p>
+  <p class="eq">sd of one run = <span class="fr"><span>100</span><span><i>n</i></span></span> √( Σ<sub><i>i</i></sub> <i>p<sub>i</sub></i>(1 − <i>p<sub>i</sub></i>) / <i>k</i> ) &nbsp;≤&nbsp; <span class="fr"><span>50</span><span>√(<i>n k</i>)</span></span></p>
+
+  <figure id="s-evalnoise" class="wide"><figcaption><b>Scene 2</b>Thirty prompts, rerun: only the uncertain ones move the score</figcaption></figure>
+
+  <div class="note box">
+    <span class="tag">Checked · two routes · <code>checks/appC_evalnoise.py</code></span>
+    <p>For the 30 prompts of the scene the formula gives a standard deviation of <b>3.582</b> points with one sample per prompt and <b>0.633</b> with 32. A Monte Carlo of 200,000 reruns gives 3.580 and 0.633. If all 30 prompts were coin flips the figures would be 9.13 and 1.61: the most a 30-prompt benchmark can wobble.</p>
+  </div>
+
+  <h3>Table 10: how noisy are real benchmarks?</h3>
+  <p>During Olmo 3 the team measured this directly: 14 models, each evaluated 3 times, the standard deviation of the 3 scores taken per model and then averaged over the models. The book’s Table 10 sorts the benchmarks into high-variance, stable and very stable. The figure shows the table, and two things I added to read it with.</p>
+
+  <figure id="w-table10" class="widget wide"><figcaption><b>Measured</b>Table 10 (p. 248), with its own uncertainty and with the binomial model</figcaption></figure>
+
+  <ul>
+    <li><b>The table is itself an estimate.</b> A standard deviation from 3 runs is a rough number: on average it comes out at 0.886 of the true value, and it scatters by 46% around that. Averaging 14 models brings the scatter down to 14%. So IFEval (0.88) is really noisier than ZebraLogic (0.56), but the order of ZebraLogic, Omega and AIME (0.56, 0.56, 0.54) would reverse about four times in ten if the whole table were measured again.</li>
+    <li><b>Sampling alone can explain every row I could check.</b> For the eight benchmarks with one standard public size, every value in the table is below the ceiling 50/√(<i>nk</i>). Turned around, the table says how many prompts are “in play”. On MBPPPlus and HumanEvalPlus the implied average <i>p</i>(1 − <i>p</i>) is under 2% of a coin flip’s: nearly every coding problem is solved every time or never. On BigBenchHard it is half of a coin flip’s.</li>
+  </ul>
+  <div class="note book">
+    <span class="tag">What the book leaves out · p. 248</span>
+    <p>The table does not give the size of each evaluation set or the number of samples behind each score, and several benchmarks (GPQA, MATH, LiveCodeBench, AgiEval, Omega, AlpacaEval 3) exist in more than one common version. I used public sizes only where there is one standard form, and labelled the others as unchecked. The “implied share of coin flips” assumes the noise comes from sampling; on AlpacaEval 3 the judge is a second sampled model and that assumption is weaker.</p>
+  </div>
+
+  <p>The book’s cure for a noisy, cheap benchmark is to rerun it. LiveCodeBench has few prompts, so its single run was noisy; averaged over 10 runs it lands in the very stable group at 0.29. Averaging <i>k</i> runs divides the standard deviation by √<i>k</i>, so the single-run figure was about 0.29 × √10 = <b>0.92</b>, between IFEval and AlpacaEval 3 in the high-variance group. AIME 24 at Avg@32 is the same trick at a larger <i>k</i>: one sample per problem would give about 0.54 × √32 = 3.1. The cost grows by the same factor <i>k</i>, which is why it “can easily balloon costs” if done for every benchmark.</p>
+
+  <figure id="w-noise" class="widget wide"><figcaption><b>Explore</b>How noisy will my benchmark be? Prompts, samples per prompt and uncertain prompts</figcaption></figure>
+
+  <p>The last paragraph of C.2 names a second source: the inference setup itself. Batch size, the tensor-parallel layout in vLLM (TP = 2 for the baselines) and other numerics change the result of long generations. The reason is floating-point arithmetic: a sum computed in a different order rounds differently, a different batch size or GPU split changes the order inside the matrix multiplications, and once two candidate tokens are close in probability a change in the seventh significant digit can pick the other one. From that token on, the two generations are different texts. A long reasoning trace has thousands of chances for this.</p>
+
+  <h3>Implementation example</h3>
+  <p>Report every benchmark score with its error bars, and know which error bar you are quoting. The rerun standard error is what Table 10 measures: what changes if you evaluate the same prompts again. The prompt-sampling standard error asks what would change with a different draw of prompts from the same source, which is the question behind “model B is better at maths”. On the 30-prompt benchmark of Scene 2 the first is 0.63 points at Avg@32 and the second is 8.4.</p>
+  <p class="listing-cap"><b>Code</b><code>code/appC_examples.py</code> · a score with both standard errors</p>
+  <pre class="listing" data-lang="py" data-src="code/appC_examples.py#eval_stats">def eval_stats(correct):
+    """correct: (n_prompts, k) array of 0/1 (or scores in [0, 1]), k samples per prompt (Avg@k).
+
+    Returns the score in points and two standard errors, which answer different questions:
+      se_rerun   - spread if you rerun the same prompts (sampling, temperature &gt; 0). What Table 10 measures.
+      se_prompts - spread if the benchmark had been a different draw of n prompts from the same source.
+                   The one to use when claiming a model is better at the task (Miller, 2024).
+    """
+    correct = np.asarray(correct, float)
+    n, k = correct.shape
+    p_hat = correct.mean(axis=1)                         # (n,) per-prompt solve rate
+    score = 100 * p_hat.mean()
+    if k &gt; 1:                                            # unbiased estimate of p(1 - p) from k samples
+        within = p_hat * (1 - p_hat) * k / (k - 1)
+    else:                                                # k = 1: rerun noise is not identifiable
+        within = np.full(n, np.nan)
+    se_rerun = 100 * math.sqrt(within.sum() / k) / n
+    se_prompts = 100 * p_hat.std(ddof=1) / math.sqrt(n)  # CLT over prompts (includes the rerun noise)
+    return score, se_rerun, se_prompts</pre>
+  <p class="src">Self-test on Scene 2’s benchmark at Avg@32: over 4,000 reruns the scores have a standard deviation of 0.622; a single run’s estimate averages 0.634; the formula says 0.633. The prompt-sampling standard error is 8.44 points.</p>
+  <p>To compare two models, score both on the same prompts and look at the per-prompt differences. Whatever makes a prompt easy for one model tends to make it easy for the other, and that shared part cancels.</p>
+  <p class="listing-cap"><b>Code</b><code>code/appC_examples.py</code> · a paired comparison</p>
+  <pre class="listing" data-lang="py" data-src="code/appC_examples.py#paired_diff">def paired_diff(a, b):
+    """Two models scored on the SAME prompts. a, b: (n,) per-prompt scores in [0, 1].
+
+    Pairing cancels the part of the noise that comes from which prompts are easy: compare the
+    standard error of the paired difference with the one you would get treating the runs as independent.
+    """
+    a, b = np.asarray(a, float), np.asarray(b, float)
+    d = b - a                                            # (n,) per-prompt difference
+    n = len(d)
+    diff = 100 * d.mean()
+    se_paired = 100 * d.std(ddof=1) / math.sqrt(n)
+    se_unpaired = 100 * math.sqrt(a.var(ddof=1) / n + b.var(ddof=1) / n)
+    return diff, se_paired, se_unpaired                  # call it a win only if |diff| &gt; ~2 * se_paired</pre>
+  <p class="src">Self-test: two simulated models on 500 prompts that share their difficulty, B truly 2 points better, 400 replications. The gap measures 2.00 with a spread of 2.50; the paired standard error averages 2.58 and the unpaired one 3.16. Even a 2-point gain on 500 prompts is not resolved by one run of each.</p>
+  <p>The infrastructure noise of the previous paragraph fits in a few lines too: the same logit, reduced in two orders.</p>
+  <p class="listing-cap"><b>Code</b><code>code/appC_examples.py</code> · one float32 dot product, two orders</p>
+  <pre class="listing" data-lang="py" data-src="code/appC_examples.py#nondeterminism">def dot_orders(x, w):
+    """One logit, x . w in float32, reduced in three orders, the way different kernels or batch sizes do it."""
+    prod = (x * w).astype(np.float32)                    # (d,)
+    seq = np.float32(0)
+    for v in prod:                                       # left to right, one element at a time
+        seq = np.float32(seq + v)
+    split = np.float32(sum(np.float32(c.sum(dtype=np.float32)) for c in np.split(prod, 16)))   # 16 partial sums
+    exact = float(np.dot(x.astype(np.float64), w.astype(np.float64)))
+    return float(seq), float(split), exact</pre>
+  <p class="src">Self-test, hidden size 4,096, 200 random logits of size about 1: the two orders disagree on every one of them, by 6.3 × 10<sup>−7</sup> at the median and 4.5 × 10<sup>−6</sup> at most. Two candidate tokens closer than that in logit can swap places.</p>
+  <p>Where the engineering goes: the per-prompt results must be saved, not only the headline number, or none of this can be computed afterwards. Evaluation harnesses that print one accuracy and discard the rest are the usual obstacle.</p>
+</section>
+
+<!-- ============================================================ C.3 -->
+<section id="sC3">
+  <h2><span class="sec">C.3 · book pp. 248–249 · PDF pp. 248–249</span>Managing training performance variance</h2>
+  <p>Evaluation noise can be pushed down by evaluating more. The trickier noise is in training: two runs of the same recipe with different random seeds give different models, and you ship one of them. The book’s goal statement is to “sample many points, by varying training parameters and random seeds, in order to get the strongest model possible”, and its warning comes in the same breath: this is a balance between the model <em>actually</em> being better and the benefit of re-rolling evaluation noise. A model trained once can genuinely benefit from being a positive outlier. A model chosen because its evaluation was a positive outlier gains nothing.</p>
+  <p>The book lists three practices: sweep the core optimisation settings for every final run (ten learning rates over a wide range, then a rerun in the tighter, optimal window), run several seeds on the best few settings, and merge models. To see them with real numbers I ran a post-training job small enough to repeat dozens of times.</p>
+  <div class="note box">
+    <span class="tag">The small run used in this section and the next · <code>checks/appC_toy.py</code> · an analogue, not a language model</span>
+    <p><b>Pretraining.</b> A network with two hidden layers of 256 units learns task A, a 10-way classification whose labels come from a fixed random “teacher” network, from 60,000 examples. Task A accuracy plays the part of a knowledge benchmark such as MMLU. It reaches 78.4%.</p>
+    <p><b>Post-training.</b> Starting from those weights, the network and a new 2-way output learn task B from 800 examples with Adam for 300 steps of 32. Task B reuses some of the teacher’s hidden features and adds a new rule. Every run starts from identical weights; the seed decides only the order of the minibatches.</p>
+    <p><b>Evaluations.</b> Task B on a <span class="c-r">dev set of 300 examples</span>, the noisy evaluation a team would select on, and on a test set of 20,000, which stands in for <span class="c-q">true quality</span>. Task A on 20,000, the stable evaluation of Section C.4. PyTorch 2.15 on a laptop CPU; the whole script takes 20 seconds.</p>
+  </div>
+
+  <figure id="s-sweep" class="wide"><figcaption><b>Scene 3</b>Ten learning rates, then a tight window: measured</figcaption></figure>
+
+  <p>The coarse sweep found the region: rates too small to learn in 300 steps stand out at once. Its right end hides a problem that the target evaluation barely shows, which is Section C.4. Inside the good region the sweep was led by noise. The 300-example dev set has a standard deviation of 2.1 points for a single model, larger than the true differences between neighbouring rates, and the coarse sweep chose 7.7 × 10<sup>−5</sup> where the 20,000-example test set prefers 2.2 × 10<sup>−4</sup>. The fine window then sat below the true optimum, which ended up at its edge, and the fine sweep picked 9.5 × 10<sup>−5</sup>. The book’s procedure has a step for exactly this: if the best setting is at the edge of the window, widen it.</p>
+
+  <h3>Seeds, and the winner’s curse</h3>
+  <p>At the chosen rate I trained 24 seeds. Their true accuracy spans 83.9% to 84.6%, a standard deviation <i>τ</i> of 0.23 points. Picking the best of several seeds by the dev set is the “re-roll” the book warns about, and it has a name in statistics: the winner’s curse.</p>
+
+  <figure id="s-curse" class="wide"><figcaption><b>Scene 4</b>Best of five seeds: what you see, and what is real</figcaption></figure>
+
+  <p>The size of the curse has a closed form under a normal model. Let each run’s true quality vary with standard deviation <i>τ</i> and its measurement add independent noise with standard deviation <i>σ</i>. The best of <i>N</i> measured runs leads their average by <i>e<sub>N</sub></i>√(<i>τ</i><sup>2</sup> + <i>σ</i><sup>2</sup>) on the evaluation, where <i>e<sub>N</sub></i> is the expected largest of <i>N</i> standard normals (1.163 for <i>N</i> = 5). Its true lead is that figure times <i>τ</i><sup>2</sup>/(<i>τ</i><sup>2</sup> + <i>σ</i><sup>2</sup>), because a measured lead is a mix of the two and only the <i>τ</i> part survives on fresh data.</p>
+  <div class="note box">
+    <span class="tag">Measured · 24 seeds · 20,000 resampled dev sets per row · <code>checks/appC_toy.py</code></span>
+    <div class="tablewrap" id="t-curse"></div>
+    <p class="src">“Noise between seeds” is the part of the dev-set error that differs from seed to seed. It is much smaller than one model’s binomial standard deviation (2.1 points on 300 examples) because two seeds give the same right-or-wrong verdict on 96.4% of dev examples, and noise they share cancels when they are compared. The closed form uses that figure for <i>σ</i>.</p>
+    <p>The closed form gets the seen gain within 10–25% and the share of it that is real within a factor of about two. A likely reason for the gap in the real part is that “true quality” here is itself a 20,000-example test score, whose own seed-to-seed noise (about 0.1 point by the same 96% agreement) inflates the measured <i>τ</i>. I did not correct for it.</p>
+  </div>
+  <p>The measured lesson is stark. With a 300-example dev set, picking the best of five seeds bought a 0.90-point lead on the dev set and 0.03 points of real improvement: 3% of the lead was real. Making the dev set 16 times larger lifted the real share to 33%. On a real model the dev set is a real benchmark, and Table 10 is the list of how large <i>σ</i> is for each.</p>
+
+  <figure id="w-curse" class="widget wide"><figcaption><b>Explore</b>The winner’s curse: seed spread, evaluation noise and the number of runs</figcaption></figure>
+
+  <h3>Merging</h3>
+  <p>The third practice is model merging, which the book calls “a strong and simple tool” in final recipes, from averaging checkpoints of the same data to combining models specialised for different domains, though without settled practice on how to prepare a model for it. The simplest form averages the weights of several runs that started from the same checkpoint (a “model soup”, Wortsman et al., 2022). The 24 seeds above are such runs.</p>
+
+  <figure id="w-merge" class="widget wide"><figcaption><b>Measured</b>Averaging the weights of seeds against picking one</figcaption></figure>
+
+  <p>Averaging the 24 seeds gives 84.60%, above their mean (84.25%) and level with the best single seed (84.58%), with no evaluation needed to choose it. Averaging only the first five gives 84.54% against their mean of 84.39%. The stable evaluation does not move (77.00% against 77.03%). The control shows the condition that makes it work: averaging a run with one fine-tuned from a <em>different</em> pretraining seed drops task B to 83.0% and task A to 53.8%, because two networks trained from different starts arrange their hidden units differently and their average is neither.</p>
+
+  <h3>Implementation example</h3>
+  <p>The sweep is a loop with one rule built in: refuse a coarse grid whose best point is at its edge, and choose on the mean over seeds, never on the luckiest seed.</p>
+  <p class="listing-cap"><b>Code</b><code>code/appC_examples.py</code> · coarse-to-fine learning-rate sweep</p>
+  <pre class="listing" data-lang="py" data-src="code/appC_examples.py#coarse_to_fine">def coarse_to_fine(train_and_eval, lo=1e-7, hi=1e-3, n_coarse=10, n_fine=6, seeds=3):
+    """C.3: a wide log grid first, then a tight window around the best, with several seeds there.
+
+    train_and_eval(lr, seed) -&gt; score on the dev set (higher is better).
+    """
+    coarse = np.geomspace(lo, hi, n_coarse)
+    c_scores = np.array([train_and_eval(lr, seed=0) for lr in coarse])
+    i = int(np.argmax(c_scores))
+    if i in (0, n_coarse - 1):                           # best at the edge: the grid did not bracket the optimum
+        raise ValueError(f"best learning rate {coarse[i]:.1e} is at the edge of [{lo:.0e}, {hi:.0e}]; widen it")
+    fine = np.geomspace(coarse[i - 1], coarse[i + 1], n_fine)   # the two neighbours bound the window
+    f_scores = np.array([[train_and_eval(lr, seed=s) for s in range(seeds)] for lr in fine])   # (n_fine, seeds)
+    j = int(np.argmax(f_scores.mean(axis=1)))            # choose on the seed mean, not on the luckiest seed
+    return fine[j], {"coarse": (coarse, c_scores), "fine": (fine, f_scores)}</pre>
+  <p class="src">Self-test on a known curve with its peak at 3 × 10<sup>−5</sup> and seed noise: the coarse grid picks 4.6 × 10<sup>−5</sup>, the fine window 2.5 × 10<sup>−5</sup>.</p>
+  <p class="listing-cap"><b>Code</b><code>code/appC_examples.py</code> · how much of the best run’s lead is real</p>
+  <pre class="listing" data-lang="py" data-src="code/appC_examples.py#selection_gain">def selection_gain(tau, sigma, n_runs, e_max=None):
+    """Pick the best of n_runs by a noisy evaluation. Normal model:
+       true quality of a run ~ N(mu, tau^2)  (training seeds), measured = true + N(0, sigma^2)  (evaluation noise).
+    Returns (gain you will see on the dev evaluation, gain that is real), both above the average run.
+    """
+    if e_max is None:                                    # E[max of n standard normals], by quadrature
+        z = np.linspace(-8, 8, 20001)
+        pdf, cdf = np.exp(-z * z / 2) / math.sqrt(2 * math.pi), 0.5 * (1 + np.vectorize(math.erf)(z / math.sqrt(2)))
+        e_max = float(np.sum(z * n_runs * pdf * cdf ** (n_runs - 1)) * (z[1] - z[0]))
+    total = math.sqrt(tau ** 2 + sigma ** 2)
+    seen = e_max * total                                 # the winner's measured lead
+    real = e_max * tau ** 2 / total                      # its expected true lead: shrunk by tau^2 / (tau^2 + sigma^2)
+    return seen, real</pre>
+  <p class="src">Self-test: with <i>τ</i> = 1, <i>σ</i> = 2 and 5 runs the closed form gives 2.600 seen and 0.520 real; a Monte Carlo of 200,000 selections gives 2.595 and 0.519. It also reproduces the closed-form column of the table above.</p>
+  <p class="listing-cap"><b>Code</b><code>code/appC_examples.py</code> · a uniform model soup (PyTorch)</p>
+  <pre class="listing" data-lang="py" data-src="code/appC_examples.py#soup">@torch.no_grad()
+def soup(state_dicts, weights=None):
+    """Weighted average of models fine-tuned from the SAME starting checkpoint (a "model soup").
+
+    Averaging only works when the runs share a start: their weights stay in one basin. Two models
+    from different pretraining runs have permuted hidden units and their average is broken.
+    """
+    w = torch.tensor(weights or [1.0] * len(state_dicts), dtype=torch.float64)
+    w = w / w.sum()
+    out = {}
+    for key, ref in state_dicts[0].items():
+        if not torch.is_floating_point(ref):         # integer buffers (counters, ids): keep the first
+            out[key] = ref.clone()
+            continue
+        stacked = torch.stack([sd[key].to(torch.float64) for sd in state_dicts])   # (runs, *shape)
+        out[key] = torch.einsum("r,r...-&gt;...", w, stacked).to(ref.dtype)
+    return out
+
+# Usage: model.load_state_dict(soup([run1.state_dict(), run2.state_dict(), run3.state_dict()]))</pre>
+  <p class="src">Self-test: the merged weights equal the mean to 7.5 × 10<sup>−9</sup> (float32 rounding), merging identical models returns the model, and on a convex loss the soup’s error is below the ingredients’ average (3.366 against 3.386).</p>
+  <p>Where the difficulty lies: everything here multiplies the cost of a final run by the number of seeds, and the evaluation that chooses among them must be less noisy than the differences it is asked to rank. For a merge, the runs must share a starting checkpoint and a tokenizer, and the evaluation that decides the merge weights is one more selection on a noisy number.</p>
+</section>
+
+<!-- ============================================================ C.4 -->
+<section id="sC4">
+  <h2><span class="sec">C.4 · book p. 249 · PDF p. 249</span>Identifying bad training jobs</h2>
+  <p>The book draws a line between two kinds of failure. Most of your time should go to the first kind: the data, algorithm or recipe is not good enough yet, and the work is to improve it. The second kind is a job that is simply broken, which happens often while a new recipe is being set up: a bug in a loss, a wrong chat template, a learning rate off by a factor of a hundred. Treating a broken job as a weak recipe wastes weeks.</p>
+  <p>The tool for telling them apart is a fixed evaluation suite run on many models, until you know which evaluations post-training hardly moves. Knowledge-heavy ones such as MMLU are the example: post-training does not add knowledge, so a working recipe leaves them nearly where they were. When something is very, very broken, these evaluations “can often drop by 10–20 points”. Against the run-to-run noise of Table 10 that is an enormous signal: 10 to 20 points on MMLU is 45 to 91 of its standard deviations (0.22), where the same drop on GPQA would be 7 to 14.</p>
+
+  <figure id="s-badjob" class="wide"><figcaption><b>Scene 5</b>The target evaluation looks fine; the stable one says the job is broken</figcaption></figure>
+
+  <p>In the small run the effect is easy to reproduce. Task B, the thing being post-trained, stays between 82.2% and 85.2% (seed means on the 20,000-example test set) for every learning rate from 7.7 × 10<sup>−5</sup> to 3.6 × 10<sup>−2</sup>: judged on its target alone, a learning rate 20 to 170 times the best one looks like a slightly weaker recipe. Task A, the stable evaluation, falls from 78.4% to 43.8% at 4.6 × 10<sup>−3</sup> and to 19.5% at 1.3 × 10<sup>−2</sup>. At the chosen rate it moves by 1.3 points, and between seeds it varies by only 0.06 points, so a 35-point fall is several hundred standard deviations. No subtle statistics are needed. That is what makes it one of “the most useful signals there are when developing tooling.”</p>
+
+  <h3>Implementation example</h3>
+  <p>The check is a few lines that run after every evaluation of a checkpoint. It fires only when a very stable evaluation falls far beyond its noise and by enough points to matter, so that the ordinary drift of a working recipe does not train people to ignore it.</p>
+  <p class="listing-cap"><b>Code</b><code>code/appC_examples.py</code> · a stable-evaluation alarm</p>
+  <pre class="listing" data-lang="py" data-src="code/appC_examples.py#stable_eval_alarm"># Run-to-run standard deviation of each evaluation, in points (Table 10, p. 248).
+EVAL_SD = {"MMLU": 0.22, "PopQA": 0.16, "MATH": 0.25, "GPQA": 1.48, "IFEval": 0.88}
+VERY_STABLE = {"MMLU", "PopQA", "MATH"}                  # hard to move with post-training
+
+def stable_eval_alarm(before, after, z=6.0, min_points=5.0):
+    """C.4: a checkpoint whose knowledge-heavy evaluations fell far beyond their noise is probably broken.
+
+    before, after: {eval name: score in points}. Returns the evaluations that trip the alarm.
+    """
+    alarms = {}
+    for name in VERY_STABLE &amp; before.keys() &amp; after.keys():
+        drop = before[name] - after[name]
+        noise = math.sqrt(2) * EVAL_SD[name]             # sd of a difference of two runs
+        if drop &gt; max(z * noise, min_points):            # far outside the noise AND big enough to matter
+            alarms[name] = {"drop": round(drop, 2), "in_sd": round(drop / noise, 1)}
+    return alarms</pre>
+  <p class="src">Self-test on the small run, with task A in the role of MMLU: the chosen run (78.4 → 77.0) raises no alarm; the run at 4.6 × 10<sup>−3</sup> (78.4 → 43.8) is flagged, 111 standard deviations of a difference down.</p>
+  <p>The hard part is the baseline, not the code. You need the suite’s scores on the starting checkpoint, computed with the same harness, prompts, sampling settings and inference stack as the new checkpoint, or the comparison picks up the infrastructure noise of C.2. And some bugs do not show here at all: a bug that only breaks the new skill (a reward function that never fires, say) leaves the stable evaluations alone, which is why the target evaluations are watched as well.</p>
+</section>
+
+<!-- ============================================================ since -->
+<section id="since">
+  <h2><span class="sec">Beyond the book · written 2026-11-29</span>Since the book</h2>
+  <p class="src">Post-book developments and external citations below that were not opened locally are summarized from memory, not checked.</p>
+  <p>This PDF is eighteen days old. The book’s changelog on rlhfbook.com (last built 18 November 2026) has no entry for Appendix C, checked on 29 November 2026. What follows places the appendix’s numbers among other published ones; where a sentence is my reading rather than a reported fact, it says so.</p>
+
+  <h3>Compute accounting</h3>
+  <ul>
+    <li><b>Post-training’s share is rising.</b> DeepSeek-V3 (DeepSeek-AI, 2024) reported 2.788M H800 GPU-hours for its final training, of which 5 thousand, about 0.2%, were post-training. DeepSeek-R1’s reinforcement learning was later reported at about US$294,000 of rented GPU time (Guo et al., <i>Nature</i>, 2025). In the Olmo 3 report (Olmo Team, 2025), post-training is about 9 of 56 cluster-days, and the Olmo 3.1 RL continuation alone is 112,896 GPU-hours, 8% of the project’s cluster total. My reading: the book’s remark on p. 247 that, as RL scaling becomes standard practice, “this will shift yet again” is already visible in these three accounts.</li>
+    <li><b>Studies of RL scaling are now large experiments in their own right.</b> Khatri et al. (2025, “The Art of Scaling Reinforcement Learning Compute for LLMs”) spent over 400,000 GPU-hours fitting how RL performance grows with compute. That is a development cost in the book’s sense, published.</li>
+  </ul>
+
+  <h3>Error bars on evaluations</h3>
+  <ul>
+    <li><b>Statistics for evals.</b> Miller (2024, “Adding Error Bars to Evals”) sets out the practice used in the implementation examples above: report standard errors, cluster them when prompts come in groups, compare models with paired differences, and reduce variance by resampling answers. Madaan et al. (2024, “Quantifying Variance in Evaluation Benchmarks”) measured the seed-to-seed spread of benchmark scores across pretraining runs.</li>
+    <li><b>Small reasoning benchmarks.</b> Hochlehnert et al. (2025, “A Sober Look at Progress in Language Model Reasoning”) found that scores on AIME-sized benchmarks move by several points with the random seed, the hardware and the decoding settings, enough to account for many reported gains of small RL-trained reasoning models, and recommended averaging over seeds. This is C.2 and C.3 together, on published papers.</li>
+    <li><b>Choosing benchmarks by their noise.</b> The Olmo 3 report itself picks its development benchmarks by signal-to-noise ratio, following Heineman et al. (2025, “Signal and Noise”), and drops ones that would add too much noise to its averages. Table 10 is the post-training side of the same habit.</li>
+    <li><b>Batch-invariant inference.</b> The infrastructure noise named at the end of C.2 has a known cause and a fix. He and Thinking Machines Lab (2025, “Defeating Nondeterminism in LLM Inference”) showed that the main source is kernels whose reduction order depends on the batch size, and built batch-invariant kernels that make sampling with a fixed seed reproducible at some cost in speed. My reading: inference engines have started to offer such modes, so the batch-size part of the variance can now be switched off when it matters, for example when a training run’s sampler and its trainer must agree on log-probabilities. Tensor-parallel layouts still change results.</li>
+  </ul>
+
+  <h3>Merging in recipes</h3>
+  <ul>
+    <li>The Llama 3 report (Grattafiori et al., 2024) averaged models from runs with different data or hyperparameters at each stage of its reward-model, SFT and DPO training. The Gemma 2 report (Gemma Team, 2024) averaged models from runs of its post-training pipeline with different hyperparameters, citing WARP (Ramé et al., 2024).</li>
+    <li>The Olmo 3 report merges two midtraining runs that differ only in seed and keeps the merge as its final 32B midtrained checkpoint, and averages the last three checkpoints of its long-context run. That is the soup of C.3 inside a frontier-scale open recipe, one stage before post-training.</li>
+  </ul>
+  <p>Identifying bad jobs (C.4) has no new literature I know of. It remains practice passed on by people who run training, which is how the book presents it.</p>
+</section>
+
+<!-- ============================================================ recap -->
+<section id="lines">
+  <h2><span class="sec">Recap</span>The appendix in six lines</h2>
+  <ol>
+    <li>Developing a recipe costs 10 to 100 times its final runs; the final runs are themselves sweeps, and Olmo 3’s SFT sweep alone was 36,864 GPU-hours.</li>
+    <li>As RL grows, the binding cost becomes calendar time: the Olmo 3.1 RL continuation took 3 times the SFT sweep’s GPU-hours and 14 times its wall-clock time.</li>
+    <li>An evaluation’s noise comes from the prompts that are neither always nor never solved; its standard deviation is at most 50/√(<i>nk</i>) points, and rerunning <i>k</i> times divides it by √<i>k</i>.</li>
+    <li>Table 10 is itself noisy (±14%): its top is clearly noisier than its bottom, but neighbouring rows are not reliably ranked.</li>
+    <li>Picking the best of several seeds by a noisy evaluation keeps only the share <i>τ</i><sup>2</sup>/(<i>τ</i><sup>2</sup> + <i>σ</i><sup>2</sup>) of the lead you see; averaging the seeds’ weights gets the benefit without the selection.</li>
+    <li>A job is broken, not weak, when evaluations that post-training should not move fall by many points, tens or hundreds of their standard deviations.</li>
+  </ol>
+</section>
+
+<footer class="end">
+  <p>Companion to Appendix C of Nathan Lambert, <i>Reinforcement Learning from Human Feedback</i> (web edition of 11 November 2026; print edition Manning, 2026). The text paraphrases the book and quotes its Table 10. Measurements: <code>checks/appC_toy.py</code> (PyTorch 2.15, CPU) and <code>checks/appC_evalnoise.py</code> (numpy 2.0.0), 2026-11-29; data file built by <code>checks/appC_build_data.py</code>. Code: <code>code/appC_examples.py</code>.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/appC-data.js"></script>
+<script src="assets/appC.js"></script>
+<script src="assets/appC-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

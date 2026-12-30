@@ -1,0 +1,12 @@
+  a = float(log_a.exp()) * float(scale) ** (-float(b))  # back to L = a x^b in the original units
+# Sections 2.1-2.2 examples, self-test
+attention: matches F.scaled_dot_product_attention to 6.7e-08; changing tokens 5-6 moves outputs 0-4 by 0.0
+lm_loss: 2.6588 = mean of -log Pr(x_i+1 | x_0..x_i) (untrained, log|V| = 2.3979)
+generate_greedy: 5 tokens, log Pr = -8.5676; one forward pass over the result gives -8.5676
+sft_loss: 2.5832, the mean of -log Pr over the 3 response tokens only (2.5832 by hand)
+ranking_loss: equal rewards 0.6931 (= log 2), right order 0.2070 (hand 0.2070), reversed 1.8737
+RMSNorm: matches torch.nn.RMSNorm to 1.2e-07; SwiGLU(d=96, d_h=256) has 73,728 weights, a 4d two-matrix FFN 73,728
+data parallel, 4 workers: gradient differs from one device by 8.9e-16; tensor parallel FFN, 4 devices: 7.1e-15
+fit_power_law: data from 30 x^-0.25 + 1.7 gives a = 30.00, b = -0.2500, e_inf = 1.7000
+bpe: first merges [('es', 9), ('est', 9), ('est</w>', 9), ('lo', 7)] ; newest -> ['newest</w>']
+all checks passed

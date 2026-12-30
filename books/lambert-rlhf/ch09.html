@@ -1,0 +1,437 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>RLHF Chapter 9 Companion</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>RLHF</b> · Chapter 9</a>
+  <nav aria-label="Sections">
+    <a href="#s90"><span>9</span>The idea</a>
+    <a href="#s91"><span>9.1</span>Step by step</a>
+    <a href="#s92"><span>9.2</span>Details</a>
+    <a href="#s93"><span>9.3</span>Best-of-N</a>
+    <a href="#since"><span>+</span>Since the book</a>
+    <a href="#lines"><span>≡</span>Recap</a>
+    <a href="#exercises"><span>Ex</span>Experiments</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Lambert, Reinforcement Learning from Human Feedback (web edition, 11 November 2026) · Chapter 9 · book pp. 125–131 · PDF pp. 125–131</p>
+  <h1>Rejection sampling</h1>
+  <p class="lede">Ask the model the same question several times, let a reward model grade every answer, keep the best ones, and fine-tune on them. That is the whole method. It needs no new loss and no reinforcement-learning machinery, which is why so many pipelines use it and so few papers describe it. This chapter writes the steps down as matrices, shows the two ways of choosing what to keep, and sets up its inference-time cousin, best-of-<i>N</i>.</p>
+  <p class="thesis"><span class="c-e"><i>y<sub>i</sub></i><sub>1</sub>, …, <i>y<sub>iN</sub></i> ∼ <span class="c-q"><i>π<sub>θ</sub></i>(· | <i>x<sub>i</sub></i>)</span></span> &nbsp;→&nbsp; <span class="c-r"><i>r<sub>ij</sub></i> = <i>r<sub>θ</sub></i>(<i>y<sub>ij</sub></i> | <i>x<sub>i</sub></i>)</span> &nbsp;→&nbsp; keep <span class="c-n"><i>y</i><sub><i>i</i>, argmax<sub><i>j</i></sub> <i>r<sub>ij</sub></i></sub></span> &nbsp;→&nbsp; SFT
+    <small>sample N completions per prompt, score them, keep the top, and train on what you kept with the ordinary instruction-tuning loss.</small></p>
+  <p>Every scene can be played, stepped or scrubbed: <b>Play</b> runs it, <b>Next</b> and <b>Back</b> move one idea at a time, and the arrow keys do the same once a scene has focus. <b>Notation.</b> As the book says on p. 125, this chapter writes <i>x</i> for a prompt and <i>y</i> for a whole completion. <i>M</i> is the number of prompts, <i>N</i> the number of completions sampled per prompt, <i>K</i> the number of pairs kept by the top-overall rule. The reward model is <i>r<sub>θ</sub></i> (the book writes 𝓡 in eq. 127); its weights are not the policy’s. <b>Colours</b> keep one meaning in every chapter of this companion: <span class="c-q">the policy being trained is blue</span>, <span class="c-t">frozen models such as the reward model and the reference are teal</span>, <span class="c-r">rewards are gold</span>, <span class="c-n">kept or correct completions are green</span>, <span class="c-bad">dropped or wrong ones are red</span>, <span class="c-e">sampling is pink</span>, <span class="c-u">the KL weight <i>β</i> is lavender</span>, and <span class="c-a">yellow marks what is being worked on</span>. Prompts and padding are grey. Numbers labelled “measured” come from <code>checks/ch09_selection.py</code> (laptop) and <code>checks/ch09_box_rs.py</code> (the book’s own companion code, run on one RTX 5080); their logs are in <code>data/</code>.</p>
+  <ol class="roadmap">
+    <li><a href="#s90"><span class="n">9</span><span>The idea<small>Where the name comes from, and the version that samples a distribution exactly</small></span></a></li>
+    <li><a href="#s91"><span class="n">9.1</span><span>Training process, step by step<small>The four stages, the matrices X, Y and R, top per prompt against top overall, the index bookkeeping, and fine-tuning</small></span></a></li>
+    <li><a href="#s92"><span class="n">9.2</span><span>Implementation details<small>Temperature, how many completions per prompt, and sorting by length before scoring</small></span></a></li>
+    <li><a href="#s93"><span class="n">9.3</span><span>Related: best-of-N sampling<small>The same selection at answer time, its reward gain and its KL cost</small></span></a></li>
+    <li><a href="#since"><span class="n">+</span><span>Since the book<small>Rejection sampling with verifiers, best-of-N theory, and a precision trap in the companion code</small></span></a></li>
+    <li><a href="#lines"><span class="n">≡</span><span>Recap<small>The chapter in six lines</small></span></a></li>
+    <li><a href="#exercises"><span class="n">Ex</span><span>Suggested experiments 1–4<small>The book’s four runs, done on GSM8K at reduced size, each with a folded measured answer</small></span></a></li>
+  </ol>
+</header>
+
+<!-- ============================================================ 9 (chapter opening) -->
+<section id="s90">
+  <h2><span class="sec">9 · book p. 125 · PDF p. 125</span>The idea</h2>
+  <p>Rejection sampling curates new training data from the model itself. Generate candidate completions for a set of prompts, filter them with a trained reward model, and fine-tune the original model on the survivors with the same loss as instruction tuning. The book places the chapter after the core optimisation methods because it fits anywhere in a pipeline: after instruction tuning, after RL, or after RLVR. WebGPT, Anthropic’s helpful-and-harmless assistant, OpenAI’s process-reward-model paper and Llama 2 Chat all used it as a baseline or a core step, and RAFT and Statistical Rejection Sampling Optimization (RSO) later formalised it.</p>
+  <p>The name comes from computational statistics. When a distribution is hard to sample, draw from a simpler one and use a test to decide whether each draw may stay. For a language model the hard distribution is “high-quality completions to these prompts”, the simple one is the current model, and the test is a reward model.</p>
+
+  <figure id="s-classic" class="wide"><figcaption><b>Scene 1</b>Rejection sampling as statisticians use it, and what RLHF keeps of it</figcaption></figure>
+
+  <p>The statistical version can be applied to language models without changing anything, and RSO (Liu et al., 2024, cited by the book) does so. Chapter 3’s KL-regularised objective has a known optimum, the reference model reweighted by exp(<i>r</i>/<i>β</i>). Draws from <i>π</i><sub>ref</sub> accepted with probability exp((<i>r</i>(<i>y</i>) − <i>r</i><sub>max</sub>)/<i>β</i>) are exact samples from that optimum. The figure shows why practice settled on keeping the top of <i>N</i> instead: the acceptance rate collapses as <i>β</i> shrinks.</p>
+
+  <figure id="w-rso" class="widget wide"><figcaption><b>Explore</b>Exact rejection sampling from the KL-regularised optimum, for twelve completions of one prompt</figcaption></figure>
+
+  <div class="note box">
+    <span class="tag">Checked · <code>checks/ch09_selection.py</code>, part 5</span>
+    <p>On a 50-outcome example, 400,000 draws from <i>π</i><sub>ref</sub> with this acceptance rule reproduce <i>π</i>* to within a total-variation distance of 0.04 at every <i>β</i> tried, and the measured acceptance rate matches Σ <i>π</i><sub>ref</sub>(<i>y</i>) exp((<i>r</i>(<i>y</i>) − <i>r</i><sub>max</sub>)/<i>β</i>) to three decimals. The rate falls from 31% at <i>β</i> = 2 to 2.1% at <i>β</i> = 0.5 and 0.07% at <i>β</i> = 0.1. Log: <code>data/ch09-selection-2026-11-29.txt</code>.</p>
+  </div>
+</section>
+
+<!-- ============================================================ 9.1 -->
+<section id="s91">
+  <h2><span class="sec">9.1 · book pp. 125–129 · PDF pp. 125–129</span>Training process, step by step</h2>
+  <p>The book lists four stages, numbered from zero.</p>
+  <ol start="0">
+    <li><b>Prompt and reward-model selection.</b> Pick the prompts to train on. Reusing every prompt of the SFT stage is simplest, but it can overfit. A reward model must already be trained (Chapter 5).</li>
+    <li><b>Generate completions from the starting checkpoint.</b> Sample several completions per prompt from the model being optimised. Temperature, top-<i>p</i>, maximum length and the number of completions per prompt are all settings to choose.</li>
+    <li><b>Select the top completions with the reward model.</b> Rank everything by reward. Deduplication, to keep only one completion per prompt, may happen here; such choices are settled by ablations.</li>
+    <li><b>SFT on the top completions.</b> Instruction-tune the starting checkpoint on what was kept.</li>
+  </ol>
+
+  <figure id="s-pipeline" class="wide"><figcaption><b>Scene 2</b>Fig. 31 as a moving picture: one round of rejection sampling</figcaption></figure>
+
+  <p>The book adds that which prompts to use, how to choose the reward model and how to sequence rounds are not well documented, and leaves them to experiment. The suggested experiments at the end of this page are that experiment.</p>
+
+  <h3>9.1.1 · Generating completions</h3>
+  <p>Collect the <i>M</i> prompts, usually taken from the instruction-tuning set, as a vector, and the <i>N</i> completions of each as the rows of a matrix:</p>
+  <p class="eq"><i>X</i> = [<i>x</i><sub>1</sub>, <i>x</i><sub>2</sub>, …, <i>x<sub>M</sub></i>]<span class="no">(124)</span></p>
+  <p class="eq"><span class="c-e"><i>Y</i></span> = <span style="display:inline-grid;grid-template-columns:repeat(4,auto);gap:2px 16px;vertical-align:middle;border-left:1px solid #888;border-right:1px solid #888;padding:2px 10px"><span><i>y</i><sub>1,1</sub></span><span><i>y</i><sub>1,2</sub></span><span>⋯</span><span><i>y</i><sub>1,<i>N</i></sub></span><span><i>y</i><sub>2,1</sub></span><span><i>y</i><sub>2,2</sub></span><span>⋯</span><span><i>y</i><sub>2,<i>N</i></sub></span><span>⋮</span><span>⋮</span><span>⋱</span><span>⋮</span><span><i>y</i><sub><i>M</i>,1</sub></span><span><i>y</i><sub><i>M</i>,2</sub></span><span>⋯</span><span><i>y</i><sub><i>M</i>,<i>N</i></sub></span></span><span class="no">(125)</span></p>
+  <p>Row <i>i</i> holds the <i>N</i> candidates for prompt <i>x<sub>i</sub></i>; column <i>j</i> holds the <i>j</i>-th sample of every prompt. Stage 1 of Scene 2 fills this grid.</p>
+
+  <h3>9.1.2 · Scoring completions</h3>
+  <p>Every pair goes through the reward model, and the scores fill a matrix of the same shape:</p>
+  <p class="eq"><span class="c-r"><i>r<sub>i,j</sub></i></span> = <span class="c-t"><i>r<sub>θ</sub></i></span>(<i>y<sub>i,j</sub></i> | <i>x<sub>i</sub></i>), &nbsp;&nbsp; <span class="c-r"><i>R</i></span> = [<i>r<sub>i,j</sub></i>] ∈ ℝ<sup><i>M</i>×<i>N</i></sup><span class="no">(126, 127)</span></p>
+  <p>A selection function <i>S</i> reads <i>R</i> and says which completions to keep. The book gives two.</p>
+  <p><b>Top per prompt</b> keeps the best completion of every prompt. <i>S</i> returns one column index per row, and indexing <i>Y</i> with it gives the training set:</p>
+  <p class="eq"><span class="c-n"><i>S</i>(<i>R</i>)</span> = [ argmax<sub><i>j</i></sub> <i>r</i><sub>1,<i>j</i></sub>, argmax<sub><i>j</i></sub> <i>r</i><sub>2,<i>j</i></sub>, …, argmax<sub><i>j</i></sub> <i>r<sub>M,j</sub></i> ]<span class="no">(128)</span></p>
+  <p class="eq"><i>Y</i><sub>chosen</sub> = [ <i>y</i><sub>1,<i>S</i>(<i>R</i>)<sub>1</sub></sub>, <i>y</i><sub>2,<i>S</i>(<i>R</i>)<sub>2</sub></sub>, …, <i>y</i><sub><i>M</i>,<i>S</i>(<i>R</i>)<sub><i>M</i></sub></sub> ]<span class="no">(129)</span></p>
+  <p><b>Top overall</b> ignores which prompt a completion belongs to. Flatten <i>R</i> row by row into a vector of length <i>M</i> × <i>N</i>, take the indices of its <i>K</i> largest entries, and map each flat index <i>k</i> back to a cell: <i>i</i> = ⌊<i>k</i>/<i>N</i>⌋ + 1 and <i>j</i> = (<i>k</i> mod <i>N</i>) + 1.</p>
+  <p class="eq"><i>R</i><sub>flat</sub> = [<i>r</i><sub>1,1</sub>, …, <i>r</i><sub>1,<i>N</i></sub>, <i>r</i><sub>2,1</sub>, …, <i>r<sub>M,N</sub></i>]<span class="no">(130)</span></p>
+  <p class="eq"><i>S<sub>K</sub></i>(<i>R</i><sub>flat</sub>) = argsort(<i>R</i><sub>flat</sub>)[−<i>K</i> :]<span class="no">(131)</span></p>
+  <p>The book works both rules on a 5 × 4 example (eqs. 132–138). The scene runs it, with the listing from this page’s code file beside it.</p>
+
+  <figure id="s-select" class="wide"><figcaption><b>Scene 3</b>The book’s selection example: top per prompt, then top five overall</figcaption></figure>
+
+  <div class="note book">
+    <span class="tag">Checked against the book · pp. 127–129</span>
+    <p>Two small points about indices, both checked in <code>checks/ch09_selection.py</code>, part 1. First, eq. (135) gives <i>S</i>(<i>R</i>) = [1, 2, 1, 3, 4] in one-based column numbers, while eq. (138) gives the flat indices [8, 5, 14, 0, 11] zero-based; the text says so for the second, and the mapping it prints (index 8 → prompt 3, completion 1, and so on) is correct. Second, eq. (131) taken literally, <code>argsort(R_flat)[-5:]</code>, returns the five indices in ascending order of reward, [11, 0, 14, 5, 8] with numpy’s default sort or [0, 11, 5, 14, 8] with a stable one. The list in eq. (138) is the same set written best first. Nothing downstream depends on the order, but code that takes “the first of the top <i>K</i>” as the best would take the worst.</p>
+  </div>
+
+  <h3>9.1.2.4 · The book’s implementation example</h3>
+  <p>The book’s only listing in this chapter is about index bookkeeping: sort an array with <code>argsort</code>, then get back to the original order. It matters whenever completions are processed in some other order than they were generated, which Section 9.2 recommends for scoring. The scene runs the listing with a seeded generator, so the numbers are the ones <code>code/ch09_examples.py</code> prints.</p>
+
+  <figure id="s-argsort" class="wide"><figcaption><b>Scene 4</b>argsort, and the two ways back (the listing on p. 129)</figcaption></figure>
+
+  <h3>Implementation example</h3>
+  <p>Both selection rules are a few lines of numpy. A stable sort on the negated rewards gives the best-first order with ties broken by position, which reproduces eq. (138) exactly.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch09_examples.py</code> · eqs. (128)–(131)</p>
+  <pre class="listing" data-lang="py" data-src="code/ch09_examples.py#selection">def top_per_prompt(R):
+    """Eq. (128): for each prompt (row of R), the column of its highest reward. R: (M, N) -&gt; (M,)"""
+    return R.argmax(axis=1)                        # ties go to the lowest j, as in the book's example
+
+
+def top_k_overall(R, K):
+    """Eqs. (130)-(131): the K highest rewards anywhere in R, best first, as flat and (i, j) indices."""
+    M, N = R.shape
+    R_flat = R.reshape(M * N)                      # (M*N,) row after row: eq. (130)
+    k = np.argsort(-R_flat, kind="stable")[:K]     # (K,) flat indices, highest reward first, ties by position
+    i, j = k // N, k % N                           # (K,), (K,) prompt and completion: the book's map, minus the +1
+    return k, i, j
+
+
+# Gathering the chosen completions, eq. (129), is one fancy index on the (M, N) array of completions Y:
+#   Y_chosen = Y[np.arange(M), top_per_prompt(R)]            # (M,)
+#   _, i, j = top_k_overall(R, K);  pairs = list(zip(X[i], Y[i, j]))   # K (prompt, completion) pairs</pre>
+  <p class="src">Self-test on the book’s matrix: <code>S + 1 = [1, 2, 1, 3, 4]</code> and <code>k = [8, 5, 14, 0, 11]</code>, as eqs. (135) and (138). Log: <code>data/ch09-examples-2026-11-29.txt</code>.</p>
+  <p>Around that selection sits a pipeline in Hugging Face <code>transformers</code>. Generation asks for <i>N</i> sequences per prompt in one call; the output comes back flat, grouped by prompt, and is cut back into an <i>M</i> × <i>N</i> structure. In a real run the token ids come from <code>tokenizer.apply_chat_template</code>, and large runs replace <code>generate</code> with a vLLM engine, which takes the same <code>n</code>, <code>temperature</code> and <code>top_p</code>.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch09_examples.py</code> · stage 1, generation, eqs. (124)–(125)</p>
+  <pre class="listing" data-lang="py" data-src="code/ch09_examples.py#generate">@torch.no_grad()
+def generate_completions(policy, prompts, N, pad_id, eos_id, max_new_tokens=32, temperature=0.8, top_p=0.95):
+    """Stage 1, eqs. (124)-(125): N samples for each of the M prompts. prompts: M lists of token ids
+    (in practice tokenizer.apply_chat_template(...)). Returns Y: M lists of N lists of token ids."""
+    P = max(len(p) for p in prompts)
+    ids = torch.tensor([[pad_id] * (P - len(p)) + p for p in prompts])       # (M, P) left-padded
+    mask = (torch.arange(P) &gt;= P - torch.tensor([len(p) for p in prompts])[:, None]).long()
+    out = policy.generate(input_ids=ids, attention_mask=mask, do_sample=True, temperature=temperature,
+                          top_p=top_p, max_new_tokens=max_new_tokens, num_return_sequences=N,
+                          pad_token_id=pad_id, eos_token_id=eos_id)          # (M*N, P + L), grouped by prompt
+    Y = []
+    for row in out[:, P:].tolist():                                          # completion tokens only
+        Y.append(row[: row.index(eos_id) + 1] if eos_id in row else row)     # cut at the first end token
+    return [Y[i * N:(i + 1) * N] for i in range(len(prompts))]              # (M, N) nested lists</pre>
+  <p>Stage 3 is the Chapter 4 loss. The one thing to get right is the label mask: prompt tokens and padding get the label −100, so the model is trained only to produce the kept completion.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch09_examples.py</code> · stage 3, SFT on the kept pairs</p>
+  <pre class="listing" data-lang="py" data-src="code/ch09_examples.py#sft_step">def sft_loss(policy, pairs, pad_id):
+    """Stage 3: ordinary instruction tuning on the kept (prompt, completion) pairs.
+    Prompt tokens and padding get label -100, so only completion tokens are in the loss."""
+    L = max(len(x) + len(y) for x, y in pairs)
+    ids = torch.full((len(pairs), L), pad_id)                                # (K, L) right-padded
+    labels = torch.full((len(pairs), L), -100)                               # (K, L)
+    for b, (x, y) in enumerate(pairs):
+        ids[b, : len(x) + len(y)] = torch.tensor(x + y)
+        labels[b, len(x): len(x) + len(y)] = torch.tensor(y)                 # completion tokens only
+    mask = (labels != -100) | (torch.arange(L) &lt; torch.tensor([len(x) for x, _ in pairs])[:, None])
+    return policy(input_ids=ids, attention_mask=mask.long(), labels=labels).loss</pre>
+  <p class="src">The self-test builds a tiny random Llama-architecture policy and reward model from a config (no download), generates 4 × 6 completions, scores them, keeps the top of each prompt, and takes five AdamW steps on the kept pairs: the loss falls from 4.09 to 3.07. Log: <code>data/ch09-examples-2026-11-29.txt</code>.</p>
+  <p>The hard part is none of these functions. It is the cost and the bookkeeping around them: <i>N</i> × <i>M</i> generations (tens of thousands of sequences for a modest run), a reward model that often needs its own GPU, caching rollouts so that changing the selection rule does not mean regenerating, and keeping prompt, completion and score aligned through batching, sorting and deduplication. The book’s companion code caches the scored rollouts under a hash of every generation and scoring setting for exactly this reason (Experiment 1).</p>
+
+  <h3>9.1.3 · Fine-tuning</h3>
+  <p>With the completions selected, run ordinary instruction fine-tuning on the current model (Chapter 4). What makes the result better than the model that produced the data is only the selection, so it helps exactly as far as the reward model can tell good completions from bad. A toy shows that cleanly: a policy over 32 candidate answers per prompt, a reward model whose score has correlation <i>ρ</i> with the true quality, and one SFT step per round on the top-scored of <i>N</i> samples.</p>
+
+  <figure id="w-toy" class="widget wide"><figcaption><b>Measured</b>Repeated rounds on a toy policy: keep the top score, or keep a random sample</figcaption></figure>
+
+  <p>Training on a random completion of each prompt leaves the policy where it was: in expectation, fine-tuning a model on its own samples does not move it. Training on the top-scored completion moves it toward whatever the reward model ranks highly, faster with a better reward model and a larger <i>N</i>. With a reward model that knows nothing (<i>ρ</i> = 0) the two lines coincide. This is why the book’s experiments pair every selection rule with a random control.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch09_examples.py</code> · the toy, all four stages in numpy</p>
+  <pre class="listing" data-lang="py" data-src="code/ch09_examples.py#toy_rs">def rs_rounds(rho=0.6, N=8, rounds=6, M=2000, V=32, select="top", lr=1.0, seed=0):
+    """Rejection sampling on a toy policy: each of M prompts has V possible answers with true quality q (M, V).
+    The policy is a table of logits (M, V). Each round: sample N answers per prompt, score them with a noisy
+    reward model r = rho*q + sqrt(1-rho^2)*noise, keep one per prompt ('top' by r, or 'random'),
+    and take one SFT step: cross-entropy on the kept answer. Returns E[q] under the policy after each round."""
+    g = np.random.default_rng(seed)
+    q = g.normal(size=(M, V))                                   # (M, V) true quality, unseen by the method
+    logits = np.zeros((M, V))                                   # (M, V) the policy starts uniform
+    rows = np.arange(M)
+
+    def probs():
+        p = np.exp(logits - logits.max(1, keepdims=True))
+        return p / p.sum(1, keepdims=True)                      # (M, V)
+
+    history = [float((probs() * q).sum(1).mean())]
+    for _ in range(rounds):
+        p = probs()
+        cdf = p.cumsum(1)
+        Y = (g.random((M, N, 1)) &gt; cdf[:, None, :]).sum(-1)     # (M, N) sampled answers: stage 1
+        Y = np.minimum(Y, V - 1)
+        R = rho * q[rows[:, None], Y] + math.sqrt(1 - rho ** 2) * g.normal(size=(M, N))   # (M, N): stage 2
+        S = R.argmax(1) if select == "top" else g.integers(N, size=M)                       # (M,): stage 3
+        y_kept = Y[rows, S]                                     # (M,) eq. (129)
+        grad = p.copy()
+        grad[rows, y_kept] -= 1.0                               # d(cross-entropy)/d(logits) = p - onehot
+        logits -= lr * grad                                     # one SFT step on the kept pairs: stage 4
+        history.append(float((probs() * q).sum(1).mean()))
+    return history</pre>
+  <p class="src">At <i>ρ</i> = 0.6 and <i>N</i> = 8, eight rounds raise the mean true quality from 0.000 to 0.562; the random control ends at 0.001. The paired difference over 8 seeds is 0.561 ± 0.004. Log: <code>data/ch09-selection-2026-11-29.txt</code>, part 6.</p>
+</section>
+
+<!-- ============================================================ 9.2 -->
+<section id="s92">
+  <h2><span class="sec">9.2 · book pp. 129–130 · PDF pp. 129–130</span>Implementation details</h2>
+  <p>The book calls the core hyperparameters intuitive and lists five.</p>
+  <ul>
+    <li><b>Sampling parameters.</b> The data can only be as good as the samples. Temperatures between 0.7 and 1.0 are common, with top-<i>p</i> or top-<i>k</i> adjusted alongside.</li>
+    <li><b>Completions per prompt.</b> Successful implementations have used 10 to 30 or more. Too few makes training biased or noisy.</li>
+    <li><b>Instruction-tuning details.</b> No clear settings for the SFT step inside rejection sampling have been published; they probably differ slightly from the first instruction-tuning phase.</li>
+    <li><b>Heterogeneous model generations.</b> Some implementations sample from several models, not only the one being trained. Best practice is not established.</li>
+    <li><b>Reward-model training.</b> The reward model decides the result (Chapter 5).</li>
+  </ul>
+  <p>How much does a larger <i>N</i> buy? A simple model answers it. Give each completion a true quality <i>q</i> and a reward score <i>r</i>, both standard normal with correlation <i>ρ</i>. Keeping the best score of <i>N</i> raises the expected score by <i>e<sub>N</sub></i>, the expected maximum of <i>N</i> standard normals, and the expected true quality by exactly <i>ρ</i> · <i>e<sub>N</sub></i>, because <i>q</i> = <i>ρr</i> + noise independent of <i>r</i>.</p>
+
+  <figure id="w-choice" class="widget wide"><figcaption><b>Explore</b>What N completions per prompt buy, for a reward model of a given quality</figcaption></figure>
+
+  <p><i>e<sub>N</sub></i> is 0.56 for <i>N</i> = 2, 1.42 for 8, 2.07 for 32 and 2.34 for 64, and grows like √(2 ln <i>N</i>). Going from 8 to 32 samples quadruples the generation bill and adds 0.65 <i>ρ</i> standard deviations. The formula matches a 100,000-trial simulation at every <i>N</i> and <i>ρ</i> tried, to within 2.7 standard errors (<code>checks/ch09_selection.py</code>, part 3). On GSM8K, Experiment 3 measures the real curve.</p>
+
+  <p>The book’s last tip is about throughput: when scoring in batches, sort the tokenized completions by length first, so each batch holds sequences of similar length and little padding.</p>
+
+  <figure id="s-padding" class="wide"><figcaption><b>Scene 5</b>Sort by length before batched scoring</figcaption></figure>
+
+  <h3>Implementation example</h3>
+  <p>Stage 2 with that tip applied. Each sequence is left-padded, so the last position, where a sequence-classification head reads its score, is a real token in every row.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch09_examples.py</code> · stage 2, length-sorted batched scoring, eqs. (126)–(127)</p>
+  <pre class="listing" data-lang="py" data-src="code/ch09_examples.py#score">@torch.no_grad()
+def score_completions(rm, prompts, Y, pad_id, batch_size=8, sort_by_length=True):
+    """Stage 2, eqs. (126)-(127): r_ij = R(y_ij | x_i) for every pair, as an (M, N) tensor.
+    Sorting by length first (Section 9.2) puts sequences of similar length in one batch."""
+    flat = [(i, j, prompts[i] + y) for i, row in enumerate(Y) for j, y in enumerate(row)]   # M*N sequences
+    if sort_by_length:
+        flat.sort(key=lambda t: len(t[2]))
+    R = torch.zeros(len(Y), len(Y[0]))                                       # (M, N)
+    padded = 0
+    for s in range(0, len(flat), batch_size):
+        batch = flat[s:s + batch_size]
+        L = max(len(t[2]) for t in batch)
+        ids = torch.tensor([[pad_id] * (L - len(t[2])) + t[2] for t in batch])    # (b, L) left-padded
+        n = torch.tensor([len(t[2]) for t in batch])
+        mask = (torch.arange(L) &gt;= L - n[:, None]).long()                    # (b, L) 1 on real tokens
+        padded += int((mask == 0).sum())
+        scores = rm(input_ids=ids, attention_mask=mask).logits[:, 0]         # (b,) one scalar per sequence
+        for (i, j, _), r in zip(batch, scores.tolist()):
+            R[i, j] = r
+    return R, padded</pre>
+  <p class="src">Self-test: on 24 completions in batches of 4, sorting cuts padding from 231 tokens to 51, and every score agrees with the unsorted run to 1.5 × 10<sup>−8</sup>. The scores are written back by (<i>i</i>, <i>j</i>), which plays the role of Scene 4’s inverse permutation. Log: <code>data/ch09-examples-2026-11-29.txt</code>.</p>
+  <div class="note box" id="pad-note">
+    <span class="tag">Measured · 4,000 real GSM8K rollouts of Qwen3-0.6B</span>
+    <p id="pad-text">The 4,000 rollouts of Experiment 1 range from 157 to 1,943 characters (median 661). Scored in generation order in batches of 8 (the batch size used there), padding would be 24.7% of the characters fed to the reward model; sorted by length first, it is 0.2%. Characters stand in for tokens here, since only the text lengths were logged. The book’s companion code sorts this way in <code>score_rollouts</code>. Log: <code>data/ch09-rs-2026-11-29.txt</code>.</p>
+  </div>
+</section>
+
+<!-- ============================================================ 9.3 -->
+<section id="s93">
+  <h2><span class="sec">9.3 · book p. 130 · PDF p. 130</span>Related: best-of-N sampling</h2>
+  <p>Best-of-<i>N</i> (BoN) runs the same generate-and-score procedure and stops before fine-tuning. For a fixed prompt it returns the highest-scoring of <i>N</i> samples at inference time. The “Pro” tiers of chat products that spend extra compute on an answer use related techniques. Because BoN changes no weights, it is a sampling technique, and it is often reported as a baseline beside RLHF methods. It is still a different policy from the base model, so it can be compared with trained policies such as PPO, including by its KL distance from the base.</p>
+  <p>With a single prompt the two selection rules of Section 9.1 coincide. The rewards form one vector, and both pick its maximum:</p>
+  <p class="eq"><span class="c-r"><i>R</i></span> = [<i>r</i><sub>1</sub>, <i>r</i><sub>2</sub>, …, <i>r<sub>N</sub></i>], &nbsp;&nbsp; <span class="c-n"><i>S</i>(<i>R</i>)</span> = arg max<sub><i>j</i> ∈ [1, <i>N</i>]</sub> <i>r<sub>j</sub></i><span class="no">(139, 140)</span></p>
+  <p>Top-<i>K</i> with <i>K</i> = 1 is the same rule, and that is what is used in practice.</p>
+
+  <figure id="w-bon" class="widget wide"><figcaption><b>Explore</b>Best-of-N: the reward it buys and the KL it costs</figcaption></figure>
+
+  <div class="note box">
+    <span class="tag">Checked · <code>checks/ch09_selection.py</code>, part 4</span>
+    <p>The KL of best-of-<i>N</i> from the base policy is usually quoted as log <i>N</i> − (<i>N</i> − 1)/<i>N</i> (Stiennon et al., 2020). Computing the exact best-of-<i>N</i> distribution, <i>P</i>(<i>y</i>) = <i>F</i>(<i>y</i>)<sup><i>N</i></sup> − <i>F</i>(<i>y</i>⁻)<sup><i>N</i></sup> over outcomes sorted by reward, the formula is exact to four decimals for 10,000 equally likely outcomes. With 4 outcomes it overstates the KL (1.044 against 1.204 at <i>N</i> = 8), and with 2 the exact value can never exceed log 2 = 0.693 while the formula keeps growing. Over 2,000 random discrete policies it was never below the exact value. That matches Beirami et al. (2024), who prove the formula is an upper bound.</p>
+  </div>
+
+  <h3>Implementation example</h3>
+  <p class="listing-cap"><b>Code</b><code>code/ch09_examples.py</code> · best-of-N with the two functions above</p>
+  <pre class="listing" data-lang="py" data-src="code/ch09_examples.py#best_of_n">def best_of_n(policy, rm, prompt, N, pad_id, eos_id):
+    """Section 9.3: N samples for one prompt, return the highest-scoring one. No weights change."""
+    Y = generate_completions(policy, [prompt], N, pad_id, eos_id)            # 1 x N completions
+    R, _ = score_completions(rm, [prompt], Y, pad_id)                        # (1, N) rewards
+    j = int(R[0].argmax())                                                   # eq. (140); top-K with K = 1
+    return Y[0][j], R[0]</pre>
+  <p>In serving, the cost is the point. Each answer costs <i>N</i> generations and <i>N</i> reward-model calls, and latency is set by the slowest of the <i>N</i>. The win rate against a single sample is <i>N</i>/(<i>N</i> + 1) only if the reward model is the judge; against a real judge it is lower by however much the reward model is wrong, which is the over-optimisation of Chapter 14.</p>
+</section>
+
+<!-- ============================================================ since -->
+<section id="since">
+  <h2><span class="sec">Beyond the book · written 2026-11-29</span>Since the book</h2>
+  <p class="src">Post-book developments and external citations below that were not opened locally are summarized from memory, not checked.</p>
+  <p>This chapter is stable. The chapter’s source in the book’s repository (<code>book/chapters/09-rejection-sampling.md</code>) last changed on 25 May 2026, and the October 2026 errata list has no entry for it; I checked both at commit <code>b0926fd</code> of 18 November 2026. What follows is where the idea has gone, not a correction.</p>
+  <h3>Rejection sampling with a verifier in place of a reward model</h3>
+  <p>When the prompts have checkable answers, the reward model can be replaced by a verifier, and “keep the best” becomes “keep the correct”. That loop is older than this chapter’s framing: STaR (Zelikman et al., 2022) fine-tuned on a model’s own correct rationales, and rejection-sampling fine-tuning (Yuan et al., 2023), ReST (Gulcehre et al., 2023) and ReST<sup>EM</sup> (Singh et al., 2023) ran it for several rounds. Llama 3 (Grattafiori et al., 2024) used rejection sampling against a reward model in every post-training round, alongside DPO. DeepSeek-R1 (DeepSeek-AI, 2025) used it to turn an RL checkpoint into a large SFT set for the next stage. My reading of 2026 recipes, from the reports summarised in Chapter 3 of this book, is that this verifier-filtered form is the common one, with online RL doing what reward-model-filtered rejection sampling used to do.</p>
+  <h3>Best-of-N, distilled</h3>
+  <p>Two results bear on Section 9.3. Beirami et al. (2024) proved that log <i>N</i> − (<i>N</i> − 1)/<i>N</i> is an upper bound on the KL of best-of-<i>N</i>, not its value; the note above checks the gap. BOND (Sessa et al., 2024) trains a policy to match the best-of-<i>N</i> distribution, so the inference cost is paid once in training. Both are established results; neither has displaced plain best-of-<i>N</i> as a baseline.</p>
+  <h3>A precision trap in the book’s companion code</h3>
+  <p>Experiment 2 below found something worth knowing before running the book’s configs: the SFT step in <code>rejection_sampling/train.py</code> runs plain Adam on bfloat16 weights at a learning rate of 5 × 10<sup>−6</sup>. A bfloat16 number has 8 significant bits, so an update of 5 × 10<sup>−6</sup> to a weight of size 0.02 is below half the spacing between representable values and rounds away. On a random 1,000 × 1,000 matrix of that scale, ten Adam steps change 7.5% of bfloat16 entries and all float32 ones (<code>checks/ch09_bf16.py</code>); in the real Qwen3-0.6B run of Experiment 2, 4.8% of the weights moved. Mixed-precision trainers avoid this by keeping float32 master weights. The README’s observation that the reward-selected and random runs were “effectively tied” may owe something to this. I measured it on my reduced runs, not on the authors’ 1.7B runs, and with float32 weights my runs were still tied (Experiment 2).</p>
+</section>
+
+<!-- ============================================================ recap -->
+<section id="lines">
+  <h2><span class="sec">Recap</span>The chapter in six lines</h2>
+  <ol>
+    <li>Rejection sampling: sample <i>N</i> completions per prompt from the current model, score them with a reward model, keep the best, fine-tune on them with the SFT loss.</li>
+    <li>The name is borrowed from statistics, where kept draws follow a target exactly; RLHF keeps the top instead, and RSO restores the exact version.</li>
+    <li>Completions form an <i>M</i> × <i>N</i> matrix <i>Y</i>, scores a matrix <i>R</i>; top per prompt keeps one per row, top overall keeps the <i>K</i> largest of the flattened <i>R</i>.</li>
+    <li>Top overall can keep several completions of one prompt and none of another; mapping back is <i>i</i> = ⌊<i>k</i>/<i>N</i>⌋, <i>j</i> = <i>k</i> mod <i>N</i> (zero-based; the book adds 1 to each).</li>
+    <li>The gain from selection is the reward model’s accuracy times the spread of the samples; a larger <i>N</i> helps like √(2 ln <i>N</i>).</li>
+    <li>Best-of-<i>N</i> is the same selection at answer time, with no training; its KL from the base is at most log <i>N</i> − (<i>N</i> − 1)/<i>N</i>.</li>
+  </ol>
+</section>
+
+<!-- ============================================================ exercises -->
+
+  <figure id="s-bon-kl" class="scene">
+    <figcaption><b>Scene 6</b>Analytical Best-of-N KL divergence vs diminishing marginal reward gains</figcaption>
+  </figure>
+  <figure id="s-perprompt" class="scene">
+    <figcaption><b>Scene 7</b>Per-prompt top-1 selection vs global top-K pool filtering</figcaption>
+  </figure>
+  <figure id="s-rs-distill" class="scene">
+    <figcaption><b>Scene 8</b>Iterative rejection-sampling fine-tuning (RAFT / ReST) across rounds</figcaption>
+  </figure>
+
+  <section id="exercises">
+  <h2><span class="sec">9.4 · book pp. 130–131 · PDF pp. 130–131</span>Suggested experiments</h2>
+  <p>The book’s companion code in <code>code/rejection_sampling/</code> runs a complete GSM8K pipeline: generate rollouts, score them with a reward model, select a training subset, fine-tune, and evaluate exact-match accuracy. Its four configs come in matched pairs, each reward-based rule against a random rule with the same budget, so that one can ask whether the reward model helps at all. I ran all four experiments on one RTX 5080 shared with other jobs, from the repository at commit <code>b0926fd</code>, with <code>checks/ch09_box_rs.py</code> calling the repository’s own functions. <b>Reduced size:</b> 500 training prompts instead of 1,000, <code>top_k</code> 500 instead of 1,000 (the same one-in-eight share), Qwen3-0.6B for the trained policy instead of Qwen3-1.7B, and Skywork-Reward-V2-Qwen3-1.7B as the reward model instead of AceMath-7B-RM, which needs 15 GB in bfloat16 and did not fit beside the other jobs. Everything else is the configs’ own: 8 completions per prompt at temperature 0.8, top-<i>p</i> 0.95, top-<i>k</i> 20, 512 new tokens, learning rate 5 × 10<sup>−6</sup>, 2 epochs, 200 test questions decoded greedily.</p>
+
+  <article class="ex" id="ex1">
+    <h3><span class="num">Experiment 1</span>Build the rollout cache once<span class="where">book p. 130 · PDF p. 130</span></h3>
+    <p class="q">Run the preprocessing step once to generate and score completions for the shared GSM8K slice. Later training configs reuse the cache as long as the generation and scoring settings do not change.</p>
+    <p>What to watch: how long stages 1 and 2 take compared with everything else, and what the cache holds. The picture is the cache key: every field below is hashed into the file name, so changing any of them regenerates, while changing the selection rule does not.</p>
+    <figure class="widget wide"><figcaption><b>Picture</b>What the cache depends on</figcaption>
+      <div class="tablewrap"><table class="data prose">
+        <thead><tr><th>In the hash (a change regenerates)</th><th>Not in the hash (reuses the cache)</th></tr></thead>
+        <tbody>
+          <tr><td style="white-space:normal">policy <code>model_name</code>, <code>reward_model_name</code></td><td><code>selection.strategy</code>, <code>selection.top_k</code></td></tr>
+          <tr><td style="white-space:normal">dataset name, subset, split, <code>max_train_samples</code></td><td>learning rate, epochs, batch sizes</td></tr>
+          <tr><td style="white-space:normal"><code>num_completions_per_prompt</code>, <code>temperature</code>, <code>top_p</code>, <code>top_k</code>, <code>min_p</code>, <code>max_new_tokens</code>, <code>seed</code></td><td>evaluation settings</td></tr>
+        </tbody>
+      </table></div>
+      <p class="src">From <code>cache_key</code> in <code>rejection_sampling/utils.py</code>. Each line of the cache is one prompt: its question, gold answer, <i>N</i> completions and <i>N</i> rewards.</p>
+    </figure>
+    <details class="answer"><summary>Show the answer</summary><div id="ans1">
+      <p><b>The run.</b> <code>preprocess.run</code> with the reduced config generated 8 completions for each of 500 GSM8K training questions with Qwen3-0.6B and scored all 4,000 with the reward model: 1,334 seconds (22 minutes) on one RTX 5080 shared with other jobs, almost all of it generation. The cache is one JSON line per prompt, 500 lines. The repository’s own log line reads <code>decidable_fraction: 270/500 = 0.540</code>.</p>
+      <div class="tablewrap"><table class="data">
+        <thead><tr><th>What the cache holds</th><th>Measured</th></tr></thead>
+        <tbody>
+          <tr><td>completions whose final answer matches the gold answer</td><td>2,437 of 4,000 (60.9%)</td></tr>
+          <tr><td>prompts with all 8 right / all 8 wrong / a mix</td><td>31.6% / 14.4% / 54.0%</td></tr>
+          <tr><td>prompts with at least one right answer (pass@8)</td><td>85.6%</td></tr>
+          <tr><td>completions that use <code>\boxed{}</code> as the system prompt asks</td><td>94.2%</td></tr>
+          <tr><td>mean reward score, right / wrong</td><td>11.3 / 5.4</td></tr>
+          <tr><td>within a prompt, a right completion outscores a wrong one</td><td>88.7% of 3,057 such pairs</td></tr>
+        </tbody>
+      </table></div>
+      <p><b>What it shows.</b> Only the 54% of prompts with mixed results give any selection rule something to do: on the 32% where every sample is right, and the 14% where every sample is wrong, all rules keep a completion of the same correctness. On the mixed ones the reward model, which never saw the gold answers, puts a right answer above a wrong one 89% of the time. Two things the cache key does not protect against: correctness here is the repository’s <code>extract_gsm8k_answer</code> (last <code>\boxed{}</code>, else last number), and the reward model is a general preference model rather than the math model the config names, so these numbers describe this pairing only.</p>
+      <p class="src">Script: <code>checks/ch09_box_rs.py rollouts</code>; analysis <code>checks/ch09_rs_analysis.py</code>; logs <code>data/ch09-rs-2026-11-29.txt</code> and the raw per-rollout scores in <code>data/ch09-box-rollouts-0.6b.json</code>.</p>
+      <figure class="widget wide" id="c-ex1"><figcaption><b>Measured</b>Reward-model scores of the 4,000 rollouts, split by whether the final answer is right</figcaption></figure>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex2">
+    <h3><span class="num">Experiment 2</span>Reward selection against random controls<span class="where">book p. 131 · PDF p. 131</span></h3>
+    <p class="q">Train the four configs <code>top_per_prompt</code>, <code>random_per_prompt</code>, <code>top_k_overall</code> and <code>random_k_overall</code>, and read the results in matched pairs. If a reward-selected run does not beat its random baseline, the reward model or the sampled completions give no useful signal on that slice.</p>
+    <p>What to watch: test accuracy of each run, and, because 200 questions is a small test, the size of the difference between paired runs compared with its standard error. The picture is <a href="#w-toy">the toy figure in 9.1.3</a>: a random control should leave the model where it was, and selection should move it only as far as the reward model is right.</p>
+    <details class="answer"><summary>Show the answer</summary><div id="ans2">
+      <p><b>The runs.</b> Each config fine-tunes Qwen3-0.6B on 500 pairs selected from the Experiment 1 cache (2 epochs, 8 pairs per step, learning rate 5 × 10<sup>−6</sup>) and decodes the same 200 GSM8K test questions greedily. I ran the four configs twice: once exactly as the repository does it, with Adam on bfloat16 weights, and once with float32 weights during training (cast to bfloat16 for evaluation), for the reason in the note below. The untrained model scores 66.5% (133 of 200).</p>
+      <div class="tablewrap"><table class="data">
+        <thead><tr><th>Config</th><th>Pairs correct</th><th>Prompts</th><th>Test, bf16 (shipped)</th><th>Test, fp32</th></tr></thead>
+        <tbody>
+          <tr><td><code>top_per_prompt</code></td><td>77.4%</td><td>500</td><td>64.0%</td><td>57.5%</td></tr>
+          <tr><td><code>random_per_prompt</code></td><td>61.6%</td><td>500</td><td>64.5%</td><td>62.0%</td></tr>
+          <tr><td>top − random</td><td>+15.8</td><td></td><td>−0.5 ± 2.4</td><td>−4.5 ± 3.1</td></tr>
+          <tr><td><code>top_k_overall</code></td><td>97.6%</td><td>166</td><td>64.0%</td><td>62.0%</td></tr>
+          <tr><td><code>random_k_overall</code></td><td>62.2%</td><td>326</td><td>60.5%</td><td>63.5%</td></tr>
+          <tr><td>top − random</td><td>+35.4</td><td></td><td>+3.5 ± 3.0</td><td>−1.5 ± 3.6</td></tr>
+        </tbody>
+      </table></div>
+      <p class="src">Differences are in percentage points; test differences are paired question by question, ± one standard error.</p>
+      <p><b>What it shows.</b> The reward model did its part: it raised the share of correct training completions by 16 points (per prompt) and 35 points (top-<i>K</i>) over the matched random rules. None of that reached the test set. All four paired differences are within 1.5 standard errors of zero, so by the book’s own criterion this slice gives no evidence that reward selection helps, and the bf16 pattern (top-<i>K</i> ahead, per-prompt tied) is the same one the repository’s README reports and calls slice noise. Every fine-tuned model scored below the untrained one, by 2 to 6 points in bf16 and 3 to 9 in fp32; the two largest drops, fp32 <code>top_per_prompt</code> (−9.0 ± 3.3) and bf16 <code>random_k_overall</code> (−6.0 ± 2.8), are more than two standard errors from zero. Likely reasons, not isolated here: Qwen3-0.6B has already been through heavy post-training on math, so 500 of its own temperature-0.8 samples are not better data than what it learned from, and two epochs on them pull its greedy answers toward its sampled ones. With 200 test questions a 3-point difference is one standard error; resolving the effects the configs are built to detect would take the full 1,319-question test set and several seeds.</p>
+      <div class="note trap"><span class="tag">The bfloat16 trap</span><p>In the shipped bf16 runs only 4.8% of the weights changed at all during training, and the mean change was 1.7 × 10<sup>−6</sup>, because Adam’s steps of about 5 × 10<sup>−6</sup> are below half the spacing of bfloat16 numbers for any weight larger than about 0.002 (prediction: 5–10% can move; <code>checks/ch09_bf16.py</code> measures 7.5% on a random matrix). With float32 weights 32% of the evaluated bfloat16 weights changed, by 13 times as much on average. So the shipped configs barely train; differences between their runs are mostly evaluation noise. Anyone repeating this experiment should keep float32 master weights: load the model in float32 and compute in bfloat16 under autocast, which is what Hugging Face’s <code>Trainer</code> does when given a float32 model and <code>bf16=True</code>.</p></div>
+      <p class="src">Script: <code>checks/ch09_box_rs.py train bf16</code> and <code>train fp32</code>; per-question results in <code>data/ch09-box-train.json</code>; analysis <code>data/ch09-rs-2026-11-29.txt</code>. One seed per config.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex3">
+    <h3><span class="num">Experiment 3</span>Vary how much choice the reward model gets<span class="where">book p. 131 · PDF p. 131</span></h3>
+    <p class="q">Change <code>num_completions_per_prompt</code>, <code>temperature</code>, <code>top_p</code> and <code>selection.top_k</code>. More completions can improve the best available sample, but only if the reward model can separate good answers from bad.</p>
+    <p>What to watch: as <i>N</i> grows, the chance that some completion is correct (the ceiling) and the chance that the reward model’s pick is correct (what selection actually delivers). The picture is the <a href="#w-choice">figure in 9.2</a>: predict where the measured pick will sit between “random” and “oracle”.</p>
+    <details class="answer"><summary>Show the answer</summary><div id="ans3">
+      <p><b>Completions per prompt.</b> No new generation is needed: for <i>N</i> = 1, 2, 4 the analysis averages exactly over every subset of size <i>N</i> of the 8 cached samples of each prompt, which is what a run with that <i>N</i> would see in expectation.</p>
+      <figure class="widget wide" id="c-ex3"><figcaption><b>Measured</b>How often the kept completion is correct, against the number of completions per prompt</figcaption></figure>
+      <div class="tablewrap"><table class="data">
+        <thead><tr><th>Qwen3-0.6B, T = 0.8</th><th><i>N</i> = 1</th><th>2</th><th>4</th><th>8</th></tr></thead>
+        <tbody>
+          <tr><td>top reward-model score is correct</td><td>60.9%</td><td>69.4%</td><td>75.0%</td><td>77.4%</td></tr>
+          <tr><td>some sample is correct (the ceiling)</td><td>60.9%</td><td>71.8%</td><td>79.9%</td><td>85.6%</td></tr>
+          <tr><td>share of the possible gain captured</td><td>—</td><td>78%</td><td>74%</td><td>67%</td></tr>
+        </tbody>
+      </table></div>
+      <p>Each doubling of <i>N</i> buys less: +8.5, +5.6, +2.4 points. The ceiling keeps rising faster than the pick, so the reward model captures a shrinking share of what more samples make available: with more candidates there are more plausible wrong answers for it to prefer. That is the book’s caveat, measured: more completions help only as far as the reward model separates good from bad. The shape is the one the Gaussian model of Section 9.2 predicts, concave in log <i>N</i>.</p>
+      <p><b>Temperature.</b> A second cache at temperature 1.0 (200 prompts, the first 200 of the same 500, otherwise identical) against the same prompts at 0.8, compared prompt by prompt: the top-scored sample is correct equally often (80.0% both, difference +0.0 ± 2.1 points), the ceiling pass@8 is 2.0 ± 2.0 points higher at 1.0, and single samples are 0.9 ± 1.2 points less often right. All three differences are inside the noise of 200 prompts. Switch the chart to the second view to see the two temperatures side by side.</p>
+      <p><b><code>selection.top_k</code>.</b> Top-<i>K</i> overall on the same cache: <i>K</i> = 125 keeps 97.6% correct pairs from 54 prompts, <i>K</i> = 500 keeps 97.6% from 166, <i>K</i> = 1,000 keeps 94.6% from 266, and <i>K</i> = 2,000 keeps 88.6% from 406. A larger <i>K</i> buys prompt coverage with correctness.</p>
+      <p class="src">Not run: a different <code>top_p</code>, and a cache with more than 8 samples per prompt. Log: <code>data/ch09-rs-2026-11-29.txt</code>.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex4">
+    <h3><span class="num">Experiment 4</span>A smaller policy model<span class="where">book p. 131 · PDF p. 131</span></h3>
+    <p class="q">Set <code>model_name</code> to a smaller compatible instruct model, reduce <code>max_train_samples</code>, and rerun the matched pairs. The run is cheaper, and it shows whether rejection sampling rescues weak generations or only selects among good ones.</p>
+    <p>What to watch: for each policy size, the share of prompts whose 8 samples are mixed (some right, some wrong). Selection can only matter there. On prompts where nearly every sample is wrong, a rescue means the reward model finds the rare right one. The picture is <a href="#s-select">Scene 3</a>: watch which prompt the top-overall rule leaves with nothing, and ask which prompts that will be for a weak model.</p>
+    <details class="answer"><summary>Show the answer</summary><div id="ans4">
+      <p><b>What was run.</b> The configs’ policy is Qwen3-1.7B, so here the “smaller model” is Qwen3-0.6B, the one Experiments 1–3 already used. I generated and scored the same 500 prompts × 8 with Qwen3-1.7B as well (28 minutes against 22). Training the 1.7B model was not possible beside the other jobs on a 16 GB card, so this answer compares the two sizes at the selection stage, which is where the question “rescue or select?” is decided.</p>
+      <div class="tablewrap"><table class="data">
+        <thead><tr><th>500 prompts × 8, T = 0.8</th><th>0.6B</th><th>1.7B</th></tr></thead>
+        <tbody>
+          <tr><td>a random completion is correct</td><td>60.9%</td><td>83.9%</td></tr>
+          <tr><td>top-scored of 8 is correct</td><td>77.4%</td><td>90.4%</td></tr>
+          <tr><td>gain from selection (points)</td><td>+16.5 ± 1.3</td><td>+6.5 ± 0.9</td></tr>
+          <tr><td>prompts with mixed samples</td><td>54.0%</td><td>27.6%</td></tr>
+          <tr><td>hard prompts (1–2 of 8 right)</td><td>70</td><td>21</td></tr>
+          <tr><td>on those, top score is right (random)</td><td>58.6% (18.4%)</td><td>42.9% (19.6%)</td></tr>
+          <tr><td>top-500 overall: correct, prompts</td><td>97.6%, 166</td><td>98.2%, 129</td></tr>
+        </tbody>
+      </table></div>
+      <p><b>What it shows.</b> The weaker model gives selection more to do. Half its prompts are mixed, against a quarter for Qwen3-1.7B, and keeping the top score raises the share of correct training data by 16.5 points against 6.5. On its hardest prompts, where only one or two of eight samples are right, the reward model finds a right one 59% of the time where a random pick would manage 18%: that is rescue in the book’s sense, real but partial. For the larger model most prompts are already all-right, and rejection sampling mostly selects among good answers. Top-<i>K</i> overall goes the other way from what helps a weak model: with Qwen3-0.6B it puts all 500 training pairs on 166 prompts, the easy ones, and drops the hard prompts where selection worked hardest.</p>
+      <p class="src">Not measured: whether SFT on the selected 1.7B data changes its test accuracy. Log: <code>data/ch09-rs-2026-11-29.txt</code>; raw scores <code>data/ch09-box-rollouts-1.7b.json</code>.</p>
+      <figure class="widget wide" id="c-ex4"><figcaption><b>Measured</b>Selection-stage numbers for two policy sizes, 500 prompts × 8 each</figcaption></figure>
+    </div></details>
+  </article>
+</section>
+
+<footer class="end">
+  <p>Companion to Chapter 9 of Nathan Lambert, <i>Reinforcement Learning from Human Feedback</i> (web edition of 11 November 2026; print edition Manning, 2026). The text paraphrases the book; eqs. (124)–(140) and the p. 129 listing are reproduced for the scenes. Measurements: <code>checks/ch09_selection.py</code> (numpy 2.0.0), <code>checks/ch09_box_rs.py</code> with the book’s companion code at commit <code>b0926fd</code> (PyTorch 2.14.1, transformers 5.24.1, one RTX 5080), analysed by <code>checks/ch09_rs_analysis.py</code>; examples: <code>code/ch09_examples.py</code> (PyTorch and transformers via uv); 2026-11-29.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/ch09-data.js"></script>
+<script src="assets/ch09.js"></script>
+<script src="assets/ch09-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

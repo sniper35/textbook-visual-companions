@@ -1,0 +1,47 @@
+[A] n=60, sigma=0.5: E MSE(ls) vs oracle + sigma^2 M/n within 4.5 s.e. for M = 1..16; best M = 7 (E MSE 0.0362); M=6: oracle 0.0130, measured 0.0382 +- 0.0001, predicted 0.0380
+[A] 95% quantile of the excess / (sigma^2 (M + log 20)/n): M=1: 0.98, M=4: 1.36, M=7: 1.40, M=10: 1.41, M=13: 1.40, M=16: 1.38
+[A] one sample, M=4: MSE(ls) 0.07362 = oracle 0.03755 + |ls - oracle|^2/n 0.03607 (residual 6.2e-17, cross term 2.4e-17)
+[A] M=16 on the same 60 points: condition number 5.6 (Legendre), 2.1e+11 (monomials); largest coefficient 1.03 and 6.7e+08; fitted vectors differ by at most 1.9e-07
+[B] ORT check max|Phi^T Phi/n - I| = 6.0e-14; FFT vs direct coefficients 1.1e-14; noise sd of y_j 0.01562 (sigma/sqrt n = 0.01562)
+[B] taus: universal 0.0582, BIC (3.5) alpha=1/3 0.3375, Lasso (3.6) delta=0.05 0.3970
+[B]   at tau_univ: hard (BIC) MSE 0.00894 +- 0.00006, kept 8.0;  soft (Lasso) MSE 0.03362 +- 0.00011, kept 8.0
+[B]   at tau_bic: hard (BIC) MSE 0.23712 +- 0.00127, kept 3.5;  soft (Lasso) MSE 0.62966 +- 0.00043, kept 3.5
+[B]   at tau_lasso: hard (BIC) MSE 0.36137 +- 0.00177, kept 2.6;  soft (Lasso) MSE 0.76033 +- 0.00043, kept 2.6
+[B] hard thresholding: Monte Carlo against the exact Gaussian risk at all 41 taus, largest gap 1.72 s.e.
+[B] best tau on the grid: hard 0.0605 (MSE 0.00884), soft 0.0317 (MSE 0.01684); ideal risk 0.00507
+[B] Theorem 3.4 bracket inf_k (2 tail_k + sigma^2 k log(eM)/n) = 0.02501 at k = 9; measured C = E MSE / bracket: book tau 9.48, universal tau 0.36
+[B] exact soft-threshold risk against Monte Carlo: largest gap 1.86 s.e.; soft beats hard below tau = 0.0428, hard beats soft above; best risks / ideal risk: hard 1.74, soft 3.32, log(eM) = 7.93
+[C] Maurey, n=100, M=200 Rademacher dictionary, |theta|_1 = 1: k: exact E err / bound R^2/k / top-2k / OMP(2k)
+[C]   k=  1: 0.68996 (MC 0.69145 +- 0.00774) / 1.0000 / 0.01117 / 1.11e-02
+[C]   k=  2: 0.29334 (MC 0.29179 +- 0.00331) / 0.5000 / 0.00563 / 5.18e-03
+[C]   k=  3: 0.17316 (MC 0.17402 +- 0.00189) / 0.3333 / 0.00289 / 2.61e-03
+[C]   k=  5: 0.08681 (MC 0.08735 +- 0.00088) / 0.2000 / 0.00135 / 1.10e-03
+[C]   k=  8: 0.04502 (MC 0.04436 +- 0.00042) / 0.1250 / 0.00077 / 4.89e-04
+[C]   k= 12: 0.02502 (MC 0.02474 +- 0.00022) / 0.0833 / 0.00040 / 2.37e-04
+[C]   k= 20: 0.01154 (MC 0.01128 +- 0.00009) / 0.0500 / 0.00023 / 5.01e-05
+[C]   k= 30: 0.00602 (MC 0.00598 +- 0.00005) / 0.0333 / 0.00009 / 5.30e-06
+[C]   k= 50: 0.00247 (MC 0.00245 +- 0.00002) / 0.0200 / 0.00003 / 6.21e-32
+[C]   k= 80: 0.00096 (MC 0.00096 +- 0.00001) / 0.0125 / 0.00001 / 1.20e-31
+[C] 200 equal columns, theta_j = 1/M: keeping the 10 largest leaves MSE 0.9025, above Maurey's bound 1/5 = 0.20
+[3.3] weak l_q tails: q=0.5, k=2: 6.73e-02 <= 7.60e-02 <= 1.23e-01; q=0.5, k=5: 5.81e-03 <= 6.22e-03 <= 7.61e-03; q=0.5, k=10: 7.83e-04 <= 8.13e-04 <= 9.02e-04; q=0.5, k=20: 9.37e-05 <= 9.58e-05 <= 1.01e-04; q=0.5, k=50: 4.34e-06 <= 4.39e-06 <= 4.50e-06; q=0.8, k=2: 2.16e+00 <= 2.23e+00 <= 2.64e+00; q=0.8, k=5: 4.71e-01 <= 4.79e-01 <= 5.19e-01; q=0.8, k=10: 1.32e-01 <= 1.34e-01 <= 1.41e-01; q=0.8, k=20: 3.30e-02 <= 3.34e-02 <= 3.43e-02; q=0.8, k=50: 3.80e-03 <= 3.83e-03 <= 3.88e-03
+[3.7] sigma=1, n=400, M=1000: |theta|_1=0.05: kbar 0.4, min 0.0223 at k=1, slow 0.0070; |theta|_1=0.3: kbar 2.1, min 0.0845 at k=2, slow 0.0422; |theta|_1=1.0: kbar 7.1, min 0.2812 at k=7, slow 0.1406; |theta|_1=3.0: kbar 21.3, min 0.8437 at k=21, slow 0.4218; |theta|_1=30.0: kbar 213.4, min 8.4362 at k=213, slow 4.2181
+[3.7] kbar <= 1: one draw with R = sigma sqrt(log(eM)/n) keeps E MSE within MSE(theta') + sigma |theta'|_1 sqrt(log(eM)/n) for kbar = 0.02, 0.2, 0.7, 1
+[3.2] n=100, M=200, sigma=0.5, tau = sigma sqrt(2 log(2M/delta)/n) = 0.2376 with delta = 1/M: event |Phi^T eps|_inf <= n tau held in 400/400 samples; on it MSE(lasso) <= MSE(phi_theta) + 4 tau |theta|_1 held for every candidate, smallest margin 0.4744
+[D1] Theorem 3.11 for f = exp(sin 2 pi x): beta=1: int (f^(b))^2 = 31.397913, pi^2b sum a^2 theta^2 = 31.397913 (rel 1.1e-16); beta=2: int (f^(b))^2 = 2044.858026, pi^2b sum a^2 theta^2 = 2044.858026 (rel 1.1e-16); beta=3: int (f^(b))^2 = 232441.604609, pi^2b sum a^2 theta^2 = 232441.604609 (rel 1.3e-16); Parseval residual 4.4e-16
+[D2] best k-term squared error, k = 4, 8, 16, 32: f Haar 0.03055, 0.00729, 0.00103, 0.00025; f trigonometric 0.10595, 0.05506, 0.02378, 0.01067; periodic near-step Haar 0.07582, 0.01943, 0.00554, 0.00115; trigonometric 3.9e-04, 4.5e-08, 9.7e-15, 0.0e+00
+[D2] Problem 3.4: Haar system (1 and psi_jk, j <= 5, 64 functions) max|G - I| = 2.2e-16; trigonometric phi_1..phi_201 on 4096 points max|G - I| = 1.5e-14
+[D2] Haar approximation of f_A (mean on 2^J cells), L2 error: J=0: 1.1376, J=1: 0.1280, J=2: 0.0782, J=3: 0.0248, J=4: 0.0062, J=5: 0.0016, J=6: 0.0004
+[D3] Lemma 3.13 n=32: regular M=31 max|G-I| = 2.0e-15; regular M=32 G_32,32 = 2.000; random design max|G-I| = 0.533
+[3.5] f_1, sup|S_400 - S_N| <= sqrt2 sum_{N<j<=400} |theta_j| <= Cauchy-Schwarz: N=5: 0.2908 <= 0.9367; N=10: 0.1637 <= 0.5934; N=20: 0.0783 <= 0.3657; N=50: 0.0301 <= 0.1800; N=100: 0.0188 <= 0.0942
+[D] f_beta on the design by inverse FFT against the direct sum: max gap 1.3e-15
+[D5] n=512, beta=1, sigma=0.5: best M = 12 (E err 0.00830); theorem's M = ceil(n^(1/3)) = 8 (E err 0.00987); MC agrees within 5 s.e. at 8 values of M
+[D6] beta=1: fitted slope -0.699 +- 0.001 (exact formula, same fit: -0.698; theory -0.667; over the last four n -0.698); E err * n^(2b/(2b+1)) from 0.678 to 0.477
+[D6] beta=2: fitted slope -0.798 +- 0.002 (exact formula, same fit: -0.796; theory -0.800; over the last four n -0.794); E err * n^(2b/(2b+1)) from 0.423 to 0.407
+[D6] beta=1: unweighted slope of bias + variance over the same n: -0.697; without the log factor -0.635; n = 2^20..2^40 -0.685, n = 2^40..2^50 -0.677 (theory -0.667); direction changes of the rescaled error 6, 0 when M is not rounded up
+[D6] beta=2: unweighted slope of bias + variance over the same n: -0.793; without the log factor -0.723; n = 2^20..2^40 -0.811, n = 2^40..2^50 -0.808 (theory -0.800); direction changes of the rescaled error 8, 5 when M is not rounded up
+[D7] truth beta=1: at n=1048576: known-beta projection 4.63e-05, wrong-beta 1.30e-03, hard tau_u 1.47e-04, soft tau_u 4.25e-04, hard book tau 1.03e-03, soft book tau 4.78e-03; slopes over n = 2^10..2^20: known -0.699, wrong -0.426, hard -0.639, soft -0.608, hard_book -0.655, soft_book -0.586
+[D7] truth beta=1: ratios to the known-beta projection at n=1048576: hard 3.18, wrong beta 28.01, (log n)^0.667 = 5.77; slope of (log n/n)^0.667 over n = 2^10..2^20: -0.601; hard below wrong-beta by 3 s.e. at n = [128, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072, 262144, 524288, 1048576], above by 3 s.e. at n = [64]
+[D7] truth beta=2: at n=1048576: known-beta projection 6.42e-06, wrong-beta 2.43e-05, hard tau_u 1.98e-05, soft tau_u 7.91e-05, hard book tau 1.44e-04, soft book tau 1.23e-03; slopes over n = 2^10..2^20: known -0.801, wrong -0.673, hard -0.761, soft -0.690, hard_book -0.754, soft_book -0.625
+[D7] truth beta=2: ratios to the known-beta projection at n=1048576: hard 3.08, wrong beta 3.79, (log n)^0.800 = 8.19; slope of (log n/n)^0.800 over n = 2^10..2^20: -0.721; hard below wrong-beta by 3 s.e. at n = [524288, 1048576], above by 3 s.e. at n = [64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768]
+[D7] one sample n=1024, beta=1: hard thresholding at tau_u = 0.0582 keeps j = [2, 3, 4, 5, 6]
+[env] numpy 2.5.5, scipy 1.18.1, scikit-learn 1.9.1

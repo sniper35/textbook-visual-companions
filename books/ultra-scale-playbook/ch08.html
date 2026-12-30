@@ -1,0 +1,694 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>Ch 8 · Mixed precision training: FP16, BF16, and FP8 pretraining · The Ultra-Scale Playbook</title>
+  <meta name="claude:viewport-fit-sides" content="cover">
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+  <link rel="stylesheet" href="../../engine/companion.css">
+  <style>
+    .widget .row label { min-width: 0; }
+    .widget .row label > span { white-space: nowrap; }
+    .widget .row input[type="range"] { width: auto; min-width: 88px; max-width: 150px; flex: 1; }
+    .seg button.on, .btn-row button.on { background: var(--blue); border-color: var(--blue); color: #04222b; font-weight: 600; }
+  </style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>Ultra-Scale</b> · Ch 8</a>
+  <nav aria-label="Sections">
+    <a href="#s1"><span>8.1</span>Float Formats</a>
+    <a href="#s2"><span>8.2</span>FP16 &amp; BF16</a>
+    <a href="#s3"><span>8.3</span>FP8 Pretraining</a>
+    <a href="#s4"><span>8.4</span>4D Conclusion</a>
+    <a href="#since">Since the book</a>
+    <a href="#recap">Recap</a>
+    <a href="#selfchecks">Self-checks</a>
+  </nav>
+</div></div>
+
+<main id="top">
+  <header class="hero">
+    <p class="eyebrow">Tazi et al. · The Ultra-Scale Playbook (Hugging Face, 2025) · Ch 8 · tiles 50–54</p>
+    <h1>Mixed precision training: FP16, BF16, and FP8 pretraining</h1>
+    <p class="lede">Even after overlapping every collective and fusing every memory-bound kernel, training speed hits the raw FLOP ceiling of the GPU’s Tensor Cores. Mixed precision breaks through that ceiling by running matrix multiplications in 16-bit or 8-bit floating point while selectively preserving 32-bit master copies and accumulators so small gradient updates never vanish into rounding noise.</p>
+    <p class="thesis">
+      <i>D</i><sub><span class="c-q">fp32</span></sub> =
+      <i>A</i><sub><span class="c-t">low</span></sub> · <i>B</i><sub><span class="c-q">low</span></sub> + <i>C</i><sub><span class="c-q">fp32</span></sub>,
+      &nbsp;&nbsp;
+      <i>w</i><sub><span class="c-q">fp32</span></sub> ← <i>w</i><sub><span class="c-q">fp32</span></sub> − <i>η</i> · <span class="c-h"><i>g</i></span><sub>fp32</sub>,
+      &nbsp;&nbsp;
+      <i>N</i><sub>GPUs</sub> = <span class="c-e">TP</span> × <span class="c-pi">CP</span> × <span class="c-pi">PP</span> × <span class="c-n">DP</span>
+      <small>Fast low-precision GEMMs double throughput at each halving of bit width, but stability hinges on keeping master weights and inner-product accumulation in FP32 and matching FP8 quantization tiles to outlier geometry.</small>
+    </p>
+    <p>Colour key kept across every scene and widget: <span class="c-q">parameters, weights, exponents, and forward compute are blue</span>, <span class="c-h">gradients and backward compute are orange</span>, <span class="c-u">optimizer states, weight gradients, and BF16 ranges are purple</span>, <span class="c-t">activations, mantissas, and E5M2 tensors are teal</span>, <span class="c-r">subnormal zones and collectives are gold</span>, <span class="c-n">safe normal windows, blockwise FP8, FP32 promotion, and DP/FSDP fit are green</span>, <span class="c-bad">sign bits, swamping cutoffs, overflow/underflow, and WGMMA drift are red</span>, <span class="c-e">TP shards and FP16 tracks are pink</span>, and <span class="c-pi">CP sequence chunks and PP stages are maroon</span>.</p>
+    <ol class="roadmap">
+      <li><a href="#s1"><span class="n">8.1</span><span>Floating-point representations: bit layouts, exponent bias, dynamic range, subnormals, and ULP resolution<small>Tiles 50–51 · Scenes 1–2 · Explore 1 · Listing 1</small></span></a></li>
+      <li><a href="#s2"><span class="n">8.2</span><span>FP16 and BF16 mixed-precision training: FP32 master weights, swamping, dynamic loss scaling, and accumulation<small>Tile 51 · Scenes 3–4 · Listing 2</small></span></a></li>
+      <li><a href="#s3"><span class="n">8.3</span><span>FP8 pretraining recipes: Transformer Engine, FP8-LM O3, DeepSeek-V3 1×128 / 128×128 tiling, WGMMA promotion, and Nanotron<small>Tiles 51–53 · Scenes 5–8 · Explore 2 · Listing 3</small></span></a></li>
+      <li><a href="#s4"><span class="n">8.4</span><span>Conclusion and Llama-3 405B 4D parallelism mesh across 16,384 H100s (8K to 128K context transition)<small>Tiles 53–54 · Scene 9 · Listing 4</small></span></a></li>
+      <li><a href="#selfchecks"><span class="n">SC</span><span>Three companion self-checks with folded worked answers<small>Playbook has no printed exercises</small></span></a></li>
+    </ol>
+  </header>
+
+  <section id="s1">
+    <h2><span class="sec">8.1 · tiles 50–51</span>Floating-point representations, dynamic range, and resolution</h2>
+    <p>Unlike kernel fusion or FlashAttention from Chapter 7, mixed precision requires almost no change to model architecture yet cuts memory traffic and multiplies Tensor Core throughput across every linear layer. To understand when lower precision succeeds and when training silently collapses, we must inspect the exact bit fields of PyTorch’s five floating-point formats: <strong>FP32</strong>, <strong>FP16</strong>, <strong>BF16</strong>, <strong>FP8 E4M3FN</strong>, and <strong>FP8 E5M2</strong>.</p>
+    <p>Every binary floating-point number divides its <i>B</i> bits into three fields: 1 sign bit <i>s</i>, <i>e</i> biased exponent bits <i>E</i> (controlling magnitude with bias <i>b</i> = 2<sup><i>e</i>−1</sup> − 1), and <i>m</i> mantissa bits <i>M</i> (controlling relative precision). For any normal exponent 1 ≤ <i>E</i> &lt; <i>E</i><sub>max</sub>, the decoded value uses an implicit leading 1:</p>
+    <p class="eq"><i>x</i> = (−1)<sup><i>s</i></sup> × <span class="fr"><span>2<sup><i>m</i></sup> + <i>M</i></span><span>2<sup><i>m</i></sup></span></span> × 2<sup><i>E</i> − <i>b</i></sup></p>
+    <p>When <i>E</i> = 0 and <i>M</i> &gt; 0, the number becomes a <em>subnormal</em> (implicit leading 0 with fixed exponent 1 − <i>b</i>), allowing gradual underflow toward zero at the cost of losing one bit of mantissa precision per factor of two. When all exponent bits are 1 (<i>E</i> = 2<sup><i>e</i></sup> − 1), standard IEEE-754 formats (FP32, FP16, BF16, and FP8 E5M2) reserve <i>M</i> = 0 for ±∞ and <i>M</i> ≠ 0 for NaN. By contrast, Open Compute Project (OCP) <strong>FP8 E4M3FN</strong> ("finite, no infinity") sacrifices ±∞ completely so that <i>E</i> = 15, <i>M</i> ∈ {0, …, 6} remain valid finite numbers up to (1 + 6/8) × 2<sup>15−7</sup> = <strong>448</strong>, reserving only <i>S</i>.1111.111 for NaN.</p>
+
+    <figure id="s-fp-bits" class="wide">
+      <figcaption><b>Scene 1</b>Bit-field anatomy of FP32 (1/8/23), FP16 (1/5/10), BF16 (1/8/7), FP8 E4M3FN (1/4/3), and FP8 E5M2 (1/5/2), including E4M3FN’s reclaimed finite top binade up to 448</figcaption>
+    </figure>
+
+    <h3>No free lunch: exponent range versus [1, 2] ULP spacing</h3>
+    <p>Shrinking a number from 32 bits to 16 or 8 bits forces a direct trade-off between exponent bits (dynamic range) and mantissa bits (resolution). <strong>BF16</strong> ("brain float", introduced by Google Brain) keeps all 8 exponent bits of FP32 and simply truncates the lower 16 mantissa bits, preserving FP32’s 77-decade normal range (1.18 × 10<sup>−38</sup> to 3.39 × 10<sup>38</sup>) while widening machine epsilon <i>ε</i> = 2<sup>−<i>m</i></sup> to 2<sup>−7</sup> = 7.8125 × 10<sup>−3</sup> (8× coarser than FP16’s 2<sup>−10</sup>). At 8 bits, the trade-off splits into two specialized formats: <strong>E4M3FN</strong> packs 3 mantissa bits (7 strictly interior values in (1, 2), spacing 0.125) for forward weights and activations, while <strong>E5M2</strong> matches FP16’s 5-bit exponent (up to 57,344) with only 2 mantissa bits (3 strictly interior values in (1, 2): 1.25, 1.50, 1.75) to survive wide backward gradient ranges. That split is the hybrid used by Transformer Engine and FP8-LM, not a necessity: DeepSeek-V3 uses E4M3 for every tensor, gradients included, and relies on its small scaling tiles for range (technical report, Section 3.3.2).</p>
+
+    <figure id="s-range-ulp" class="wide">
+      <figcaption><b>Scene 2</b>Log10 dynamic-range spans (solid normal bars plus dashed subnormal tails) paired with exact representable values and machine epsilon spacing on [1, 2]</figcaption>
+    </figure>
+
+    <div class="tablewrap mid">
+      <table class="data">
+        <thead>
+          <tr>
+            <th>Format</th>
+            <th>Layout (S/E/M)</th>
+            <th>Bias</th>
+            <th>Max finite</th>
+            <th>Min normal</th>
+            <th>Min subnormal</th>
+            <th>Epsilon (2<sup>−<i>m</i></sup>)</th>
+            <th>Values in (1, 2)</th>
+            <th>Inf / NaN codes</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td><code>float32</code></td><td>1 / 8 / 23</td><td>127</td><td>3.4028 × 10<sup>38</sup></td><td>1.1755 × 10<sup>−38</sup></td><td>1.4013 × 10<sup>−45</sup></td><td>1.1921 × 10<sup>−7</sup></td><td>8,388,607</td><td>2 / 16,777,214</td></tr>
+          <tr><td><code>float16</code></td><td>1 / 5 / 10</td><td>15</td><td>65,504</td><td>6.1035 × 10<sup>−5</sup></td><td>5.9605 × 10<sup>−8</sup></td><td>9.7656 × 10<sup>−4</sup></td><td>1,023</td><td>2 / 2,046</td></tr>
+          <tr><td><code>bfloat16</code></td><td>1 / 8 / 7</td><td>127</td><td>3.3895 × 10<sup>38</sup></td><td>1.1755 × 10<sup>−38</sup></td><td>9.1835 × 10<sup>−41</sup></td><td>7.8125 × 10<sup>−3</sup></td><td>127</td><td>2 / 254</td></tr>
+          <tr><td><code>float8_e4m3fn</code></td><td>1 / 4 / 3</td><td>7</td><td>448</td><td>1.5625 × 10<sup>−2</sup></td><td>1.9531 × 10<sup>−3</sup></td><td>0.125</td><td>7</td><td>0 / 2</td></tr>
+          <tr><td><code>float8_e5m2</code></td><td>1 / 5 / 2</td><td>15</td><td>57,344</td><td>6.1035 × 10<sup>−5</sup></td><td>1.5259 × 10<sup>−5</sup></td><td>0.25</td><td>3</td><td>2 / 6</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <aside class="note book">
+      <b>Verified source slips on tiles 50–51</b>
+      Checking the original tile PNGs against exact IEEE-754 / OCP bit enumeration (<code>checks/ch08_checks.py</code>, Check 1) reveals four minor printing slips to keep straight. First, tile 51 prints <code>1.19<sup>−7</sup></code> for FP32 epsilon near 1.0; literally 1.19<sup>−7</sup> = 0.2959, whereas actual FP32 epsilon is 2<sup>−23</sup> ≈ <strong>1.1921 × 10<sup>−7</sup></strong>. Second, tile 51 calls epsilon "the first representable number after 1.00"; strictly, the first representable number above 1.0 is 1 + <i>ε</i>, and machine epsilon <i>ε</i> = ulp(1.0) = 2<sup>−<i>m</i></sup> is the spacing between them. Third, tile 51’s range paragraph prints <code>e5e2</code> instead of <code>e5m2</code>, and tile 50’s hand-drawn FP32 bit diagram draws 22 mantissa digits (<code>1101010011001100101001</code>) above a brace labeled <code>23 bits</code>. Fourth, tile 51 states E4M3 represents 7 numbers and E5M2 represents 3 numbers on the interval 1–2; those counts refer specifically to the strictly open interior (1, 2), which contains 2<sup><i>m</i></sup> − 1 values (excluding the endpoints 1.0 and 2.0).
+    </aside>
+
+    <figure id="w-fp-inspector" class="widget wide">
+      <figcaption><b>Explore 1</b>Interactive IEEE-754 / OCP Floating-Point Bit Inspector, ULP Ruler, and Swamping / Loss-Scaling Explorer: click any bit to toggle it live and test update magnitude against half-ULP</figcaption>
+    </figure>
+
+    <h3>Implementation example: exact IEEE-754 and OCP FP8 bit-level codec</h3>
+    <p>The listing below implements an exact bit-level specification and decoder for all five PyTorch floating-point formats without relying on hardware float instructions. In <code>checks/ch08_checks.py</code> (Check 1, executed locally on Apple M3 Max arm64 CPU with PyTorch 2.15.0), we exhaustively decoded every single bit pattern of FP8 E4M3FN (256 codes), FP8 E5M2 (256 codes), FP16 (65,536 codes), and BF16 (65,536 codes), confirming bit-for-bit equality against PyTorch’s native unsigned-integer tensor views (<code>view(torch.float8_e4m3fn)</code>, <code>view(torch.bfloat16)</code>, etc.) and exact analytical parity against <code>torch.finfo</code> and <code>np.finfo</code> for FP32 (log: <code>data/ch08-checks-2026-12-20.txt</code>).</p>
+    <p class="listing-cap"><b>Listing 1</b><code>books/ultra-scale-playbook/code/ch08_examples.py</code> (region <code>fp_formats_codec</code>)</p>
+    <pre class="listing" data-lang="py" data-src="code/ch08_examples.py#fp_formats_codec">@dataclass(frozen=True)
+class FloatFormat:
+    """Exact bit-field specification for IEEE-754 and OCP FP8 binary floats."""
+    name: str
+    ebits: int
+    mbits: int
+    has_inf: bool = True  # False for OCP float8_e4m3fn (only all-1s is NaN)
+
+    @property
+    def total_bits(self) -&gt; int:
+        return 1 + self.ebits + self.mbits
+
+    @property
+    def bias(self) -&gt; int:
+        return (1 &lt;&lt; (self.ebits - 1)) - 1
+
+    @property
+    def eps(self) -&gt; float:
+        return 2.0 ** (-self.mbits)
+
+    @property
+    def min_normal(self) -&gt; float:
+        return 2.0 ** (1 - self.bias)
+
+    @property
+    def min_subnormal(self) -&gt; float:
+        return 2.0 ** (1 - self.bias - self.mbits)
+
+    @property
+    def max_finite(self) -&gt; float:
+        if self.has_inf:
+            max_exp = (1 &lt;&lt; self.ebits) - 2 - self.bias
+            max_frac = 2.0 - 2.0 ** (-self.mbits)
+        else:
+            # OCP E4M3FN: E=15, M=0..6 are finite; only E=15, M=7 is NaN.
+            max_exp = (1 &lt;&lt; self.ebits) - 1 - self.bias
+            max_frac = 2.0 - 2.0 ** (1 - self.mbits)
+        return max_frac * (2.0 ** max_exp)
+
+
+def decode_float_bits(code: int, fmt: FloatFormat) -&gt; float:
+    """Decode an unsigned integer bit pattern into its exact IEEE/OCP float value."""
+    sign_bit = (code &gt;&gt; (fmt.ebits + fmt.mbits)) &amp; 1
+    exp_mask = (1 &lt;&lt; fmt.ebits) - 1
+    man_mask = (1 &lt;&lt; fmt.mbits) - 1
+    exp_bits = (code &gt;&gt; fmt.mbits) &amp; exp_mask
+    man_bits = code &amp; man_mask
+    sign = -1.0 if sign_bit else 1.0
+
+    if exp_bits == exp_mask:
+        if fmt.has_inf:
+            return sign * math.inf if man_bits == 0 else math.nan
+        if man_bits == man_mask:
+            return math.nan
+        # E4M3FN finite top binade: E = 15, M = 0..6 -&gt; (1 + M/8) * 2^(15 - 7)
+        return sign * (1.0 + man_bits * (2.0 ** -fmt.mbits)) * (2.0 ** (exp_bits - fmt.bias))
+    if exp_bits == 0:
+        return sign * (man_bits * (2.0 ** -fmt.mbits)) * (2.0 ** (1 - fmt.bias))
+    return sign * (1.0 + man_bits * (2.0 ** -fmt.mbits)) * (2.0 ** (exp_bits - fmt.bias))
+
+
+FORMATS: Dict[str, FloatFormat] = {
+    "FP32": FloatFormat("FP32", ebits=8, mbits=23, has_inf=True),
+    "FP16": FloatFormat("FP16", ebits=5, mbits=10, has_inf=True),
+    "BF16": FloatFormat("BF16", ebits=8, mbits=7, has_inf=True),
+    "E4M3": FloatFormat("FP8 E4M3FN", ebits=4, mbits=3, has_inf=False),
+    "E5M2": FloatFormat("FP8 E5M2", ebits=5, mbits=2, has_inf=True),
+}</pre>
+    <p>In real training frameworks, the engineering subtlety is rarely decoding individual scalars, which hardware casts handle in a single instruction, but remembering that every format’s spacing ulp(<i>x</i>) = 2<sup>⌊log<sub>2</sub>|<i>x</i>|⌋ − <i>m</i></sup> grows proportionally with |<i>x</i>|. Once a weight or accumulator grows large relative to an incoming increment, rounding discards the increment silently unless higher-precision storage intervenes.</p>
+  </section>
+
+  <section id="s2">
+    <h2><span class="sec">8.2 · tile 51</span>FP16 and BF16 mixed-precision training</h2>
+    <p>Naively casting every tensor and optimizer buffer to FP16 or BF16 causes loss divergence or complete training stagnation. Following Micikevicius et al. (2018), mixed-precision 16-bit training matches FP32 convergence by combining three targeted safeguards while still executing heavy forward and backward GEMMs in 16-bit.</p>
+    <p><strong>1. FP32 master weights (preventing weight-update swamping).</strong> Under round-to-nearest-even arithmetic at an interior binade value <i>w</i>, adding an update <i>Δw</i> = −<i>ηg</i> produces zero movement whenever |<i>Δw</i>| &lt; ½ ulp(<i>w</i>) (at an exact power-of-two binade boundary <i>w</i> = 2<sup><i>k</i></sup>, the downward neighbor into [2<sup><i>k</i>−1</sup>, 2<sup><i>k</i></sup>) sits only half as far away, so downward steps require exceeding ¼ ulp<sub>+</sub>(<i>w</i>) while upward steps require exceeding ½ ulp<sub>+</sub>(<i>w</i>)). At interior <i>w</i> = 1.25 in BF16 (binade [1, 2)), ulp<sub>bf16</sub>(1.25) = 2<sup>−7</sup> = 0.0078125, so any update smaller than half-ULP (<strong>0.00390625</strong>) rounds straight back to 1.25. Notice an often-overlooked consequence: because BF16 has only 7 mantissa bits versus FP16’s 10 bits, BF16 suffers <strong>8× worse swamping</strong> than FP16 and strictly requires FP32 master weights. Keeping an FP32 copy of weights and Adam moments accumulates tiny steps faithfully across iterations until they cross the half-ULP boundary and advance the 16-bit compute weight.</p>
+
+    <figure id="s-swamping-master" class="wide">
+      <figcaption><b>Scene 3</b>Weight-update swamping on a zoomed BF16 ULP ruler (w_0 = 1.25, lr · g = 0.0030 &lt; 0.003906) and measured 250-step PyTorch convergence comparing pure BF16 against FP32 master weights</figcaption>
+    </figure>
+
+    <p><strong>2. Dynamic loss scaling (needed in FP16, eliminated in BF16).</strong> During backpropagation many gradients are far smaller than 1. Values from 10<sup>−8</sup> to 10<sup>−5</sup> lie below FP16’s minimum normal value (6.10 × 10<sup>−5</sup>) and the smallest of them near or below its minimum subnormal (5.96 × 10<sup>−8</sup>). Scaling the scalar loss by <i>S</i> (for example <i>S</i> = 1,024) before calling <code>backward()</code> multiplies every chain-rule gradient by <i>S</i>, shifting the distribution right by log<sub>10</sub>(<i>S</i>) ≈ +3.01 decades into FP16’s normal window. Before gradient clipping and the optimizer step, gradients are cast to FP32 and unscaled by 1/<i>S</i>. Dynamic loss scaling (<code>torch.amp.GradScaler</code>) grows <i>S</i> periodically during clean intervals and immediately skips the optimizer step and halves <i>S</i> if any scaled gradient overflows 65,504 into Inf or NaN. Because BF16 retains all 8 FP32 exponent bits (minimum normal 1.18 × 10<sup>−38</sup>), it eliminates loss scaling completely.</p>
+
+    <figure id="s-loss-scaling" class="wide">
+      <figcaption><b>Scene 4</b>100,000 synthetic log-normal gradients cast to FP16 and BF16 in PyTorch: 80.5% FP16 subnormal/zero loss at S = 1, rescue to 95.9% normal at S = 1,024, overflow backoff on spikes, and BF16’s unscaled immunity</figcaption>
+    </figure>
+
+    <p><strong>3. FP32 accumulation inside Tensor Cores and reductions.</strong> Summing thousands of 16-bit products inside a matrix multiplication (<i>D</i><sub>fp32</sub> = <i>A</i><sub>16</sub> <i>B</i><sub>16</sub> + <i>C</i><sub>fp32</sub>) or computing softmax/LayerNorm statistics in 16-bit rapidly accumulates rounding error and risks overflow. Hardware Tensor Cores therefore accumulate partial products in FP32 and cast only the final tile output back to FP16 or BF16. Putting all pieces together recovers the exact static memory accounting introduced in Chapters 1 and 2: 2 bytes for 16-bit active weights, 2 bytes for 16-bit gradients, 4 bytes for FP32 master weights, and 8 bytes for FP32 Adam moments (<i>m</i> and <i>v</i>), totaling <strong>16Ψ bytes</strong> (or <strong>20Ψ bytes</strong> when keeping an extra 4Ψ FP32 gradient accumulation buffer across micro-batches).</p>
+
+    <aside class="note box">
+      <b>Local PyTorch verification (Apple M3 Max arm64 CPU, <code>checks/ch08_checks.py</code>)</b>
+      On the 250-step quadratic objective <i>L</i>(<i>w</i>) = ½(<i>w</i> − 0.5)<sup>2</sup> starting at <i>w</i><sub>0</sub> = 1.25 with <i>η</i> = 0.004 (Check 2), pure BF16 remains frozen at <i>w</i> = <strong>1.25000</strong> (loss <strong>0.28125</strong>) for all 250 steps, while BF16 compute with FP32 master weights reaches <i>w</i> = <strong>0.77537</strong> (loss <strong>0.03738</strong>), tracking the analytical decay <i>w</i><sub>250</sub> = 0.77536. On 100,000 synthetic log-normal gradients, whose center 10<sup>−5.2</sup> is our choice and not a measurement of a model (Check 3), unscaled FP16 (<i>S</i> = 1) flushes <strong>2.20%</strong> to zero and degrades <strong>78.28%</strong> to subnormals; scaling by <i>S</i> = 1,024 lifts <strong>95.91%</strong> into FP16 normal range with <strong>0.00%</strong> zeroed, <strong>0.000%</strong> overflow, and <strong>0.0200%</strong> relative error. Unscaled BF16 (<i>S</i> = 1) keeps <strong>0.00%</strong> zeroed and <strong>0.00%</strong> overflow with <strong>0.1526%</strong> relative error (log: <code>data/ch08-checks-2026-12-20.txt</code>).
+    </aside>
+
+    <h3>Implementation example: BF16 swamping and FP16 dynamic loss scaling</h3>
+    <p>The two routines below reproduce both failure modes directly in PyTorch CPU tensors. Running <code>code/ch08_examples.py</code> verifies zero movement over 200 pure-BF16 steps starting from interior weight <i>w</i><sub>0</sub> = 1.5 when <i>ηg</i> = 0.001 &lt; 0.00390625, exact convergence with FP32 master weights (1.299991 vs 1.300000 exact), FP16 flush-to-zero underflow of 2.0 × 10<sup>−8</sup> at <i>S</i> = 1 rescued into FP16’s subnormal band at <i>S</i> = 1,024 (2.048 × 10<sup>−5</sup> &lt; 6.1035 × 10<sup>−5</sup> min normal, 0.117% relative error; entering full normal range once <i>S</i> ≥ 4,096), and automatic overflow backoff to <i>S</i> = 512 on a 100.0 gradient spike (log: <code>data/ch08-examples-2026-12-20.txt</code>).</p>
+    <p class="listing-cap"><b>Listing 2</b><code>books/ultra-scale-playbook/code/ch08_examples.py</code> (region <code>mixed_precision_step</code>)</p>
+    <pre class="listing" data-lang="py" data-src="code/ch08_examples.py#mixed_precision_step">def run_swamping_demo(
+    steps: int = 200,
+    w_init: float = 1.5,
+    lr: float = 1e-3,
+    grad_val: float = 1.0,
+) -&gt; Dict[str, float]:
+    """Compare pure BF16 SGD against BF16 compute with FP32 master weights.
+
+    At interior weight w = 1.5 (binade [1, 2)), both upward and downward neighbors lie
+    exactly ulp_bf16(1.5) = 2^-7 = 0.0078125 away, so any update |lr * g| &lt; 0.00390625
+    rounds straight back to 1.5 under round-to-nearest-even. (At an exact power-of-two
+    boundary like w = 1.0 or 2.0, the downward neighbor is half as far, so the downward
+    swamping cutoff is ulp_+(w) / 4 rather than ulp_+(w) / 2.)
+    """
+    w_bf16 = torch.tensor([w_init], dtype=torch.bfloat16)
+    w_master = torch.tensor([w_init], dtype=torch.float32)
+    step_delta = lr * grad_val
+
+    for _ in range(steps):
+        # Naive pure-BF16 update: w - (lr * grad) rounded immediately in BF16.
+        g_bf16 = torch.tensor([grad_val], dtype=torch.bfloat16)
+        w_bf16 = (w_bf16 - torch.tensor([lr], dtype=torch.bfloat16) * g_bf16).to(torch.bfloat16)
+
+        # Mixed precision: compute grad from BF16 copy, apply update to FP32 master.
+        w_copy = w_master.to(torch.bfloat16)
+        _ = w_copy  # used in forward/backward pass
+        w_master = w_master - lr * float(g_bf16.item())
+
+    exact_target = w_init - steps * step_delta
+    return {
+        "w_init": w_init,
+        "step_delta": step_delta,
+        "bf16_half_ulp": 0.5 * (2.0 ** -7),
+        "bf16_final": float(w_bf16.item()),
+        "master_final": float(w_master.item()),
+        "master_bf16_cast": float(w_master.to(torch.bfloat16).item()),
+        "exact_target": exact_target,
+    }
+
+
+def run_fp16_loss_scaling_demo(
+    loss_scale: float = 1024.0,
+    true_grad: float = 2.0e-8,
+    spike_grad: float = 100.0,
+) -&gt; Dict[str, float]:
+    """Demonstrate FP16 gradient underflow at S=1, rescue at S=1024, and overflow backoff."""
+    # Unscaled FP16: 2.0e-8 &lt; 0.5 * min_subnormal(FP16) = 2.98e-8 -&gt; flushes to 0.0.
+    g_unscaled_fp16 = torch.tensor([true_grad], dtype=torch.float16).item()
+
+    # Scaled FP16: S * true_grad = 2.048e-5 (rescued from zero into FP16 subnormal band;
+    # enters full FP16 normal range &gt;= 6.1035e-5 once S &gt;= 4,096).
+    g_scaled_fp16 = torch.tensor([true_grad * loss_scale], dtype=torch.float16)
+    is_finite_nonzero = bool(
+        torch.isfinite(g_scaled_fp16).all().item() and (g_scaled_fp16 != 0).all().item()
+    )
+    is_normal = bool((g_scaled_fp16.abs().to(torch.float32) &gt;= FORMATS["FP16"].min_normal).all().item())
+    g_recovered = float(g_scaled_fp16.to(torch.float32).item()) / loss_scale
+
+    # Overflow event: spike_grad * S = 102,400 &gt; 65,504 -&gt; Inf in FP16 -&gt; skip &amp; halve S.
+    g_spike_fp16 = torch.tensor([spike_grad * loss_scale], dtype=torch.float16)
+    spike_overflow = not bool(torch.isfinite(g_spike_fp16).all().item())
+    next_scale = loss_scale * 0.5 if spike_overflow else loss_scale
+
+    # BF16 at S = 1: 8 exponent bits (min normal 1.18e-38) preserve 2.0e-8 with zero scaling.
+    g_bf16_unscaled = float(torch.tensor([true_grad], dtype=torch.bfloat16).item())
+
+    return {
+        "true_grad": true_grad,
+        "fp16_unscaled": g_unscaled_fp16,
+        "fp16_scaled_recovered": g_recovered,
+        "fp16_scaled_rel_err": abs(g_recovered - true_grad) / true_grad,
+        "fp16_scaled_nonzero": float(is_finite_nonzero),
+        "fp16_scaled_is_normal": float(is_normal),
+        "spike_overflow": float(spike_overflow),
+        "backoff_scale": next_scale,
+        "bf16_unscaled": g_bf16_unscaled,
+        "bf16_rel_err": abs(g_bf16_unscaled - true_grad) / true_grad,
+    }</pre>
+    <p>In distributed training, the practical snag with FP16 dynamic loss scaling is global synchronization: no rank may update its master weights while another skips. Plain data parallelism gets this for free, because the gradient <code>AllReduce</code> spreads any Inf or NaN to every replica. Ranks that hold different pieces of the model (FSDP, tensor or pipeline parallelism) must additionally reduce their local Inf/NaN flags before stepping. BF16 needs neither the flags nor the scale, one reason it became the usual choice when FP8 is not enabled.</p>
+  </section>
+
+  <section id="s3">
+    <h2><span class="sec">8.3 · tiles 51–53</span>FP8 pretraining: scaling granularity, WGMMA drift, and memory recipes</h2>
+    <p>Playbook tile 51 notes that NVIDIA’s H100 achieves twice the theoretical GEMM FLOP/s in FP8 compared to BF16; NVIDIA’s H100 SXM specifications list 3,958 TFLOP/s in FP8 and 1,979 in BF16 with sparsity, so the dense Tensor Core ceilings are half of that, <strong>1,979 TFLOP/s</strong> in FP8 versus <strong>989 TFLOP/s</strong> in BF16 (and 495 TFLOP/s in TF32, from memory, not checked), a <strong>2.001×</strong> (~2.00×) peak compute ratio. Yet as the playbook’s tile-52 loss curves demonstrate, dropping from 16 bits to 8 bits turns numerical stability into the primary engineering challenge: naive FP8 pretraining diverges sharply within the first few thousand steps, and instability intensifies as learning rates rise for a fixed model size (Wortsman et al., 2023).</p>
+    <p><strong>DeepSeek-V3</strong> reported the first widely documented frontier-scale FP8 pretraining recipe, analyzing every matrix multiplication inside a <code>Linear</code> layer separately (playbook tile 52, Figure 6). All three heavy GEMMs run in FP8 with FP32 accumulation: forward propagation <strong>Fprop</strong> (<i>X</i><sub>fp8</sub> · <i>W</i><sub>fp8</sub><sup>T</sup> → <i>Y</i><sub>bf16</sub>), activation backward <strong>Dgrad</strong> (<i>dY</i><sub>fp8</sub> · <i>W</i><sub>fp8</sub> → <i>dX</i><sub>bf16</sub>), and weight backward <strong>Wgrad</strong> (<i>dY</i><sub>fp8</sub><sup>T</sup> · <i>X</i><sub>fp8</sub> → <i>dW</i><sub>fp32</sub>). The embedding, output head, MoE gating, normalization, and attention operators keep BF16 or FP32, as do master weights, weight gradients, and optimizer states. The report states that the relative loss error against a BF16 baseline stays below 0.25%.</p>
+
+    <figure id="s-fp8-divergence" class="wide">
+      <figcaption><b>Scene 5</b>H100 ~2.00× dense FP8 throughput gain (half of NVIDIA’s H100 SXM figures with sparsity), tile-52 FP8 stability gap, and DeepSeek-V3’s three-GEMM Linear mixed-precision dataflow (Fprop, Dgrad, Wgrad)</figcaption>
+    </figure>
+
+    <h3>Why per-tensor scaling breaks and how DeepSeek-V3 1×128 / 128×128 tiling fixes it</h3>
+    <p>Casting a tensor from BF16 to FP8 E4M3FN requires rescaling by <i>s</i> = amax / 448 so the largest element maps onto E4M3FN’s 448 ceiling. Because computing the exact current-step <code>amax</code> requires an extra HBM read pass, <strong>NVIDIA Transformer Engine</strong> popularized <em>delayed per-tensor scaling</em>: maintain a history buffer of recent maximums and quantize the current step using the previous step’s single scalar scale. Our paired 10-seed PyTorch <code>float8_e4m3fn</code> benchmarks (<code>checks/ch08_checks.py</code>, Check 4) expose two distinct failure regimes of per-tensor scaling:</p>
+    <ul>
+      <li><strong>Regime A (Delayed-scale clipping on step-to-step spikes):</strong> If two activation channels spike suddenly by 25× or 50× relative to the previous step, delayed per-tensor scaling saturates those spikes hard at 448 · <i>s</i><sub>prev</sub>, driving relative GEMM error from 3.73% up to <strong>63.64 ± 0.90%</strong> (25×) and <strong>84.47 ± 0.49%</strong> (50×). DeepSeek-V3’s online <code>1 × 128</code> activation / <code>128 × 128</code> weight scaling computes each tile’s exact scale immediately, holding error to <strong>3.28 ± 0.02%</strong> (19.39× lower) at 25× and <strong>3.06 ± 0.03%</strong> (<strong>27.64× lower</strong>) at 50×. Almost all of that gain comes from measuring the scale <em>online</em>: one online scale for the whole tensor already gives 3.74% at both spikes, because a 50× spread sits far inside E4M3’s range, and the tiles improve on it only 1.14× and 1.22×. Tiles earn their keep in the next regime.</li>
+      <li><strong>Regime B (Per-tensor dynamic-range exhaustion):</strong> Because E4M3FN is a floating-point format rather than uniform INT8, its 4 exponent bits actually protect a normal dynamic span of 448 / 2<sup>−6</sup> = <strong>28,672×</strong> before subnormals begin, and flush-to-zero hits at 448 / 2<sup>−10</sup> = <strong>458,752×</strong>. When an extreme attention-sink token or SwiGLU intermediate pushes intra-tensor spread to 250,000× or 500,000×, even <em>online</em> per-tensor scaling flushes <strong>41.5%</strong> to <strong>72.4%</strong> of normal-token activations to zero, driving normal-row GEMM error to <strong>31.55%</strong> and <strong>62.27%</strong>. Partitioning activations into <code>1 × 128</code> token-group tiles quarantines the outlier inside its single tile, keeping all unaffected normal rows flat at <strong>3.69 ± 0.01%</strong> (<strong>16.87× lower</strong> at 500,000×) with 0.0% zeroed entries.</li>
+    </ul>
+
+    <figure id="s-fp8-tiling" class="wide">
+      <figcaption><b>Scene 6</b>Delayed and online per-tensor FP8 scaling versus DeepSeek-V3 fine-grained 1×128 activation and 128×128 weight tile scaling, with paired 10-seed PyTorch float8_e4m3fn error curves and code</figcaption>
+    </figure>
+
+    <h3>Hopper WGMMA truncated-mantissa accumulation drift and periodic FP32 promotion</h3>
+    <p>Fine-grained tile scaling alone does not close the gap to BF16 on NVIDIA Hopper GPUs. The DeepSeek-V3 technical report (Sections 3.3 and 3.5.2) observes that Hopper’s FP8 <code>WGMMA</code> Tensor Core instruction keeps only about 14 bits while accumulating and truncates the rest, and that multiplying two random matrices with <i>K</i> = 4,096 gave a maximum relative error of nearly 2%. We model this by truncating the running sum to 13 stored mantissa bits (plus the implicit leading one) after every 32-element chunk. Truncation always pulls toward zero, so in the model the error grows linearly with <i>K</i>: 0.31% at <i>K</i> = 4,096 as a relative Frobenius norm. That is a different measure from the report’s maximum, and the model leaves out the truncation inside each chunk that the report also describes, so the two figures should not be compared. DeepSeek-V3 limits the drift by promoting partial sums from Tensor Core accumulators into full 23-bit FP32 CUDA-core registers every <i>N</i><sub><i>C</i></sub> = <strong>128</strong> elements (4 WGMMA chunks of 32), multiplying in the exact <code>1 × 128</code> and <code>128 × 128</code> tile scales right at each promotion boundary.</p>
+
+    <figure id="s-wgmma-drift" class="wide">
+      <figcaption><b>Scene 7</b>CPU model of Hopper FP8 WGMMA accumulation with 13 mantissa bits: drift growing linearly with K (128 to 8,192) versus DeepSeek-V3 periodic FP32 promotion every N_C = 128 elements (50.9× drift reduction at K = 8,192)</figcaption>
+    </figure>
+
+    <figure id="w-fp8-scaling" class="widget wide">
+      <figcaption><b>Explore 2</b>Interactive FP8 Quantization Granularity and WGMMA Drift Comparator: toggle delayed spikes versus wide-range outliers, switch E4M3FN vs E5M2, and sweep inner dimension K</figcaption>
+    </figure>
+
+    <h3>Comparing all six mixed-precision memory recipes (tiles 52–53)</h3>
+    <p>Beyond 2× GEMM FLOP/s, FP8 recipes differ dramatically in how aggressively they compress static parameter, gradient, and optimizer state memory. Moving from the 20-byte BF16 baseline down to FP8-LM O3’s 9 bytes/param trades increasing numerical fragility for up to 55% static HBM reduction:</p>
+
+    <div class="tablewrap mid">
+      <table class="data">
+        <thead>
+          <tr>
+            <th>Training recipe</th>
+            <th>GEMM</th>
+            <th>Master W</th>
+            <th>Acc grad</th>
+            <th>Model W</th>
+            <th>Grads</th>
+            <th>Optimizer (<i>m</i> + <i>v</i>)</th>
+            <th>Total B/param</th>
+            <th>Savings vs 20B</th>
+            <th>70B static</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td>BF16 + FP32 grad acc</td><td><code>bf16</code></td><td><code>fp32</code> (4)</td><td><code>fp32</code> (4)</td><td><code>bf16</code> (2)</td><td><code>bf16</code> (2)</td><td><code>fp32 + fp32</code> (8)</td><td><strong>20 B</strong></td><td>baseline</td><td>1,400 GB</td></tr>
+          <tr><td>BF16 (no FP32 acc)</td><td><code>bf16</code></td><td><code>fp32</code> (4)</td><td>n/a (0)</td><td><code>bf16</code> (2)</td><td><code>bf16</code> (2)</td><td><code>fp32 + fp32</code> (8)</td><td><strong>16 B</strong></td><td>−20%</td><td>1,120 GB</td></tr>
+          <tr><td>Transformer Engine</td><td><code>fp8</code></td><td>n/a (0)</td><td>n/a (0)</td><td><code>fp32</code> (4)</td><td><code>fp32</code> (4)</td><td><code>fp32 + fp32</code> (8)</td><td><strong>16 B</strong></td><td>−20%</td><td>1,120 GB</td></tr>
+          <tr><td>DeepSeek-V3 FP8</td><td><code>fp8</code></td><td><code>fp32</code> (4)</td><td><code>fp32</code> (4)</td><td><code>fp8</code> (1)</td><td><code>bf16</code> (2)</td><td><code>bf16 + bf16</code> (4)</td><td><strong>15 B</strong></td><td>−25%</td><td>1,050 GB</td></tr>
+          <tr><td>Nanotron FP8</td><td><code>fp8</code></td><td><code>bf16</code> (2)</td><td><code>fp32</code> (4)</td><td><code>fp8</code> (1)</td><td><code>fp8</code> (1)</td><td><code>fp8 + fp8</code> (2)</td><td><strong>10 B</strong></td><td>−50%</td><td>700 GB</td></tr>
+          <tr><td>FP8-LM O3</td><td><code>fp8</code></td><td><code>fp16</code> (2)</td><td><code>fp16</code> (2)</td><td><code>fp8</code> (1)</td><td><code>fp8</code> (1)</td><td><code>fp8 + fp16</code> (3)</td><td><strong>9 B</strong></td><td>−55%</td><td>630 GB</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <figure id="s-fp8-memory" class="wide">
+      <figcaption><b>Scene 8</b>Stacked static memory per parameter across all six playbook recipes (20 B down to 9 B) with verified 70B, 405B, and 671B decimal GB footprints</figcaption>
+    </figure>
+
+    <h3>Implementation example: blockwise FP8 E4M3FN GEMM and WGMMA FP32 promotion</h3>
+    <p>The listing below implements both per-tensor / delayed scaling and DeepSeek-V3’s <code>1 × 128</code> / <code>128 × 128</code> tile quantization in native PyTorch <code>torch.float8_e4m3fn</code>, plus a simple NumPy model (not a bit-exact one) of 13-bit-mantissa WGMMA accumulation versus periodic FP32 promotion every <i>N</i><sub><i>C</i></sub> = 128 elements. Locally on Apple M3 Max arm64 CPU (<code>checks/ch08_checks.py</code>, Checks 4–5), 10-seed paired benchmarks confirm <strong>19.39×</strong> lower GEMM error than delayed scaling at a 25× spike (3.74% against 3.28% when the per-tensor scale is also online), <strong>16.87×</strong> lower normal-row error at a 500,000× outlier, and <strong>25.6×</strong> (at <i>K</i> = 4,096) to <strong>50.9×</strong> (at <i>K</i> = 8,192) modeled WGMMA drift reduction via periodic FP32 promotion (log: <code>data/ch08-checks-2026-12-20.txt</code>). Nothing here was run on a Hopper GPU.</p>
+    <p class="listing-cap"><b>Listing 3</b><code>books/ultra-scale-playbook/code/ch08_examples.py</code> (region <code>fp8_blockwise_gemm</code>)</p>
+    <pre class="listing" data-lang="py" data-src="code/ch08_examples.py#fp8_blockwise_gemm">E4M3_MAX = 448.0
+
+
+def quantize_e4m3_tensor(x: torch.Tensor) -&gt; Tuple[torch.Tensor, torch.Tensor]:
+    """Per-tensor FP8 E4M3FN quantization (Transformer Engine style)."""
+    amax = x.abs().amax().clamp(min=1e-12)
+    scale = amax / E4M3_MAX
+    q = (x / scale).clamp(-E4M3_MAX, E4M3_MAX).to(torch.float8_e4m3fn)
+    return q, scale
+
+
+def quantize_e4m3_blockwise(
+    x: torch.Tensor, block_m: int, block_n: int
+) -&gt; Tuple[torch.Tensor, torch.Tensor]:
+    """DeepSeek-V3 fine-grained tile quantization (1x128 activations, 128x128 weights).
+
+    Shapes:
+      x:      (M, N) FP32 input tensor with M % block_m == 0 and N % block_n == 0
+      q:      (M, N) float8_e4m3fn quantized tensor
+      scales: (M // block_m, N // block_n) FP32 per-tile scale factors
+    """
+    m, n = x.shape
+    bm, bn = m // block_m, n // block_n
+    tiles = x.reshape(bm, block_m, bn, block_n)
+    amax = tiles.abs().amax(dim=(1, 3)).clamp(min=1e-12)   # (bm, bn)
+    scales = amax / E4M3_MAX
+    q_tiles = (tiles / scales[:, None, :, None]).clamp(-E4M3_MAX, E4M3_MAX).to(torch.float8_e4m3fn)
+    return q_tiles.reshape(m, n), scales
+
+
+def fp8_gemm_compare(
+    x: torch.Tensor,
+    w: torch.Tensor,
+    delayed_x_scale: float | None = None,
+    tile_k: int = 128,
+) -&gt; Dict[str, float]:
+    """Compare FP8 E4M3FN GEMM Y = X @ W^T across per-tensor, delayed, and DeepSeek-V3 tile scaling.
+
+    Shapes: x is (M, K), w is (N, K), output Y is (M, N).
+    When delayed_x_scale is provided, models Transformer Engine delayed scaling using
+    a previous step's amax (clipping sudden spikes at 448 * delayed_x_scale).
+    """
+    y_ref = x @ w.t()
+    ref_norm = float(torch.linalg.norm(y_ref).item())
+
+    # 1. Online per-tensor scaling (current step's global amax for all of X and all of W).
+    qx_t, sx_t = quantize_e4m3_tensor(x)
+    qw_t, sw_t = quantize_e4m3_tensor(w)
+    w_deq_t = qw_t.to(torch.float32) * sw_t
+    y_tensor = (qx_t.to(torch.float32) * sx_t) @ w_deq_t.t()
+    err_tensor = float(torch.linalg.norm(y_tensor - y_ref).item()) / ref_norm
+    zero_frac_tensor = float((qx_t.to(torch.float32) == 0.0).float().mean().item())
+
+    # Normal-row error (rows 1..M-1) reveals per-tensor underflow even when row 0 has an outlier.
+    norm_rows_ref = float(torch.linalg.norm(y_ref[1:]).item())
+    err_tensor_normal = float(torch.linalg.norm(y_tensor[1:] - y_ref[1:]).item()) / norm_rows_ref
+    zero_frac_normal = float((qx_t[1:].to(torch.float32) == 0.0).float().mean().item())
+
+    # 2. Delayed per-tensor scaling (uses previous step's scale, clipping new spikes).
+    sx_del = delayed_x_scale if delayed_x_scale is not None else float(sx_t.item())
+    qx_del = (x / sx_del).clamp(-E4M3_MAX, E4M3_MAX).to(torch.float8_e4m3fn)
+    y_delayed = (qx_del.to(torch.float32) * sx_del) @ w_deq_t.t()
+    err_delayed = float(torch.linalg.norm(y_delayed - y_ref).item()) / ref_norm
+
+    # 3. DeepSeek-V3 online blockwise scaling: 1x128 for X, 128x128 for W, FP32 accumulation.
+    qx_b, sx_b = quantize_e4m3_blockwise(x, 1, tile_k)
+    qw_b, sw_b = quantize_e4m3_blockwise(w, tile_k, tile_k)
+    x_deq = (qx_b.to(torch.float32).reshape(x.shape[0], -1, tile_k) * sx_b[:, :, None]).reshape_as(x)
+    w_deq = (
+        qw_b.to(torch.float32).reshape(w.shape[0] // tile_k, tile_k, w.shape[1] // tile_k, tile_k)
+        * sw_b[:, None, :, None]
+    ).reshape_as(w)
+    y_block = x_deq @ w_deq.t()
+    err_block = float(torch.linalg.norm(y_block - y_ref).item()) / ref_norm
+    err_block_normal = float(torch.linalg.norm(y_block[1:] - y_ref[1:]).item()) / norm_rows_ref
+    zero_frac_block = float((qx_b.to(torch.float32) == 0.0).float().mean().item())
+
+    return {
+        "rel_err_tensor": err_tensor,
+        "rel_err_tensor_normal": err_tensor_normal,
+        "rel_err_delayed": err_delayed,
+        "rel_err_block": err_block,
+        "rel_err_block_normal": err_block_normal,
+        "delayed_vs_block": err_delayed / max(err_block, 1e-12),
+        "tensor_normal_vs_block": err_tensor_normal / max(err_block_normal, 1e-12),
+        "zero_frac_tensor": zero_frac_tensor,
+        "zero_frac_normal": zero_frac_normal,
+        "zero_frac_block": zero_frac_block,
+    }
+
+
+def simulate_wgmma_promotion(
+    a: np.ndarray, b: np.ndarray, accum_mbits: int = 13, promote_nc: int = 128
+) -&gt; Dict[str, float]:
+    """Model Hopper FP8 WGMMA truncated-mantissa accumulation vs periodic FP32 promotion.
+
+    Hopper FP8 Tensor Core WGMMA accumulates internally with ~13 to 14 mantissa bits
+    (plus 8 exponent bits). Promoting partial sums into FP32 CUDA-core registers every
+    N_C = 128 elements (4 WGMMA chunks of 32) prevents systematic drift over large K.
+    """
+    k_dim = a.shape[1]
+    ref = (a.astype(np.float64) @ b.astype(np.float64).T).astype(np.float32)
+    ref_norm = float(np.linalg.norm(ref))
+
+    def trunc_mantissa(val: np.ndarray, keep_mbits: int) -&gt; np.ndarray:
+        """Truncate FP32 array to keep_mbits mantissa bits (23 - keep_mbits LSBs zeroed)."""
+        bits = val.astype(np.float32).view(np.uint32)
+        shift = 23 - keep_mbits
+        mask = np.uint32((0xFFFFFFFF &lt;&lt; shift) &amp; 0xFFFFFFFF)
+        return (bits &amp; mask).view(np.float32)
+
+    # Naive WGMMA: accumulate every chunk of 32 in truncated mantissa across entire K.
+    acc_naive = np.zeros((a.shape[0], b.shape[0]), dtype=np.float32)
+    for k0 in range(0, k_dim, 32):
+        partial = a[:, k0:k0 + 32] @ b[:, k0:k0 + 32].T
+        acc_naive = trunc_mantissa(acc_naive + partial, accum_mbits)
+
+    # DeepSeek-V3 promotion: reset TC accumulator and add into full FP32 register every N_C.
+    acc_fp32 = np.zeros((a.shape[0], b.shape[0]), dtype=np.float32)
+    for k0 in range(0, k_dim, promote_nc):
+        tc_acc = np.zeros((a.shape[0], b.shape[0]), dtype=np.float32)
+        for j in range(k0, min(k0 + promote_nc, k_dim), 32):
+            partial = a[:, j:j + 32] @ b[:, j:j + 32].T
+            tc_acc = trunc_mantissa(tc_acc + partial, accum_mbits)
+        acc_fp32 = (acc_fp32 + tc_acc).astype(np.float32)
+
+    err_naive = float(np.linalg.norm(acc_naive - ref)) / ref_norm
+    err_promoted = float(np.linalg.norm(acc_fp32 - ref)) / ref_norm
+    return {
+        "rel_err_naive": err_naive,
+        "rel_err_promoted": err_promoted,
+        "drift_reduction": err_naive / max(err_promoted, 1e-12),
+    }</pre>
+    <p>On real Hopper GPUs, the two extra costs of DeepSeek-V3’s recipe are handled differently. FP32 promotion is overlapped: one warpgroup promotes on the CUDA cores while another issues WGMMA. Online quantization is not free: the report says each 128 BF16 activations are read from HBM, quantized, written back as FP8, and read again for the multiplication, and it asks future chips to fuse the cast with the memory copy (Section 3.5.2).</p>
+  </section>
+
+  <section id="s4">
+    <h2><span class="sec">8.4 · tiles 53–54</span>Conclusion: reading Llama-3’s 4D parallelism mesh</h2>
+    <p>Every chapter of this playbook builds one layer of a unified cluster stack: single-GPU activation recomputation (Chapter 1), ZeRO / FSDP sharding (Chapter 2), intra-node Tensor and Sequence Parallelism (Chapter 3), Ring Attention Context Parallelism (Chapter 4), 1F1B and interleaved Pipeline Parallelism (Chapter 5), Expert Parallelism and 5D placement (Chapter 6), SRAM-tiled FlashAttention kernels (Chapter 7), and mixed-precision arithmetic (Chapter 8). On tile 53, the playbook closes by showing how cleanly you can now decode a frontier 4D parallelism diagram like <strong>Llama-3 405B</strong>.</p>
+    <p>In Llama-3’s 4D mesh, GPUs are indexed in order <code>[TP, CP, PP, DP]</code> from fastest intra-node interconnect innermost to outermost inter-node FSDP. Each GPU sits at coordinate [<i>D</i><sub>1</sub>, <i>D</i><sub>2</sub>, <i>D</i><sub>3</sub>, <i>D</i><sub>4</sub>] with linear rank:</p>
+    <p class="eq">rank = (((<i>D</i><sub>4</sub> · PP + <i>D</i><sub>3</sub>) · CP + <i>D</i><sub>2</sub>) · TP) + <i>D</i><sub>1</sub></p>
+    <p>In the playbook’s 16-GPU miniature (Figure 5, |TP| = |CP| = |PP| = |DP| = 2), <code>GPU 0 [0, 0, 0, 0]</code> communicates with <code>GPU 1</code> in TP, <code>GPU 2</code> in CP, <code>GPU 4</code> in PP, and <code>GPU 8</code> in DP/FSDP. Scaling that exact topology to <strong>16,384 H100 GPUs</strong> (2,048 8-GPU nodes) for Llama-3 405B (layer count <i>L</i> = 126 and hidden width <i>h</i> = 16,384 from Meta’s Llama 3 Herd of Models report, Grattafiori et al., 2024, cited in the playbook’s references) locks <code>TP = 8</code> inside every NVLink node and <code>PP = 16</code> across pipeline stages. As training transitions from 8K pretraining to 128K long-context extension at a constant 16M-token global batch size (16,777,216 tokens), <code>CP</code> scales 16× from 1 to 16 while <code>DP</code> shrinks 16× from 128 to 8, keeping total GPUs (16,384), local sequence per GPU (8,192), and gradient accumulation steps (<code>GAS = 16</code> at <code>mbs = 1</code>) completely invariant. Under the playbook’s <code>TP+SP</code> non-GLU selective activation model (34 · <i>L</i> · <i>s</i> · <i>h</i> / (<code>TP</code> · <code>CP</code>), tile 7) with every static byte sharded across the cluster (0.40 GB/GPU), uniform stage-average activations hold at 71.87 GB (72.27 GB total), and because 126 / 16 = 7.875 is non-integer, an 8-layer stage holds <strong>73.01 GB</strong> of activations (<strong>73.41 GB</strong> total, still fitting inside 80 GB HBM).</p>
+    <p>This is our model, not Meta’s memory budget. The report’s Table 4 lists only the 8K and 128K configurations for 16,384 GPUs; the 32K and 64K rows below are interpolations that keep the same invariants. The report also says the 8K run needed no activation checkpointing after tensors were freed proactively, and that its FSDP does not reshard the weights after the forward pass. Each GPU then keeps the BF16 weights of its tensor and pipeline slice, 2 × 405 / (8 × 16) = 6.33 GB, plus 14 × 405 / 16,384 = 0.35 GB of sharded gradients, master weights, and Adam states: 6.67 GB of static memory instead of 0.40 GB.</p>
+
+    <figure id="s-llama3-4d" class="wide">
+      <figcaption><b>Scene 9</b>Playbook Figure 5’s 16-GPU [2, 2, 2, 2] 4D parallelism hypercube transitioning to Llama-3 405B on 16,384 H100s from 8K pretraining (CP = 1, DP = 128) to 128K extension (CP = 16, DP = 8)</figcaption>
+    </figure>
+
+    <div class="tablewrap mid">
+      <table class="data">
+        <thead>
+          <tr>
+            <th>Llama-3 405B phase</th>
+            <th>Context <i>s</i></th>
+            <th>TP</th>
+            <th>CP</th>
+            <th>PP</th>
+            <th>DP</th>
+            <th>Total GPUs</th>
+            <th>Local seq (<i>s</i>/CP)</th>
+            <th>GAS (16M tok)</th>
+            <th>FSDP static</th>
+            <th>Act (selective)</th>
+            <th>Total HBM</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td>8K pretraining</td><td>8,192</td><td>8</td><td>1</td><td>16</td><td>128</td><td>16,384</td><td>8,192</td><td>16</td><td>0.40 GB</td><td>71.87 GB</td><td>72.27 GB</td></tr>
+          <tr><td>32K (our interpolation)</td><td>32,768</td><td>8</td><td>4</td><td>16</td><td>32</td><td>16,384</td><td>8,192</td><td>16</td><td>0.40 GB</td><td>71.87 GB</td><td>72.27 GB</td></tr>
+          <tr><td>64K (our interpolation)</td><td>65,536</td><td>8</td><td>8</td><td>16</td><td>16</td><td>16,384</td><td>8,192</td><td>16</td><td>0.40 GB</td><td>71.87 GB</td><td>72.27 GB</td></tr>
+          <tr><td>128K extension</td><td>131,072</td><td>8</td><td>16</td><td>16</td><td>8</td><td>16,384</td><td>8,192</td><td>16</td><td>0.40 GB</td><td>71.87 GB</td><td>72.27 GB</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3>Implementation example: 4D mesh rank mapping and process-group construction</h3>
+    <p>The small helper below maps any global rank into <code>[TP, CP, PP, DP]</code> coordinates and extracts its four orthogonal process groups, matching both Figure 5’s 16-GPU peers and Llama-3 405B’s 16,384-GPU context schedule in <code>checks/ch08_checks.py</code> (Check 7).</p>
+    <p class="listing-cap"><b>Listing 4</b><code>books/ultra-scale-playbook/code/ch08_examples.py</code> (region <code>llama3_4d_mesh</code>)</p>
+    <pre class="listing" data-lang="py" data-src="code/ch08_examples.py#llama3_4d_mesh">def rank_to_4d_coords(
+    rank: int, tp: int, cp: int, pp: int, dp: int
+) -&gt; Tuple[int, int, int, int]:
+    """Decode global GPU rank into Llama-3 4D mesh coordinates [TP, CP, PP, DP].
+
+    Axis order from innermost (fastest interconnect) to outermost: TP -&gt; CP -&gt; PP -&gt; DP.
+    """
+    assert 0 &lt;= rank &lt; tp * cp * pp * dp
+    tp_i = rank % tp
+    rem = rank // tp
+    cp_i = rem % cp
+    rem //= cp
+    pp_i = rem % pp
+    dp_i = rem // pp
+    return (tp_i, cp_i, pp_i, dp_i)
+
+
+def coords_to_rank(
+    tp_i: int, cp_i: int, pp_i: int, dp_i: int, tp: int, cp: int, pp: int
+) -&gt; int:
+    """Encode 4D coordinates [TP, CP, PP, DP] back into a global GPU rank."""
+    return (((dp_i * pp + pp_i) * cp + cp_i) * tp) + tp_i
+
+
+def peer_groups_4d(
+    rank: int, tp: int, cp: int, pp: int, dp: int
+) -&gt; Dict[str, List[int]]:
+    """Return the TP, CP, PP, and DP process-group peer ranks for a given GPU."""
+    ti, ci, pi, di = rank_to_4d_coords(rank, tp, cp, pp, dp)
+    return {
+        "TP": [coords_to_rank(t, ci, pi, di, tp, cp, pp) for t in range(tp)],
+        "CP": [coords_to_rank(ti, c, pi, di, tp, cp, pp) for c in range(cp)],
+        "PP": [coords_to_rank(ti, ci, p, di, tp, cp, pp) for p in range(pp)],
+        "DP": [coords_to_rank(ti, ci, pi, d, tp, cp, pp) for d in range(dp)],
+    }</pre>
+    <p>Tile 54 closes the playbook with three practical habits for turning these concepts into real systems expertise: read the landmark scaling papers closely, implement each parallelism or mixed-precision algorithm from scratch on a small testbed until its shapes and collectives click, and contribute bug fixes or kernels to open-source training frameworks such as <code>nanotron</code>, <code>Megatron-LM</code>, <code>DeepSpeed</code>, or <code>TorchTitan</code>.</p>
+  </section>
+
+  <section id="since">
+    <h2><span class="sec">Since the book</span>Low-precision pretraining since February 2025 (as of 2026-12-21)</h2>
+    <p>Tile 53 notes that FP8 pretraining was still maturing in early 2025 and points ahead to NVIDIA Blackwell’s announced FP4 support. Several developments around and after publication shape current low-precision stacks (works not opened directly during this pass are marked accordingly):</p>
+    <ul>
+      <li><strong>OCP Microscaling Formats (MXFP8 / NVFP4) and Blackwell FP4 training (OCP, 2023; NVIDIA Blackwell B200/GB200 recipes, 2025, from memory, not checked):</strong> Rather than storing one FP32 scale per 128 elements in software, Blackwell Tensor Cores add hardware-native block-scaled microscaling formats (such as 32-element MXFP8 and 16-element NVFP4 with shared E8M0 or E4M3 block exponents) that perform tile rescaling inside the matrix instruction itself, reducing software quantization overhead while pushing pretraining exploration down to 4 bits.</li>
+      <li><strong>Open-source DeepGEMM blockwise FP8 kernels (DeepSeek, Feb 2025 Open Source Week, from memory, not checked):</strong> DeepSeek released <code>DeepGEMM</code>, a compact JIT-compiled Hopper FP8 GEMM library implementing the exact <code>1 × 128</code> / <code>128 × 128</code> fine-grained scaling and two-level FP32 accumulation promotion analyzed in Section 8.3, making Hopper FP8 blockwise training reproducible outside proprietary stacks.</li>
+      <li><strong>PyTorch <code>torchao</code> Float8Training and rowwise/blockwise recipes (PyTorch team, 2024–2025, from memory, not checked):</strong> Cited on tile 52 as an emerging effort, <code>torchao</code> has expanded native <code>torch.compile</code>-compatible FP8 linear wrappers (combining delayed tensorwise, dynamic rowwise, and MXFP8 scaling) integrated directly into <code>TorchTitan</code> 4D/5D training recipes.</li>
+    </ul>
+  </section>
+
+  <section id="recap">
+    <h2><span class="sec">Recap</span>Five facts to carry forward</h2>
+    <ul>
+      <li><strong>Bit-budget trade-off:</strong> Exponent bits govern dynamic range (FP32 and BF16 span 10<sup>−38</sup> to 10<sup>38</sup>; FP16 and E5M2 span 6.10 × 10<sup>−5</sup> to 65,504 / 57,344; E4M3FN drops Inf to reach 448), while mantissa bits govern resolution (<i>ε</i> = 2<sup>−<i>m</i></sup>: 8,388,607 vs 1,023 vs 127 vs 7 vs 3 strictly interior points on (1, 2)).</li>
+      <li><strong>Swamping forces FP32 master weights even in BF16:</strong> Any update smaller than ½ ulp(<i>w</i>) vanishes under rounding; at <i>w</i> = 1.25, BF16’s ½ ulp = 0.00390625 freezes pure-BF16 SGD completely at loss 0.28125 over 250 steps, while FP32 master weights converge cleanly to 0.03738.</li>
+      <li><strong>Loss scaling rescues FP16 and vanishes in BF16:</strong> Multiplying loss by <i>S</i> = 1,024 lifts FP16 normal coverage of our synthetic gradients from 19.5% to 95.9% (0.00% underflow) while dynamic backoff guards against overflows above 65,504; BF16’s 8 exponent bits keep 100% of those gradients normal at <i>S</i> = 1.</li>
+      <li><strong>DeepSeek-V3 FP8 solves two distinct Hopper failure modes:</strong> Online <code>1 × 128</code> / <code>128 × 128</code> scaling avoids the clipping of delayed scales (84.47% error at a 50× spike against 3.06%, though one online per-tensor scale also reaches 3.74%), and its small tiles cut normal-row error under a 500,000× outlier 16.87× (62.27% to 3.69%), while periodic FP32 promotion every <i>N</i><sub><i>C</i></sub> = 128 elements cuts the drift of our 13-bit WGMMA model 50.9× at <i>K</i> = 8,192.</li>
+      <li><strong>Static memory and 4D mesh unification:</strong> Playbook mixed-precision recipes span 20 B/param (BF16 + FP32 acc) down to 15 B (DeepSeek-V3, −25%), 10 B (Nanotron, −50%), and 9 B (FP8-LM O3, −55%), while Llama-3 405B’s <code>[TP, CP, PP, DP]</code> mesh holds 16,384 GPUs, 8,192 local tokens/GPU, and our modeled 72.27 GB of HBM invariant from 8K to 128K context.</li>
+    </ul>
+  </section>
+
+  <section id="selfchecks">
+    <h2><span class="sec">Companion self-checks</span>Practice problems (the playbook has no end-of-chapter exercises)</h2>
+    <p>The Ultra-Scale Playbook has no printed end-of-chapter exercises. The three companion self-checks below test IEEE/OCP bit arithmetic and swamping thresholds, FP16 loss scaling and blockwise FP8 outlier boundaries, and Llama-3 4D mesh invariants from tiles 50–54; work each part by hand before opening the folded answer.</p>
+
+    <article class="ex" id="ex1">
+      <h3><span class="num">Self-check 1</span><span>ULP spacing, power-of-two swamping asymmetry at <i>w</i> = 2.0, and FP8 E4M3FN vs E5M2 ceilings</span><span class="where">Companion · tiles 50–51</span></h3>
+      <p class="q">Refer to <a href="#s-fp-bits">Scene 1</a>, <a href="#s-range-ulp">Scene 2</a>, <a href="#s-swamping-master">Scene 3</a>, and <a href="#w-fp-inspector">Explore 1</a>. (a) For a weight sitting at exact value <i>w</i> = 2.0 (binade boundary between [1, 2) and [2, 4)), compute both the upward spacing ulp<sub>+</sub>(2.0) and downward spacing ulp<sub>−</sub>(2.0) in BF16 (<i>m</i> = 7), FP16 (<i>m</i> = 10), and FP32 (<i>m</i> = 23). (b) Assuming pure-precision SGD updates fl(<i>w</i> − <i>ηg</i>) (no FP32 master copy) with learning rate <i>η</i> = 3 × 10<sup>−4</sup> and round-to-nearest-even arithmetic, compute the exact minimum gradient magnitude |<i>g</i>|<sub>min</sub> required to move <i>w</i> = 2.0 in <em>both</em> directions: upward (<i>g</i> &lt; 0) and downward (<i>g</i> &gt; 0), in BF16, FP16, and FP32, and explain what happens to gradients with |<i>g</i>| between 10<sup>−3</sup> and 10<sup>−1</sup>. (c) Derive from exact bit encodings why OCP FP8 E4M3FN has maximum finite value 448 while IEEE-style FP8 E5M2 has maximum finite value 57,344, and compute their exact ceiling ratio.</p>
+      <details class="answer">
+        <summary>Show the worked answer</summary>
+        <div>
+          <p><strong>Setup and hypotheses.</strong> We assume IEEE-754 binary floating-point representation with round-to-nearest-even rounding and pure-precision SGD updates <i>w</i><sub>new</sub> = fl(<i>w</i> − <i>ηg</i>) without stochastic rounding or FP32 master accumulation. At an exact power-of-two binade boundary <i>w</i> = 2<sup><i>k</i></sup> (mantissa bits all 0, even LSB), the upper neighbor in [2<sup><i>k</i></sup>, 2<sup><i>k</i>+1</sup>) sits at distance ulp<sub>+</sub>(<i>w</i>) = 2<sup><i>k</i>−<i>m</i></sup> while the lower neighbor in [2<sup><i>k</i>−1</sup>, 2<sup><i>k</i></sup>) sits at distance ulp<sub>−</sub>(<i>w</i>) = ½ ulp<sub>+</sub>(<i>w</i>) = 2<sup><i>k</i>−1−<i>m</i></sup>.</p>
+          <p><strong>Part (a): exact upward and downward ULP at <i>w</i> = 2.0 (<i>k</i> = 1).</strong></p>
+          <p class="eq">BF16: ulp<sub>+</sub> = 2<sup>−6</sup> = <strong>0.015625</strong>, &nbsp; ulp<sub>−</sub> = 2<sup>−7</sup> = <strong>0.0078125</strong></p>
+          <p class="eq">FP16: ulp<sub>+</sub> = 2<sup>−9</sup> = <strong>0.0019531</strong>, &nbsp; ulp<sub>−</sub> = 2<sup>−10</sup> = <strong>0.0009766</strong></p>
+          <p class="eq">FP32: ulp<sub>+</sub> = 2<sup>−22</sup> = <strong>2.384 × 10<sup>−7</sup></strong>, &nbsp; ulp<sub>−</sub> = 2<sup>−23</sup> = <strong>1.192 × 10<sup>−7</sup></strong></p>
+          <p><strong>Part (b): asymmetric upward (<i>g</i> &lt; 0) vs downward (<i>g</i> &gt; 0) swamping thresholds at <i>η</i> = 3 × 10<sup>−4</sup>.</strong> Under round-to-nearest-even, ties round back to even <i>w</i> = 2.0, so an upward step requires strictly exceeding ½ ulp<sub>+</sub>(2.0) = 2<sup>−<i>m</i></sup>, while a downward step into [1, 2) requires strictly exceeding ½ ulp<sub>−</sub>(2.0) = ¼ ulp<sub>+</sub>(2.0) = 2<sup>−(<i>m</i>+1)</sup> (exactly half as large):</p>
+          <p class="eq">BF16 upward (<i>g</i> &lt; 0): <span class="fr"><span>0.0078125</span><span>3 × 10<sup>−4</sup></span></span> = <strong>26.0417</strong></p>
+          <p class="eq">BF16 downward (<i>g</i> &gt; 0): <span class="fr"><span>0.00390625</span><span>3 × 10<sup>−4</sup></span></span> = <strong>13.0208</strong></p>
+          <p class="eq">FP16 upward / downward: <strong>3.2552</strong> / <strong>1.6276</strong></p>
+          <p class="eq">FP32 upward / downward: <strong>3.9736 × 10<sup>−4</sup></strong> / <strong>1.9868 × 10<sup>−4</sup></strong></p>
+          <p>For example, a positive gradient <i>g</i> = 19.53 moves 2.0 downward to 1.9921875 in BF16 even though −19.53 is completely swamped upward. Even with the smaller downward cutoff, gradients of 10<sup>−3</sup> to 10<sup>−1</sup> exceed FP32’s cutoffs cleanly but fall 130× to 13,000× below BF16’s downward threshold (13.02) and 16× to 1,628× below FP16’s (1.63). Smaller gradients fare worse still, which is why both 16-bit formats need FP32 master weights.</p>
+          <p><strong>Part (c): exact E4M3FN and E5M2 ceilings.</strong> For OCP FP8 E4M3FN (<i>e</i> = 4, <i>m</i> = 3, bias 7, no Infinity), only <code>0.1111.111</code> is NaN, so the largest positive finite code is <code>0.1111.110</code> (<i>E</i> = 15, <i>M</i> = 6):</p>
+          <p class="eq">max(E4M3FN) = (1 + 6/8) × 2<sup>15 − 7</sup> = 1.75 × 256 = <strong>448</strong></p>
+          <p>For IEEE-style FP8 E5M2 (<i>e</i> = 5, <i>m</i> = 2, bias 15, Inf at <i>E</i> = 31), the largest finite code is <code>0.11110.11</code> (<i>E</i> = 30, <i>M</i> = 3):</p>
+          <p class="eq">max(E5M2) = (1 + 3/4) × 2<sup>30 − 15</sup> = 1.75 × 32,768 = <strong>57,344</strong></p>
+          <p>Their ratio is 57,344 / 448 = 2<sup>15</sup> / 2<sup>8</sup> = 2<sup>7</sup> = <strong>128×</strong>: E5M2 trades 1 mantissa bit for 128× higher positive headroom (verified for both directions in <code>checks/ch08_checks.py</code>, Check 8).</p>
+        </div>
+      </details>
+    </article>
+
+    <article class="ex" id="ex2">
+      <h3><span class="num">Self-check 2</span><span>FP16 loss-scaling window, E4M3FN flush-to-zero boundary, and 340B FP8 memory</span><span class="where">Companion · tiles 51–53</span></h3>
+      <p class="q">Refer to <a href="#s-loss-scaling">Scene 4</a>, <a href="#s-fp8-tiling">Scene 6</a>, <a href="#s-fp8-memory">Scene 8</a>, and <a href="#w-fp8-scaling">Explore 2</a>. (a) Suppose a Transformer backward pass produces gradient magnitudes spanning [<i>g</i><sub>lo</sub>, <i>g</i><sub>hi</sub>] = [2 × 10<sup>−7</sup>, 0.8]. Compute the exact continuous loss-scale interval [<i>S</i><sub>min,norm</sub>, <i>S</i><sub>max</sub>] that keeps every gradient strictly inside FP16’s normal range [6.1035 × 10<sup>−5</sup>, 65,504] without subnormals or overflow, and identify the smallest and largest powers of two inside that safe window. (b) Under online per-tensor FP8 E4M3FN quantization, suppose one extreme outlier reaches amax = 200,000 while a normal activation has magnitude |<i>x</i>| = 1.0. Compute the global scale <i>s</i> = amax / 448, the quantized E4M3FN value of <i>x</i> = 1.0 (noting whether it falls into subnormals), its percentage dequantization error, and the exact magnitude threshold |<i>x</i>|<sub>0</sub> below which normal activations flush completely to zero. (c) For a <strong>340B-parameter</strong> model, compute exact total static training memory in decimal GB under four playbook recipes from tiles 52–53: BF16 + FP32 grad acc (20 B), DeepSeek-V3 FP8 (15 B), Nanotron FP8 (10 B), and FP8-LM O3 (9 B).</p>
+      <details class="answer">
+        <summary>Show the worked answer</summary>
+        <div>
+          <p><strong>Setup and hypotheses.</strong> We use exact IEEE FP16 bounds (min normal 2<sup>−14</sup> ≈ 6.1035 × 10<sup>−5</sup>, max finite 65,504), OCP FP8 E4M3FN bounds (max 448, min normal 2<sup>−6</sup> = 0.015625, min subnormal 2<sup>−9</sup> = 0.001953125), round-to-nearest-even quantization, and decimal GB (10<sup>9</sup> B) matching the playbook’s recipe table.</p>
+          <p><strong>Part (a): exact FP16 normal loss-scaling window.</strong> To keep <i>g</i><sub>lo</sub> = 2 × 10<sup>−7</sup> at or above FP16’s minimum normal, and <i>g</i><sub>hi</sub> = 0.8 at or below FP16’s ceiling 65,504:</p>
+          <p class="eq"><i>S</i><sub>min,norm</sub> = <span class="fr"><span>6.1035156 × 10<sup>−5</sup></span><span>2 × 10<sup>−7</sup></span></span> = <strong>305.18</strong></p>
+          <p class="eq"><i>S</i><sub>max</sub> = <span class="fr"><span>65,504</span><span>0.8</span></span> = <strong>81,880.0</strong></p>
+          <p>The exact safe normal interval is [305.18, 81,880.0]. Checking powers of two, 2<sup>8</sup> = 256 falls below 305.18 and 2<sup>17</sup> = 131,072 overflows 81,880, so valid power-of-two loss scales span <strong><i>S</i> = 512</strong> (2<sup>9</sup>) through <strong><i>S</i> = 65,536</strong> (2<sup>16</sup>), 8 valid powers of two spanning 7 doublings.</p>
+          <p><strong>Part (b): per-tensor E4M3FN subnormal degradation and flush-to-zero threshold.</strong> With global amax = 200,000, the per-tensor scale factor is:</p>
+          <p class="eq"><i>s</i> = <span class="fr"><span>200,000</span><span>448</span></span> = <strong>446.4286</strong></p>
+          <p>Dividing <i>x</i> = 1.0 by <i>s</i> yields 1.0 / 446.4286 = 0.00224, far below E4M3FN’s minimum normal (0.015625) and inside the subnormal region (multiples of 2<sup>−9</sup> = 0.001953125). The nearest E4M3FN code is the smallest subnormal <i>q</i> = 2<sup>−9</sup>, which dequantizes to:</p>
+          <p class="eq"><i>x</i><sub>deq</sub> = 2<sup>−9</sup> × 446.4286 = <strong>0.8719</strong></p>
+          <p class="eq">error = |0.8719 − 1.0| = <strong>12.81%</strong></p>
+          <p>Any normal activation whose scaled value drops below half the minimum subnormal (½ × 2<sup>−9</sup> = 2<sup>−10</sup>) rounds straight to zero:</p>
+          <p class="eq">|<i>x</i>|<sub>0</sub> = 2<sup>−10</sup> × 446.4286 = <strong>0.4360</strong></p>
+          <p>Every activation with |<i>x</i>| &lt; 0.4360 is erased to 0.0 across the entire matrix. Under DeepSeek-V3’s <code>1 × 128</code> tile scaling, a normal tile with local amax = 2.0 gets scale 2.0 / 448 = 0.004464, mapping <i>x</i> = 1.0 onto normal E4M3FN code 224.0 with 0.0% flush-to-zero.</p>
+          <p><strong>Part (c): 340B static memory across four playbook recipes.</strong> Multiplying Ψ = 340 × 10<sup>9</sup> parameters by each recipe’s bytes/parameter:</p>
+          <p class="eq">BF16 + FP32 acc (20 B): 20 × 340 = <strong>6,800 GB</strong></p>
+          <p class="eq">DeepSeek-V3 FP8 (15 B): 15 × 340 = <strong>5,100 GB</strong> (−1,700 GB)</p>
+          <p class="eq">Nanotron FP8 (10 B): 10 × 340 = <strong>3,400 GB</strong> (−3,400 GB)</p>
+          <p class="eq">FP8-LM O3 (9 B): 9 × 340 = <strong>3,060 GB</strong> (−3,740 GB)</p>
+          <p>Even DeepSeek-V3’s conservative FP32-master recipe frees 1,700 GB (1.70 TB, over 21 full 80 GB H100s of static memory) on a 340B model compared to the 20 B baseline (verified in <code>checks/ch08_checks.py</code>, Check 8).</p>
+        </div>
+      </details>
+    </article>
+
+    <article class="ex" id="ex3">
+      <h3><span class="num">Self-check 3</span><span>Decoding 4D mesh coordinates and 8K to 64K memory conservation on 4,096 GPUs</span><span class="where">Companion · tiles 53–54</span></h3>
+      <p class="q">Refer to <a href="#s-llama3-4d">Scene 9</a> and Section 8.4. (a) In playbook Figure 5’s 16-GPU 4D mesh <code>[TP=2, CP=2, PP=2, DP=2]</code> with linear rank formula rank = (((<i>D</i><sub>4</sub> · PP + <i>D</i><sub>3</sub>) · CP + <i>D</i><sub>2</sub>) · TP) + <i>D</i><sub>1</sub>, decode <strong>GPU 13</strong> into its 4D coordinates [TP, CP, PP, DP] and list its exact TP, CP, PP, and DP process-group peer ranks. (b) Consider a <strong>120B-parameter</strong> Transformer (Ψ = 120 × 10<sup>9</sup>, <i>L</i> = 96 layers, <i>h</i> = 12,288, BF16 16Ψ static bytes) trained on <strong>4,096 H100 GPUs</strong> (80 GB HBM each) transitioning from 8K pretraining (<code>TP = 8, CP = 1, PP = 8, DP = 64</code>) to 64K context extension (<code>TP = 8, CP = 8, PP = 8, DP = 8</code>) at a fixed 8M-token global batch size (8,388,608 tokens, <code>mbs = 1</code>). Verify exact conservation of GPU count, local sequence length per GPU, and gradient accumulation steps <code>GAS</code> (noting <i>L</i> / <code>PP</code> = 12 exact layers per stage). (c) Under the playbook’s <code>TP+SP</code> non-GLU selective activation model (34 · <i>L</i> · <i>s</i> · <i>h</i> / (<code>TP</code> · <code>CP</code>), with 1F1B stage-0 holding <code>PP</code> micro-batches of <i>L</i>/<code>PP</code> layers since <code>GAS</code> ≥ <code>PP</code>), compute exact selective activation memory per GPU at <i>s</i> = 65,536 with <code>CP = 1</code> versus <code>CP = 8</code>, and compare both totals against the 80 GB H100 HBM limit alongside cluster-wide FSDP static memory.</p>
+      <details class="answer">
+        <summary>Show the worked answer</summary>
+        <div>
+          <p><strong>Setup and hypotheses.</strong> We use axis order <code>[TP, CP, PP, DP]</code> (innermost to outermost), decimal GB (10<sup>9</sup> B), BF16 mixed-precision static footprint 16Ψ = 1,920 GB sharded across all 4,096 GPUs under cluster-wide FSDP + TP + PP, and the playbook’s <code>TP+SP</code> non-GLU selective activation model (FlashAttention removing quadratic attention scores, leaving 34 · <i>L</i> · <i>s</i> · <i>h</i> bytes unsharded per micro-batch, with <i>L</i> = 96 cleanly divisible by <code>PP</code> = 8 and <code>GAS</code> = 16 ≥ <code>PP</code> = 8).</p>
+          <p><strong>Part (a): decoding GPU 13 in Figure 5’s [2, 2, 2, 2] mesh.</strong> Taking successive quotients and remainders by 2 from innermost TP to outermost DP:</p>
+          <p class="eq">TP = 13 mod 2 = <strong>1</strong> (rem 6), &nbsp; CP = 6 mod 2 = <strong>0</strong> (rem 3)</p>
+          <p class="eq">PP = 3 mod 2 = <strong>1</strong> (rem 1), &nbsp; DP = <strong>1</strong></p>
+          <p>Thus GPU 13 sits at <code>[TP1, CP0, PP1, DP1]</code>. Flipping one coordinate at a time yields its four process groups:</p>
+          <p class="eq">TP peers: <strong>{12, 13}</strong>, &nbsp; CP peers: <strong>{13, 15}</strong></p>
+          <p class="eq">PP peers: <strong>{9, 13}</strong>, &nbsp; DP peers: <strong>{5, 13}</strong></p>
+          <p>The strides match hardware proximity: stride 1 for intra-node TP, stride 2 for CP, stride 4 for PP, and stride 8 for outermost DP.</p>
+          <p><strong>Part (b): 8K to 64K conservation laws on 4,096 H100s.</strong></p>
+          <p class="eq">8K GPUs: 8 × 1 × 8 × 64 = <strong>4,096</strong></p>
+          <p class="eq">64K GPUs: 8 × 8 × 8 × 8 = <strong>4,096</strong></p>
+          <p class="eq">Local seq: 8,192 / 1 = 65,536 / 8 = <strong>8,192</strong> tok/GPU</p>
+          <p>At fixed GBS = 8,388,608 tokens and <code>mbs = 1</code>, global sequences equal 8,388,608 / 8,192 = 1,024 at 8K (giving <code>GAS</code> = 1,024 / 64 = <strong>16</strong>) and 8,388,608 / 65,536 = 128 at 64K (giving <code>GAS</code> = 128 / 8 = <strong>16</strong>). Because <code>CP</code> absorbs the 8× context expansion directly from <code>DP</code>, both local tokens per GPU and <code>GAS = 16</code> stay completely unchanged.</p>
+          <p><strong>Part (c): 64K activation memory with CP = 1 versus CP = 8.</strong> Total static 120B memory is 16 × 120 = 1,920 GB; sharded across all 4,096 GPUs via cluster-wide FSDP + TP + PP, each GPU holds 1,920 / 4,096 = <strong>0.469 GB</strong> (0.47 GB; or 1,920 / 512 = 3.75 GB if FSDP sharded across <code>DP = 8</code> only). Now evaluate selective activations at <i>s</i> = 65,536 with <code>TP = 8</code>:</p>
+          <p class="eq"><i>m</i><sub>act</sub>(CP = 1) = <span class="fr"><span>34 × 96 × 65,536 × 12,288</span><span>8 × 10<sup>9</sup></span></span> = <strong>328.56 GB</strong></p>
+          <p class="eq"><i>m</i><sub>act</sub>(CP = 8) = <span class="fr"><span>328.56 GB</span><span>8</span></span> = <strong>41.07 GB</strong></p>
+          <p class="eq">Total HBM (CP = 8) = 0.47 + 41.07 = <strong>41.54 GB &lt; 80 GB</strong></p>
+          <p>Without Context Parallelism, 64K training overflows 80 GB HBM by 4.11× even with <code>TP = 8</code> and FlashAttention; setting <code>CP = 8</code> restores exact 8K-equivalent activation memory (41.07 GB), leaving 38.46 GB of HBM headroom (or about 76.7 GB under full checkpointing: 2.42 GB of layer inputs plus the 0.43 GB of the one layer being recomputed; verified in <code>checks/ch08_checks.py</code>, Check 8).</p>
+        </div>
+      </details>
+    </article>
+  </section>
+
+  <footer class="end">
+    <p>Source: Nouamane Tazi et al., <i>The Ultra-Scale Playbook: Training LLMs on GPU Clusters</i> (Hugging Face, Feb 2025), Chapter 8 (tiles 50–54). All IEEE-754 / OCP FP8 exhaustive bit-code verifications, PyTorch BF16 swamping trajectories and +/- boundary tests, 100,000-gradient FP16 dynamic loss scaling sweeps, paired 10-seed native <code>torch.float8_e4m3fn</code> blockwise vs per-tensor GEMM benchmarks, 8-trial Hopper WGMMA 13-bit accumulation drift simulations, 6-recipe memory tables, 4D mesh checks, and self-checks are executed locally on Apple M3 Max arm64 CPU with PyTorch 2.15.0 in <code>code/ch08_examples.py</code> and <code>checks/ch08_checks.py</code> (logs: <code>data/ch08-examples-2026-12-20.txt</code> and <code>data/ch08-checks-2026-12-20.txt</code>). Hardware H100 SXM5 dense Tensor Core ceilings (495 TF32 / 989 BF16 / 1,979 FP8 TFLOP/s) come from NVIDIA’s H100 SXM5 datasheet (playbook tile 51 notes ~2× FP8 over BF16), and Llama-3 405B architectural dimensions (<i>L</i> = 126, <i>h</i> = 16,384) come from Meta’s Llama 3 Herd of Models report (Grattafiori et al., 2024, cited in the playbook) rather than being measured on an H100 cluster.</p>
+  </footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch08-data.js"></script>
+<script src="assets/ch08.js"></script>
+<script src="assets/ch08-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

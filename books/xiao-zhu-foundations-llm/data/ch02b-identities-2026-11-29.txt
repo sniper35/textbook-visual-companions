@@ -1,0 +1,59 @@
+## (2.43)-(2.44) attention with K and V split across n_u nodes
+m=12 d=8 n_u=3: book's partial sums vs full softmax   max |diff| = 1.7e-16
+scores x9 (largest score 13.0; float16 exp overflows above 11.09):
+   naive float16 partial sums: 8 of 8 outputs are inf/nan;  max-subtracted merge: max |diff| = 2.2e-16
+worked example (6 keys, 3 nodes): node sums [4.0609, 9.658, 2.8275]  node numerators [3.3201, 14.8405, 2.3334]  -> 1.238581; direct softmax 1.238581
+
+## (2.48) sparse attention renormalises over G, so every kept weight grows
+i=9, G=[0, 7, 8, 9]: kept weights [0.0833, 0.1483, 0.0421, 0.1058] -> [0.2196, 0.3907, 0.111, 0.2787]; each multiplied by 1/0.3795 = 2.6347
+
+## (2.49)-(2.51) linear attention: the recurrence equals the causal parallel form
+m=50, d=8, phi = elu+1: recurrent vs parallel   max |diff| = 3.3e-16; state size 72 numbers at every step
+
+## (2.57) the cumulative average as a recursion
+20 steps: recursion vs mean of all 20   max |diff| = 0.0e+00
+
+## (2.67)-(2.68) the k-NN distribution, as printed and as in Khandelwal et al. (2020)
+neighbours (distance, target): [(1.0, 'mat'), (1.5, 'mat'), (2.0, 'sat'), (3.0, 'dog')]
+as printed  : cat 0.281  dog 0.014  mat 0.104  sat 0.038  the 0.281  on 0.281
+paper       : cat 0.000  dog 0.064  mat 0.761  sat 0.174  the 0.000  on 0.000
+LM          : cat 0.050  dog 0.100  mat 0.300  sat 0.250  the 0.200  on 0.100
+mix lambda=0.25: cat 0.038  dog 0.091  mat 0.415  sat 0.231  the 0.150  on 0.075   (with the as-printed form: cat 0.108  dog 0.079  mat 0.251  sat 0.197  the 0.220  on 0.145)
+
+## 2.3.4 KV-cache size: 2 (K and V) x L x n_kv x d_h x m x bytes
+Llama 2 7B (MHA)                 L= 32 tau= 32 n_kv= 32 d_h=128:    512 KiB/token    16.0 GiB at 32K    64.0 GiB at 128K (MHA would be 64)
+Llama 2 70B (GQA)                L= 80 tau= 64 n_kv=  8 d_h=128:    320 KiB/token    10.0 GiB at 32K    40.0 GiB at 128K (MHA would be 320)
+Llama 3 8B (GQA)                 L= 32 tau= 32 n_kv=  8 d_h=128:    128 KiB/token     4.0 GiB at 32K    16.0 GiB at 128K (MHA would be 64)
+Llama 3 70B (GQA)                L= 80 tau= 64 n_kv=  8 d_h=128:    320 KiB/token    10.0 GiB at 32K    40.0 GiB at 128K (MHA would be 320)
+Mistral 7B (GQA, window 4096)    L= 32 tau= 32 n_kv=  8 d_h=128:    128 KiB/token     4.0 GiB at 32K    16.0 GiB at 128K (MHA would be 64)
+
+## (2.79) T5 buckets against Fig. 2.11(a) (n_b = 3, dist_max = 5) and Fig. 2.10 (n_b = 32, dist_max = 1024)
+n_b=3: (n_b+1)/2 = 2 exactly. offsets 0..6 -> buckets [0, 1, 2, 2, 3, 3, 3]; Fig. 2.11(a) shows [0, 1, 2, 2, 3, 3, 3]
+n_b=32 half 16, factor 16 (n_b/2 both places)    : {'16': [16, 20], '17': [21, 26], '18': [27, 34], '32': [1024, 3999]}  
+n_b=32 half 16, factor 16.5                      : {'16': [16, 20], '17': [21, 26], '18': [27, 34], '32': [903, 3999]}  
+n_b=32 half 16.5, factor 16.5 (as printed)       : {'16': [16, 16], '16.5': [17, 21], '17.5': [22, 27], '32': [904, 3999]}  
+n_b=32 half 16, factor 17                        : {'16': [16, 20], '17': [21, 26], '18': [27, 33], '32': [802, 3999]}  MATCHES Fig. 2.10
+T5 code (32 buckets 0..31, max_distance 128) vs (2.79) with n_b = 31, dist_max = 128 over offsets 0..4999: identical
+
+## (2.84) ALiBi slopes: as printed, 1/2^(8/k), against Press et al. (2022), 2^(-8k/n)
+n_head=8: book [0.0039, 0.0625, 0.1575, 0.25, 0.3299, 0.3969, 0.4529, 0.5]
+          paper [0.5, 0.25, 0.125, 0.0625, 0.0312, 0.0156, 0.0078, 0.0039]
+          book's ratios between neighbours 1.104..16.0 (not constant); paper's ratio 0.5000
+n_head=16: book [0.0039, 0.0625, 0.1575, 0.25, 0.3299, 0.3969, 0.4529, 0.5, 0.54, 0.5743, 0.604, 0.63, 0.6528, 0.673, 0.691, 0.7071]
+          paper [0.7071, 0.5, 0.3536, 0.25, 0.1768, 0.125, 0.0884, 0.0625, 0.0442, 0.0312, 0.0221, 0.0156, 0.011, 0.0078, 0.0055, 0.0039]
+          book's ratios between neighbours 1.023..16.0 (not constant); paper's ratio 0.7071
+
+## (2.86)-(2.94) rotary embeddings
+2-D: x R_t (y R_s)^T vs x R_(t-s) y^T vs Re<C(x,t), C(y,s)> over 5 position pairs   max |diff| = 3.1e-14
+d=64: (2.92) block form vs (2.93) element-wise form   max |diff| = 4.4e-16
+d=64: q.k at offset 5, query at positions 5, 50, 500, 5000: [3.041121523, 3.041121523, 3.041121523, 3.041121523]  spread 1.6e-12
+norm change after rotating to positions 1, 100, 10000: 0.0e+00
+
+## (2.97)-(2.104) linear position interpolation and base scaling
+d=128, b=10000, m_l=4096, m=16384: lambda = (m/m_l)^(d/(d-2)) = 4.0890
+last dimension k=d/2: base-scaled period 217640.6 vs interpolated period 217640.6  (equal by construction of (2.101))
+period stretch per dimension, base scaling: k=1 1.000, k=16 1.391, k=32 1.978, k=48 2.813, k=64 4.000; interpolation stretches every dimension by 4
+dimensions whose period exceeds m_l = 4096 (never complete a cycle in training): 18 of 64; smallest period 6.28 positions
+angle step in the fastest dimension: 1.000 rad per position; after interpolation 0.250 rad
+
+wrote data/ch02b-identities.json (14342 bytes)

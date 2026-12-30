@@ -1,0 +1,522 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>RLHF Chapter 6b Companion</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>p.eq:has(br) { line-height: 2.2; }</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>RLHF</b> · Chapter 6, part 2</a>
+  <nav aria-label="Sections">
+    <a href="#s63"><span>6.3</span>Implementation</a>
+    <a href="#s64"><span>6.4</span>Auxiliary topics</a>
+    <a href="#s65"><span>6.5</span>Experiments</a>
+    <a href="#since"><span>+</span>Since the book</a>
+    <a href="#lines"><span>≡</span>Recap</a>
+    <a href="#exercises"><span>Ex</span>Exercises</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Lambert, Reinforcement Learning from Human Feedback (web edition, 11 November 2026) · Chapter 6, sections 6.3–6.5 · book pp. 79–100 · PDF pp. 79–100</p>
+  <h1>Reinforcement learning: implementation</h1>
+  <p class="lede">Part 1 of the chapter derived the policy-gradient algorithms. This part is about what happens when you write them for a language model: per-token losses that must be averaged somehow, a batch that waits for its longest answer, a sampler and a learner that disagree about probabilities, and the few lines of PPO, GRPO, RLOO and GAE that every trainer contains. Small choices here change what the model learns.</p>
+  <p class="thesis"><i>L</i> = <span class="fr"><span>1</span><span><i>B</i></span></span> Σ<sub><i>i</i></sub> <span class="fr"><span>1</span><span>|<i>a<sub>i</sub></i>|</span></span> Σ<sub><i>t</i></sub> max( −<span class="c-h"><i>A<sub>i,t</sub></i></span> <span class="c-q"><i>ρ<sub>i,t</sub></i></span>, −<span class="c-h"><i>A<sub>i,t</sub></i></span> clip(<span class="c-q"><i>ρ<sub>i,t</sub></i></span>, 1 − <span class="c-u"><i>ε</i></span>, 1 + <span class="c-u"><i>ε</i></span>) ) + <span class="c-u"><i>β</i></span> KL<sub><i>i,t</i></sub>
+    <small>a per-token loss, an advantage, a ratio to the weights that sampled the batch, a clip and a KL term; then one choice of how to average over tokens. The rest of the chapter is where each piece comes from and what goes wrong with it.</small></p>
+  <p>Every scene can be played, stepped or scrubbed: <b>Play</b> runs it, <b>Next</b> and <b>Back</b> move one idea at a time, and the arrow keys do the same once a scene has focus. <b>Notation.</b> This chapter uses the letters of RL: the state <i>s</i> is the <b>prompt</b>, the action <i>a</i> is a <b>whole completion</b>, and <i>a<sub>t</sub></i> or <i>a<sub>i,t</sub></i> is one token of it, with |<i>a<sub>i</sub></i>| its length. In code, per-token tensors have shape (<i>B·G</i>, <i>L</i>): <i>B</i> prompts, <i>G</i> completions per prompt, <i>L</i> tokens. <b>Colours</b> keep one meaning in every chapter of this companion: <span class="c-q">the policy being trained and its log-probabilities are blue</span>, <span class="c-t">frozen models (old policy, reference, reward model) are teal</span>, <span class="c-r">rewards and returns are gold</span>, <span class="c-h">advantages are orange</span>, <span class="c-pi">values and baselines are rose</span>, <span class="c-u">the KL term, <i>β</i>, the clip range <i>ε</i> and the cap <i>C</i> are lavender</span>, <span class="c-n">right answers are green</span>, <span class="c-bad">wrong or dropped ones are red</span>, <span class="c-e">sampling and the sampler are pink</span>, and <span class="c-a">yellow marks what is being worked on</span>. Prompt tokens and padding are grey. Every number labelled measured or checked comes from a script in <code>checks/</code> with its log in <code>data/</code>.</p>
+  <ol class="roadmap">
+    <li><a href="#s63"><span class="n">6.3</span><span>Implementation<small>EOS and length caps, the ratio loss, loss aggregation, bandit against MDP advantages, asynchronous systems, truncated importance sampling, score centering, PPO, GRPO and RLOO in code</small></span></a></li>
+    <li><a href="#s64"><span class="n">6.4</span><span>Auxiliary topics<small>Generalized advantage estimation, double regularization, further reading</small></span></a></li>
+    <li><a href="#s65"><span class="n">6.5</span><span>Suggested experiments<small>Four runs with the companion repository, answered below</small></span></a></li>
+    <li><a href="#since"><span class="n">+</span><span>Since the book<small>What the open trainers default to in November 2026</small></span></a></li>
+    <li><a href="#lines"><span class="n">≡</span><span>Recap<small>The chapter in eight lines</small></span></a></li>
+    <li><a href="#exercises"><span class="n">Ex</span><span>Suggested experiments 1–4<small>Each with a picture and a measured answer you can reveal</small></span></a></li>
+  </ol>
+</header>
+
+<!-- ============================================================ 6.3 -->
+<section id="s63">
+  <h2><span class="sec">6.3 · book pp. 79–96 · PDF pp. 79–96</span>Implementation</h2>
+  <p>Page 79 opens with a table that closes Section 6.2 (one loss per algorithm, from REINFORCE to DPO); it belongs to <a href="ch06a.html">part 1</a>. Section 6.3 starts below it. Compared with the deep-RL literature these algorithms came from, a language model needs many small implementation details, and the book begins with one about generation.</p>
+  <p>Trainers put a hard cap on how many tokens a completion may have, so that a batch finishes in bounded time. A completion that hits the cap stops without its end-of-sequence (EOS) token, mid-thought, and a reward model scoring such text is outside its training distribution.</p>
+
+  <figure id="s-eos" class="wide"><figcaption><b>Scene 1</b>Score only what finished</figcaption></figure>
+
+  <p>The book lists further decisions on which open RLHF tools differ widely, none of which has one right answer:</p>
+  <ul>
+    <li><b>Value-network initialisation.</b> InstructGPT, and Tülu 3 for RLVR, start the value network from the reward model. Others start from the SFT checkpoint with a fresh value head, or from scratch (slower).</li>
+    <li><b>Reward normalisation and whitening.</b> Normalisation maps rewards into [0, 1]; whitening shifts rewards or advantages to mean 0 and variance 1, which stabilises training further.</li>
+    <li><b>KL estimators.</b> The exact KL between two language models is expensive, so samples estimate it (Chapter 15).</li>
+    <li><b>KL controllers.</b> Early PPO adjusted <i>β</i> to hit a target KL; most current implementations keep <i>β</i> fixed.</li>
+  </ul>
+
+  <h3>6.3.1 · Policy-gradient basics</h3>
+  <p>The simplest implementation weighs each token’s probability ratio by its advantage: <code>pg_loss = -advantages * ratio</code>, where the ratio is the current policy’s probability of the token over the probability under the weights that sampled the batch, computed from a difference of log-probabilities. The loss should fall as the model improves, and that gives three cases.</p>
+
+  <figure id="s-cases" class="wide"><figcaption><b>Scene 2</b>Three advantages, three directions</figcaption></figure>
+
+  <h3>6.3.2 · Loss aggregation trade-offs</h3>
+  <p>A language model produces a loss per token, ℓ<sub><i>i,t</i></sub> for completion <i>i</i> and token <i>t</i>. To take a gradient step you need one number, and there are three common ways to get it.</p>
+  <p class="eq">per sequence (standard GRPO):<br><i>L</i> = <span class="fr"><span>1</span><span><i>B</i></span></span> Σ<sub><i>i</i>=1</sub><sup><i>B</i></sup> <span class="fr"><span>1</span><span>|<i>a<sub>i</sub></i>|</span></span> Σ<sub><i>t</i>=1</sub><sup>|<i>a<sub>i</sub></i>|</sup> ℓ<sub><i>i,t</i></sub><span class="no">(69)</span></p>
+  <p class="eq">per token (DAPO):<br><i>L</i> = <span class="fr"><span>Σ<sub><i>i</i></sub> Σ<sub><i>t</i></sub> ℓ<sub><i>i,t</i></sub></span><span>Σ<sub><i>i</i></sub> |<i>a<sub>i</sub></i>|</span></span><span class="no">(70)</span></p>
+  <p class="eq">fixed length (Dr. GRPO):<br><i>L</i> = <span class="fr"><span>1</span><span><i>B</i></span></span> Σ<sub><i>i</i>=1</sub><sup><i>B</i></sup> <span class="fr"><span>1</span><span><i>L</i><sub>max</sub></span></span> Σ<sub><i>t</i>=1</sub><sup>|<i>a<sub>i</sub></i>|</sup> ℓ<sub><i>i,t</i></sub><span class="no">(71)</span></p>
+  <p>In code each is a masked sum with a different divisor; <code>completion_mask</code> is 1 on completion tokens and 0 on prompt and padding. Per sequence looks natural, since rewards score outcomes. Its catch is that it gives each token a weight of 1/(<i>B</i>·|<i>a<sub>i</sub></i>|): tokens in short completions count more than tokens in long ones. The book’s example has per-token losses [1, 1, 1, 1, 10] (mean 2.8) and nine 1s then a 10 (mean 1.9). Per sequence gives (2.8 + 1.9)/2 = 2.35; per token gives (14 + 19)/15 = 2.2; fixed length with <i>L</i><sub>max</sub> = 10 gives 1.4 and 1.9 per sequence. The book’s script then prints the gradients each strategy sends to each token.</p>
+
+  <figure id="s-agg" class="wide"><figcaption><b>Scene 3</b>The book’s gradient printout, token by token</figcaption></figure>
+
+  <figure id="w-agg" class="widget wide"><figcaption><b>Explore</b>Per-token weight under each strategy, for any two lengths</figcaption></figure>
+
+  <p>Which is best depends on the setup; in practice the most stable one is chosen. The book adds one warning: with gradient accumulation, losses are summed over minibatches before a step, and the balance between short and long sequences can flip.</p>
+
+  <h3>Implementation example: three aggregations</h3>
+  <p>The three strategies as one function, with the book’s two helpers. The self-test reproduces the p. 83 printout (0.25, 0.1429 / 0.1429 / 0.1818, and the per-sequence sums 1.1429 and 2.0) and the p. 82 example (2.35, 2.2, 1.4 and 1.9).</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch06b_examples.py</code> · eq. 69–71</p>
+  <pre class="listing" data-lang="py" data-src="code/ch06b_examples.py#aggregate">def masked_mean(values, mask, axis=None):
+    """Mean over the positions where mask == 1 (completion tokens), per row or over everything."""
+    if axis is not None:
+        return (values * mask).sum(axis) / mask.sum(axis)
+    return (values * mask).sum() / mask.sum()
+
+
+def masked_sum(values, mask, axis=None, constant_normalizer=1.0):
+    """Sum over the masked positions, divided by a fixed constant (Dr. GRPO uses L_max)."""
+    if axis is not None:
+        return (values * mask).sum(axis) / constant_normalizer
+    return (values * mask).sum() / constant_normalizer
+
+
+def aggregate(per_token_loss, completion_mask, how, L_max=None):
+    """Three ways to turn (B, L) per-token losses into one scalar: eq. 69, 70, 71."""
+    if how == "sequence":      # (69) every sequence counts the same: standard GRPO
+        return masked_mean(per_token_loss, completion_mask, axis=1).mean()
+    if how == "token":         # (70) every token counts the same: DAPO
+        return masked_mean(per_token_loss, completion_mask)
+    if how == "fixed":         # (71) divide by a constant L_max: Dr. GRPO
+        return masked_sum(per_token_loss, completion_mask, axis=1, constant_normalizer=L_max).mean()
+    raise ValueError(how)</pre>
+  <p>The difficulty is not the arithmetic. It is that the choice is invisible: it hides inside a <code>mean()</code> and interacts with gradient accumulation, sequence packing and the number of GPUs (each data-parallel rank averages its own tokens before the ranks are averaged), so two trainers with “the same loss” can weight tokens differently.</p>
+
+  <h3>6.3.2.2 · Related: MDP against bandit framing</h3>
+  <p>The aggregation choice reflects a deeper one. The <b>MDP</b> view treats each token as an action and the running prefix as the state; a learned value <i>V</i>(<i>s<sub>t</sub></i>) then gives each token its own advantage (GAE, Section 6.4.1), and KL penalties are applied per token. PPO with a value network is the example. The <b>bandit</b> view treats the whole completion as one action with one reward, computes one advantage per sequence and broadcasts it to all tokens. RLOO and GRPO-style advantages work this way. Direct alignment methods (DPO, A-LoL) also define sequence-level objectives, though they are not policy-gradient estimators.</p>
+
+  <figure id="s-bandit" class="wide"><figcaption><b>Scene 4</b>One reward, two ways to hand it to tokens</figcaption></figure>
+
+  <p>The framing also explains why the discount <i>γ</i> is 1 in nearly all RLHF: the reward scores the whole response, and discounting earlier tokens would down-weight them for no reason. The book expects discounting to matter again in agentic RL, where tool calls are genuinely separate decisions with different long-term consequences.</p>
+  <div class="note book">
+    <span class="tag">Checked against the book · p. 84</span>
+    <p>The bandit half of the p. 84 listing is exact: rewards [3.0, 1.0], mean 2.0, advantages +1 and −1 on every token, as the self-test confirms. The token-level half prints [[0.2, 0.5, 0.8, 1.5], [−0.3, −0.5, −0.8, −1.4]] without giving the rewards and values that produced them, so those numbers are illustrations and cannot be reproduced. Scene 4 uses explicit values instead; with them, GAE at <i>λ</i> = 1 gives exactly return − value, and the TD errors of each completion sum to its bandit advantage.</p>
+  </div>
+  <h3>Implementation example: two framings</h3>
+  <p class="listing-cap"><b>Code</b><code>code/ch06b_examples.py</code> · the two framings (the <code>gae</code> function is in Section 6.4.1)</p>
+  <pre class="listing" data-lang="py" data-src="code/ch06b_examples.py#bandit_vs_mdp">def bandit_advantages(reward, seq_len):
+    """Sequence-level ("bandit") view: one advantage per completion, copied to every token."""
+    baseline = reward.mean()                               # simple baseline; RLOO would leave one out
+    advantage_seq = reward - baseline                      # (B,)
+    return advantage_seq[:, None].expand(-1, seq_len)      # (B, L): the same number on every token
+
+
+def mdp_advantages(per_token_rewards, values, done_mask, gamma=1.0, lam=0.95):
+    """Token-level ("MDP") view: every token gets its own advantage from a value function V(s_t)."""
+    return gae(per_token_rewards, values, done_mask, gamma, lam)</pre>
+
+  <h3>6.3.3 · Asynchronous RL systems</h3>
+  <p>Policy-gradient theory assumes on-policy data: every completion was sampled by the current weights. Keeping that exactly true slows training a lot, and with separate inference and training software it is impossible anyway, so every recent result with language models sits slightly outside the proofs. Systems are designed for what works.</p>
+
+  <figure id="s-async" class="wide"><figcaption><b>Scene 5</b>Fig. 26 and Fig. 27: who waits for whom</figcaption></figure>
+
+  <p>The common solution runs inference and training continuously on separate nodes. The GPUs that take gradient steps are the <b>learners</b>, the ones that sample are the <b>actors</b>, and a process library such as Ray moves work between them. For reasoning models, with 10K to 100K+ tokens per answer, generation is the bottleneck, and one slow answer can hold up a synchronous batch. Two remedies are sequence-level packing (stacking short samples with careful masking) and fully off-policy training, where each batch is filled with the most recently finished rollouts from many actors. Asynchrony also makes it easier to spread a run across data centres, because weights need syncing less often.</p>
+
+  <figure id="w-async" class="widget wide"><figcaption><b>Explore</b>Longest answer, idle slots and the three schedules</figcaption></figure>
+
+  <h3>6.3.4 · Truncated importance sampling</h3>
+  <p>Importance sampling reweights samples drawn from one distribution to estimate an expectation under another (eq. 63 in <a href="ch06a.html">part 1</a>). Truncated importance sampling (TIS) caps the weight at min(<i>ρ</i>, <i>C</i>), trading a small bias for bounded variance. Unlike PPO’s two-sided clip, the cap is one-sided: a ratio may fall freely below 1.</p>
+  <p>Even with identical weights <i>θ</i>, the inference engine (for example vLLM) and the trainer (for example FSDP) use different kernels, precision and parallelism, so they assign different probabilities. Write the same policy on the two systems as <span class="c-e"><i>π</i><sub><i>θ</i></sub><sup>sampler</sup></span> and <span class="c-q"><i>π</i><sub><i>θ</i></sub><sup>learner</sup></span>:</p>
+  <p class="eq"><i>ρ<sub>t</sub></i><sup>learner</sup> = <span class="fr"><span><span class="c-q"><i>π</i><sub><i>θ</i></sub><sup>learner</sup>(<i>a<sub>t</sub></i> | <i>s</i>, <i>a</i><sub>&lt;<i>t</i></sub>)</span></span><span><span class="c-e"><i>π</i><sub><i>θ</i></sub><sup>sampler</sup>(<i>a<sub>t</sub></i> | <i>s</i>, <i>a</i><sub>&lt;<i>t</i></sub>)</span></span></span>, &nbsp;&nbsp; <i>ρ̄<sub>t</sub></i><sup>learner</sup> = min( <i>ρ<sub>t</sub></i><sup>learner</sup>, <span class="c-u"><i>C</i></span> )<span class="no">(72)</span></p>
+  <p>This correction is complementary to the policy ratio of PPO and GRPO, which corrects for the policy moving during several gradient steps on one batch. With a single gradient step there is no policy drift, and TIS alone corrects the sampler–learner gap:</p>
+  <p class="eq">∇<sub><i>θ</i></sub><i>J</i> ≈ 𝔼<sub><i>a</i>∼<i>π</i><sup>sampler</sup></sub>[ <i>ρ̄<sub>t</sub></i><sup>learner</sup> · <span class="c-h"><i>A<sub>t</sub></i></span> · ∇<sub><i>θ</i></sub> log <i>π</i><sub><i>θ</i></sub><sup>learner</sup>(<i>a<sub>t</sub></i> | <i>s</i>, <i>a</i><sub>&lt;<i>t</i></sub>) ]<span class="no">(73)</span></p>
+  <p>With several gradient steps both ratios are active. In careful implementations the “old” log-probabilities are recomputed on the learner, so the policy ratio <i>ρ</i><sup>policy</sup> = <i>π</i><sup>learner</sup><sub><i>θ</i></sub> / <i>π</i><sup>learner</sup><sub><i>θ</i>old</sub> captures pure policy drift and TIS, computed at the generation checkpoint, captures the backend gap:</p>
+  <p class="eq left"><i>J</i><sub>PPO+TIS</sub>(<i>θ</i>) = 𝔼[ min( <i>ρ<sub>t</sub></i><sup>policy</sup> <i>A<sub>t</sub></i>,<br>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; clip(<i>ρ<sub>t</sub></i><sup>policy</sup>, 1 − <i>ε</i>, 1 + <i>ε</i>) <i>A<sub>t</sub></i> ) · <i>ρ̄<sub>t</sub></i><sup>learner</sup> ]<span class="no">(74)</span></p>
+  <p>If a framework skips the recomputation and uses the sampler’s log-probabilities as “old”, the policy ratio already contains the backend mismatch and no separate TIS is needed, but the clip then acts on a noisier ratio that starts away from 1 before any gradient step (the “your framework secretly brings you off-policy RL” observation of Yao et al.).</p>
+
+  <figure id="s-tis" class="wide"><figcaption><b>Scene 6</b>Per-token weights, capped at C</figcaption></figure>
+
+  <p>How much bias for how much variance? This can be computed exactly: take a peaked next-token distribution over 64 tokens, perturb its logits to make a sampler, and compute the bias and variance of the TIS estimate of an average under the learner for each cap.</p>
+
+  <figure id="w-tis" class="widget wide"><figcaption><b>Measured</b>Truncated importance sampling: bias, variance and error against the cap</figcaption></figure>
+
+  <div class="note box">
+    <span class="tag">Measured · exact expectations, 400 positions × 3 mismatch levels · 2026-11-29</span>
+    <p>With a small mismatch (logit noise 0.1, largest ratio at a position about 1.27) any cap from 1.5 up is the same as no cap, and even no correction at all costs little (MSE 0.0109 against 0.0102). With a moderate mismatch (0.3, largest ratio about 2) the cap matters little and no correction doubles the error (0.0209 against 0.0117). With a large mismatch (1.0, largest ratio about 14) plain importance sampling has variance 1.89 per sample; capping at <i>C</i> = 3 gives the lowest error of a 64-sample average, 0.0224 against 0.0296 uncapped and 0.0861 with no correction, and <i>C</i> = 2 is close (0.0243). The best cap moves with the mismatch, which is why it is a hyperparameter. Log: <code>data/ch06b-numbers-2026-11-29.txt</code>.</p>
+  </div>
+  <p>The book reports TIS adopted across VeRL, TRL, OpenRLHF, SkyRL, OAT and Open Instruct (which uses <i>C</i> = 2), and increasingly important for long reasoning traces, where small per-token differences compound over thousands of tokens. Unlike GSPO, which works at the sequence level, TIS is per token, because the numerical mismatch is per token.</p>
+  <h3>Implementation example: the TIS weight</h3>
+  <p class="listing-cap"><b>Code</b><code>code/ch06b_examples.py</code> · eq. 72 as a per-token weight</p>
+  <pre class="listing" data-lang="py" data-src="code/ch06b_examples.py#tis">def tis_weight(learner_logprobs, sampler_logprobs, C=2.0):
+    """Truncated importance sampling (eq. 72): learner/sampler ratio per token, capped above at C."""
+    logratio = learner_logprobs - sampler_logprobs          # (B*G, L)
+    logratio = logratio.clamp(-10.0, 10.0)                  # numerical safety only
+    return torch.exp(logratio).clamp(max=C).detach()        # one-sided: small ratios pass through
+
+
+def pg_loss_with_tis(per_token_pg_loss, learner_logprobs, sampler_logprobs, C=2.0):
+    return per_token_pg_loss * tis_weight(learner_logprobs, sampler_logprobs, C)   # a fixed weight</pre>
+  <p>The three lines are easy. The bookkeeping is not: you must store the sampler’s log-probabilities at generation time, recompute the learner’s at the old checkpoint, and track the current ones during the gradient steps, for every token of every completion, across processes that run at different times. The book calls this a substantial part of the scaffolding of a distributed RL framework.</p>
+
+  <h3>6.3.5 · Score centering</h3>
+  <p>Score centering targets a bias that remains in the policy gradient when the sampler and learner differ. Start from the gradient with a per-sequence advantage <i>A</i>, and its approximation from tokens generated by the inference engine:</p>
+  <p class="eq">∇<sub><i>θ</i></sub><i>J</i>(<i>θ</i>) = 𝔼<sub><i>a</i>∼<i>π</i><sup>learner</sup></sub>[ Σ<sub><i>t</i></sub> <i>A</i> ∇<sub><i>θ</i></sub> log <i>π</i><sub><i>θ</i></sub><sup>learner</sup>(<i>a<sub>t</sub></i> | <i>s</i>, <i>a</i><sub>&lt;<i>t</i></sub>) ]<span class="no">(75)</span> &nbsp;&nbsp;&nbsp; <i>ĝ</i> = 𝔼<sub><i>a</i>∼<i>π</i><sup>sampler</sup></sub>[ the same ]<span class="no">(76)</span></p>
+  <p>Moving the sum over tokens outside and splitting the expectation at each position <i>t</i> into the prefix and the rest (eq. 77) leaves a per-token term (eq. 78). Fix a prefix, write <i>π<sub>v</sub></i><sup>learner</sup> and <i>π<sub>v</sub></i><sup>sampler</sup> for the probabilities of token <i>v</i> of the vocabulary 𝒱, and write the learner’s score for token <i>v</i> as <i>ξ<sub>v</sub></i> = ∇<sub><i>θ</i></sub> log <i>π<sub>v</sub></i><sup>learner</sup>. Then:</p>
+  <p class="eq">𝔼<sub>learner</sub>[ <i>ξ</i> ] = Σ<sub><i>v</i></sub> ∇<sub><i>θ</i></sub><i>π<sub>v</sub></i><sup>learner</sup> = ∇<sub><i>θ</i></sub> 1 = <b>0</b><span class="no">(79)</span> &nbsp;&nbsp;&nbsp; <span class="c-e"><i>ξ̄</i></span> = 𝔼<sub>sampler</sub>[ <i>ξ</i> ] = Σ<sub><i>v</i></sub> <i>π<sub>v</sub></i><sup>sampler</sup> ∇<sub><i>θ</i></sub> log <i>π<sub>v</sub></i><sup>learner</sup><span class="no">(80)</span></p>
+  <p class="eq left">𝔼<sub>learner</sub>[ <i>A ξ</i> ] = 𝔼<sub>learner</sub>[<i>A</i>] · <b>0</b> + Cov<sub>learner</sub>(<i>A</i>, <i>ξ</i>)<br>𝔼<sub>sampler</sub>[ <i>A ξ</i> ] = <span class="c-bad">𝔼<sub>sampler</sub>[<i>A</i>] <i>ξ̄</i></span> + Cov<sub>sampler</sub>(<i>A</i>, <i>ξ</i>)<span class="no">(81)</span></p>
+  <p>The extra term on the second line is the <b>drift</b>. It depends on the advantages only through their mean, so it moves the weights the same way whichever token was sampled, toward the sampler, which may be stale or quantised. Subtracting the sampler’s expected score from each sampled score, <i>ξ̃</i> = <i>ξ</i> − <i>ξ̄</i> (82), removes it: 𝔼<sub>sampler</sub>[<i>A ξ̃</i>] = Cov<sub>sampler</sub>(<i>A</i>, <i>ξ</i>) (83).</p>
+
+  <figure id="s-center" class="wide"><figcaption><b>Scene 7</b>The drift, drawn in logit space</figcaption></figure>
+
+  <p>To get it from one backward pass, write <i>ξ̄</i> as the gradient of a sum whose sampler probabilities are constants, then combine with the usual term:</p>
+  <p class="eq"><i>ξ̄</i> = ∇<sub><i>θ</i></sub> Σ<sub><i>v</i></sub> sg(<i>π<sub>v</sub></i><sup>sampler</sup>) log <i>π<sub>v</sub></i><sup>learner</sup><span class="no">(84)</span></p>
+  <p class="eq left">ℓ<sub><i>t</i></sub> = −<span class="c-h"><i>A</i></span> ( log <i>π</i><sub><i>a<sub>t</sub></i></sub><sup>learner</sup> − Σ<sub><i>v</i></sub> sg(<i>π<sub>v</sub></i><sup>sampler</sup>) log <i>π<sub>v</sub></i><sup>learner</sup> ),&nbsp;&nbsp;&nbsp; −∇<sub><i>θ</i></sub>ℓ<sub><i>t</i></sub> = <span class="c-h"><i>A</i></span> ( <i>ξ</i><sub><i>a<sub>t</sub></i></sub> − <i>ξ̄</i> )<span class="no">(85)</span></p>
+  <p>Storing the sampler’s full distribution at every token is too expensive, so with ℋ the sampler’s top-<i>k</i> tokens at the position:</p>
+  <p class="eq"><i>π̂<sub>v</sub></i><sup>sampler</sup> = <i>π<sub>v</sub></i><sup>sampler</sup> if <i>v</i> ∈ ℋ, &nbsp; <i>κ π<sub>v</sub></i><sup>learner</sup> otherwise, &nbsp;&nbsp; <i>κ</i> = <span class="fr"><span>1 − Σ<sub><i>v</i>∈ℋ</sub> <i>π<sub>v</sub></i><sup>sampler</sup></span><span>1 − Σ<sub><i>v</i>∈ℋ</sub> <i>π<sub>v</sub></i><sup>learner</sup></span></span><span class="no">(86)</span></p>
+  <p class="eq"><i>ξ̄</i> ≈ Σ<sub><i>v</i>∈ℋ</sub> <i>π<sub>v</sub></i><sup>sampler</sup> <i>ξ<sub>v</sub></i> + <i>κ</i> Σ<sub><i>v</i>∉ℋ</sub> <i>π<sub>v</sub></i><sup>learner</sup> <i>ξ<sub>v</sub></i> = Σ<sub><i>v</i>∈ℋ</sub> ( <i>π<sub>v</sub></i><sup>sampler</sup> − <i>κ π<sub>v</sub></i><sup>learner</sup> ) <i>ξ<sub>v</sub></i><span class="no">(87)</span></p>
+  <div class="note box">
+    <span class="tag">Checked · two routes · 2026-11-29</span>
+    <p><b>Exact identities.</b> With the logits as parameters, <i>ξ<sub>v</sub></i> = <i>e<sub>v</sub></i> − <i>π</i><sup>learner</sup>, so every expectation is a finite sum. On 200 random positions (30-token vocabulary, <i>k</i> = 5): |𝔼<sub>learner</sub>[<i>ξ</i>]| ≤ 2.7 × 10<sup>−16</sup> (79); |𝔼<sub>sampler</sub>[<i>A</i>(<i>ξ</i> − <i>ξ̄</i>)] − Cov<sub>sampler</sub>(<i>A</i>, <i>ξ</i>)| ≤ 3.9 × 10<sup>−16</sup> (83); the full sum and the head-only form of (87) agree to 6.7 × 10<sup>−16</sup>; <i>π̂</i><sup>sampler</sup> sums to 1. The second equality in (87) uses (79): the learner’s scores over the tail equal minus its scores over the head.</p>
+    <p><b>Autograd on the book’s p. 91 loss.</b> The gradient that PyTorch computes for the listing’s loss equals −<i>A</i>(<i>ξ</i><sub><i>a</i></sub> − <i>ξ̄</i>) with <i>ξ̄</i> built from (86) by hand, to 1.5 × 10<sup>−8</sup> (float32). In logit space that is −<i>A</i>(<i>e<sub>a</sub></i> − <i>π̂</i><sup>sampler</sup>): the centred score is simply the sampler’s own score. Logs: <code>data/ch06b-numbers-2026-11-29.txt</code>, <code>data/ch06b-examples-2026-11-29.txt</code>.</p>
+  </div>
+  <p>Does it matter for learning? A small run: one position, a 20-token vocabulary, reward rising with the token index, advantage = reward (so its mean is far from 0), and a sampler that is the learner as it was 8 updates ago.</p>
+
+  <figure id="w-center" class="widget wide"><figcaption><b>Measured</b>A stale sampler, with and without score centering</figcaption></figure>
+
+  <p>Staleness slows learning (on-policy is 0.077 ± 0.010 ahead over the first 100 updates, paired over 20 seeds), and centring recovers a little over half of that (+0.042 ± 0.005). After 300 updates all four sit near 0.75 (the stale run at 0.761 against 0.746 on-policy, averaged over the last 50 updates; I did not compute the noise of that gap). A batch-mean baseline also removes the drift here, because in a one-position toy it makes 𝔼[<i>A</i>] zero. In a real sequence the drift at a position depends on the mean advantage of the completions that share that prefix, which a group baseline does not zero; that is my reading, not something measured here.</p>
+  <h3>Implementation example: the centred loss</h3>
+  <p class="listing-cap"><b>Code</b><code>code/ch06b_examples.py</code> · the book’s p. 91 listing as a function</p>
+  <pre class="listing" data-lang="py" data-src="code/ch06b_examples.py#centering">def centered_pg_loss(learner_vocab_logprobs, tokens, sampler_topk_ids, sampler_topk_logprobs, advantages):
+    """Score-centred policy-gradient loss with the sampler's top-k head (eq. 85-87, p. 91).
+
+    learner_vocab_logprobs: (N, L, V) log-softmax of the learner's logits (N = B*G)
+    tokens:                 (N, L)    the sampled tokens
+    sampler_topk_ids/_logprobs: (N, L, k) logged by the inference engine during generation
+    advantages:             (N, 1) or (N, L)
+    """
+    learner_logprobs = learner_vocab_logprobs.gather(-1, tokens[..., None])[..., 0]      # (N, L)
+    head_logprobs = learner_vocab_logprobs.gather(-1, sampler_topk_ids)                   # (N, L, k)
+    learner_head = head_logprobs.exp()
+    sampler_head = sampler_topk_logprobs.exp()
+    # Outside the head, model the sampler as the learner's tail rescaled to the sampler's tail mass (86).
+    sampler_tail = (1 - sampler_head.sum(-1)).clamp_min(1e-6)
+    learner_tail = (1 - learner_head.sum(-1)).clamp_min(1e-6)
+    kappa = sampler_tail / learner_tail                                                   # (N, L)
+    coef = (sampler_head - kappa[..., None] * learner_head).detach()                     # (N, L, k)
+    centering = (coef * head_logprobs).sum(-1)              # its gradient is xi-bar, eq. (87)
+    return -advantages * (learner_logprobs - centering)    # -grad = A (xi_a - xi-bar)</pre>
+  <p>The cost is in logging, not in the loss: the inference engine must return the top-<i>k</i> ids and log-probabilities for every generated token, and the trainer must gather the learner’s log-probabilities at those ids, a (<i>B·G</i>, <i>L</i>, <i>k</i>) tensor beside the usual (<i>B·G</i>, <i>L</i>) one. The book notes that many frontier labs report using this quietly, and summarises the many recent ratio-correction methods in its Table 4, drawn below as the weight each method puts on a sample’s gradient.</p>
+
+  <figure id="w-table4" class="widget wide"><figcaption><b>Explore</b>Table 4 as pictures: the gradient weight each correction method gives a sample</figcaption></figure>
+
+  <h3>6.3.6 · Example: PPO</h3>
+  <p>The core of PPO is its loss; the value loss beside it has many variants. The “old” log-probabilities here come from the weights that sampled the batch. The reference policy appears only in the KL penalty, which PPO folds into the reward.</p>
+
+  <figure id="s-ppo" class="wide"><figcaption><b>Scene 8</b>PPO’s loss on two short completions, row by row</figcaption></figure>
+
+  <p>Taking the maximum of the two negative losses selects the more pessimistic one, the smaller update. For a good token, clipping stops the probability from rising too far in one batch; for a bad one, it stops over-correction in the other direction. By bounding the ratio, PPO keeps the policy close to the one that generated the data without an explicit trust-region computation.</p>
+
+  <figure id="w-clip" class="widget wide"><figcaption><b>Explore</b>The clipped loss as a function of the ratio</figcaption></figure>
+
+  <div class="note book">
+    <span class="tag">Checked against the book · p. 93</span>
+    <p>The PPO listing whitens with <code>advantages.mean()</code> and <code>advantages.std()</code> over the whole (<i>B·G</i>, <i>L</i>) tensor, padding included. Its returns are zero on padding but the value head outputs something there, so padding positions carry advantage −<i>V</i> and pull the mean. In a batch of 16 completions of 8–64 tokens padded to 64 (padding 44% of the tensor, values about 0.5, rewards 0 or 1), real tokens’ whitened advantages come out with mean +0.495 instead of 0, and each moves by 0.495 on average compared with whitening over real tokens only (<code>checks/ch06b_numbers.py</code>). Every real token then looks better than it is. The fix is a masked whitening, <code>masked_whiten</code> in the example below. The same line is in the book’s source as of 18 November 2026.</p>
+  </div>
+  <h3>Implementation example: PPO</h3>
+  <p class="listing-cap"><b>Code</b><code>code/ch06b_examples.py</code> · PPO, with masked whitening</p>
+  <pre class="listing" data-lang="py" data-src="code/ch06b_examples.py#ppo">def ppo_loss(new_per_token_logps, per_token_logps, rewards, values, completion_mask,
+             beta=0.05, per_token_kl=None, gamma=1.0, eps=0.2, vf_coef=0.1):
+    """The PPO loss of pp. 92-93. Every tensor is (B*G, L); `values` keeps its graph for the value loss."""
+    if per_token_kl is not None:
+        rewards = rewards - beta * per_token_kl            # KL penalty folded into the reward
+    returns = torch.zeros_like(rewards)                    # Monte Carlo returns, backward over tokens
+    running = torch.zeros(rewards.shape[0])
+    for t in reversed(range(rewards.shape[1])):
+        running = (rewards[:, t] + gamma * running) * completion_mask[:, t]
+        returns[:, t] = running
+    advantages = returns - values.detach()                 # A_t = G_t - V(s_t); no gradient into V here
+    advantages = masked_whiten(advantages, completion_mask)   # the book whitens over every position
+    ratio = torch.exp(new_per_token_logps - per_token_logps)  # pi_theta / pi_theta_old, per token
+    pg_losses1 = -advantages * ratio
+    pg_losses2 = -advantages * torch.clamp(ratio, 1.0 - eps, 1.0 + eps)
+    pg_loss_max = torch.max(pg_losses1, pg_losses2)        # the pessimistic one of the two
+    vf_loss = 0.5 * (returns - values) ** 2
+    per_token_loss = pg_loss_max + vf_coef * vf_loss
+    loss = ((per_token_loss * completion_mask).sum(1) / completion_mask.sum(1)).mean()
+    with torch.no_grad():
+        clip_frac = ((pg_losses2 &gt; pg_losses1).float() * completion_mask).sum() / completion_mask.sum()
+        approx_kl = (0.5 * (new_per_token_logps - per_token_logps) ** 2 * completion_mask).sum() / completion_mask.sum()
+    return loss, clip_frac, approx_kl
+
+
+def masked_whiten(x, mask, eps=1e-8):
+    """Zero mean, unit variance over the completion tokens only (padding excluded)."""
+    mean = (x * mask).sum() / mask.sum()
+    var = (((x - mean) * mask) ** 2).sum() / mask.sum()
+    return (x - mean) / (var.sqrt() + eps)</pre>
+  <p>The self-test checks that padding receives exactly zero gradient and logs the clip fraction and the approximate KL (the k2 estimator ½(log ratio)², averaged over real tokens), the two numbers most people watch in a PPO run.</p>
+
+  <h3>6.3.6.1 · One gradient step per sample: no clipping</h3>
+  <p>PPO and GRPO become much simpler when the number of gradient steps per batch is 1 (many configurations use 2–4 or more). Then <i>π<sub>θ</sub></i> = <i>π</i><sub><i>θ</i>old</sub> at the moment the gradient is taken, and with [·]<sub>∇</sub> a stop-gradient the objective reduces to</p>
+  <p class="eq"><i>J</i>(<i>θ</i>) = <span class="fr"><span>1</span><span><i>G</i></span></span> Σ<sub><i>i</i>=1</sub><sup><i>G</i></sup> ( <span class="fr"><span><i>π<sub>θ</sub></i>(<i>a<sub>i</sub></i> | <i>s</i>)</span><span>[<i>π<sub>θ</sub></i>(<i>a<sub>i</sub></i> | <i>s</i>)]<sub>∇</sub></span></span> <span class="c-h"><i>A<sub>i</sub></i></span> − <span class="c-u"><i>β</i></span> 𝒟<sub>KL</sub>(<i>π<sub>θ</sub></i> ‖ <i>π</i><sub>ref</sub>) )<span class="no">(88)</span></p>
+  <p>The ratio is 1 in value and its gradient is ∇ log <i>π<sub>θ</sub></i>, so the clipped loss has the same gradient as plain REINFORCE with the same advantages, and the second loss and the clip can be dropped.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch06b_examples.py</code> · eq. 88</p>
+  <pre class="listing" data-lang="py" data-src="code/ch06b_examples.py#one_step">def one_step_objective(logps, advantages):
+    """Eq. (88): with one gradient step per batch pi_theta = pi_theta_old, so ratio = pi / [pi]_stopgrad."""
+    ratio = torch.exp(logps - logps.detach())              # == 1 in value, d ratio / d logp == 1
+    return -(ratio * advantages).mean()                    # same gradient as -(logps * advantages).mean()</pre>
+  <p class="src">Checked by autograd: the gradient of this objective and of <code>-(logps * advantages).mean()</code> agree exactly (difference 0.0).</p>
+
+  <h3>6.3.7 · Example: GRPO</h3>
+  <p>The DeepSeekMath paper implements GRPO differently from PPO in three ways. Advantages come from the group: mean and standard deviation of the rewards of the <i>G</i> completions of the same prompt, with no value network. The KL penalty goes into the loss, <i>L</i> = <i>L</i><sub>policy gradient</sub> + <i>β</i> 𝒟<sub>KL</sub> (89), instead of into the reward. And with several prompts and several completions each, the per-token KL has shape [<i>B</i>, <i>L</i>, <i>N</i>].</p>
+
+  <figure id="s-grpo" class="wide"><figcaption><b>Scene 9</b>A group is its own baseline, and RLOO leaves one out</figcaption></figure>
+
+  <h3>Implementation example: GRPO</h3>
+  <p class="listing-cap"><b>Code</b><code>code/ch06b_examples.py</code> · GRPO advantages and loss</p>
+  <pre class="listing" data-lang="py" data-src="code/ch06b_examples.py#grpo">def grpo_advantages(rewards, num_generations, eps=1e-4):
+    """rewards: (B*G,) with each prompt's G completions next to each other -&gt; advantages (B*G, 1)."""
+    grouped = rewards.view(-1, num_generations)            # (B, G)
+    mean = grouped.mean(dim=1).repeat_interleave(num_generations)   # (B*G,)
+    std = grouped.std(dim=1).repeat_interleave(num_generations)     # unbiased std, as torch defaults
+    return ((rewards - mean) / (std + eps)).unsqueeze(1)   # (B*G, 1): broadcasts over tokens
+
+
+def grpo_loss(new_per_token_logps, per_token_logps, advantages, per_token_kl, completion_mask,
+              beta=0.04, eps=0.2):
+    ratio = torch.exp(new_per_token_logps - per_token_logps)           # (B*G, L)
+    pg_losses1 = -advantages * ratio
+    pg_losses2 = -advantages * torch.clamp(ratio, 1.0 - eps, 1.0 + eps)
+    per_token_loss = torch.max(pg_losses1, pg_losses2) + beta * per_token_kl   # KL in the loss, not the reward
+    return ((per_token_loss * completion_mask).sum(1) / completion_mask.sum(1)).mean()</pre>
+  <h3>6.3.7.1 · RLOO against GRPO</h3>
+  <p>RLOO’s advantage is the completion’s reward minus the mean of the other <i>k</i> − 1 completions of the same prompt. The book’s listing follows TRL:</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch06b_examples.py</code> · RLOO advantages</p>
+  <pre class="listing" data-lang="py" data-src="code/ch06b_examples.py#rloo">def rloo_advantages(rlhf_reward, rloo_k):
+    """rlhf_reward: flat (k*N,) laid out as k blocks of N prompts (TRL's order) -&gt; (k*N,)."""
+    r = rlhf_reward.reshape(rloo_k, -1)                    # (k, N): column j = the k rewards of prompt j
+    baseline = (r.sum(0) - r) / (rloo_k - 1)               # mean of the other k-1 samples of the same prompt
+    return (r - baseline).flatten()</pre>
+  <div class="note trap">
+    <span class="tag">A trap between the two listings</span>
+    <p>GRPO’s <code>rewards.view(-1, num_generations)</code> assumes a prompt’s completions sit next to each other (prompt-major, made by <code>repeat_interleave</code>). RLOO’s <code>reshape(rloo_k, -1)</code> assumes <i>k</i> blocks of all prompts (sample-major). Both are right for their own layout. Feed prompt-major rewards [1, 0, 0, 1 | 1, 1, 1, 0] to the RLOO code and the “baseline” mixes prompts: the self-test gets [0.333, −0.667, −1.0, 0.667, 0.333, 0.667, 0.333, −0.667] instead of [0.667, −0.667, −0.667, 0.667, 0.333, 0.333, 0.333, −1.0]. Nothing crashes.</p>
+  </div>
+  <p>Algebraically, the leave-one-out advantage equals <i>K</i>/(<i>K</i> − 1) × (<i>r<sub>i</sub></i> − group mean), which the self-test confirms; the companion repository computes it in exactly that form. RLOO and GRPO therefore differ by the division by the group’s standard deviation (and the constant <i>K</i>/(<i>K</i> − 1)), not by the baseline.</p>
+</section>
+
+<!-- ============================================================ 6.4 -->
+<section id="s64">
+  <h2><span class="sec">6.4 · book pp. 96–99 · PDF pp. 96–99</span>Auxiliary topics</h2>
+  <h3>6.4.1 · Generalized advantage estimation (GAE)</h3>
+  <p>One-step advantage estimates lean on the value function (biased if it is wrong); whole-trajectory returns lean on the sampled future (high variance). GAE averages multi-step estimates with weights set by <i>λ</i>, from one-step TD at <i>λ</i> = 0 to full returns at <i>λ</i> = 1; 0.95 is a common default for language models. The <i>n</i>-step estimates are</p>
+  <p class="eq left"><i>Â<sub>t</sub></i><sup>(1)</sup> = <span class="c-r"><i>r<sub>t</sub></i></span> + <i>γ</i> <span class="c-pi"><i>V</i>(<i>s</i><sub><i>t</i>+1</sub>)</span> − <span class="c-pi"><i>V</i>(<i>s<sub>t</sub></i>)</span>,&nbsp;&nbsp; <i>Â<sub>t</sub></i><sup>(2)</sup> = <i>r<sub>t</sub></i> + <i>γ r</i><sub><i>t</i>+1</sub> + <i>γ</i><sup>2</sup><i>V</i>(<i>s</i><sub><i>t</i>+2</sub>) − <i>V</i>(<i>s<sub>t</sub></i>),&nbsp;&nbsp; …,&nbsp;&nbsp; <i>Â<sub>t</sub></i><sup>(∞)</sup> = <i>r<sub>t</sub></i> + <i>γ r</i><sub><i>t</i>+1</sub> + <i>γ</i><sup>2</sup><i>r</i><sub><i>t</i>+2</sub> + ⋯ − <i>V</i>(<i>s<sub>t</sub></i>)<span class="no">(90)</span></p>
+  <p>Shorter <i>n</i> means lower variance and more bias. With the TD residual</p>
+  <p class="eq"><i>δ<sub>t</sub><sup>V</sup></i> = <span class="c-r"><i>r<sub>t</sub></i></span> + <i>γ</i> <span class="c-pi"><i>V</i>(<i>s</i><sub><i>t</i>+1</sub>)</span> − <span class="c-pi"><i>V</i>(<i>s<sub>t</sub></i>)</span><span class="no">(91)</span></p>
+  <p>the <i>λ</i>-weighted average of all <i>n</i>-step estimates collapses to a discounted sum of TD residuals:</p>
+  <p class="eq left"><i>Â<sub>t</sub></i><sup>GAE(<i>γ</i>,<i>λ</i>)</sup> = (1 − <i>λ</i>)( <i>Â<sub>t</sub></i><sup>(1)</sup> + <i>λ Â<sub>t</sub></i><sup>(2)</sup> + <i>λ</i><sup>2</sup><i>Â<sub>t</sub></i><sup>(3)</sup> + ⋯ )<br>
+  &nbsp;&nbsp;&nbsp;&nbsp;= (1 − <i>λ</i>)( <i>δ<sub>t</sub></i>(1 + <i>λ</i> + <i>λ</i><sup>2</sup> + ⋯) + <i>γ δ</i><sub><i>t</i>+1</sub>(<i>λ</i> + <i>λ</i><sup>2</sup> + ⋯) + ⋯ ) = Σ<sub><i>l</i>=0</sub><sup>∞</sup> (<i>γλ</i>)<sup><i>l</i></sup> <i>δ</i><sub><i>t</i>+<i>l</i></sub><span class="no">(92)</span></p>
+  <p>Each <i>Â</i><sup>(<i>n</i>)</sup> is a telescoping sum of the first <i>n</i> residuals, so <i>δ</i><sub><i>t</i>+<i>l</i></sub> appears in every estimate with <i>n</i> &gt; <i>l</i>, with total weight (1 − <i>λ</i>)(<i>λ<sup>l</sup></i> + <i>λ</i><sup><i>l</i>+1</sup> + ⋯) = <i>λ<sup>l</sup></i>. In code it is one backward loop.</p>
+
+  <figure id="s-gae" class="wide"><figcaption><b>Scene 10</b>The GAE loop, one token at a time</figcaption></figure>
+
+  <p>At the terminal token <code>not_done</code> is 0: nothing is bootstrapped from beyond the end and the accumulator restarts, so several episodes packed into one row are handled correctly. The <code>targets</code> train the value head; the <code>detach()</code>ed advantages weight the policy gradient, so no gradient flows from the policy loss into the value network. With short token sequences and a reward for the whole answer, <i>γ</i> = 1 is common.</p>
+
+  <figure id="w-gae" class="widget wide"><figcaption><b>Measured</b>What λ buys, for three value heads</figcaption></figure>
+
+  <div class="note box">
+    <span class="tag">Measured · toy token chain, 20,000 episodes · 2026-11-29</span>
+    <p>“Signal-to-noise” is the squared share of the true advantage the estimate carries, times its variance, over the variance of the rest. With a good but noisy value head the best <i>λ</i> is 0.6 (0.303, against 0.115 at <i>λ</i> = 0.95); with a cautious one (it predicts 0.6 of the true value) it is 0.2; with an untrained one (<i>V</i> = 0) the ratio rises toward <i>λ</i> = 1 (0.032 at both 0.98 and 1, against 0.001 at <i>λ</i> = 0). The best <i>λ</i> depends on how good the value head is. In this toy 0.95 is never the best; that says nothing about real language-model value heads, which I did not measure. Log: <code>data/ch06b-numbers-2026-11-29.txt</code>.</p>
+  </div>
+  <h3>Implementation example: GAE</h3>
+  <p class="listing-cap"><b>Code</b><code>code/ch06b_examples.py</code> · GAE (92), checked against the closed form</p>
+  <pre class="listing" data-lang="py" data-src="code/ch06b_examples.py#gae">def gae(rewards, values, done_mask, gamma=1.0, lam=0.95):
+    """Generalized advantage estimation, eq. (92), as a backward loop over tokens.
+
+    rewards:   (B, L) per-token rewards after any KL shaping (often only the last token is non-zero)
+    values:    (B, L) V(s_t) from the value network
+    done_mask: (B, L) 1.0 at the terminal token (EOS or truncation), else 0.0
+    """
+    B, L = rewards.shape
+    advantages = torch.zeros_like(rewards)
+    next_v = torch.zeros(B, dtype=rewards.dtype)           # V(s_{t+1}); 0 past the end
+    running = torch.zeros(B, dtype=rewards.dtype)          # the GAE accumulator
+    for t in reversed(range(L)):
+        not_done = 1.0 - done_mask[:, t]                   # 0 at the terminal token: no bootstrapping
+        delta = rewards[:, t] + gamma * not_done * next_v - values[:, t]    # TD error (91)
+        running = delta + gamma * lam * not_done * running # sum_l (gamma*lam)^l delta_{t+l}
+        advantages[:, t] = running
+        next_v = values[:, t]
+    targets = advantages + values                          # regression targets for the value head
+    return advantages.detach(), targets.detach()</pre>
+  <p class="src">The self-test compares the loop with Σ(<i>γλ</i>)<sup><i>l</i></sup><i>δ</i><sub><i>t</i>+<i>l</i></sub> (maximum difference 0.0) and checks <i>λ</i> = 1 against return − value and <i>λ</i> = 0 against the TD error.</p>
+  <p>Where the difficulty lies: in a language-model trainer the rewards, values and done flags must line up with the action mask after the one-token shift between logits and targets, and the value head sees padding and prompt tokens too. Off-by-one errors here produce advantages that look plausible and are wrong; the companion repository computes the terminal index from the cumulative action mask for exactly that reason.</p>
+
+  <h3>6.4.2 · Double regularization</h3>
+  <p>The chapter has two kinds of regularisation: PPO’s step-size constraint, and the KL penalty toward the starting policy. Deep-RL algorithms needed the first to control an agent learning from scratch. In RLHF the KL term (Chapters 3 and 15) already keeps the policy near where it started, so the difference between PPO and the simpler REINFORCE, to which PPO reduces under some settings, matters less for fine-tuning than for training agents from scratch.</p>
+  <p>To see how often PPO’s regulariser acts, watch the <b>clip fraction</b>: the share of tokens whose ratio is outside the interval. It is a proxy: the surrogate is flat, and the gradient zero, only on the clipped side that helps (positive advantage above 1 + <i>ε</i>, negative advantage below 1 − <i>ε</i>). With one gradient step per batch nothing can be clipped, since the policy has not moved yet. DAPO uses 16 gradient steps per batch, and Tülu 3 uses 4 PPO iterations for its 8B and 70B models but 1 for 405B, for stability.</p>
+
+  <figure id="w-clipfrac" class="widget wide"><figcaption><b>Measured</b>Clip fraction against gradient steps per batch</figcaption></figure>
+
+  <h3>6.4.3 · Further reading</h3>
+  <p>Other policy-gradient algorithms the book points to, none yet central to common practice:</p>
+  <ul>
+    <li><b>P3O</b> (Wu et al., 2023): PPO-style updates directly on pairwise preference data, no intermediate reward model.</li>
+    <li><b>SAPO</b>: replaces hard clipping with smooth, temperature-controlled gating, a continuous trust region that keeps near-on-policy signal and down-weights off-policy tokens.</li>
+    <li><b>CoPG</b> (Contrastive Policy Gradient): generalises IPO and vanilla policy gradient for off-policy training; used for Cohere’s Command A.</li>
+    <li><b>ReMax</b>: REINFORCE with a baseline normalisation designed around reward-model uncertainty.</li>
+    <li><b>MDPO</b> (Mirror Descent Policy Optimization), variants used by Apple’s foundation models and Kimi k1.5: an optimisation method that drops into existing RL infrastructure.</li>
+    <li><b>DAPO</b>: four changes to GRPO for long reasoning: separate clip bounds <i>ε</i><sub>low</sub> and <i>ε</i><sub>high</sub> so positive log-ratios can grow more; dynamic sampling that drops prompts whose completions all score 0 or all score 1 (no learning signal, Scene 9); the per-token loss of (70); and a soft penalty on overlong samples.</li>
+    <li><b>VAPO</b>: DAPO’s changes plus a pretrained value function and length-adaptive GAE, arguing for value-based methods against GRPO.</li>
+  </ul>
+</section>
+
+<!-- ============================================================ 6.5 -->
+<section id="s65">
+  <h2><span class="sec">6.5 · book pp. 99–100 · PDF pp. 99–100</span>Suggested experiments</h2>
+  <p>The companion repository’s <code>code/policy_gradients/</code> trains Qwen/Qwen3-1.7B on reasoning-gym’s <code>spell_backward</code> task (spell a word backwards, with the answer inside <code>&lt;answer&gt;</code> tags), chosen because failures and partial progress are easy to read. Its reward is correctness (reasoning-gym gives partial credit for the fraction of right characters) plus 0.5 × a format score for the four tags, and it logs <code>avg_correctness</code>, <code>avg_format</code> and <code>avg_binary</code> (1 when both are perfect). The book suggests four experiments; they are collected below as <a href="#exercises">exercises</a> with answers.</p>
+  <p>How they were answered here. The repository’s own configs were launched on a shared 4 × RTX 5080 box at reduced size (Qwen3-0.6B); other jobs left too little memory and every run crashed within a few steps, so only their starting numbers are reported. For several seeds per setting, every config was also run on a small analogue that keeps the repository’s loop (rewards, advantages, batching, Adam, clipping) and replaces the language model with a pointer policy that learns which letter to copy, so each run takes seconds. For Experiment 4, the group-contrast diagnostic is computed from 747,300 real Qwen3-0.6B GSM8K completions that the book’s authors published.</p>
+  <figure id="w-contrast" class="widget wide"><figcaption><b>Explore</b>When does a group have contrast?</figcaption></figure>
+</section>
+
+<!-- ============================================================ since -->
+<section id="since">
+  <h2><span class="sec">Beyond the book · written 2026-11-29</span>Since the book</h2>
+  <p class="src">Post-book developments and external citations below that were not opened locally are summarized from memory, not checked.</p>
+  <p>The PDF is from 11 November 2026, eighteen days before this page, and the chapter’s source in the companion repository (commit b0926fd, 18 November) has the same listings, including the PPO whitening noted above. So this section is about defaults, which move faster than books.</p>
+  <h3>What the open trainers default to</h3>
+  <ul>
+    <li><b>TRL</b> (Hugging Face; <code>GRPOConfig</code> documentation, main branch, read 2026-11-29): <code>loss_type="dapo"</code>, the per-token normalisation of (70), is the default; <code>dr_grpo</code> (71), <code>sapo</code>, <code>cispo</code> and others are options. Defaults also include <code>beta=0.0</code> (no reference model and no KL term at all), <code>num_iterations=1</code> (one gradient step per batch, so eq. 88 applies and the clip never acts), and <code>epsilon=0.2</code>. With vLLM generation, an importance-sampling correction of the sampler–learner gap is on by default (<code>vllm_importance_sampling_correction=True</code>), in its sequence-level masking form (<code>"sequence_mask"</code>, the MIS row of Table 4) with an upper bound of 3.0; truncation, as in Section 6.3.4, is an option.</li>
+    <li><b>VeRL</b> (documentation, read 2026-11-29): <code>loss_agg_mode</code> defaults to <code>token-mean</code>, again (70); its best-practices page says <code>seq-mean-token-mean</code> reproduces the original GRPO. Truncated and masked importance sampling now live in a “rollout correction” configuration with presets for token- and sequence-level TIS. I did not find one stated default for those settings.</li>
+    <li><b>The companion repository</b> (commit b0926fd): GRPO, Dr. GRPO, GSPO, CISPO, SAPO, DAPO, MaxRL, PPO, RLOO and REINFORCE as configs; every loss is averaged per sequence, then over the batch (strategy 1), except where the algorithm says otherwise. Its sampler draws with temperature 0.6 and top-<i>k</i>/top-<i>p</i>, while its log-probabilities are computed from the untempered logits, so the gradient is that of the temperature-1 policy evaluated on samples from a different, sharper distribution, with no correction. That is my reading of <code>rollout.py</code> and <code>utils.py</code>, not something I measured, and it is exactly the kind of sampler–learner gap Section 6.3.4 is about.</li>
+  </ul>
+  <p>The pattern: the per-token loss of DAPO won the default in both large open trainers, KL penalties became optional and off by default in TRL, and sampler–learner correction moved from a research trick to a default switch. This is my summary of the documentation above, not a survey.</p>
+  <h3>Where the chapter’s ideas sit</h3>
+  <ul>
+    <li><b>Group contrast</b> is the quantity DAPO’s dynamic sampling filters on. The Experiment 4 answer below measures it for a sub-1B model on GSM8K.</li>
+    <li><b>Score centering</b> appeared in this edition from Marek and Ryabinin’s summary [144]; the book says labs use it “quietly”. I did not check which open trainers offer it.</li>
+  </ul>
+</section>
+
+<!-- ============================================================ recap -->
+<section id="lines">
+  <h2><span class="sec">Recap</span>The chapter in eight lines</h2>
+  <ol>
+    <li>Score only completions that ended with EOS; penalise the ones that hit the length cap.</li>
+    <li><code>-advantages * ratio</code>: positive advantage raises the token’s probability, negative lowers it, zero does nothing.</li>
+    <li>How you average per-token losses decides how much each token counts: per sequence favours short completions’ tokens; per token and fixed length do not.</li>
+    <li>A value network gives per-token advantages (MDP view); a group baseline gives one advantage per completion (bandit view).</li>
+    <li>Asynchronous actors and learners keep GPUs busy at the price of slightly off-policy data; long answers make the batch wait.</li>
+    <li>Truncated importance sampling caps the learner/sampler ratio at <i>C</i>; score centering removes the drift toward the sampler.</li>
+    <li>PPO keeps the pessimistic of the plain and clipped losses; with one gradient step per batch it is REINFORCE.</li>
+    <li>GRPO normalises by the group’s mean and standard deviation, RLOO leaves one out, and GAE sums discounted TD errors with weight (<i>γλ</i>)<sup><i>l</i></sup>.</li>
+  </ol>
+</section>
+
+<!-- ============================================================ exercises -->
+<section id="exercises">
+  <h2><span class="sec">Suggested experiments · book pp. 99–100 · PDF pp. 99–100</span>Exercises</h2>
+  <p>The book’s four suggested experiments, paraphrased. Each answer is folded; run or predict first.</p>
+
+  <article class="ex" id="ex1">
+    <h3><span class="num">Experiment 1</span>Run the word-reversal task with GRPO<span class="where">book pp. 99–100</span></h3>
+    <p class="q">Run <code>policy_gradients/configs/grpo.yaml</code>. Track <code>avg_correctness</code>, <code>avg_format</code> and <code>avg_binary</code>, and first ask whether each prompt group contains contrast: if all completions of a prompt are right, or all wrong, the group-relative update has little signal.</p>
+    <p>The picture is <a href="#s-grpo">Scene 9</a>, where prompt 2’s group is all right and its advantages are all 0, and the <a href="#w-contrast">contrast figure</a> above.</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>What to expect before running.</b> The format reward is easy (four tags) and is learned first; correctness follows; <code>avg_binary</code> needs both and comes last. Contrast is high while the model is mediocre and falls as it masters the task, because groups become all right. A run that stalls with low contrast from the start has a different problem: groups that are all wrong.</p>
+      <figure class="widget wide" id="c-ex1"><figcaption><b>Measured</b>GRPO on the analogue task: the three logged rewards and the share of groups with contrast</figcaption></figure>
+      <p><b>The analogue</b> (<code>checks/ch06b_toy_rl.py</code>, the repository’s GRPO settings: 4 prompts × 8 rollouts, temperature 0.6, train batch 2 × 4 accumulation, Adam, clip 0.2; 8 seeds). Format rises first (0.74 at step 50), correctness follows (0.25 at step 50, 0.60 at 100, 0.96 at 200), and <code>avg_binary</code> lags both. Contrast starts at 98% of groups and falls to 57% by step 200: as answers become right, more groups are all right and drop out of the gradient. Final correctness over the last 20 steps: 0.977 ± 0.002.</p>
+      <p><b>The real run, cut short.</b> The repository’s configs with Qwen3-0.6B (1.7B does not fit beside other jobs on a 16 GB card) were launched on the shared 4 × RTX 5080 box through <code>checks/ch06b_box_runs.py</code>. Other jobs held about 9 GB of every card, and each run ran out of memory when one of them grew, so none reached a point where learning could show. What the repository printed before each crash is the starting point of the real model:</p>
+      <div class="tablewrap"><table class="data">
+        <thead><tr><th>Qwen3-0.6B, before training</th><th>rollout steps logged</th><th>avg_correctness</th><th>avg_format</th><th>avg_binary</th></tr></thead>
+        <tbody>
+          <tr><td>grpo.yaml (4 prompts × 8)</td><td>1</td><td>0.218</td><td>0.727</td><td>0.000</td></tr>
+          <tr><td>rloo.yaml (4 prompts × 8)</td><td>1</td><td>0.259</td><td>0.766</td><td>0.000</td></tr>
+          <tr><td>reinforce.yaml (8 prompts × 1)</td><td>8</td><td>0.41 to 0.52</td><td>0.81 to 1.00</td><td>0 to 0.25</td></tr>
+        </tbody>
+      </table></div>
+      <p class="src">Log: <code>data/ch06b-box-partial-2026-11-29.txt</code> (the repository’s “Rollout Results” panels; the driver’s own JSON was not written because of a hook bug fixed afterwards). Eight REINFORCE steps of 8 completions are 64 samples: too few to call a trend.</p>
+      <p>Already the starting point says what the book’s first question is after: the base model gets the format mostly right and a quarter to a half of the characters, and rarely a perfect answer (none in the two 32-completion batches, at most 2 of 8 in the REINFORCE ones), so contrast will come from partial credit at first (two completions rarely score exactly the same fraction) and the binary reward would give almost none. That is also why the analogue starts with low correctness.</p>
+      <div class="note trap"><span class="tag">Reading the logs</span><p><code>avg_correctness</code> includes partial credit: a model that gets 7 of 10 letters right scores 0.7, so it rises long before any answer is exactly right. <code>avg_binary</code> is the honest number for “solved”. And the logged <code>loss</code> of GRPO stays near 0 throughout, because group-normalised advantages average to 0; it is not a measure of progress.</p></div>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex2">
+    <h3><span class="num">Experiment 2</span>Group-relative against single-sample estimators<span class="where">book p. 100</span></h3>
+    <p class="q">Run the matched configs <code>reinforce.yaml</code>, <code>rloo.yaml</code> and <code>grpo.yaml</code>. Compare how quickly correctness improves and how noisy the loss is. RLOO and GRPO should make the role of within-prompt baselines concrete.</p>
+    <p>The picture is <a href="#s-grpo">Scene 9</a> (both group baselines) and <a href="#s-cases">Scene 2</a>: REINFORCE here uses the raw reward as advantage, which is always positive, so every sampled answer is pushed up.</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>The configs are matched but not equal.</b> REINFORCE uses 8 prompts × 1 rollout per step (8 completions); RLOO and GRPO use 4 × 8 (32). So compare both per step and per completion sampled.</p>
+      <figure class="widget wide" id="c-ex2"><figcaption><b>Measured</b>REINFORCE, RLOO and GRPO on the analogue, 8 seeds</figcaption></figure>
+      <div class="tablewrap"><table class="data">
+        <thead><tr><th>Estimator</th><th>avg_correctness, last 20 of 200 steps</th><th>at 1,600 completions</th><th>sd of the logged loss</th></tr></thead>
+        <tbody>
+          <tr><td>REINFORCE (raw reward)</td><td>0.232 ± 0.013</td><td>0.232 (step 200)</td><td>0.094</td></tr>
+          <tr><td>RLOO</td><td>0.961 ± 0.005</td><td>0.419 (step 50)</td><td>0.040</td></tr>
+          <tr><td>GRPO</td><td>0.977 ± 0.002</td><td>0.417 (step 50)</td><td>0.324</td></tr>
+        </tbody>
+      </table></div>
+      <p class="src">± is the standard error over 8 seeds. Paired by seed (same words, same initial policy): GRPO − RLOO = +0.015 ± 0.004; RLOO − REINFORCE = +0.729 ± 0.014. Log: <code>data/ch06b-toy-rl-2026-11-29.txt</code>.</p>
+      <p><b>What it shows.</b> At an equal number of completions the group methods are still well ahead (0.42 against 0.23), so the gap is not only more samples. Without a baseline every reward is positive (correctness and format are never negative), and REINFORCE raises the probability of every answer it samples, good or bad, distinguishing them only by how much: Scene 2’s case 1 for everything. Subtracting the group’s mean makes below-average answers negative, which is the baseline’s job (Section 6.2 of part 1). RLOO and GRPO are within 0.015 of each other, a small but consistent difference in this toy: they share the baseline and differ by the standard-deviation scaling.</p>
+      <p><b>Loss noise needs care.</b> The logged losses are on different scales: GRPO’s advantages are normalised to unit spread, so its loss has standard deviation 0.32 while RLOO’s, built from raw reward differences, has 0.04. A noisier loss here does not mean a noisier gradient direction. Compare loss curves only within one estimator.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex3">
+    <h3><span class="num">Experiment 3</span>Sweep the contrast knobs<span class="where">book p. 100</span></h3>
+    <p class="q">Copy <code>grpo.yaml</code> and vary <code>num_rollouts</code>, <code>temperature</code>, <code>data.size</code> and <code>format_weight</code>. Small group sizes reduce contrast; very low temperature can collapse samples; very high temperature can produce malformed answers.</p>
+    <p>Predict with the <a href="#w-contrast">contrast figure</a>: set <i>p</i> to the pass rate you expect and move <i>G</i>.</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <figure class="widget wide" id="c-ex3"><figcaption><b>Measured</b>GRPO on the analogue, one knob at a time, 8 seeds each</figcaption></figure>
+      <p><b>num_rollouts.</b> Changing only the group size also changes the samples per step (4 prompts × <i>G</i>), so it is shown twice. With 4 prompts per step, correctness after 200 steps is 0.341, 0.735, 0.977 and 0.997 for <i>G</i> = 2, 4, 8, 16. With 32 completions per step whatever <i>G</i> is, the spread shrinks to 0.895, 0.957, 0.977 and 0.976: most of the first effect was sample count. What remains is contrast: at <i>G</i> = 2 only 56% of groups have it in the first 10 steps, against 98% at <i>G</i> = 8, and a group of two also gives a poor baseline.</p>
+      <p><b>temperature.</b> At 0.2 the samples of a prompt are nearly identical: only 32% of groups have contrast in the first 10 steps, and correctness reaches 0.585 ± 0.045 with a large spread between seeds (some collapse onto a wrong answer and stay there). At 1.6 the samples are diverse (contrast near 100%) but noisy, and correctness is 0.777. The repository’s 0.6 is best of the four (0.977). In this analogue “malformed” only means wrong tags, so the high-temperature cost shows mostly in correctness, not format.</p>
+      <p><b>format_weight.</b> At 0 the model is never paid for tags and its format score drifts at 0.36; at 2.0 format is perfect but correctness drops to 0.915 ± 0.016, because the advantage is dominated by the tag score early on. The default 0.5 gets both.</p>
+      <p><b>data.size.</b> This analogue has no word-specific parameters, so it cannot memorise a small data set, and 8 words against 3,000 makes little difference (0.988 against 0.977; fewer distinct lengths to learn). With a real model a small data set means the same prompts again and again, groups that turn all-right quickly, and memorisation; the analogue cannot show that, and the real sweep was not run.</p>
+      <p>The lesson the book draws holds in the analogue: the sampling settings decide how much of each batch carries signal, before the optimiser is touched.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex4">
+    <h3><span class="num">Experiment 4</span>Move from toy rewards toward math<span class="where">book p. 100</span></h3>
+    <p class="q">For GSM8K-style experiments, start from <code>code/reward_models/train_orm.py</code> and the <code>code/rejection_sampling/</code> examples before building a new online RL environment. A useful contribution would be a small reasoning-gym or GSM8K policy-gradient config for a sub-1B Qwen model that reports the same group-contrast diagnostics.</p>
+    <p>The picture is the <a href="#w-contrast">contrast figure</a>: the diagnostic only needs each prompt’s pass rate.</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>The diagnostic can be computed before any training.</b> The data behind <code>train_orm.py</code>, <code>RLHF-Book/gsm8k-qwen3-0.6B-rollouts</code>, holds 100 completions of Qwen3-0.6B (vLLM, temperature 1, thinking mode) for every GSM8K question, each scored 0/1 on its final answer. From these, each prompt’s pass rate <i>p</i>, and for any <i>G</i> the share of groups with contrast, 1 − <i>p<sup>G</sup></i> − (1 − <i>p</i>)<sup><i>G</i></sup> averaged over prompts. <code>checks/ch06b_gsm8k_contrast.py</code> computes it two ways (that formula, and exact draws without replacement from the logged completions) and checks them against a simulation.</p>
+      <figure class="widget wide" id="c-ex4"><figcaption><b>Measured</b>Qwen3-0.6B on GSM8K: share of groups with contrast, and the pass rates behind it</figcaption></figure>
+      <div class="tablewrap"><table class="data">
+        <thead><tr><th>GSM8K train, 7,473 prompts</th><th>G = 2</th><th>G = 4</th><th>G = 8</th><th>G = 16</th><th>G = 32</th></tr></thead>
+        <tbody><tr><td>groups with contrast</td><td>15.4%</td><td>28.4%</td><td>40.7%</td><td>53.1%</td><td>65.2%</td></tr>
+        <tr><td>simulated check</td><td>15.4%</td><td>28.3%</td><td>40.6%</td><td>53.2%</td><td>—</td></tr></tbody>
+      </table></div>
+      <p class="src">Mean accuracy 80.6% (test split 77.5%, 43.5% contrast at G = 8). 15.4% of prompts had all 100 completions right and 1.9% all 100 wrong. Log: <code>data/ch06b-gsm8k-contrast-2026-11-29.txt</code>.</p>
+      <p><b>What it says.</b> GSM8K is mostly too easy for this model: 62% of the prompts (4,641 of 7,473) have a pass rate of 0.9 or more, and at the repository’s <i>G</i> = 8, 59% of groups would be all right or all wrong and give no gradient. Doubling <i>G</i> to 16 buys 12 points of contrast for twice the generation. Two better levers follow from the histogram. Filter the prompt set before training: drop prompts with <i>p</i> = 1 (and those with <i>p</i> = 0) from these logs, which DAPO’s dynamic sampling does online. And raise difficulty: a harder reasoning-gym task, or GSM8K variants with more steps.</p>
+      <p><b>A config to start from</b> (the analogue of <code>grpo.yaml</code>; not run here): <code>model_name: Qwen/Qwen3-0.6B</code>, <code>loss: dapo</code> (it already filters all-same groups), <code>num_rollouts: 8</code>, <code>temperature: 1.0</code> to match the logged data, a GSM8K-style task from reasoning-gym (for example <code>gsm_symbolic</code>), and the per-group contrast logging of <code>checks/ch06b_box_runs.py</code>, which records each group’s correctness and whether it had contrast. The analogue in Experiment 3 suggests watching contrast over time as well: it falls as the model improves.</p>
+    </div></details>
+  </article>
+</section>
+
+<footer class="end">
+  <p>Companion to Chapter 6, sections 6.3–6.5, of Nathan Lambert, <i>Reinforcement Learning from Human Feedback</i> (web edition of 11 November 2026; print edition Manning, 2026). The text paraphrases the book and reproduces its listings only where a scene needs them. Checks: <code>checks/ch06b_numbers.py</code>, <code>checks/ch06b_toy_rl.py</code>, <code>checks/ch06b_gsm8k_contrast.py</code>, <code>checks/ch06b_box_runs.py</code>; examples and self-test: <code>code/ch06b_examples.py</code>; 2026-11-29.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/ch06b-data.js"></script>
+<script src="assets/ch06b.js"></script>
+<script src="assets/ch06b-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

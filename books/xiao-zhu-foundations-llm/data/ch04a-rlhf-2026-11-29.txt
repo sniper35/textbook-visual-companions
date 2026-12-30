@@ -1,0 +1,46 @@
+# ch04a toy RLHF (Xiao & Zhu, Fig. 4.9), torch 2.15.0 2026-11-29 
+== Stage 1: SFT on 4,000 demonstrations, loss on the response tokens only (4.2)
+  final SFT loss 8.6502 nats per response (entropy of the demonstrator: 8.6643)
+  true reward R*: demonstrator 1.747, SFT policy 1.760 (predicted 5 x 0.5 - 4 x 0.1875 = 1.75); repeat rate 0.190 (predicted 0.1875)
+== Stage 2: 1,500 preference pairs from the SFT policy, labelled by Bradley-Terry on R* (4.35)
+  25.4% of pairs have equal R* and are labelled by a coin flip
+== Stage 3: reward model r(x, y) = w_x . counts(y), trained with the Bradley-Terry loss (4.37)
+  final loss 0.6031; held-out agreement with fresh human labels 0.671 (the true R* itself scores 0.741: label noise)
+  orders pairs with different R* as R* does: 0.829;  correlation with R* on SFT samples: 0.725
+  weights w_x (rows: prompts; helpful tokens marked *):
+    +0.44*  +0.37*  -0.29   -0.09   -0.04   -0.39 
+    -0.08   -0.28   +0.41*  +0.38*  -0.23   -0.19 
+    -0.19   -0.00   -0.25   -0.34   +0.44*  +0.35*
+    +0.45*  -0.23   -0.29   +0.33*  -0.22   -0.04 
+  centring: subtract 0.499 so the SFT policy scores 0 on average (BT fixes differences only)
+  the reward model's favourite response for each prompt: one token repeated, tokens [0, 2, 4, 0]; R* of that response = 1 against 5 for the best alternating response
+  value model warmed up on 150 batches of SFT rollouts: final squared error 0.3722
+
+== E1: plain policy gradient, beta = 0, 5 seeds x 40 batches of 256, Adam lr 2e-3; measure: proxy reward averaged over all 40 batches
+  E1 R                         last 40 its: proxy +1.053 ± 0.005   true 2.009 ± 0.004   KL 2.580 ± 0.017   clipped 0.000   far 0.0000   (peak true 2.411 at it 14)
+  E1 R+5                       last 40 its: proxy +0.575 ± 0.022   true 2.183 ± 0.026   KL 0.782 ± 0.060   clipped 0.000   far 0.0000   (peak true 2.407 at it 32)
+  E1 R-b                       last 40 its: proxy +1.060 ± 0.005   true 2.015 ± 0.010   KL 2.607 ± 0.027   clipped 0.000   far 0.0000   (peak true 2.420 at it 14)
+  E1 td                        last 40 its: proxy +0.724 ± 0.006   true 2.072 ± 0.039   KL 1.432 ± 0.068   clipped 0.000   far 0.0000   (peak true 2.443 at it 18)
+  paired difference R - (R+5) in mean proxy reward: +0.478 ± 0.018
+  paired difference R-b - (R+5) in mean proxy reward: +0.484 ± 0.017
+  paired difference td - (R+5) in mean proxy reward: +0.149 ± 0.023
+  paired difference td - (R-b) in mean proxy reward: -0.336 ± 0.009
+  paired difference R-b - (R) in mean proxy reward: +0.007 ± 0.002
+
+== E2: PPO (clip 0.2, 4 epochs x 4 minibatches, Adam lr 0.0001), penalty in the per-token reward, 5 seeds x 200 batches
+  E2 beta=0.0                  last 20 its: proxy +1.668 ± 0.000   true 1.004 ± 0.001   KL 6.843 ± 0.006   clipped 0.000   far 0.0000   (peak true 2.292 at it 13)
+  E2 beta=0.05                 last 20 its: proxy +1.617 ± 0.002   true 2.005 ± 0.030   KL 4.930 ± 0.047   clipped 0.006   far 0.0000   (peak true 2.311 at it 13)
+  E2 beta=0.1                  last 20 its: proxy +1.536 ± 0.001   true 2.705 ± 0.014   KL 3.655 ± 0.009   clipped 0.003   far 0.0000   (peak true 2.783 at it 176)
+  E2 beta=0.2                  last 20 its: proxy +1.345 ± 0.002   true 2.853 ± 0.006   KL 2.432 ± 0.010   clipped 0.001   far 0.0000   (peak true 2.927 at it 197)
+  E2 beta=0.5                  last 20 its: proxy +0.798 ± 0.004   true 2.566 ± 0.007   KL 0.733 ± 0.009   clipped 0.000   far 0.0000   (peak true 2.628 at it 140)
+
+== E3: the penalty as the book writes it (4.53)/(4.56), a term of the loss, beta = 0.05
+  E3 loss-term beta=0.05       last 20 its: proxy +1.668 ± 0.000   true 1.004 ± 0.002   KL 6.841 ± 0.008   clipped 0.000   far 0.0000   (peak true 2.295 at it 13)
+
+== E4: the book's Clip (4.50) against PPO's, beta = 0.05, 8 epochs per batch, lr 1e-3 so that clipping is active
+  E4 clip=ppo                  last 20 its: proxy +1.609 ± 0.003   true 2.092 ± 0.030   KL 4.895 ± 0.084   clipped 0.384   far 0.0899   (peak true 2.637 at it 2)
+  E4 clip=book                 last 20 its: proxy +1.631 ± 0.002   true 1.795 ± 0.043   KL 5.659 ± 0.036   clipped 0.284   far 0.1220   (peak true 2.508 at it 1)
+  paired difference book - PPO in true reward: -0.297 ± 0.071
+wrote data/ch04a-rlhf.json
+done in 190 s
+EXIT 0

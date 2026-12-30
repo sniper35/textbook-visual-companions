@@ -1,0 +1,35 @@
+# vocabulary 80 tokens, 40 adjectives (20 seen with labels, 20 held out); 6 seeds; pre-training 3000 steps x 128 sentences; fine-tuning 300 full-batch AdamW steps, lr 1e-3
+# unigram entropy of held-out tokens: 3.766 nats (an MLM that ignores context scores this)
+seed 0: pre-trained in 60s, held-out MLM loss 4.286 -> 0.881, masked-token accuracy 0.698
+  held-out accuracy scratch/frozen/full  N=8: 0.53/0.91/1.00  N=16: 0.51/1.00/1.00  N=32: 0.58/0.95/1.00  N=64: 0.48/0.98/1.00  N=128: 0.54/0.99/1.00  N=256: 0.36/1.00/1.00
+seed 1: pre-trained in 197s, held-out MLM loss 4.232 -> 0.873, masked-token accuracy 0.713
+  held-out accuracy scratch/frozen/full  N=8: 0.44/0.74/1.00  N=16: 0.58/0.96/1.00  N=32: 0.56/0.90/1.00  N=64: 0.55/0.94/1.00  N=128: 0.72/0.94/1.00  N=256: 0.33/0.94/1.00
+seed 2: pre-trained in 303s, held-out MLM loss 4.246 -> 0.882, masked-token accuracy 0.701
+  held-out accuracy scratch/frozen/full  N=8: 0.46/1.00/1.00  N=16: 0.60/1.00/1.00  N=32: 0.49/1.00/1.00  N=64: 0.55/1.00/1.00  N=128: 0.55/1.00/1.00  N=256: 0.55/1.00/1.00
+seed 3: pre-trained in 416s, held-out MLM loss 4.276 -> 0.882, masked-token accuracy 0.699
+  held-out accuracy scratch/frozen/full  N=8: 0.53/1.00/1.00  N=16: 0.47/1.00/1.00  N=32: 0.48/1.00/1.00  N=64: 0.45/1.00/1.00  N=128: 0.48/1.00/1.00  N=256: 0.50/1.00/1.00
+seed 4: pre-trained in 536s, held-out MLM loss 4.249 -> 0.878, masked-token accuracy 0.702
+  held-out accuracy scratch/frozen/full  N=8: 0.53/0.98/1.00  N=16: 0.51/1.00/1.00  N=32: 0.51/1.00/1.00  N=64: 0.49/0.99/1.00  N=128: 0.48/0.99/1.00  N=256: 0.44/0.99/1.00
+seed 5: pre-trained in 664s, held-out MLM loss 4.244 -> 0.884, masked-token accuracy 0.697
+  held-out accuracy scratch/frozen/full  N=8: 0.50/1.00/1.00  N=16: 0.50/1.00/1.00  N=32: 0.48/1.00/1.00  N=64: 0.54/1.00/1.00  N=128: 0.43/1.00/1.00  N=256: 0.46/1.00/1.00
+
+# Accuracy on sentences with held-out adjectives (never labelled), mean +- s.e. over seeds
+  N=   8  scratch 0.499+-0.016  frozen 0.937+-0.042  full 1.000+-0.000   full-scratch +0.501+-0.016  full-frozen +0.063+-0.042
+  N=  16  scratch 0.528+-0.021  frozen 0.993+-0.006  full 1.000+-0.000   full-scratch +0.472+-0.021  full-frozen +0.007+-0.006
+  N=  32  scratch 0.518+-0.017  frozen 0.976+-0.016  full 1.000+-0.000   full-scratch +0.482+-0.017  full-frozen +0.024+-0.016
+  N=  64  scratch 0.511+-0.017  frozen 0.984+-0.010  full 1.000+-0.000   full-scratch +0.489+-0.017  full-frozen +0.016+-0.010
+  N= 128  scratch 0.534+-0.041  frozen 0.988+-0.009  full 1.000+-0.000   full-scratch +0.466+-0.041  full-frozen +0.012+-0.009
+  N= 256  scratch 0.440+-0.033  frozen 0.990+-0.009  full 1.000+-0.000   full-scratch +0.560+-0.033  full-frozen +0.010+-0.009
+
+# Accuracy on sentences with seen adjectives (the ones in the labelled examples)
+  N=   8  scratch 0.706  frozen 0.942  full 1.000
+  N=  16  scratch 0.749  frozen 0.992  full 1.000
+  N=  32  scratch 0.904  frozen 0.983  full 1.000
+  N=  64  scratch 0.984  frozen 0.988  full 1.000
+  N= 128  scratch 1.000  frozen 0.985  full 1.000
+  N= 256  scratch 1.000  frozen 0.986  full 1.000
+
+# Forgetting, N=256: held-out MLM loss before fine-tuning 0.880, after frozen 0.880, after full 0.944 (unigram baseline 3.766)
+# Trainable parameters: {'scratch': 106450, 'frozen': 130, 'full': 106450}
+# Adjective embeddings: within-minus-across polarity cosine, random init -0.001, pre-trained +0.413; first two principal components carry 14% / 38% of the variance
+# done in 721s

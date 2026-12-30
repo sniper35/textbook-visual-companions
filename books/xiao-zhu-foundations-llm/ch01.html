@@ -1,0 +1,526 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Foundations of LLMs Chapter 1 Companion</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>FoundLLM</b> · Chapter 1</a>
+  <nav aria-label="Sections">
+    <a href="#s11"><span>1.1</span>Pre-training</a>
+    <a href="#s12"><span>1.2</span>Tasks</a>
+    <a href="#s13"><span>1.3</span>BERT</a>
+    <a href="#s14"><span>1.4</span>Applying BERT</a>
+    <a href="#s15"><span>1.5</span>Summary</a>
+    <a href="#since"><span>+</span>Since the book</a>
+    <a href="#lines"><span>≡</span>Recap</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Xiao &amp; Zhu, Foundations of Large Language Models (arXiv:2501.09223v2, June 2025) · Chapter 1 · book pp. 1–35 · PDF pp. 8–42</p>
+  <h1>Pre-training</h1>
+  <p class="lede">Labeled data is scarce and text is not. Pre-training turns plain text into its own supervision: hide part of it, or cut it off, and train a network to supply the missing piece. The network that comes out has learned a good deal about language and can be adapted to a task with a few labels, or none. This chapter covers the ways to set up that self-supervised task for encoders, decoders and encoder-decoders, then uses BERT as the worked example.</p>
+  <p class="thesis"><span class="c-t"><i>θ̂</i></span> = arg min<sub><i>θ</i></sub> Σ<sub><b>x</b> ∈ 𝒟</sub> <span class="c-bad">Loss</span><sub><i>θ</i></sub>(<span class="c-q"><b>x</b></span>)
+    <small>train on a task made from unlabeled text, then adapt θ̂ to the task you care about. Every model in this book starts this way.</small></p>
+  <p>Every figure here can be played, stepped or scrubbed. <b>Play</b> runs the whole explanation; <b>Next</b> and <b>Back</b> move one idea at a time, and the arrow keys do the same once a figure has focus. Colours keep one meaning on every page of this companion: <span class="c-q">input tokens <b>x</b> are blue</span>, <span class="c-n">output tokens <b>y</b> and predictions are green</span>, <span class="c-t">the model being trained, <i>θ</i> and Pr<sub><i>θ</i></sub>, is teal</span>, <span class="c-pi">a second, helper model (ELECTRA’s generator) is rose</span>, <span class="c-u">hidden states <b>h</b> and embeddings <b>e</b> are lavender</span>, <span class="c-e">attention is pink</span>, <span class="c-r">gold labels are gold</span>, <span class="c-bad">losses, [MASK] and blocked attention are red</span>, and <span class="c-a">yellow marks the position being worked on</span>. The book has no exercises. Numbers labelled “measured” come from the scripts in <code>checks/</code>, whose logs are in <code>data/</code>.</p>
+  <ol class="roadmap">
+    <li><a href="#s11"><span class="n">1.1</span><span>Pre-training NLP models<small>Unsupervised, supervised and self-supervised pre-training; fine-tuning and prompting</small></span></a></li>
+    <li><a href="#s12"><span class="n">1.2</span><span>Self-supervised pre-training tasks<small>Next-token, masked and permuted language modelling, NSP and ELECTRA, T5 and BART</small></span></a></li>
+    <li><a href="#s13"><span class="n">1.3</span><span>Example: BERT<small>The 80/10/10 corruption, the input embedding, model sizes, and its successors</small></span></a></li>
+    <li><a href="#s14"><span class="n">1.4</span><span>Applying BERT models<small>Heads for classification, tagging and spans, and a measured fine-tuning experiment</small></span></a></li>
+    <li><a href="#s15"><span class="n">1.5</span><span>Summary</span></a></li>
+    <li><a href="#since"><span class="n">+</span><span>Since the book<small>Modern encoders, the masking rate, masked diffusion language models, and why decoders won</small></span></a></li>
+    <li><a href="#lines"><span class="n">≡</span><span>Recap<small>The chapter in seven lines</small></span></a></li>
+  </ol>
+</header>
+
+<!-- ============================================================ 1.1 -->
+<section id="s11">
+  <h2><span class="sec">1.1 · book pp. 1–7 · PDF pp. 8–14</span>Pre-training NLP models</h2>
+  <p>The chapter describes every model with one line. A network <i>g</i> with parameters <i>θ</i> reads a token sequence and produces an output:</p>
+  <p class="eq"><b>o</b> = <span class="c-t"><i>g<sub>θ</sub></i></span>(<span class="c-q"><i>x</i><sub>0</sub>, <i>x</i><sub>1</sub>, …, <i>x<sub>m</sub></i></span>)<span class="no">(1.1)</span></p>
+  <p>Sequences start at index 0, and <i>x</i><sub>0</sub> is a start symbol, ⟨s⟩ or [CLS]. For a language model <b>o</b> is a distribution over the vocabulary; for an encoder it is a vector per position. Pre-training raises two questions: how to optimise <i>θ</i> when no downstream task is fixed, and how to adapt the result, <i>θ̂</i>, to a task afterwards.</p>
+
+  <h3>1.1.1 Unsupervised, supervised and self-supervised pre-training</h3>
+  <p>Three answers to the first question have been tried, and they differ in where the training signal comes from.</p>
+  <figure id="s-paradigms" class="wide"><figcaption><b>Scene 1</b>Fig. 1.1 as a scene: three ways to pre-train</figcaption></figure>
+  <p><b>Self-training</b> is a relative worth separating from self-supervision. It labels unlabeled data with an initial model trained on seed labels, then retrains on those pseudo-labels (Yarowsky, 1995). Self-supervised pre-training needs no initial model: the labels are the text itself.</p>
+
+  <h3>1.1.2 Adapting pre-trained models</h3>
+  <p>Two kinds of model come out of pre-training. A <b>sequence encoding model</b> turns tokens into vectors, <span class="c-u"><b>H</b></span> = Encode<sub><i>θ̂</i></sub>(<b>x</b>) (1.2), one row <b>h</b><sub><i>i</i></sub> per position, and is used inside a larger system. A <b>sequence generation model</b> produces tokens given a context and can be the whole system. The two are adapted differently.</p>
+  <figure id="s-adapt" class="wide"><figcaption><b>Scene 2</b>Fine-tuning an encoder, or prompting a generator</figcaption></figure>
+  <p><b>Fine-tuning</b> (1.1.2.1) stacks a classifier on the encoder, Pr<sub><i>ω</i>,<i>θ̂</i></sub>(·|<b>x</b>) = Classify<sub><i>ω</i></sub>(Encode<sub><i>θ̂</i></sub>(<b>x</b>)) (1.3), and trains it on labeled examples. Either all parameters move, or <i>θ̂</i> stays frozen and only <i>ω</i> learns. The labeled set is small next to the pre-training data, which is why the scheme is cheap. Section 1.4 measures how small it can be.</p>
+  <p><b>Prompting</b> (1.1.2.2) changes the input. A large language model trained only to predict the next token turns out to solve many problems when they are written as text to be continued. The zero-shot form is a bare instruction; <b>in-context learning</b> adds <b>demonstrations</b>, solved examples placed before the real input. Chapter 3 is about prompting. The book also notes that prompting alone does not make a model follow instructions reliably or share human values, which needs fine-tuning again (Chapter 4).</p>
+  <h3>Implementation example</h3>
+  <p>A prompt is a string built by code, and in practice it is built by a function, so that the same template is used for every input and every demonstration. This one reproduces the book’s few-shot prompt on p. 7.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch01_examples.py</code> · the polarity prompt, zero- or few-shot</p>
+  <pre class="listing" data-lang="py" data-src="code/ch01_examples.py#prompt">def polarity_prompt(text, demos=()):
+    """The book's polarity prompt (pp. 6-7): zero-shot without demos, few-shot with them."""
+    lines = ["Assume that the polarity of a text is a label chosen from {positive, negative, neutral}. "
+             "Identify the polarity of the input."]
+    for x, y in demos:                          # demonstrations: (input, label) pairs
+        lines += [f"Input: {x}", f"Polarity: {y}"]
+    lines += [f"Input: {text}", "Polarity:"]    # the model's completion of this line is the answer
+    return "\n".join(lines)</pre>
+  <p>The difficulty is not in the function. Models are sensitive to details of the template (the label words, their order, a trailing space after “Polarity:”), and a chat model expects its own template of system and user turns around the text, usually applied by the tokenizer (<code>apply_chat_template</code> in Hugging Face <code>transformers</code>). Chapter 3 returns to both.</p>
+</section>
+
+<!-- ============================================================ 1.2 -->
+<section id="s12">
+  <h2><span class="sec">1.2 · book pp. 7–21 · PDF pp. 14–28</span>Self-supervised pre-training tasks</h2>
+  <p>The section goes through the Transformer architectures in turn: decoder-only, encoder-only and encoder-decoder. For each it asks what task can be made from raw text.</p>
+
+  <h3>1.2.1 Decoder-only pre-training</h3>
+  <p>A decoder is a Transformer with no cross-attention and a causal mask, so position <i>i</i> sees tokens 0 to <i>i</i> only. At each position it outputs <span class="c-t"><b>p</b><sup><i>θ</i></sup><sub><i>i</i>+1</sub></span> = Pr<sub><i>θ</i></sub>(·|<i>x</i><sub>0</sub>, …, <i>x<sub>i</sub></i>), a distribution over the next token, and is scored against the one-hot <b>p</b><sup>gold</sup><sub><i>i</i>+1</sub> of the real next token:</p>
+  <p class="eq"><span class="c-bad">Loss</span><sub><i>θ</i></sub>(<i>x</i><sub>0</sub>, …, <i>x<sub>m</sub></i>) = <span style="font-size:1.3em">Σ</span><sub><i>i</i>=0</sub><sup><i>m</i>−1</sup> LogCrossEntropy(<span class="c-t"><b>p</b><sup><i>θ</i></sup><sub><i>i</i>+1</sub></span>, <span class="c-r"><b>p</b><sup>gold</sup><sub><i>i</i>+1</sub></span>)<span class="no">(1.5)</span></p>
+  <p>Training minimises the sum of these losses over a corpus 𝒟 (1.6). Since the cross-entropy against a one-hot target is −log of the probability given to the real token, the same objective maximises Σ log Pr<sub><i>θ</i></sub>(<b>x</b>): it is maximum likelihood (1.7).</p>
+  <figure id="s-clm" class="wide"><figcaption><b>Scene 3</b>The next-token loss, position by position</figcaption></figure>
+  <div class="note book">
+    <span class="tag">Checked against the book · p. 8, (1.7)</span>
+    <p>The inner sum of (1.7) is printed with upper limit <i>i</i> − 1, the index of the sum itself. It should be <i>m</i> − 1, as in (1.5): one term for each of the <i>m</i> predictions in a sequence of <i>m</i> + 1 tokens.</p>
+  </div>
+  <h3>Implementation example</h3>
+  <p>In a framework the loop of Scene 3 is one call. The only thing to get right is the shift: the output at position <i>i</i> is compared with the token at <i>i</i> + 1.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch01_examples.py</code> · loss (1.5) in PyTorch</p>
+  <pre class="listing" data-lang="py" data-src="code/ch01_examples.py#next_token_loss">def next_token_loss(logits, x):
+    """Loss (1.5) for a decoder-only model, summed over positions and sequences.
+
+    logits: (B, T, V), the decoder's output after reading x: (B, T).
+    The output at position i is p^theta_{i+1}, so it is scored against the next token x_{i+1}.
+    """
+    pred = logits[:, :-1]                       # positions 0 .. m-1 make the predictions ...
+    gold = x[:, 1:]  # ... of tokens 1 .. m (p^gold is this id as a one-hot)
+    return F.cross_entropy(pred.reshape(-1, pred.size(-1)), gold.reshape(-1), reduction="sum")</pre>
+  <p class="src">The self-test compares it with the hand sum of −log probabilities over 2 × 6 positions: they agree to 4 × 10⁻⁶ in float32. Log: <code>data/ch01-examples-2026-11-29.txt</code>.</p>
+  <p>Libraries hide the shift in different places, and that is where bugs live. Hugging Face models shift inside the loss when you pass <code>labels=input_ids</code>; a hand-written loop must shift itself; padding needs <code>ignore_index</code> so padded positions add nothing; and averaging with <code>reduction="mean"</code> over a batch of mixed lengths weights short sequences differently from the sum in (1.5).</p>
+
+  <h3>1.2.2 Encoder-only pre-training</h3>
+  <p>An encoder reads the whole sequence at once and returns <b>H</b> = <b>h</b><sub>0</sub> … <b>h</b><sub><i>m</i></sub>. There is no gold output for a vector, so pre-training adds a softmax layer, <b>p</b><sub><i>i</i></sub><sup><b>W</b>,<i>θ</i></sup> = Softmax<sub><b>W</b></sub>(Encoder<sub><i>θ</i></sub>(<b>x</b>)) (1.9), trains the two together on a task with a gold output, and afterwards replaces the softmax layer by a prediction network for the downstream task (Fig. 1.2). Predicting the next token makes no sense here: the encoder can already see it.</p>
+  <p><b>Masked language modelling.</b> Hide some tokens and predict them from everything else. With 𝒜(<b>x</b>) the hidden positions and <b>x̄</b> the sequence with [MASK] in their place, the objective is</p>
+  <p class="eq">(<b>Ŵ</b>, <i>θ̂</i>) = arg max<sub><b>W</b>,<i>θ</i></sub> Σ<sub><b>x</b>∈𝒟</sub> Σ<sub><i>i</i>∈𝒜(<b>x</b>)</sub> log Pr<sub><i>i</i></sub><sup><b>W</b>,<i>θ</i></sup>(<i>x<sub>i</sub></i> | <b>x̄</b>)<span class="no">(1.10)</span></p>
+  <p>Causal language modelling is the special case that masks the whole right context of each position.</p>
+  <figure id="s-mlm" class="wide"><figcaption><b>Scene 4</b>“The early bird catches the worm”, with two words hidden</figcaption></figure>
+  <p><b>Permuted language modelling</b> (Yang et al., 2019, XLNet) answers the two complaints at the end of Scene 4: [MASK] never occurs at test time, and hidden tokens are predicted independently of each other. Keep the tokens where they are and predict them one at a time, as a language model does, in a random order. With the order <i>x</i><sub>0</sub> → <i>x</i><sub>4</sub> → <i>x</i><sub>2</sub> → <i>x</i><sub>1</sub> → <i>x</i><sub>3</sub>,</p>
+  <p class="eq">Pr(<b>x</b>) = Pr(<i>x</i><sub>0</sub>) · Pr(<i>x</i><sub>4</sub>|<b>e</b><sub>0</sub>) · Pr(<i>x</i><sub>2</sub>|<b>e</b><sub>0</sub>, <b>e</b><sub>4</sub>) · Pr(<i>x</i><sub>1</sub>|<b>e</b><sub>0</sub>, <b>e</b><sub>4</sub>, <b>e</b><sub>2</sub>) · Pr(<i>x</i><sub>3</sub>|<b>e</b><sub>0</sub>, <b>e</b><sub>4</sub>, <b>e</b><sub>2</sub>, <b>e</b><sub>1</sub>)<span class="no">(1.14)</span></p>
+  <p>where <b>e</b><sub><i>i</i></sub> is token plus positional embedding, so each conditioning token keeps its place. Prediction of <i>x</i><sub>3</sub> now uses context on both sides. The order is imposed by the attention mask alone.</p>
+  <figure id="s-masks" class="wide"><figcaption><b>Scene 5</b>Fig. 1.3 built from the prediction order</figcaption></figure>
+  <figure id="w-order" class="widget wide"><figcaption><b>Explore</b>Choose a prediction order and read off the mask and the factorisation</figcaption></figure>
+  <div class="note book">
+    <span class="tag">Checked against the book · pp. 10–13</span>
+    <p><b>(1.12) has the sign of a likelihood.</b> It is labelled “Loss” but is the sum log Pr(<i>x</i><sub>2</sub> = early|<b>x̄</b>) + log Pr(<i>x</i><sub>6</sub> = worm|<b>x̄</b>), which the text says is maximised. The loss to minimise is its negative, as Scene 4 computes.</p>
+    <p><b>The caption of Fig. 1.3 reverses the roles.</b> It says the blue cell (<i>i</i>, <i>j</i>) means that the token at position <i>j</i> attends to the token at position <i>i</i>. In every panel, row <i>i</i> is the computation of Pr(<i>x<sub>i</sub></i>|…) and its blue cells are the positions in that condition: row 1 of panel (c) is Pr(<i>x</i><sub>1</sub>|<b>e</b><sub>0</sub>, <b>e</b><sub>4</sub>, <b>e</b><sub>2</sub>), with columns 0, 2 and 4 blue. So position <i>i</i> attends to position <i>j</i>. The figure is right and the caption should be read the other way round.</p>
+    <p><b>The diagonal is my reading, checked against XLNet.</b> Panels (a) and (c) leave every diagonal cell open, so the row that computes Pr(<i>x</i><sub>1</sub>|<b>e</b><sub>0</sub>) also reads <b>e</b><sub>1</sub>, the token it predicts. That is harmless for building representations and a leak for prediction. Yang et al. (2019, Sec. 2.3) solve it with two streams: a content stream with the figure’s mask, and a query stream that predicts, with the diagonal closed. The Explore figure above shows both.</p>
+  </div>
+  <h3>Implementation example</h3>
+  <p>All three masks are additive: 0 where attention is allowed, −∞ where it is blocked, added to the scores before the softmax. The permuted mask needs only the rank of each position in the order.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch01_examples.py</code> · causal, bidirectional and permuted masks</p>
+  <pre class="listing" data-lang="py" data-src="code/ch01_examples.py#masks">NEG = float("-inf")
+
+
+def causal_mask(T):
+    """Fig. 1.3(a) as an additive mask: row i (the position reading) sees columns j &lt;= i."""
+    return torch.full((T, T), NEG).triu(1)      # -inf above the diagonal, 0 on and below it
+
+
+def bidirectional_mask(T):
+    """Fig. 1.3(b): masked LM hides tokens in the input, so every row sees every column."""
+    return torch.zeros(T, T)
+
+
+def permuted_masks(order):
+    """Fig. 1.3(c) for a prediction order such as [0, 4, 2, 1, 3].
+
+    content: row i sees column j if j is predicted no later than i (the figure, diagonal open).
+    query:   row i sees j only if j is predicted strictly earlier. This is the row that predicts x_i,
+             so it must not read x_i itself (XLNet's two streams; Yang et al. 2019). The row of the
+             first token in the order is empty: x_0 is never predicted.
+    """
+    T = len(order)
+    rank = torch.empty(T, dtype=torch.long)
+    rank[torch.tensor(order)] = torch.arange(T)             # rank[j]: when token j is predicted
+    content = torch.where(rank[None, :] &lt;= rank[:, None], 0.0, NEG)   # (row i, column j)
+    query = torch.where(rank[None, :] &lt; rank[:, None], 0.0, NEG)
+    return content, query
+
+
+def attend(Q, K, V, mask):
+    """Softmax(Q K^T / sqrt(d) + Mask) V for one head. Q, K, V: (T, d); mask: (T, T)."""
+    scores = Q @ K.T / math.sqrt(Q.size(-1)) + mask
+    return torch.softmax(scores, dim=-1) @ V</pre>
+  <p class="src">Self-test: the causal and permuted masks equal Fig. 1.3(a) and (c) cell for cell, the query mask is (c) minus its diagonal, and with the causal mask the outputs at positions 0–2 do not change when tokens 3 and 4 do.</p>
+  <p>A row that is all −∞ makes the softmax divide 0 by 0 and returns NaN, which is what the query stream’s first row would do here; real code drops that row or gives it one harmless entry. Production kernels (FlashAttention, PyTorch’s <code>scaled_dot_product_attention</code>) take <code>is_causal=True</code> and never build the causal mask at all, which saves the memory of a <i>T</i> × <i>T</i> tensor; an arbitrary mask such as the permuted one falls back to a slower path.</p>
+
+  <p><b>Pre-training encoders as classifiers.</b> The third family turns unlabeled text into classification problems.</p>
+  <figure id="s-classifiers" class="wide"><figcaption><b>Scene 6</b>Next sentence prediction, and ELECTRA’s replaced-token detection</figcaption></figure>
+  <p>In ELECTRA the generator and discriminator are trained together, the generator by maximum likelihood and the discriminator with a classification loss. The book contrasts this with a GAN, where the generator would be trained to fool the discriminator; that is harder to train and to scale, and ELECTRA does not do it.</p>
+  <h3>Implementation example</h3>
+  <p class="listing-cap"><b>Code</b><code>code/ch01_examples.py</code> · ELECTRA’s loss</p>
+  <pre class="listing" data-lang="py" data-src="code/ch01_examples.py#electra">def electra_loss(x, special, generator, discriminator, mask_id, lam=50.0):
+    """One ELECTRA training loss (Clark et al. 2020), as the book describes it on p. 14.
+
+    generator:     ids (B, T) -&gt; logits (B, T, V). A small masked language model.
+    discriminator: ids (B, T) -&gt; logits (B, T), one score per token for "replaced".
+    """
+    selected = (torch.rand(x.shape) &lt; 0.15) &amp; ~special
+    gen_logits = generator(torch.where(selected, mask_id, x))
+    loss_gen = F.cross_entropy(gen_logits[selected], x[selected])        # an ordinary MLM loss
+    with torch.no_grad():  # the sample is not differentiated
+        sampled = torch.distributions.Categorical(logits=gen_logits[selected]).sample()
+    x_replaced = x.clone()
+    x_replaced[selected] = sampled
+    is_replaced = (x_replaced != x).float()  # a sample that equals the original is labelled "original"
+    disc_logits = discriminator(x_replaced)
+    loss_disc = F.binary_cross_entropy_with_logits(disc_logits[~special], is_replaced[~special])
+    return loss_gen + lam * loss_disc, is_replaced  # the discriminator learns from every token</pre>
+  <p>Two details carry the method. The labels compare the sampled sequence with the original, so a lucky sample counts as original. And the sampling step is not differentiated, so no gradient flows from the discriminator into the generator; that is what separates this from a GAN. The weight λ = 50 is Clark et al.’s, chosen because the discriminator’s binary loss is much smaller than the generator’s.</p>
+
+  <h3>1.2.3 Encoder-decoder pre-training</h3>
+  <p>An encoder-decoder maps a sequence to a sequence, which makes it the general case: translation, question answering and even scoring can all be written as text in, text out. T5 (Raffel et al., 2020) trains one model this way on many tasks at once, each marked by an instruction at the start of the source.</p>
+  <figure id="s-encdec" class="wide"><figcaption><b>Scene 7</b>Text to text, prefix language modelling, and Fig. 1.4</figcaption></figure>
+  <p>With corrupted input <b>x</b><sub>noise</sub>, denoising training is (<i>θ̂</i>, <i>ω̂</i>) = arg min Loss(Model<sub><i>θ</i>,<i>ω</i></sub>(<b>x</b><sub>noise</sub>), <b>x</b>) (1.16), with <i>θ</i> the encoder and <i>ω</i> the decoder. What remains is how to corrupt. BART (Lewis et al., 2020) tries five ways: token masking, token deletion, span masking (spans of any length, zero included, each replaced by one [MASK]), sentence reordering, and document rotation. Try them below; the box at the bottom of the figure says what each one asks the model to learn.</p>
+  <figure id="w-corrupt" class="widget wide"><figcaption><b>Explore</b>Corrupt a sentence and see what the model must reconstruct</figcaption></figure>
+  <h3>Implementation example</h3>
+  <p class="listing-cap"><b>Code</b><code>code/ch01_examples.py</code> · T5’s sentinel masking</p>
+  <pre class="listing" data-lang="py" data-src="code/ch01_examples.py#span_corrupt">def span_corrupt(tokens, spans, sentinels=("[X]", "[Y]", "[Z]", "[W]")):
+    """T5's sentinel masking (p. 17, Raffel et al. 2020).
+
+    tokens: list of str. spans: sorted, non-overlapping (start, end) pairs, end exclusive.
+    Each span becomes one sentinel in the source. The target lists each sentinel followed by the
+    tokens it hid, and ends with one more sentinel.
+    """
+    source, target, last = [], [], 0
+    for k, (s, e) in enumerate(spans):
+        source += tokens[last:s] + [sentinels[k]]
+        target += [sentinels[k]] + tokens[s:e]
+        last = e
+    source += tokens[last:]
+    target += [sentinels[len(spans)]]
+    return source, target</pre>
+  <p class="src">Self-test: with the spans (3, 4) and (5, 7) it produces the book’s example exactly, “The puppies are [X] outside [Y] .” → “[X] frolicking [Y] the house [Z]”.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch01_examples.py</code> · BART’s corruptions</p>
+  <pre class="listing" data-lang="py" data-src="code/ch01_examples.py#bart_noise">def bart_noise(tokens, kind, rng, rate=0.3, mask="[MASK]"):
+    """BART's corruptions (pp. 19-20, Lewis et al. 2020). tokens: list of str; rng: random.Random.
+    The decoder's target is always the original sequence."""
+    n = len(tokens)
+    if kind == "token_masking":
+        return [mask if rng.random() &lt; rate else t for t in tokens]
+    if kind == "token_deletion":
+        return [t for t in tokens if rng.random() &gt;= rate]
+    if kind == "span_masking":  # "text infilling": each span, even an empty one, -&gt; one [MASK]
+        out, i = [], 0
+        while i &lt; n:
+            if rng.random() &lt; rate / 3:  # start a span (mean length 3); i += max(length, 1) hides ~25% at rate=0.3
+                length = poisson(3.0, rng)
+                out.append(mask)
+                i += length
+                if length == 0:  # a length-0 span inserts a [MASK] and keeps the token
+                    out.append(tokens[i]); i += 1
+            else:
+                out.append(tokens[i]); i += 1
+        return out
+    if kind == "sentence_reordering":
+        sents, cur = [], []
+        for t in tokens:
+            cur.append(t)
+            if t == ".":
+                sents.append(cur); cur = []
+        if cur:
+            sents.append(cur)
+        rng.shuffle(sents)
+        return [t for s in sents for t in s]
+    if kind == "document_rotation":
+        k = rng.randrange(n)                            # the selected token becomes the first
+        return tokens[k:] + tokens[:k]
+    raise ValueError(kind)
+
+
+def poisson(lam, rng):
+    """Knuth's method: a Poisson(lam) draw from a random.Random."""
+    L, k, p = math.exp(-lam), 0, 1.0
+    while True:
+        p *= rng.random()
+        if p &lt;= L:
+            return k
+        k += 1</pre>
+  <p>Real pipelines corrupt token ids, not words, and do it on the fly in the data loader so that each epoch sees a new corruption. The awkward parts are the bookkeeping: spans must not cross sentence or document boundaries that matter, sentinel ids must be reserved in the vocabulary (T5 reserves 100), and with deletion and span masking the input and target lengths differ, so batches need separate padding for each.</p>
+
+  <h3>1.2.4 Comparison of pre-training tasks</h3>
+  <p>The same objective can train different architectures (masked language modelling trains encoders and encoder-decoders), so the book groups the tasks by objective. Its Table 1.1 gives an example of each on “The kitten is chasing the ball.”</p>
+  <div class="tablewrap mid"><table class="data prose">
+    <thead><tr><th>Objective</th><th>Variants in Table 1.1</th><th>Architectures</th><th>What is predicted</th></tr></thead>
+    <tbody>
+      <tr><td>Language modelling</td><td>causal LM, prefix LM</td><td>decoder, encoder-decoder</td><td>the next token, left to right</td></tr>
+      <tr><td>Masked LM</td><td>masked LM, MASS-style, BERT-style</td><td>encoder, encoder-decoder</td><td>the hidden tokens, from the whole corrupted sequence</td></tr>
+      <tr><td>Permuted LM</td><td>permuted LM</td><td>encoder (with masks)</td><td>every token, in a random order</td></tr>
+      <tr><td>Discriminative</td><td>next sentence prediction, sentence comparison, token classification</td><td>encoder</td><td>a label made from the text</td></tr>
+      <tr><td>Denoising autoencoding</td><td>token reordering, deletion, span and sentinel masking, sentence reordering, document rotation</td><td>encoder-decoder</td><td>the original sequence, from a corrupted one</td></tr>
+    </tbody>
+  </table></div>
+  <p class="src">A summary of Table 1.1 (book p. 22). The book’s own table lists each variant’s input and output.</p>
+</section>
+
+<!-- ============================================================ 1.3 -->
+<section id="s13">
+  <h2><span class="sec">1.3 · book pp. 21–30 · PDF pp. 28–37</span>Example: BERT</h2>
+  <p>BERT (Devlin et al., 2019) is a Transformer encoder trained on two tasks at once, Loss<sub>BERT</sub> = Loss<sub>MLM</sub> + Loss<sub>NSP</sub> (1.17), by gradient descent on random batches until the loss stops falling.</p>
+
+  <h3>1.3.1 The standard model</h3>
+  <p>The input is two sentences, [CLS] Sent<sub>A</sub> [SEP] Sent<sub>B</sub> [SEP]. For the masked-language-modelling part, 15% of the tokens are selected, and each selected token is then treated in one of three ways.</p>
+  <figure id="s-bert" class="wide"><figcaption><b>Scene 8</b>Fig. 1.5: selecting 15%, then masking, replacing or keeping</figcaption></figure>
+  <p class="eq"><span class="c-bad">Loss</span><sub>MLM</sub> = − <span style="font-size:1.3em">Σ</span><sub><i>i</i>∈𝒜(<b>x</b>)</sub> log Pr<sub><i>i</i></sub>(<i>x<sub>i</sub></i> | <b>x̄</b>)<span class="no">(1.18)</span></p>
+  <p>The two minority cases have reasons the book gives. Random replacement teaches the model to recover a token from a noisy input. Keeping the token unchanged lets the model use the easy evidence of the token itself. Both also matter because [MASK] never appears when the model is used: a model that only ever predicted at [MASK] positions would have no reason to build good representations of ordinary tokens.</p>
+  <div class="note box">
+    <span class="tag">Predicted, then measured · 10,000,000 tokens · 2026-11-29</span>
+    <p>Per ordinary token, the rates follow from multiplying: 0.15 × 0.8 = 12% become [MASK], 0.15 × 0.1 = 1.5% become a random token, and 1.5% are kept but scored. A random token can be the original one, with probability 1/|<i>V</i>| = 1/30,522, which moves 0.00005% from the second line to the third.</p>
+    <div class="tablewrap" id="t-masking"></div>
+    <p class="src"><code>checks/ch01_numbers.py</code>, seed 0, |<i>V</i>| = 30,522. Every measured rate is within one standard error of the prediction. Log: <code>data/ch01-numbers-2026-11-29.txt</code>.</p>
+  </div>
+  <p><b>Next sentence prediction</b> classifies <b>h</b><sub>cls</sub> (that is, <b>h</b><sub>0</sub>) as IsNext or NotNext, with Loss<sub>NSP</sub> = −log Pr(<i>c</i><sub>gold</sub>|<b>h</b><sub>cls</sub>) (1.19). Scene 6 showed the setup.</p>
+  <div class="note book">
+    <span class="tag">Checked against the book · p. 24, Fig. 1.5</span>
+    <p>The output over <b>h</b><sub>3</sub> is printed as <i>training</i>. The token at position 3 is <i>raining</i> (“It is raining”), and the model is trained to predict that. Checked on the page image at 220 dpi.</p>
+  </div>
+  <h3>Implementation example</h3>
+  <p>This is how Hugging Face’s <code>DataCollatorForLanguageModeling</code> does it: the corruption happens per batch, and the labels carry −100 wherever there is no loss.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch01_examples.py</code> · BERT’s corruption and loss (1.18)</p>
+  <pre class="listing" data-lang="py" data-src="code/ch01_examples.py#bert_masking">def bert_mask(x, vocab_size, mask_id, special, p=0.15, gen=None):
+    """BERT's corruption (p. 23, Fig. 1.5), as Hugging Face's DataCollatorForLanguageModeling does it.
+
+    x: (B, T) token ids. special: (B, T) bool, True on [CLS], [SEP] and padding (never selected).
+    Returns x_bar, the input the encoder sees, and labels: (B, T), the original id on the selected
+    positions A(x) and -100 (ignored by the loss) everywhere else.
+    """
+    selected = (torch.rand(x.shape, generator=gen) &lt; p) &amp; ~special  # A(x): about 15% of the tokens
+    labels = torch.where(selected, x, -100)
+    u = torch.rand(x.shape, generator=gen)
+    to_mask = selected &amp; (u &lt; 0.8)  # 80% of them become [MASK]
+    to_rand = selected &amp; (u &gt;= 0.8) &amp; (u &lt; 0.9)  # 10% become a random token
+    x_bar = x.clone()  # the last 10% stay as they are
+    x_bar[to_mask] = mask_id
+    x_bar[to_rand] = torch.randint(vocab_size, (int(to_rand.sum()),), generator=gen)
+    return x_bar, labels
+
+
+def mlm_loss(logits, labels):
+    """Loss_MLM (1.18) averaged over the selected positions: -mean_{i in A(x)} log Pr_i(x_i | x_bar).
+    logits: (B, T, V). Unselected positions (label -100) contribute nothing."""
+    return F.cross_entropy(logits.reshape(-1, logits.size(-1)), labels.reshape(-1), ignore_index=-100)</pre>
+  <p class="src">Self-test on two million tokens: selected 14.97%, [MASK] 11.97%, random 1.50%, unchanged but scored 1.50%; the loss equals the hand average over the selected positions and ignores the rest.</p>
+  <p>Two choices differ between implementations. The original BERT code chose the masks once, when the training data was written to disk, with a cap on the number of predictions per sequence (20 for 128-token sequences); the data was duplicated ten times with different masks, so over 40 epochs each mask was seen four times. RoBERTa (Liu et al., 2019) drew a new mask every time a sequence is seen, which is what the code above does. And BERT masked word pieces independently; the later whole-word masking hides all pieces of a word together, so that “umbrel ##la” cannot be solved from its own other half.</p>
+
+  <h3>Model setup</h3>
+  <figure id="s-embed" class="wide"><figcaption><b>Scene 9</b>The input embedding (1.20) and a post-norm layer (Fig. 1.6)</figcaption></figure>
+  <p>The sizes that define a BERT are the vocabulary |<i>V</i>|, the embedding size <i>d</i><sub>e</sub> (equal to the hidden size <i>d</i> in both released models), the number of heads <i>n</i><sub>head</sub>, the feed-forward size <i>d</i><sub>ffn</sub> (usually 4<i>d</i>) and the depth <i>L</i>. The book gives BERT-base as <i>d</i> = 768, <i>L</i> = 12, 12 heads and 110M parameters, and BERT-large as <i>d</i> = 1,024, <i>L</i> = 24, 16 heads and 340M. The counter reproduces both from the layer shapes.</p>
+  <figure id="w-params" class="widget wide"><figcaption><b>Explore</b>What a BERT costs, parameter by parameter</figcaption></figure>
+  <div class="note box">
+    <span class="tag">Checked two ways · 2026-11-29</span>
+    <p>The formula in <code>checks/ch01_numbers.py</code> gives 109,482,240 parameters for BERT-base and 335,141,888 for BERT-large (pooler included, masked-LM head excluded). Building the same layouts from PyTorch modules (<code>bert_base_like</code> in <code>code/ch01_examples.py</code>, PyTorch 2.15) and counting gives the same two numbers exactly. The book’s 110M and 340M are these, rounded. In BERT-base the embedding tables alone are 21.8% of the model.</p>
+  </div>
+  <p>Training large BERTs is expensive, and the book mentions one standard economy: train most steps on short sequences, then finish on full-length ones (BERT used 128 tokens for 90% of the steps and 512 for the rest).</p>
+  <h3>Implementation example</h3>
+  <p>The whole of Fig. 1.6 fits in a short class, because PyTorch provides the Transformer layer. This is the model used in the experiment of Section 1.4.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch01_examples.py</code> · a small BERT</p>
+  <pre class="listing" data-lang="py" data-src="code/ch01_examples.py#tiny_bert">class TinyBert(nn.Module):
+    """An encoder in the shape of Fig. 1.6, small enough to train on a laptop in seconds.
+
+    Input embedding e = x + e_pos + e_seg (1.20), then `layers` post-norm Transformer layers,
+    output = LNorm(F(input) + input). Softmax_W is tied to the token embeddings, as in BERT.
+    """
+
+    def __init__(self, vocab, d=64, layers=2, heads=4, d_ffn=256, max_len=32, n_classes=2):
+        super().__init__()
+        self.tok = nn.Embedding(vocab, d)                # x: token embedding
+        self.pos = nn.Embedding(max_len, d)              # e_pos: learned, one per position
+        self.seg = nn.Embedding(2, d)                    # e_seg: Sent_A or Sent_B
+        self.norm = nn.LayerNorm(d)
+        layer = nn.TransformerEncoderLayer(d, heads, d_ffn, dropout=0.0, activation="gelu",
+                                           batch_first=True, norm_first=False)  # norm_first=False: post-norm
+        self.encoder = nn.TransformerEncoder(layer, layers, enable_nested_tensor=False)
+        self.mlm_bias = nn.Parameter(torch.zeros(vocab))
+        self.cls_head = nn.Linear(d, n_classes)          # Classify_omega, on h_cls (1.3)
+        for emb in (self.tok, self.pos, self.seg):
+            nn.init.normal_(emb.weight, std=0.02)  # BERT's initialisation; unit scale would make logits huge
+
+    def forward(self, ids, seg=None, pad=None):
+        """ids: (B, T) -&gt; H: (B, T, d). pad: (B, T) bool, True on padding."""
+        T = ids.size(1)
+        seg = torch.zeros_like(ids) if seg is None else seg
+        e = self.tok(ids) + self.pos(torch.arange(T, device=ids.device)) + self.seg(seg)    # (1.20)
+        return self.encoder(self.norm(e), src_key_padding_mask=pad)
+
+    def mlm_logits(self, H):
+        return H @ self.tok.weight.T + self.mlm_bias  # (B, T, V): Softmax_W(H) before the softmax
+
+    def classify(self, H):
+        return self.cls_head(H[:, 0])                    # h_cls is h_0, the output at [CLS]</pre>
+  <p>The difficulty in a real BERT is not the architecture. It is the tokenizer (BERT’s 30,522 WordPiece entries, which fix what a “token” is for the life of the model), the data pipeline that packs sentence pairs to 512 tokens, the initialisation (embeddings at standard deviation 0.02: with unit-scale embeddings the tied output layer starts with logits so large that removing the std=0.02 loop (leaving PyTorch’s default N(0, 1) embeddings) raises the initial held-out MLM loss here (on <code>eval_ids</code> in <code>checks/ch01_transfer.py</code>, seed 0) from 4.37 nats (near log 80 = 4.38) to 19.50 nats), and stability at depth, which is why later encoders moved to pre-norm.</p>
+
+  <h3>1.3.2 More training and larger models</h3>
+  <p>One line of work kept BERT’s design and scaled it. <b>RoBERTa</b> (Liu et al., 2019) showed that more data and more compute alone improve BERT, and that dropping NSP does not hurt once training is scaled up. He et al. (2021, DeBERTa) trained a 1.5-billion-parameter BERT-like model and Shoeybi et al. (2019, Megatron-LM) a 3.9-billion one on hundreds of GPUs. At that size the problems become training stability, parallelism and initialisation.</p>
+  <h3>1.3.3 More efficient models</h3>
+  <p>The other line made BERT smaller and faster. The book lists four approaches:</p>
+  <ul>
+    <li><b>Knowledge distillation.</b> Train a small student on the outputs of a large teacher, and optionally on its hidden layers too (Sun et al., 2020; Jiao et al., 2020, TinyBERT).</li>
+    <li><b>Compression.</b> Prune whole layers, a share of the weights, or attention heads (Michel et al., 2019, found many heads can go with little loss), or quantise the weights to low precision (Shen et al., 2020).</li>
+    <li><b>Dynamic networks.</b> Exit early from the layer stack when an intermediate layer is confident (Xin et al., 2020), or skip unimportant tokens.</li>
+    <li><b>Parameter sharing.</b> Reuse one layer’s weights at every depth (ALBERT, Lan et al., 2020), which shrinks the model on disk and in memory though not the compute.</li>
+  </ul>
+  <h3>1.3.4 Multi-lingual models</h3>
+  <p><b>mBERT</b> is BERT trained on text in 104 languages with one shared vocabulary, so that tokens of all the languages live in one space. A classifier fine-tuned on English can then classify Chinese, which is <b>cross-lingual transfer</b>. <b>XLM</b> (Lample and Conneau, 2019) adds parallel data: pack a sentence and its translation into one input and mask both, so that predicting a Chinese token can draw on the English one. That is <b>translation language modelling</b> (Fig. 1.7). A shared vocabulary also handles <b>code-switching</b>, text that moves between languages mid-sentence. Conneau et al. (2020) found that more languages need a larger model and vocabulary, that low-resource languages gain from related high-resource ones, and that long training can lead to <b>interference</b>, where overall quality starts to fall.</p>
+</section>
+
+<!-- ============================================================ 1.4 -->
+<section id="s14">
+  <h2><span class="sec">1.4 · book pp. 30–35 · PDF pp. 37–42</span>Applying BERT models</h2>
+  <p>To use a pre-trained BERT, put a prediction network on it, <b>y</b> = Predict<sub><i>ω</i></sub>(BERT<sub><i>θ̂</i></sub>(<b>x</b>)) (1.21), and train both on labeled pairs, starting from <i>θ̂</i>:</p>
+  <p class="eq">(<i>ω̃</i>, <i>θ̃</i>) = arg min<sub><i>ω</i>, <i>θ̂</i><sup>+</sup></sub> <span style="font-size:1.3em">Σ</span><sub>(<b>x</b>, <b>y</b><sub>gold</sub>)∈𝒟</sub> Loss(<b>y</b><sub><i>ω</i>,<i>θ̂</i><sup>+</sup></sub>, <b>y</b><sub>gold</sub>)<span class="no">(1.22)</span></p>
+  <p>The superscript + marks parameters that start at <i>θ̂</i> and are then trained. The task decides the input format and the prediction network.</p>
+  <figure id="s-heads" class="wide"><figcaption><b>Scene 10</b>One encoder, six ways to use it</figcaption></figure>
+  <p>For span prediction (Seo et al., 2017), the answer is chosen by</p>
+  <p class="eq">(<i>ĵ</i><sub>1</sub>, <i>ĵ</i><sub>2</sub>) = arg max<sub>1 ≤ <i>j</i><sub>1</sub> ≤ <i>j</i><sub>2</sub> ≤ <i>n</i></sub> ( log <i>p</i><sup>beg</sup><sub><i>j</i><sub>1</sub></sub> + log <i>p</i><sup>end</sup><sub><i>j</i><sub>2</sub></sub> )<span class="no">(1.25)</span></p>
+  <p>The constraint <i>j</i><sub>1</sub> ≤ <i>j</i><sub>2</sub> is what makes this more than two separate maxima.</p>
+  <figure id="w-span" class="widget wide"><figcaption><b>Explore</b>Find the answer span, (1.25), with a length limit</figcaption></figure>
+  <p class="src">The probabilities are an invented example, chosen so that the two separate maxima form no span. <code>checks/ch01_numbers.py</code> recomputes the best span by brute force for every length limit.</p>
+  <div class="note book">
+    <span class="tag">A detail in the book · p. 34, (1.24)</span>
+    <p>The training loss is printed as −(1/<i>n</i>) Σ<sub><i>j</i>=1</sub><sup><i>n</i></sup> (log <i>p</i><sup>beg</sup><sub><i>j</i></sub> + log <i>p</i><sup>end</sup><sub><i>j</i></sub>), a sum over every context position. Read literally, with <i>p</i><sup>beg</sup><sub><i>j</i></sub> the probability that position <i>j</i> begins the answer, as in (1.25), this would raise the begin probability of every position at once; if the probabilities are normalised over positions, the sum is largest when they are all equal, which says nothing about the answer. It makes sense with <i>p</i><sup>beg</sup><sub><i>j</i></sub> read as the probability of the correct begin-or-not label at <i>j</i>, as <i>p<sub>i</sub></i>(tag<sub><i>i</i></sub>) in (1.23). BERT itself (Devlin et al., 2019) normalises over positions and scores only the gold begin and end: −log <i>p</i><sup>beg</sup><sub><i>j</i>*<sub>1</sub></sub> − log <i>p</i><sup>end</sup><sub><i>j</i>*<sub>2</sub></sub>. The code below does that.</p>
+  </div>
+  <h3>Implementation example</h3>
+  <p class="listing-cap"><b>Code</b><code>code/ch01_examples.py</code> · heads for tagging (1.23) and spans (1.25)</p>
+  <pre class="listing" data-lang="py" data-src="code/ch01_examples.py#heads">def tagging_loss(H, tag_head, tags):
+    """Sequence labelling (1.23): -1/m sum_i log p_i(tag_i). H: (B, T, d); tag_head: Linear(d, n_tags);
+    tags: (B, T) gold tag ids, -100 on [CLS], [SEP] and padding."""
+    logits = tag_head(H)  # (B, T, n_tags): p_i at every position
+    return F.cross_entropy(logits.reshape(-1, logits.size(-1)), tags.reshape(-1), ignore_index=-100)
+
+
+def span_logprobs(H, span_head, is_context):
+    """Span prediction: span_head is nn.Linear(d, 2), a begin score and an end score per position.
+    A softmax over the context positions gives log p^beg_j and log p^end_j (BERT's SQuAD head)."""
+    scores = span_head(H).masked_fill(~is_context[..., None], NEG)  # (B, T, 2); the query is never an answer
+    lp = torch.log_softmax(scores, dim=1)                            # normalise over positions
+    return lp[..., 0], lp[..., 1]
+
+
+def best_span(log_beg, log_end):
+    """(1.25): argmax over j1 &lt;= j2 of log p^beg_j1 + log p^end_j2, in one pass instead of n^2 / 2 pairs.
+    Keep the best begin seen so far; each j2 can pair only with a begin at or before it."""
+    best, arg, j1 = -math.inf, None, 0
+    for j2 in range(len(log_end)):
+        if log_beg[j2] &gt; log_beg[j1]:
+            j1 = j2
+        if log_beg[j1] + log_end[j2] &gt; best:
+            best, arg = log_beg[j1] + log_end[j2], (j1, j2)
+    return arg, best</pre>
+  <p class="src">Self-test: the span probabilities sum to 1 over the context, and <code>best_span</code> agrees with the search over all pairs on 2,000 random cases.</p>
+  <p>The one-pass search works because for a fixed end <i>j</i><sub>2</sub> the best begin is simply the best begin at or before it. Production question answering adds what the toy leaves out: a maximum answer length (30 tokens in BERT’s SQuAD code), contexts longer than 512 tokens split into overlapping windows whose answers must be compared, a “no answer” score at [CLS] for questions the context cannot answer, and mapping token positions back to character offsets in the original text, which is where most bugs are.</p>
+
+  <h3>Fine-tuning, measured</h3>
+  <p>The chapter’s central claim is that a model pre-trained on unlabeled text needs only a little labeled data. I tested it on a world small enough to run in minutes. The vocabulary has 40 adjectives, 20 positive and 20 negative. Unlabeled text places them in revealing contexts (“i love the food , it was <i>lovely</i>”, “the room was <i>dull</i> and <i>grim</i>”). The task is to classify “the <i>noun</i> seemed <i>adjective</i>” as positive or negative, a template with no clue except the adjective. Labeled examples use only half of the adjectives; the test uses the other half, words that never appear with a label. A model can classify those only if pre-training taught it what they mean.</p>
+  <p>The model is the <code>TinyBert</code> above (<i>d</i> = 64, 2 layers, 4 heads, 106k parameters), pre-trained with BERT’s masking for 3,000 steps of 128 sentences, then fine-tuned three ways on the same labeled examples: from random initialisation, with the pre-trained encoder frozen and only the [CLS] head trained (130 parameters), and with everything trained (1.22).</p>
+  <figure id="w-transfer" class="widget wide"><figcaption><b>Measured</b>Accuracy against the number of labeled examples</figcaption></figure>
+  <div class="tablewrap" id="t-transfer"></div>
+  <p class="src" id="transfer-src">Accuracy on 1,000 test sentences with held-out adjectives, mean over 6 seeds; differences are paired by seed (same labeled examples, same head initialisation), ± one standard error. <code>checks/ch01_transfer.py</code>, PyTorch 2.15 on a laptop CPU, 12 minutes for the whole run. Log: <code>data/ch01-transfer-2026-11-29.txt</code>.</p>
+  <p><b>What the run shows.</b> Trained from scratch, the classifier is at chance on the held-out adjectives for every amount of labeled data, between 44% and 53%: nothing in the labeled sentences says what <i>splendid</i> or <i>shabby</i> mean. It does learn the adjectives it was shown, reaching 98% on those from 64 examples up. Pre-trained and fully fine-tuned, it is right on every held-out test sentence at every size, from 8 labeled examples (four per class). With the encoder frozen and only the 130 head parameters trained it reaches 94% from 8 examples and 98–99% from 16. Pre-training supplied what the labels could not, and the head only had to read it off <b>h</b><sub>cls</sub>.</p>
+  <p>The world is built so that this works: each adjective’s polarity is written into the contexts it appears in, and the test template is in-distribution. The run shows the mechanism of Section 1.1 at small scale; it says nothing about how much a real corpus encodes. Full fine-tuning is ahead of freezing by 6 ± 4 points at 8 examples and by 0.7 to 2.4 points above that; each of those gaps is within about two standard errors, so the run does not separate the two modes. Both are far from scratch.</p>
+  <figure id="w-pca" class="widget wide"><figcaption><b>Measured</b>What masked-LM training did to the adjective embeddings</figcaption></figure>
+  <p><b>Catastrophic forgetting.</b> Fine-tuning a model for a new task can damage what it could do before (p. 35). In the experiment the masked-LM loss on held-out unlabeled text, with the unchanged MLM head, moves as follows:</p>
+  <div class="tablewrap" id="t-forget"></div>
+  <p class="src">Mean over 6 seeds, after fine-tuning on 256 labeled examples. The frozen row is unchanged by construction; it is listed as the control.</p>
+  <p>The loss rises from 0.880 to 0.944 nats (+0.064 ± 0.020 s.e., range +0.021 to +0.153 across all six seeds, all upward) when the encoder is trained on 256 polarity examples, still far below the 3.77 of a model with no context. In this small world forgetting is mild, because the fine-tuning task is narrow and short (300 steps); the book’s concern is a model fine-tuned on one task and then another, where the effect compounds.</p>
+  <p>The book’s remedies: mix some of the old data into fine-tuning, use more diverse data, or use methods built for continual learning such as experience replay (Rolnick et al., 2019) and elastic weight consolidation (Kirkpatrick et al., 2017), which penalises moving the parameters that mattered most for the old task.</p>
+  <h3>Implementation example</h3>
+  <p class="listing-cap"><b>Code</b><code>code/ch01_examples.py</code> · fine-tuning with or without the encoder</p>
+  <pre class="listing" data-lang="py" data-src="code/ch01_examples.py#finetune">def make_optimizer(model, mode, lr=1e-3):
+    """Fine-tuning (1.22). mode 'full': update the pre-trained theta and the new head omega together.
+    mode 'frozen': keep theta as pre-trained and train omega only (p. 5)."""
+    for name, p in model.named_parameters():
+        p.requires_grad = mode == "full" or name.startswith("cls_head")
+    trainable = [p for p in model.parameters() if p.requires_grad]
+    return torch.optim.AdamW(trainable, lr=lr, weight_decay=0.01), sum(p.numel() for p in trainable)</pre>
+  <p>In practice full fine-tuning of an encoder uses a learning rate around 2 × 10⁻⁵ to 5 × 10⁻⁵ with warm-up, for two to four epochs (Devlin et al., 2019); the toy above uses 10⁻³ because it is tiny. Results vary between random seeds by more than many published improvements, so a fair comparison runs several seeds, as this one does. For large models, training all parameters is replaced by parameter-efficient methods such as LoRA (Hu et al., 2021), the middle ground between the two modes here.</p>
+</section>
+
+<!-- ============================================================ 1.5 -->
+<section id="s15">
+  <h2><span class="sec">1.5 · book p. 35 · PDF p. 42</span>Summary</h2>
+  <p>The chapter covered self-supervised pre-training for the three Transformer architectures, compared the tasks used to do it, and used BERT to show how a model is pre-trained by masked language modelling and then applied. The authors’ view is that the success comes from learning general knowledge by predicting words in very large amounts of text, and that pre-trained models now serve as foundation models across NLP and beyond. They also list what is still open: learning efficiently from moderate amounts of data, and acquiring complex reasoning and planning. Large language models, skipped here, are the subject of the remaining chapters.</p>
+</section>
+
+<!-- ============================================================ since -->
+<section id="since">
+  <h2><span class="sec">Beyond the book · written 2026-11</span>Since the book</h2>
+  <p>Chapter 1 is the oldest material in the book: its examples are from 2018 to 2020. The ideas have held up. What changed is which architecture won for which job, and some of BERT’s specific choices.</p>
+
+  <h3>Encoders were rebuilt, and they live in retrieval</h3>
+  <p>For several years the default encoder was still a 2019 model. <b>ModernBERT</b> (Warner et al., 2024) rebuilt it with the decoder-era components of Chapter 2: rotary position embeddings, GeGLU feed-forward layers, pre-norm, alternating local and global attention, an 8,192-token context, and about 2 trillion training tokens. NeoBERT (Le Breton et al., 2025) followed a similar recipe (SwiGLU, Pre-RMSNorm, and a 4,096-token context). Weller et al. (2025, Ettin) trained paired encoders and decoders on the same data and found each better at its own job: encoders at classification and retrieval, decoders at generation.</p>
+  <p>The job encoders mostly do now is representation for search. A sentence embedding model (Sentence-BERT, Reimers and Gurevych, 2019) maps a text to one vector for nearest-neighbour retrieval; a cross-encoder reranker reads a query and a document together, which is the text-pair classification of Section 1.4 (Nogueira and Cho, 2019). Retrieval-augmented generation, in Chapter 3, rests on both. Many of the strongest embedding models are now built from decoder LLMs instead (for example Wang et al., 2024, E5-Mistral), so the encoder’s hold on this niche is a question of cost more than of quality. That last sentence is my reading of the leaderboards, not a cited result.</p>
+
+  <h3>The masking rate and the 80/10/10 rule</h3>
+  <p>Wettig et al. (2023, “Should you mask 15% in masked language modeling?”) found that masking 40% of tokens beat 15% for large models in their setting, and that the 10% random and 10% unchanged cases brought little benefit once the masking rate was higher. ModernBERT trains with a 30% masking rate. The 15% figure was a choice of the original paper and is not a law.</p>
+
+  <h3>Masked prediction came back as a way to generate</h3>
+  <p>Draw the masking rate at random for every sequence, anywhere from almost nothing to everything, weight the loss by the inverse of the rate, and BERT’s objective becomes the training loss of a <b>masked diffusion language model</b> (Austin et al., 2021; Sahoo et al., 2024, MDLM). To generate, start from a sequence that is all [MASK] and unmask a few positions per step, in any order. LLaDA (Nie et al., 2025) trained such a model at 8 billion parameters and reported results comparable with an autoregressive model of similar size. Google’s Gemini Diffusion and Inception Labs’ Mercury (both announced in 2025) are commercial models of this kind, pitched on generation speed, since many tokens are filled per step. Whether they match autoregressive models at the largest scale is open as of this writing.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch01_examples.py</code> · the masked diffusion loss, one line away from (1.18)</p>
+  <pre class="listing" data-lang="py" data-src="code/ch01_examples.py#masked_diffusion">def masked_diffusion_loss(logits_fn, x, mask_id, special):
+    """The training loss of a masked diffusion language model (MDLM, Sahoo et al. 2024; LLaDA, Nie et al. 2025):
+    BERT's loss (1.18) with a masking rate drawn afresh for every sequence and weighted by 1/rate.
+
+    logits_fn: ids (B, T) -&gt; (B, T, V), a bidirectional Transformer with no causal mask.
+    """
+    B, T = x.shape
+    t = torch.rand(B, 1).clamp_min(1e-3)  # masking rate t ~ U(0, 1), one per sequence
+    masked = (torch.rand(B, T) &lt; t) &amp; ~special             # every token [MASK]ed with probability t
+    nll = F.cross_entropy(logits_fn(torch.where(masked, mask_id, x)).transpose(1, 2), x, reduction="none")
+    return (nll * masked / t).sum() / (B * T)  # 1/t: a lightly masked sequence counts for more</pre>
+  <p>Generating in an arbitrary order is the idea of permuted language modelling (Section 1.2.2) seen from the sampling side. That connection is my reading.</p>
+
+  <h3>Why decoder-only models won for generation</h3>
+  <p>Wang et al. (2022, “What language model architecture and pretraining objective work best for zero-shot generalization?”) compared architectures and objectives at the same compute: a causal decoder trained on next-token prediction gave the best zero-shot results straight after pre-training, while an encoder-decoder trained by masked language modelling did best after multitask fine-tuning. Other reasons are practical. Every position of every sequence is a training target in a decoder, against 15% in BERT, the same argument ELECTRA made. One stack is simpler to scale and to serve, and a decoder reuses its key-value cache from one token to the next (Chapter 5). And GPT-3 (Brown et al., 2020) showed in-context learning in a decoder, which made prompting, Section 1.1.2.2, the main way to adapt a model. Encoder-decoders did not vanish: they remain common in speech recognition (Whisper, Radford et al., 2023) and translation, and T5Gemma (Zhang et al., 2025) converts pre-trained decoders into encoder-decoders.</p>
+
+  <h3>Other things from this chapter that changed</h3>
+  <ul>
+    <li><b>Next sentence prediction</b> is gone from current encoders, following RoBERTa, as the book already notes.</li>
+    <li><b>Absolute positional embeddings</b> (BERT’s learned PE(<i>i</i>), capped at 512 positions) gave way to rotary embeddings; Chapter 2 covers both.</li>
+    <li><b>Distillation</b> is now mostly used to make small decoder LLMs from large ones; Chapter 3 covers its use with prompts.</li>
+    <li><b>The book itself</b> has moved on: arXiv versions v3 and v4 (September and October 2026) add a sixth chapter, on reasoning. This companion follows v2, the edition in hand.</li>
+  </ul>
+</section>
+
+<!-- ============================================================ recap -->
+<section id="lines">
+  <h2><span class="sec">Recap</span>The chapter in seven lines</h2>
+  <ol>
+    <li>Self-supervised pre-training makes its labels from text, so the training data has no practical limit.</li>
+    <li>A decoder predicts each next token; its summed cross-entropy is maximum likelihood (1.5)–(1.7).</li>
+    <li>An encoder sees everything, so it predicts hidden tokens instead: masked language modelling (1.10), scored on the hidden positions only.</li>
+    <li>Permuted language modelling predicts every token in a random order, imposed by the attention mask.</li>
+    <li>Encoders can also be pre-trained as classifiers (NSP, ELECTRA), and encoder-decoders as denoising autoencoders (T5, BART).</li>
+    <li>BERT selects 15% of tokens and masks 80%, replaces 10% and keeps 10% of those; its input is the sum of token, position and segment embeddings.</li>
+    <li>A pre-trained encoder gets a small head per task and is fine-tuned on few labels; in the experiment above, that recovered words no label ever showed it.</li>
+  </ol>
+</section>
+
+<footer class="end">
+  <p>Companion to Chapter 1 of Tong Xiao and Jingbo Zhu, <i>Foundations of Large Language Models</i>, arXiv:2501.09223v2 (June 2025), CC BY-NC 4.0. The text paraphrases the book. Measurements: <code>checks/ch01_numbers.py</code> (numpy 2.0) and <code>checks/ch01_transfer.py</code> (PyTorch, CPU), 2026-11-29. Implementation examples: <code>code/ch01_examples.py</code>, self-test log <code>data/ch01-examples-2026-11-29.txt</code>.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/ch01-data.js"></script>
+<script src="assets/ch01.js"></script>
+<script src="assets/ch01-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

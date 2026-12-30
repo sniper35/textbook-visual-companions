@@ -1,0 +1,65 @@
+=== Smol Training Playbook Ch 2 Verification Suite ===
+Python 3.13.9, torch 2.15.0, numpy 2.5.5, device=CPU (Apple M3 Max arm64)
+
+[1] Attention KV-cache sizing (pp. 23-26)
+  Llama 3 8B  S=8192 BF16: MHA=4.000 GiB (4.295 GB dec), GQA-16=2.000, GQA-8=1.000, GQA-4=0.500, MLA=0.2812, GQA-2=0.250, MQA=0.125 GiB
+  Llama 3 70B S=8192 BF16: MHA=20.000 GiB (21.475 GB dec), GQA-8=2.500 GiB (8.0x reduction)
+  MLA equivalence: 4.5 / 2 = 2.25 KV groups (DeepSeek-V2 p. 23)
+
+[2] Exact parameter counts (p. 26 GQA table, pp. 37-39 tied vs untied)
+  MQA                L=16 Q/KV=32/1  calc=1.2065B book=1.21B diff=-3.5M KV/tok=4.0 KiB
+  GQA (ratio 16)     L=16 Q/KV=32/2  calc=1.2106B book=1.21B diff=+0.6M KV/tok=8.0 KiB
+  GQA (ratio 8)      L=16 Q/KV=32/4  calc=1.2190B book=1.22B diff=-1.0M KV/tok=16.0 KiB
+  GQA (ratio 4)      L=16 Q/KV=32/8  calc=1.2358B book=1.24B diff=-4.2M KV/tok=32.0 KiB
+  GQA (ratio 2, 15L) L=15 Q/KV=32/16 calc=1.2065B book=1.22B diff=-13.5M KV/tok=60.0 KiB
+  MHA (14L)          L=14 Q/KV=32/32 calc=1.2023B book=1.20B diff=+2.3M KV/tok=112.0 KiB
+  GQA (ratio 2, 16L) L=16 Q/KV=32/16 calc=1.2694B book=1.27B diff=-0.6M KV/tok=64.0 KiB
+  MHA (16L)          L=16 Q/KV=32/32 calc=1.3365B book=1.34B diff=-3.5M KV/tok=128.0 KiB
+  p.38 Llama 3.2 1B (32/8 tied): 1.2358B (emb=21.3%, attn=13.6%, ffn=65.2%)
+  Tied vs untied (32/8): 16L tied=1.2358B, 12L untied=1.2552B, 16L untied=1.4985B
+  Tied vs untied (32/4): 16L tied=1.2190B, 12L untied=1.2426B, 16L untied=1.4817B
+  Embedding tie savings (128,256 x 2,048): 262.67M params (17.5% of 1.50B), 3.91 GiB FP32 AdamW, 4.40 GiB mixed-prec
+  Llama 3.1 8B untied:  8.0303B, emb=13.1%, attn=16.7%, ffn=70.2% (book ~13% emb)
+  Llama 3.1 70B untied: 70.5537B, emb=3.0%, attn=17.1%, ffn=79.9% (book ~3% emb)
+  SmolLM3-3B scale tied: 3.0751B, emb=8.5%, attn=12.3%, ffn=79.2%
+
+  Input-validation guards: 10/10 invalid calls raised ValueError as expected
+
+[3] Intra-document masking (pp. 29-35)
+  p.31 [5,4,6]: total causal=120, intra=46, cross=74 (61.7% = 0 + 20 + 54)
+  Leakage max |delta out| on Docs 1-2: causal=5.9785, intra=0.00e+00
+  Synthetic 4k packing MC (n=2000, 88.1% < 2k, median=648): mean 5.18 docs/pack, cross-doc=64.04% +/- 0.45% SE
+
+[4] RoPE, ABF, YaRN, and RNoPE (pp. 41-47)
+  d_head=64 base=10k: k=0 omega=1.000000 (lambda=6.28 tok), k=31 omega=1.333521e-04 (lambda=47117 tok)
+  'fox' p=3, k=0: theta=3.00 rad = 171.9 deg (p.43 says 172 deg)
+  p.43 dot check: <R(5)x,R(2)y>=-1.1695, <R(2)x,R(5)y>=1.7451, cos_only=0.2878 (symmetric!), shift(+100) err=5.33e-15
+  YaRN (d_h=128, base=10k, 4k->32k): extrap=21 pairs, ramp=25 pairs, linear_interp=18 pairs
+
+[5] MLA absorption check (p. 47 transpose convention)
+  NoPE score=1.130390, absorption err=3.14e-16, RoPE distortion vs unrotated=0.2628
+
+[6] Attention-scope masks (S=16, pretrain W=8, pp. 47-49)
+  causal    : active=136/136 (100.0%), ood_raw=36, ood_eff=36, max_eff_dist=15
+  chunked   : active= 72/136 ( 52.9%), ood_raw= 0, ood_eff= 0, max_eff_dist= 7
+  swa       : active=100/136 ( 73.5%), ood_raw= 0, ood_eff= 0, max_eff_dist= 7
+  dca       : active=136/136 (100.0%), ood_raw=36, ood_eff= 0, max_eff_dist= 7
+  swa_sink  : active=100/136 ( 73.5%), ood_raw=15, ood_eff= 0, max_eff_dist= 7
+
+[7] Stability checks (pp. 49-54)
+  Z-loss grad err vs autograd=1.73e-18; +25 shift: softmax diff=0.00e+00, L_z 0.001769 -> 0.085298
+  Toy head |log Z| (start=12.14, step 80): lam=0 -> 27.560, lam=1e-4 -> 26.388, lam=1e-3 -> 17.711, lam=1e-2 -> 10.193
+  Toy head final CE (step 80): lam=0 -> 0.0001, lam=1e-4 -> 0.0002, lam=1e-3 -> 0.0060, lam=1e-2 -> 0.1790
+  RMSNorm J spectral norm: J(0.25x)=2.1193, J(1x)=0.5298, J(4x)=0.1325 (exact 1/scale when eps << mean(x^2), gamma=1)
+  RMSNorm tiny-norm caveat (1e-6*x, eps=1e-12): s*J(s)/J(1)=0.8836, J(0.5s)/J(s)=1.5535
+  Embedding WD (120 steps, AdamW): mean ||e|| 2.808 -> wd=0.1: 3.173, wd=0.0: 5.345
+  Embedding grad norm (step 120): wd=0.1: 0.021, wd=0.0: 0.012
+
+[8] Companion Self-Checks (#ex1-#ex3)
+  ex1: MHA=32.00, GQA-4=4.00, MLA=2.25, MQA=1.00 GiB; S_max(GQA-4, B=1, FP8, 8 GiB)=262144
+  ex2: [3,5,2,6] causal=136, intra=45, cross=91 (66.91%); k=0 lam=6.28, k=16 lam=1405.0, k=31 lam=224030.5; ABF base(lam31=1M)=234218; dot(m-n=+1)=0.8415, dot(m-n=-1)=-0.8415
+  ex3: Z=28391.81, logZ=10.25386, L_z=0.010514, p=[0.7758, 0.10499, 0.10499, 0.01421], g=[0.001591, 0.0002153, 0.0002153, 2.91e-05]
+  ex3 tie: 388.9562M params, 5.796 GiB FP32 AdamW, 6.520 GiB mixed-prec
+
+Wrote books/smol-training-playbook/assets/ch02-data.js (35562 bytes)
+ALL CHECKS PASSED in 0.80s

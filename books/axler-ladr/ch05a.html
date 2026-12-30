@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Ch 5a · Eigenvalues and Eigenvectors: Operators, Invariant Subspaces, Operator Polynomials, Determinant-Free Existence of Complex Eigenvalues, the Minimal Polynomial & Real Odd-Dimensional Operators (Sections 5A-5B): Axler LADR 4e Companion</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+.c-bd { color: #29ABCA; }
+.c-te { color: #49A88F; }
+.c-ge { color: #C78D46; }
+.w-auto-body { display: grid; gap: 12px; }
+.w-auto-body .controls label { display: inline-flex; gap: 8px; align-items: center; margin-right: 14px; flex-wrap: wrap; }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="index.html"><b>LADR 4e</b> · Ch 5a · Invariant Subspaces & Minimal Polynomial</a>
+  <nav aria-label="Sections">
+    <a href="#s5a-invariant-eigen"><span>5A.1</span>Invariant & Eigenvalues</a>
+    <a href="#s5a-operator-polys"><span>5A.2</span>Operator Polynomials</a>
+    <a href="#s5b-existence-minpoly"><span>5B.1</span>5.19 & Minimal Poly</a>
+    <a href="#s5b-odd-real"><span>5B.2</span>Odd-Dim Real Spaces</a>
+    <a href="#impl"><span>Py</span>Code</a>
+    <a href="#ex-pages"><span>Ex</span>Pages</a>
+    <a href="#since"><span>+</span>Since 2024</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Chapter 5 Part A · Eigenvalues and Eigenvectors · Sections 5A-5B · Book pp. 132-153 · PDF pp. 146-167</p>
+  <h1>Operators & Invariant Subspaces, Eigenvalues as 1D Invariant Subspaces, Independence of Eigenvectors for Distinct Eigenvalues, Operator Polynomials p(T), Determinant-Free Existence of Complex Eigenvalues, the Minimal Polynomial & Krylov Shortcut, and Eigenvalues on Odd-Dimensional Real Spaces</h1>
+  <p class="lede">Opening with Leonardo of Pisa (Fibonacci, Book p. 132, PDF p. 146), Sections 5A-5B reach the centerpiece of Axler's determinant-free architecture: defining invariant subspaces Tu in U and identifying 1D invariant subspaces with eigenvalues Tv = lambda v (5.1-5.10), proving eigenvectors for distinct eigenvalues are linearly independent (5.11-5.12), applying polynomials p(T) to a single operator so p(T)q(T) = (pq)(T) = q(T)p(T) and null/range p(T) are T-invariant (5.13-5.18), proving every operator on a finite-dimensional nonzero complex space has an eigenvalue in twelve determinant-free lines via Krylov dependence and the Fundamental Theorem of Algebra (5.19), introducing the unique monic minimal polynomial deg p <= dim V whose zeros are the exact eigenvalues of T (5.21-5.32), and proving every operator on an odd-dimensional real space has an eigenvalue via even nullity dim null(T^2 + bT + cI) (5.33-5.34).</p>
+  <p class="thesis">Sections 5A-5B replace characteristic determinants with operator polynomials: <span class="c-u">1D invariant subspaces <code>span(v)</code> correspond bijectively to eigenpairs <code>Tv = &lambda;v</code> (`v ≠ 0`, 5.2-5.8)</span>, <span class="c-q">distinct eigenvalues force linearly independent eigenvectors and cap the spectrum at <code>dim V</code> (5.11-5.12)</span>, <span class="c-h">commuting operator polynomials <code>p(T)</code> make <code>null p(T)</code> and <code>range p(T)</code> <i>T</i>-invariant (5.17-5.18)</span>, <span class="c-e">dependence of <code>v, Tv, &hellip;, T<sup>n</sup>v</code> plus FTA (4.12) proves every nonzero finite-dimensional complex operator has an eigenvalue (5.19)</span>, and <span class="c-h">the unique monic <b>minimal polynomial</b> <i>p</i> (`deg p <= dim V`, 5.22) captures all eigenvalues as its zeros (5.27), divides every annihilating <i>q</i> (5.29), tests invertibility via <code>p(0) &ne; 0</code> (5.32), and proves odd-dimensional real operators always have an eigenvalue (5.33-5.34)</span>.</p>
+  <p class="src">Colour key: <span class="c-q">vector <i>v</i> &isin; <i>V</i>, domain basis &amp; coordinates &#8499;(<i>v</i>) (blue)</span> · <span class="c-t">codomain vector <i>w</i> &isin; <i>W</i>, image <i>Tv</i> &amp; range <i>T</i> (teal)</span> · <span class="c-r">linear map / operator <i>T</i> &amp; matrix &#8499;(<i>T</i>) (gold)</span> · <span class="c-n">scalar in <b>F</b>, norm, inner product, dim &amp; rank (green)</span> · <span class="c-u">subspace <i>U</i>, sum <i>U</i><sub>1</sub> + <i>U</i><sub>2</sub>, eigenspace &amp; projection <i>P<sub>U</sub>v</i> (purple)</span> · <span class="c-e">eigenvalue &lambda;, singular value <i>s<sub>k</sub></i> &amp; polynomial zero (pink)</span> · <span class="c-h">polynomial <i>p</i>(<i>z</i>) &amp; operator polynomial <i>p</i>(<i>T</i>) (orange)</span> · <span class="c-pi">functional &phi; &isin; <i>V</i>&prime;, dual/adjoint <i>T</i>&prime;, <i>T</i><sup>&lowast;</sup> &amp; form (maroon)</span> · <span class="c-bad">null <i>T</i>, dependent vector, residual &amp; failed hypothesis (red)</span>.</p>
+</header>
+
+<section id="s5a-invariant-eigen">
+  <h2><span class="sec">Section 5A · Invariant Subspaces & Eigenvalues (5.1-5.12) · Book pp. 133-136 · PDF pp. 147-150</span>Operators L(V), Invariant Subspaces Tu in U, Eigenvalues & Eigenvectors as 1D Invariant Subspaces, Finite-Dimensional Equivalences, and Independence of Distinct Eigenvectors</h2>
+  <p>Calling a linear map from a vector space to itself an <b>operator</b> (<code>T &isin; &#8466;(V)</code>, Definition 5.1), we can restrict <i>T</i> to a direct-sum block <code>V<sub>k</sub></code> and still take powers only when <code>T|<sub>V<sub>k</sub></sub></code> maps <code>V<sub>k</sub></code> back into <code>V<sub>k</sub></code>: motivating Definition 5.2: a subspace <code>U &sube; V</code> is <b>invariant under <i>T</i></b> if <code>Tu &isin; U</code> for every <code>u &isin; U</code> (so <code>T|<sub>U</sub> &isin; &#8466;(U)</code>). For differentiation <code>Dp = p&prime;</code> on <code>&#8473;(<b>R</b>)</code>, <code>&#8473;<sub>4</sub>(<b>R</b>)</code> is <i>D</i>-invariant (5.3), and for every <code>T &isin; &#8466;(V)</code> the four subspaces <code>{0}</code>, <i>V</i>, <code>null T</code>, and <code>range T</code> are always <i>T</i>-invariant (5.4, though they collapse to <code>{0}</code> and <i>V</i> whenever <i>T</i> is invertible). Asking for the simplest nontrivial case: a <b>1-dimensional</b> <i>T</i>-invariant subspace <code>U = span(v)</code> (<code>v ≠ 0</code>): forces <code>Tv &isin; span(v)</code>, meaning <b><code>Tv = &lambda;v</code></b> for some scalar <code>&lambda; &isin; <b>F</b></code>, called an <b>eigenvalue</b> of <i>T</i>, with nonzero <code>v &isin; null(T &minus; &lambda;I)</code> a corresponding <b>eigenvector</b> (5.5, 5.8; Example 5.6 checks <code>T(3, 1, &minus;1) = (18, 6, &minus;6) = 6(3, 1, &minus;1)</code> on <b>F</b><sup>3</sup>).</p>
+  <p>When <i>V</i> is finite-dimensional, Theorem 3.65 immediately equates four conditions (Theorem 5.7): <b>(a) <code>&lambda;</code> is an eigenvalue of <i>T</i> &hArr; (b) <code>T &minus; &lambda;I</code> is not injective &hArr; (c) <code>T &minus; &lambda;I</code> is not surjective &hArr; (d) <code>T &minus; &lambda;I</code> is not invertible</b> (on infinite-dimensional <b>F</b><sup>&infin;</sup>, Exercises 5A.19-20 show the forward shift has <code>range T &ne; <b>F</b><sup>&infin;</sup></code> yet zero eigenvalues, while the backward shift has <i>every</i> <code>&lambda; &isin; <b>F</b></code> as an eigenvalue). Underlying field <b>F</b> matters decisively (Example 5.9): the <code>90&deg;</code> rotation <code>T(w, z) = (&minus;z, w)</code> on <b>R</b><sup>2</sup> moves every nonzero vector off its span and has <b>no</b> real eigenvalues, whereas on <b>C</b><sup>2</sup> solving <code>&minus;z = &lambda;w, w = &lambda;z</code> (<code>lambda^2 = -1</code>) yields eigenvalues <code>i</code> (eigenvectors <code>(w, &minus;wi)</code>) and <code>&minus;i</code> (eigenvectors <code>(w, wi)</code>, <code>w ≠ 0</code>). Finally, applying <code>T &minus; &lambda;<sub>m</sub>I</code> to a minimal-length dependence relation <code>a<sub>1</sub>v<sub>1</sub> + &hellip; + a<sub>m</sub>v<sub>m</sub> = 0</code> kills <code>v<sub>m</sub></code> while scaling <code>a<sub>k</sub>(&lambda;<sub>k</sub> &minus; &lambda;<sub>m</sub>) &ne; 0</code>, proving <b>Theorem 5.11: eigenvectors corresponding to distinct eigenvalues are linearly independent</b>: and therefore <b>an operator on finite-dimensional <i>V</i> has at most <code>dim V</code> distinct eigenvalues</b> (5.12).</p>
+  <div class="note book"><span class="tag">Leonardo of Pisa / Fibonacci (p. 132) & Joke Page Number ≈ 100*sqrt(2) (p. 141)</span><p>Chapter 5 opens on Book p. 132 with Hans-Peter Postel's photograph of the statue of Leonardo of Pisa (Fibonacci) in Pisa, previewing Exercise 5D.21's closed-form Fibonacci formula on the book's front cover; nine pages later, Book p. 141 prints its page number in the running header as '≈ 100√2' (since 100 * 1.4142.. ≈ 141.42).</p></div>
+  <figure id="s-invariant-subspaces-eigenvalues-51-59" class="scene"><figcaption><b>Scene 1</b>5.1-5.10: invariant subspaces, eigenvectors as invariant lines, and a rotation without real eigenvalues</figcaption></figure>
+  <figure id="s-distinct-eigenvectors-independent-511-512" class="scene"><figcaption><b>Scene 2</b>5.11-5.12: eigenvectors for distinct eigenvalues are independent, so at most <span class="keep">dim V</span> eigenvalues</figcaption></figure>
+  <figure id="w-field-dependent-eigen-explorer-59" class="widget wide"><figcaption><b>5.5-5.10 Field & Spectrum Lab</b>Section 5A (5.5-5.10 &amp; Exercises 5A.5-6): Interactive <span class="keep">2x2</span> Operator Eigenvalue &amp; 1D Invariant-Subspace Explorer Over R vs C</figcaption><div class="w-auto-body"></div></figure>
+</section>
+<section id="s5a-operator-polys">
+  <h2><span class="sec">Section 5A · Polynomials Applied to Operators (5.13-5.18) · Book pp. 137-142 · PDF pp. 151-156</span>Integer Powers T^m, Operator Polynomials p(T), Commuting Algebra (pq)(T) = p(T)q(T) = q(T)p(T), and T-Invariance of null p(T) and range p(T)</h2>
+  <p>What gives operators <code>T &isin; &#8466;(V)</code> a vastly richer structure than general linear maps in <code>&#8466;(V, W)</code> is composition with themselves: Notation 5.13 sets <code>T<sup>m</sup> = T⋯T</code> (<i>m</i> times for <code>m &ge; 1</code>), <b><code>T<sup>0</sup> = I</code></b>, and <code>T<sup>&minus;m</sup> = (T<sup>&minus;1</sup>)<sup>m</sup></code> when <i>T</i> is invertible, obeying the exponent laws <code>T<sup>m</sup>T<sup>n</sup> = T<sup>m+n</sup></code> and <code>(T<sup>m</sup>)<sup>n</sup> = T<sup>mn</sup></code>. Substituting <i>T</i> for <i>z</i> and <code>a<sub>0</sub>I</code> for the constant term <code>a<sub>0</sub>z<sup>0</sup></code> in any scalar polynomial <code>p(z) = a<sub>0</sub> + a<sub>1</sub>z + &hellip; + a<sub>m</sub>z<sup>m</sup> &isin; &#8473;(<b>F</b>)</code> defines the operator <b><code>p(T) = a<sub>0</sub>I + a<sub>1</sub>T + &hellip; + a<sub>m</sub>T<sup>m</sup> &isin; &#8466;(V)</code></b> (5.14; for differentiation <code>Dq = q&prime;</code> and <code>p(x) = 7 &minus; 3x + 5x<sup>2</sup></code> in Example 5.15, <code>(p(D))q = 7q &minus; 3q&prime; + 5q&Prime;</code>), making <code>p &mapsto; p(T)</code> a linear map from <code>&#8473;(<b>F</b>)</code> into <code>&#8466;(V)</code>.</p>
+  <p>Expanding double sums via <code>T<sup>j+k</sup> = T<sup>j</sup>T<sup>k</sup></code> proves <b>Theorem 5.17 (Multiplicative Properties): <code>(pq)(T) = p(T)q(T)</code> and <code>p(T)q(T) = q(T)p(T)</code></b> for all <code>p, q &isin; &#8473;(<b>F</b>)</code>. Thus even though general operators in <code>&#8466;(V)</code> do not commute, <i>all polynomials in a single operator T commute with one another</i> (and let us factor <code>p(T)</code> horizontally whenever <code>p(z)</code> factors in Chapter 4). Taking <code>q(z) = z</code> (<code>q(T) = T</code>) gives <code>p(T)T = Tp(T)</code>, which proves <b>Theorem 5.18</b> in two lines: for every <code>p &isin; &#8473;(<b>F</b>)</code>, both <b><code>null p(T)</code> and <code>range p(T)</code> are invariant under <i>T</i></b> (<code>p(T)u = 0 => p(T)(Tu) = T(p(T)u) = 0</code>, and <code>u = p(T)v => Tu = p(T)(Tv)</code>).</p>
+  <figure id="s-operator-polynomials-commuting-513-518" class="scene"><figcaption><b>Scene 3</b>5.13-5.18: polynomials in one operator commute, so <span class="keep">null p(T)</span> and <span class="keep">range p(T)</span> are T-invariant</figcaption></figure>
+  <figure id="w-operator-polynomial-horner-lab-514" class="widget wide"><figcaption><b>5.14-5.18 Operator Poly Lab</b>Section 5A (5.14-5.18): Interactive Operator-Polynomial Evaluation <span class="keep">p(T)</span>, Commutativity <span class="keep">p(T)q(T) = q(T)p(T)</span> &amp; Invariant null/range <span class="keep">p(T)</span></figcaption><div class="w-auto-body"></div></figure>
+</section>
+<section id="s5b-existence-minpoly">
+  <h2><span class="sec">Section 5B · Complex Eigenvalues & The Minimal Polynomial (5.19-5.32) · Book pp. 143-149 · PDF pp. 157-163</span>Axler's Determinant-Free Proof That Every Complex Operator Has an Eigenvalue, the Unique Monic Minimal Polynomial, Krylov Shortcut 5.25, Eigenvalues as Zeros, and Divisibility</h2>
+  <p>Section 5B opens with the crown jewel of determinant-free linear algebra: <b>Theorem 5.19: every operator on a finite-dimensional nonzero complex vector space has an eigenvalue</b>. Fix <code>n = dim V &gt; 0</code> and any nonzero <code>v &isin; V</code>: the length-<code>(n + 1)</code> Krylov list <code>v, Tv, T<sup>2</sup>v, &hellip;, T<sup>n</sup>v</code> cannot be linearly independent in <i>n</i>-dimensional <i>V</i> (2.22), so there exists a nonconstant polynomial <code>p &isin; &#8473;(<b>C</b>)</code> of <i>smallest degree</i> satisfying <code>p(T)v = 0</code>. By the Fundamental Theorem of Algebra (4.12) and Theorem 4.6, <code>p(z) = (z &minus; &lambda;)q(z)</code> for some <code>&lambda; &isin; <b>C</b></code> with <code>deg q &lt; deg p</code>; Theorem 5.17 then gives <b><code>0 = p(T)v = (T &minus; &lambda;I)(q(T)v)</code></b>, where minimality of <code>deg p</code> guarantees <code>q(T)v &ne; 0</code>: handing us an explicit eigenvector <code>q(T)v</code> for eigenvalue <code>&lambda;</code> without ever mentioning determinants. (Both hypotheses are sharp: Example 5.9 fails over <b>R</b>, and multiplication <code>(Tp)(z) = zp(z)</code> on infinite-dimensional <code>&#8473;(<b>C</b>)</code> in Example 5.20 raises degree by 1 and has zero eigenvalues.)</p>
+  <p>Upgrading from killing one vector <i>v</i> to killing the <i>entire operator T</i> (<code>p(T) = 0</code>), <b>Theorem 5.22</b> proves by induction on <code>dim V</code> that every <code>T &isin; &#8466;(V)</code> (<code>dim V < inf</code>) has a <b>unique monic polynomial <code>p &isin; &#8473;(<b>F</b>)</code> of smallest degree such that <code>p(T) = 0</code></b>: the <b>minimal polynomial</b> of <i>T</i> (Definitions 5.21, 5.24): and <b><code>deg p &le; dim V</code></b>: choosing <code>u &ne; 0</code> and smallest <code>m &le; dim V</code> with <code>q(T)u = 0</code> (<code>q</code> monic of degree <code>m</code>, 5.23) puts the <i>m</i> independent vectors <code>u, Tu, &hellip;, T<sup>m&minus;1</sup>u</code> inside <code>null q(T)</code> (<code>dim range q(T) <= dim V - m</code>), so multiplying by a monic polynomial <i>s</i> (<code>deg s <= dim V - m</code>) annihilating <code>T|<sub>range q(T)</sub></code> gives <code>(sq)(T) = 0</code> with <code>deg(sq) &le; dim V</code>. Practically, instead of solving <code>(dim V)<sup>2</sup></code> matrix-entry equations for <code>m = 1, 2, &hellip;</code>, Equation <b>5.25</b> solves the single <code>n &times; n</code> Krylov system <code>c<sub>0</sub>v + &hellip; + c<sub>n&minus;1</sub>T<sup>n&minus;1</sup>v = &minus;T<sup>n</sup>v</code> (<code>n = dim V</code>), which yields the minimal polynomial whenever it has a unique solution (re-measured in Listing 5.1 on <code>4 &times; 4</code> integer matrices with <code>v = e<sub>1</sub></code>: succeeds on <b><code>99.833% &gt; 99.8%</code></b> in <code>[&minus;10, 10]</code> and <b><code>&gt; 99.999%</code></b> in <code>[&minus;100, 100]</code>, matching Book p. 145; Example 5.26 finds <code>3 &minus; 6z + z<sup>5</sup></code> on <b>F</b><sup>5</sup> in five shift steps).</p>
+  <p>Four structural theorems lock the minimal polynomial <i>p</i> to the operator <i>T</i>: <b>Theorem 5.27</b> proves <b>the zeros of <i>p</i> in <b>F</b> are the exact eigenvalues of <i>T</i></b> (<code>p(lambda) = 0 => 0 = (T - lambda I)q(T)</code> with <code>q(T) ≠ 0</code>; conversely <code>Tv = lambda v => 0 = p(T)v = p(lambda)v => p(lambda) = 0</code>), showing via Example 5.28's companion operator (<code>minpoly = 3 - 6z + z^5</code>, numerical eigenvalues <code>&minus;1.67, 0.51, 1.40, &minus;0.12 &plusmn; 1.59i</code>) that exact radical formulas for eigenvalues are impossible in dimension <code>&ge; 5</code>; <b>Theorem 5.29</b> applies the Division Algorithm <code>q = ps + r</code> (4.9) to prove <b><code>q(T) = 0</code> if and only if <i>q</i> is a polynomial multiple of <i>p</i></b>; <b>Corollary 5.31</b> deduces that for any <i>T</i>-invariant <code>U &sube; V</code>, <b><code>minpoly(T|<sub>U</sub>)</code> divides <code>minpoly(T)</code></b>; and <b>Theorem 5.32</b> proves <b><i>T</i> is not invertible &hArr; the constant term <code>p(0)</code> of <code>minpoly(T)</code> is <code>0</code></b>.</p>
+  <figure id="s-complex-eigenvalue-existence-519-520" class="scene"><figcaption><b>Scene 4</b>5.19-5.20: every operator on a finite-dimensional nonzero complex space has an eigenvalue</figcaption></figure>
+  <figure id="s-minimal-poly-induction-proof-521-524" class="scene"><figcaption><b>Scene 5</b>5.21-5.24: the monic minimal polynomial exists, is unique, and has degree at most <span class="keep">dim V</span></figcaption></figure>
+  <figure id="s-krylov-shortcut-companion-525-528" class="scene"><figcaption><b>Scene 6</b>5.25-5.28: the Krylov shortcut for the minimal polynomial and the companion quintic 3 <span class="keep">− 6z + z<sup>5</sup></span></figcaption></figure>
+  <figure id="s-minpoly-zeros-divisibility-527-532" class="scene"><figcaption><b>Scene 7</b>5.27 &amp; 5.29-5.32: eigenvalues are the zeros of minpoly(T), divisibility, restriction, invertibility</figcaption></figure>
+  <figure id="w-krylov-525-monte-carlo-lab" class="widget wide"><figcaption><b>5.25-5.28 Krylov & Quintic Lab</b>Section 5B (5.25-5.28 &amp; Book p. 145): Re-Measured Random <span class="keep">4x4</span> Krylov Shortcut Rates and Companion Quintic 3 <span class="keep">− 6z + z<sup>5</sup></span></figcaption><div class="w-auto-body"></div></figure>
+  <figure id="w-minpoly-divisibility-invertibility-lab" class="widget wide"><figcaption><b>5.27-5.32 Minimal Poly Explorer</b>Section 5B (5.27, 5.29, 5.31-5.32 &amp; Exercises 5B.3, 5B.11-12, 5B.22): Minimal Polynomial, Eigenvalues &amp; Polynomial Inverse Formula</figcaption><div class="w-auto-body"></div></figure>
+</section>
+<section id="s5b-odd-real">
+  <h2><span class="sec">Section 5B · Eigenvalues on Odd-Dimensional Real Vector Spaces (5.33-5.34) · Book pp. 149-153 · PDF pp. 163-167</span>Even Dimension of null(T^2 + bT + cI) When b^2 < 4c via Cyclic 2-Planes span(w, Tw), and Inductive Proof That Odd-Dimensional Real Operators Have Eigenvalues</h2>
+  <p>How does Axler prove without determinants or the Intermediate Value Theorem on <code>det(T &minus; xI)</code> that <b>every operator on an odd-dimensional real vector space has an eigenvalue</b> (Theorem 5.34)? The engine is <b>Lemma 5.33</b>: if <code><b>F</b> = <b>R</b></code>, <code>dim V &lt; &infin;</code>, <code>T &isin; &#8466;(V)</code>, and <code>b<sup>2</sup> &lt; 4c</code>, then <b><code>dim null(T<sup>2</sup> + bT + cI)</code> is even</b>. Restricting <i>T</i> to the <i>T</i>-invariant subspace <code>null(T<sup>2</sup> + bT + cI)</code> reduces to assuming <code>T<sup>2</sup> + bT + cI = 0</code> on <i>V</i>. Then <i>T</i> has <i>no</i> real eigenvectors (<code>Tv = lambda v => ((lambda + b/2)^2 + c - b^2/4)v = 0</code> with positive scalar <code>> 0</code>), so for any vector <code>w &notin; U</code> outside a maximal even-dimensional <i>T</i>-invariant subspace <i>U</i>, the cyclic plane <code>W = span(w, Tw)</code> is 2-dimensional, <i>T</i>-invariant (<code>T(Tw) = -bTw - cw</code>), and intersects <i>U</i> trivially (<code>dim(U cap W) = 1</code> would be a 1D invariant subspace, i.e. an eigenvector.), yielding an even-dimensional <i>T</i>-invariant sum <code>U &oplus; W</code> of dimension <code>dim U + 2</code>: contradiction unless <code>U = V</code>.</p>
+  <p><b>Theorem 5.34</b> now follows by induction on odd <code>n = dim V</code> in steps of <code>2</code>: at <code>n = 1</code> every nonzero vector is an eigenvector; for odd <code>n &ge; 3</code>, if <code>minpoly(T)</code> has a linear factor <code>x &minus; &lambda;</code> (<code>lambda in R</code>) then <code>&lambda;</code> is an eigenvalue (5.27a); otherwise Theorem 4.16 splits off an irreducible quadratic factor <code>p(x) = q(x)(x<sup>2</sup> + bx + c)</code> with <code>b<sup>2</sup> &lt; 4c</code>. Because <code>q(T) = 0</code> on <code>range(T<sup>2</sup> + bT + cI)</code> while <code>deg q &lt; deg p</code>, <code>range(T<sup>2</sup> + bT + cI) &ne; V</code>; Rank-Nullity (3.21) gives <code>dim range(T<sup>2</sup> + bT + cI) = odd &minus; even = odd &lt; n</code> (by 5.33), so <code>T|<sub>range(T<sup>2</sup>+bT+cI)</sub></code> has a real eigenvalue by the induction hypothesis.</p>
+  <figure id="s-even-nullity-irreducible-quad-533" class="scene"><figcaption><b>Scene 8</b>5.33: <span class="keep">dim null(T<sup>2</sup> +</span> bT + cI) is even when <span class="keep">b<sup>2</sup></span> &lt; <span class="keep">4c</span>, built from 2D cyclic planes span(w, Tw)</figcaption></figure>
+  <figure id="s-odd-dim-real-eigenvalue-534" class="scene"><figcaption><b>Scene 9</b>5.34: every operator on an odd-dimensional real vector space has an eigenvalue</figcaption></figure>
+  <figure id="w-odd-dim-real-quadratic-peeler-534" class="widget wide"><figcaption><b>5.33-5.34 Odd-Dim Real Lab</b>Section 5B (5.33-5.34): Interactive Parity &amp; Subspace Peeler for Operators on Odd-Dimensional Real Spaces <span class="keep">R<sup>2k+1</sup></span></figcaption><div class="w-auto-body"></div></figure>
+  <figure id="w-ch05a-table" class="widget wide"><figcaption><b>Summary</b>Verified Theorems, Algorithms &amp; Counterexamples Across Chapter 5 Part A (Sections 5A-5B)</figcaption><div class="tablewrap"><table class="data"><thead><tr><th>Section</th><th>Core Concept / Theorem</th><th>Verified Statement & Computational Meaning</th></tr></thead><tbody id="ch05a-summary-tbody"></tbody></table></div></figure>
+</section>
+
+<section id="impl">
+  <h2><span class="sec">Python & NumPy · Sections 5A-5B</span>Implementation examples</h2>
+  <p>Translating Sections 5A and 5B into numerical and exact rational Python highlights how operator polynomials <code>p(A)</code> evaluate cleanly via matrix Horner nested multiplication, why Book p. 145's single-vector Krylov system <code>[v, Av, .., A^{n-1}v] c = -A^n v</code> succeeds with overwhelming probability yet requires exact rational RREF over <code>n^2</code> equations when <code>deg minpoly < n</code>, and how <code>np.linalg.eigvals</code> recovers Example 5.28's unsolvable quintic spectrum:</p>
+  <p class="listing-cap"><b>Listing 5.1</b>Matrix Horner evaluation <code>p(A)</code> (5.14) and vectorized Monte Carlo re-measurement of Book p. 145's <code>4 x 4</code> Krylov minimal-polynomial shortcut (5.25)</p>
+  <pre class="listing" data-lang="python" data-src="code/ch05a_examples.py#horner-operator-poly-and-krylov-525">def eval_operator_poly(coeffs_asc: list[float | complex], A: np.ndarray) -&gt; np.ndarray:
+    """Evaluate p(A) = a_0 I + a_1 A + ... + a_m A^m via matrix Horner recurrence."""
+    n = A.shape[0]
+    eye = np.eye(n, dtype=A.dtype)
+    acc = coeffs_asc[-1] * eye
+    for a in reversed(coeffs_asc[:-1]):
+        acc = acc @ A + a * eye
+    return acc
+
+
+def measure_krylov_525_success_rate(bound: int, trials: int, seed: int) -&gt; float:
+    """Re-measure Book p. 145: fraction of 4x4 integer matrices in [-bound, bound]
+    where [e_1, A e_1, A^2 e_1, A^3 e_1] is nonsingular so 5.25 uniquely yields minpoly(A).
+    """
+    rng = np.random.default_rng(seed)
+    mats = rng.integers(-bound, bound + 1, size=(trials, 4, 4)).astype(np.float64)
+    e1 = np.zeros((trials, 4, 1), dtype=np.float64)
+    e1[:, 0, 0] = 1.0
+    v1 = mats @ e1
+    v2 = mats @ v1
+    v3 = mats @ v2
+    krylov = np.concatenate([e1, v1, v2, v3], axis=2)
+    dets = np.linalg.det(krylov)
+    # Integer 4x4 Krylov matrix is nonsingular over Q iff |det| &gt;= 0.5 in float64
+    return float(np.mean(np.abs(dets) &gt;= 0.5))
+
+
+rate_10 = measure_krylov_525_success_rate(bound=10, trials=100_000, seed=2026051)
+rate_100 = measure_krylov_525_success_rate(bound=100, trials=200_000, seed=2026052)
+assert rate_10 &gt; 0.998
+assert rate_100 &gt; 0.99998</pre>
+  <p>Numerical pitfalls: Never write <code>a_0 + a_1 * A + a_2 * A**2</code> in NumPy: <code>A**2</code> squares elementwise instead of taking the operator product <code>A @ A</code>, and adding a bare scalar <code>a_0</code> adds <code>a_0</code> to off-diagonal entries instead of <code>a_0 * np.eye(n)</code>. Always use <code>acc = acc @ A + a_k * eye</code> (or <code>np.linalg.matrix_power</code>).</p>
+  <p class="listing-cap"><b>Listing 5.2</b>Exact rational minimal-polynomial solver over <code>Q</code> (<code>m = 1, .., n</code> in <code>n^2</code> equations, Book p. 145) and QR spectrum verification of Examples 5.26 & 5.28 (<code>3 - 6z + z^5</code>)</p>
+  <pre class="listing" data-lang="python" data-src="code/ch05a_examples.py#exact-minpoly-and-example-528">def rref_q(mat_in: list[list[int | Fraction]]) -&gt; tuple[list[list[Fraction]], list[int]]:
+    mat = [[Fraction(x) for x in row] for row in mat_in]
+    m, n = len(mat), len(mat[0])
+    pivots: list[int] = []
+    r = 0
+    for c in range(n):
+        if r &gt;= m:
+            break
+        piv = next((i for i in range(r, m) if mat[i][c] != 0), None)
+        if piv is None:
+            continue
+        mat[r], mat[piv] = mat[piv], mat[r]
+        pv = mat[r][c]
+        mat[r] = [v / pv for v in mat[r]]
+        for i in range(m):
+            if i != r and mat[i][c] != 0:
+                fac = mat[i][c]
+                mat[i] = [mat[i][j] - fac * mat[r][j] for j in range(n)]
+        pivots.append(c)
+        r += 1
+    return mat, pivots
+
+
+def exact_minpoly_q(A_in: list[list[int | Fraction]]) -&gt; list[Fraction]:
+    """Exact monic minimal polynomial [c_0, ..., c_{m-1}, 1] over Q (Section 5B, p. 145)."""
+    n = len(A_in)
+    A = np.array([[Fraction(x) for x in row] for row in A_in], dtype=object)
+    powers = [np.array([[Fraction(1 if i == j else 0) for j in range(n)] for i in range(n)], dtype=object)]
+    for m in range(1, n + 1):
+        powers.append(powers[-1] @ A)
+        # Solve c_0 I + ... + c_{m-1} A^{m-1} = -A^m as n^2 equations in m unknowns
+        cols = [powers[k].reshape(-1) for k in range(m)] + [(-powers[m]).reshape(-1)]
+        aug = [[cols[c][r] for c in range(m + 1)] for r in range(n * n)]
+        rref, pivs = rref_q(aug)
+        if m not in pivs and len(pivs) == m:
+            coeffs = [rref[idx][m] for idx in range(m)] + [Fraction(1)]
+            return coeffs
+    raise RuntimeError("Degree exceeded dim V")
+
+
+# Examples 5.26 &amp; 5.28: 5x5 companion operator with minimal polynomial 3 - 6z + z^5
+M_526 = [
+    [0, 0, 0, 0, -3],
+    [1, 0, 0, 0, 6],
+    [0, 1, 0, 0, 0],
+    [0, 0, 1, 0, 0],
+    [0, 0, 0, 1, 0],
+]
+mp_526 = exact_minpoly_q(M_526)
+assert mp_526 == [Fraction(3), Fraction(-6), Fraction(0), Fraction(0), Fraction(0), Fraction(1)]
+assert np.allclose(eval_operator_poly([3.0, -6.0, 0.0, 0.0, 0.0, 1.0], np.array(M_526, dtype=float)), 0.0)
+eigs_528 = np.linalg.eigvals(np.array(M_526, dtype=float))
+real_sorted = sorted(float(z.real) for z in eigs_528 if abs(z.imag) &lt; 1e-9)
+assert np.allclose(np.round(real_sorted, 2), [-1.67, 0.51, 1.40])</pre>
+  <p>Numerical pitfalls: Computing minimal polynomials in <code>float64</code> is discontinuously unstable (Exercise <code>5B.15</code>): adding <code>1e-15</code> noise to <code>diag(2, 2)</code> perturbs its eigenvalues to <code>2 +- 1e-15</code>, jumping <code>deg minpoly</code> from <code>1</code> (<code>z - 2</code>) to <code>2</code> (<code>(z - 2)^2 - 1e-30</code>). Exact minimal-polynomial computation requires exact arithmetic (<code>fractions.Fraction</code> or modular <code>SymPy</code>) or SVD rank thresholds.</p>
+</section>
+
+<section id="ex-pages">
+  <h2><span class="sec">Exercises · Sections 5A-5B (72 Exercises)</span>Chapter Exercise Pages</h2>
+  <p>Complete rigorous proofs, explicit counterexamples, and invariant-subspace / minimal-polynomial constructions for all 72 exercises in Sections 5A-5B appear across five dedicated pages:</p>
+  <ul class="book-list">
+    <li><a href="ch05x1.html"><b>Ch 5x1 · Exercises 5A.1-5A.15</b> · Sums/intersections of invariant subspaces, universal invariance => {0} or V, P^2=P spectrum, isolated eigenvalues, similarity, eig-free R^4 op, and eig(T)=eig(T').</a></li>
+    <li><a href="ch05x2.html"><b>Ch 5x2 · Exercises 5A.16-5A.29</b> · Max-entry eigenvalue bound, complexification T_C, forward/backward shifts on F^inf, T^{-1}, eig(ST)=eig(TS), Markov matrices, <= 1+rank eigs, and R^3 solve.</a></li>
+    <li><a href="ch05x3.html"><b>Ch 5x3 · Exercises 5A.30-5A.43</b> · Polynomial annihilators, T^4=-I & T^4=I, independence of e^{lambda_k x} & cos(lambda_k x), quotient T/U, hyperplane invariance, diagonal subspaces, and {p(T)} ≠ L(V).</a></li>
+    <li><a href="ch05x4.html"><b>Ch 5x4 · Exercises 5B.1-5B.15</b> · Spectral mapping p(eig T) over C vs R failure, ST vs TS minpoly split & invertible rescue, 1-deg rotation, 2x2 Cayley-Hamilton, T^{-1} minpoly, and rank discontinuity.</a></li>
+    <li><a href="ch05x5.html"><b>Ch 5x5 · Exercises 5B.16-5B.29</b> · Companion matrix, shift/scale minpoly, dim {q(T)} = deg minpoly, deg <= 1+rank, T^{-1} in span(T, .., T^n), restriction/quotient minpoly & spectrum, T_C, T', and 2D invariant subspaces.</a></li>
+  </ul>
+</section>
+
+<section id="since">
+  <h2><span class="sec">Krylov Subspace Algorithms (Arnoldi, GMRES), Companion Matrices & Formalization · 2024-2026</span>Since the book</h2>
+  <p class="src">Numerical linear-algebra references, LAPACK conventions, and Lean 4 mathlib identifiers cited below that were not executed locally are summarized from memory, not checked.</p>
+  <p><b>Krylov subspaces <code>span(v, Tv, .., T^{m-1}v)</code> power large-scale scientific computing.</b> The exact cyclic list <code>v, Tv, .., T^m v</code> that drives Axler's proofs of Theorem 5.19, Theorem 5.22, and Equation 5.25 (along with Exercises <code>5B.10</code> and <code>5B.23</code>) is the <b>order-<code>m</code> Krylov subspace <code>K_m(T, v)</code></b> behind <code>SciPy</code>, <code>PETSc</code>, and <code>ARPACK</code>: because forming <code>T^m v</code> directly in floating-point converges toward the dominant eigenvector and loses numerical independence, <b>Arnoldi iteration</b> (and <b>Lanczos iteration</b> when <code>T</code> is self-adjoint in Chapter 7) orthonormalizes <code>v, Tv, ..</code> on the fly via Gram-Schmidt (Chapter 6B) to extract extreme eigenvalues (<code>scipy.sparse.linalg.eigs</code>) and solve <code>Tx = b</code> iteratively (<code>GMRES</code>, Saad & Schultz 1986, grounded directly in <code>T^{-1} in span(I, T, .., T^{n-1})</code> from Theorem 5.32 / Exercise <code>5B.22</code>) using only matrix-vector products at dimension <code>n > 10^7</code>. For exact minimal polynomials over <code>Q</code> or finite fields (<code>SymPy</code>, <code>SageMath</code>, <code>FLINT</code>), <b>Wiedemann's algorithm</b> (1986) and <b>Storjohann's Frobenius normal form</b> replace dense <code>O(n^4)</code> RREF with randomized scalar projections <code>phi(T^k v)</code> and Berlekamp-Massey recurrence recovery.</p>
+  <p><b>Lean 4 mathlib formalization.</b> In Lean 4's <code>mathlib</code>, operators on <code>V</code> are <code>Module.End F V</code>, <code>T</code>-invariant subspaces (5.2) are <code>Submodule.map T U ≤ U</code> (bundled as <code>Module.End.invtSubmodule</code>), eigenvalues and eigenvectors (5.5, 5.8) are <code>Module.End.HasEigenvalue</code> and <code>Module.End.HasEigenvector</code>, linear independence of eigenspaces for distinct eigenvalues (5.11) is <code>Module.End.independent_eigenspaces</code>, operator polynomial evaluation <code>p(T)</code> (5.14, 5.17) is the algebra homomorphism <code>Polynomial.aeval T : F[X] →ₐ[F] Module.End F V</code>, and the minimal polynomial (5.24, 5.29) is <code>minpoly F T</code> (<code>minpoly.dvd</code> for Theorem 5.29).</p>
+</section>
+
+<footer class="end">
+  <p>Verified by <code>checks/ch05a_checks.py</code> (<code>data/ch05a-checks-2026-12-07.txt</code>). Throughout Axler 4e, <b>F</b> denotes <b>R</b> or <b>C</b>, lists are ordered tuples (not sets), inner products are linear in the first slot and conjugate-linear in the second, and PDF page = Book page + 14.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch05a-data.js"></script>
+<script src="assets/ch05a.js"></script>
+<script src="assets/ch05a-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

@@ -1,0 +1,12 @@
+Chapter 4 independent checks (Apple M3 Max arm64 CPU, PyTorch 2.15.0 )
+================================================================================================
+[Check 1] 8B Activation Wall: 128K FlashAttn act=584.12 GB (TP=2 CP=1: 292.06 GB; TP=2 CP=4: 73.01 GB; full-recomp boundary at 128K: 34.36 GB -> TP2/CP4: 4.29 GB)
+[Check 2] Ring Attention Fwd+Bwd Parity (9 configs): max FP64 err=4.44e-15, max FP32 err=1.31e-06
+[Check 3] Online Softmax Walkthrough: exact=34.926527, online=34.926527 (err=0.00e+00), naive_avg=27.310586 (err=7.6159)
+[Check 4] Causal Load Balance: N=16 CP=4 contig=[10, 26, 42, 58] (sync=1.7059x), zigzag=[34, 34, 34, 34] (step0=[10, 10, 10, 10], remote=[8, 8, 8, 8], sync=1.0000x), striped=[28, 32, 36, 40]; CP=1..16 Zig-Zag exact 1.0000x per-step verified
+[Check 5] Overlap Roofline (400 TFLOP/s): NVLink 300 GB/s crit s/CP = 2667 (MHA) / 667 (GQA-4) / 333 (GQA-8); IB 50 GB/s = 16000 / 4000 / 2000; 1M MHA KV AG=34.36 GB vs Ring=4.29 GB
+[Check 6] Apple M3 Max CPU Sync-Ring Bench (seq=2048, CP=4, 7 paired trials): contig=16.84 ms (IQR 0.47), zigzag=12.48 ms (IQR 0.26), paired speedup=1.35x (IQR 0.05)
+[Check 7] Self-Checks Verified: SC1 64K TP2/CP1=174.03GB vs TP2/CP4=64.51GB, 128K TP2/CP4+recomp=32.29GB; SC2 CP=8 contig=1.8750x (15/8=1.875x), N=32 zigzag=66/rank; SC3 crit GQA8=2000 / MHA=16000, 256K AG KV GQA8=1.074GB vs MHA=8.590GB
+================================================================================================
+All 7 Chapter 4 check suites passed.
+Wrote books/ultra-scale-playbook/data/ch04-checks.json and books/ultra-scale-playbook/assets/ch04-data.js

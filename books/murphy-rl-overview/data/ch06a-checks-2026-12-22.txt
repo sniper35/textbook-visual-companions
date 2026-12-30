@@ -1,0 +1,294 @@
+
+== 6.2.4.1 the toy: 15 responses, prompt "make 3"
+  probabilities {'eos': 0.2, '1': 0.1, '2': 0.06, '11': 0.05, '12': 0.03, '21': 0.03, '22': 0.018, '111': 0.125, '112': 0.075, '121': 0.075, '122': 0.045, '211': 0.075, '212': 0.045, '221': 0.045, '222': 0.027} sum 0.9999999999999997
+  values of prefixes {'11': 0.5, '12': 0.2, '21': 0.2, '22': 0.0, '1': 0.31, '2': 0.1, 'start': 0.185}
+  P(correct) for targets 1..6: [0.1, 0.11, 0.185, 0.243, 0.135, 0.027]
+
+== 6.2.4.1 the gradient in both views
+  response view [[0.0625, -0.025499999999999988, -0.037], [0.0475, -0.016499999999999994, -0.031], [0.014999999999999998, -0.008999999999999996, -0.005999999999999999], [0.0625, -0.03749999999999999, -0.025], [-0.014999999999999998, -0.008999999999999996, 0.023999999999999997], [-0.014999999999999998, -0.008999999999999996, 0.023999999999999997], [0.0, 0.0, 0.0]]
+  largest difference between the views 3.469446951953614e-18  |grad J| = 0.13213061719374505
+  1,000 random policies and rewards: largest difference 3.3306690738754696e-16
+  first-token logits, contributions of responses starting with 1, 2, eos: [[0.0775, -0.0465, -0.031], [-0.015, 0.021, -0.006], [0.0, 0.0, 0.0]]
+  first token, token view: Q = [0.31, 0.1, 0.0]  Adv = [0.125, -0.085, -0.185]  pi*Adv = [0.0625, -0.0255, -0.037]
+
+== 6.2.4.1 noise of one sampled response, |grad J| = 1: root of the total variance
+  make 3: R for every token              3.810
+  make 3: R - V(prompt) for every token  3.427
+  make 3: R - V(prefix)                  3.425
+  make 3: exact token advantage          2.289
+  graded: R for every token              5.071
+  graded: R - V(prompt) for every token  3.907
+  graded: R - V(prefix)                  3.853
+  graded: exact token advantage          2.644
+
+== p. 151 (6.11): the state in which token t is chosen is s_{t-1}
+  under (6.10) s_1 = "1" contains a_1, so pi(a_1 | s_1) would be the policy after the first token
+
+== 6.2.2.3 Bradley-Terry on four responses, 100 comparisons of each pair, seed 0
+  items ['12', '111', 'eos', '11'] true scores [ 1.   0.5  0.  -1. ] win probabilities [0.622 0.731 0.881 0.622 0.818 0.731]
+  wins of the first [61 69 84 55 78 81] fitted, mean 0 [ 0.746  0.263  0.096 -1.105]  fitted with eos = 0 [ 0.65   0.167  0.    -1.201]
+  2,000 repetitions: mean with eos = 0 [ 1.001  0.5    0.    -1.013] sd [0.16  0.154 0.    0.171]
+  log-likelihood -343.9823663045131 after adding 5 to every score -343.9823663045131
+  two islands: differences 0.447 1.45  log-likelihood -115.49710515136016  after moving one island by 3 -115.49710515136016
+  a response that won all 100: log-likelihood at a lead of 5, 10, 20: [-0.67153, -0.00454, -0.0]
+  p. 148: preferred 70 percent of the time. Mean probability grows to 0.7000 at the edge of the grid, argmax 30.0; the log-likelihood peaks at 0.847 = log(7/3) = 0.847
+  (6.7): p(1 > 2) + p(1 < 2) + product at equal scores = 1.25
+
+== (6.41) and (6.48): the KL-regularised optimum for the graded reward
+  graded reward {'eos': 0.0, '1': -0.5, '2': -0.5, '11': -1.0, '12': 1.0, '21': 1.0, '22': -1.0, '111': 0.5, '112': -1.5, '121': -1.5, '122': -1.5, '211': -1.5, '212': -1.5, '221': -1.5, '222': -1.5}  E_ref -0.6059999999999999
+  beta 0.5: unnormalised weights {'eos': 0.2, '1': 0.0368, '2': 0.0221, '11': 0.0068, '12': 0.2217, '21': 0.2217, '22': 0.0024, '111': 0.3398, '112': 0.0037, '121': 0.0037, '122': 0.0022, '211': 0.0037, '212': 0.0022, '221': 0.0022, '222': 0.0013} Z = 1.0704596997991034
+  beta 100: E[R] -0.5990, KL 0.0000, objective -0.6025,  {'eos': 0.2012, '1': 0.1001, '2': 0.0601, '11': 0.0498, '12': 0.0305, '21': 0.0305, '22': 0.0179, '111': 0.1264, '112': 0.0743, '121': 0.0743, '122': 0.0446, '211': 0.0743, '212': 0.0446, '221': 0.0446, '222': 0.0268}
+  beta 2: E[R] -0.2457, KL 0.0902, objective -0.4262,  {'eos': 0.2475, '1': 0.0964, '2': 0.0578, '11': 0.0375, '12': 0.0612, '21': 0.0612, '22': 0.0135, '111': 0.1986, '112': 0.0438, '121': 0.0438, '122': 0.0263, '211': 0.0438, '212': 0.0263, '221': 0.0263, '222': 0.0158}
+  beta 1: E[R] 0.0811, KL 0.3327, objective -0.2515,  {'eos': 0.2572, '1': 0.078, '2': 0.0468, '11': 0.0237, '12': 0.1049, '21': 0.1049, '22': 0.0085, '111': 0.265, '112': 0.0215, '121': 0.0215, '122': 0.0129, '211': 0.0215, '212': 0.0129, '221': 0.0129, '222': 0.0077}
+  beta 0.5: E[R] 0.5098, KL 0.9515, objective 0.0340,  {'eos': 0.1868, '1': 0.0344, '2': 0.0206, '11': 0.0063, '12': 0.2071, '21': 0.2071, '22': 0.0023, '111': 0.3174, '112': 0.0035, '121': 0.0035, '122': 0.0021, '211': 0.0035, '212': 0.0021, '221': 0.0021, '222': 0.0013}
+  beta 0.25: E[R] 0.8419, KL 1.8808, objective 0.3717,  {'eos': 0.0452, '1': 0.0031, '2': 0.0018, '11': 0.0002, '12': 0.3703, '21': 0.3703, '22': 0.0001, '111': 0.2088, '112': 0.0, '121': 0.0, '122': 0.0, '211': 0.0, '212': 0.0, '221': 0.0, '222': 0.0}
+  beta 0.1: E[R] 0.9929, KL 2.7286, objective 0.7201,  {'eos': 0.0001, '1': 0.0, '2': 0.0, '11': 0.0, '12': 0.493, '21': 0.493, '22': 0.0, '111': 0.0138, '112': 0.0, '121': 0.0, '122': 0.0, '211': 0.0, '212': 0.0, '221': 0.0, '222': 0.0}
+  beta 0.05: E[R] 1.0000, KL 2.8124, objective 0.8593,  {'eos': 0.0, '1': 0.0, '2': 0.0, '11': 0.0, '12': 0.5, '21': 0.5, '22': 0.0, '111': 0.0001, '112': 0.0, '121': 0.0, '122': 0.0, '211': 0.0, '212': 0.0, '221': 0.0, '222': 0.0}
+  limit beta -> 0: 12 and 21 with 0.5 each; KL = 2.8134107167600364
+  chain rule: token KLs weighted by the visits of pi [0.0124, 0.0461, 0.09102, 0.18394, 0.3087, 0.3087, 0.00061] sum 0.9514764638677764 KL of responses 0.9514764638677768
+
+== the penalty with the KL the other way: max E[R] - beta KL(ref || pi), pi = beta ref / (lam - R)
+  lam 1.0465, E[R] 0.5465, KL(pi||ref) 1.2480, KL(ref||pi) 0.9227 {'eos': 0.0956, '1': 0.0323, '2': 0.0194, '11': 0.0122, '12': 0.3229, '21': 0.3229, '22': 0.0044, '111': 0.1144, '112': 0.0147, '121': 0.0147, '122': 0.0088, '211': 0.0147, '212': 0.0088, '221': 0.0088, '222': 0.0053}
+  smallest ratio pi/ref: reverse 0.0465099885378288  forward 0.1963511074973479  largest 6.9026943287238 10.76223031260236
+
+== 6.2.4.12 which KL to minimise, with a policy that cannot remember its own tokens
+  KL(pi||star): tokens (1, 2, eos) [0.985 0.    0.015], value 1.5215, minima found from 30 starts [np.float64(1.521), np.float64(2.836)], E[R] 0.454, P(correct) 0.955, effective responses 1.27 {'eos': 0.0151, '1': 0.0148, '2': 0.0, '11': 0.0146, '12': 0.0, '21': 0.0, '22': 0.0, '111': 0.9548, '112': 0.0002, '121': 0.0002, '122': 0.0, '211': 0.0002, '212': 0.0, '221': 0.0, '222': 0.0}
+  KL(star||pi): tokens (1, 2, eos) [0.472 0.256 0.272], value 1.8344, minima found from 30 starts [np.float64(1.834)], E[R] -0.480, P(correct) 0.171, effective responses 10.88 {'eos': 0.2723, '1': 0.1285, '2': 0.0696, '11': 0.0606, '12': 0.0329, '21': 0.0329, '22': 0.0178, '111': 0.1051, '112': 0.057, '121': 0.057, '122': 0.0309, '211': 0.057, '212': 0.0309, '221': 0.0309, '222': 0.0167}
+  target star, beta 0.25: {'eos': 0.0452, '1': 0.0031, '2': 0.0018, '11': 0.0002, '12': 0.3703, '21': 0.3703, '22': 0.0001, '111': 0.2088, '112': 0.0, '121': 0.0, '122': 0.0, '211': 0.0, '212': 0.0, '221': 0.0, '222': 0.0} E[R] 0.8419340665766525  P(correct) 0.9493919997357558  reference 0.185  effective responses of star 3.444533980675234 of ref 12.333922021593512
+  inclusive KL in closed form, expected token counts under star: [0.4719 0.2558 0.2723]
+
+== (6.33) to (6.35): estimators of KL(q || p), q = optimum at beta, p = reference
+  beta 8: KL 0.0056  {'k1': (0.0056, 0.1061), 'k2': (0.0056, 0.0048), 'k3': (0.0056, 0.0046), 'printed': (0.0057, 0.0051)}  smallest k1 -0.117 k3 0.0
+  beta 4: KL 0.0226  {'k1': (0.0226, 0.2132), 'k2': (0.023, 0.0197), 'k3': (0.0226, 0.0182), 'printed': (0.0237, 0.0219)}  smallest k1 -0.246 k3 0.0
+  beta 2: KL 0.0902  {'k1': (0.0902, 0.4214), 'k2': (0.0929, 0.0806), 'k3': (0.0902, 0.0753), 'printed': (0.1006, 0.0984)}  smallest k1 -0.537 k3 0.0007
+  beta 1: KL 0.3327  {'k1': (0.3327, 0.7633), 'k2': (0.3467, 0.3162), 'k3': (0.3327, 0.3709), 'printed': (0.4377, 0.4505)}  smallest k1 -1.248 k3 0.0291
+  beta 0.5: KL 0.9515  {'k1': (0.9515, 1.089), 'k2': (1.0456, 0.9299), 'k3': (0.9515, 2.3063), 'printed': (1.9088, 1.7624)}  smallest k1 -3.068 k3 0.0024
+  beta 0.25: KL 1.8808  {'k1': (1.8808, 1.1725), 'k2': (2.4562, 1.3513), 'k3': (1.8808, 26.4956), 'printed': (6.6194, 3.7416)}  smallest k1 -7.487 k3 0.1117
+  k1 and k3 are equally noisy at beta 0.690, KL 0.610
+  drawn curves, 60 values of beta: k3 passes k1 between KL 0.604 and 0.648; at KL 0.648 the standard deviations are [0.978 0.64  1.068]
+  two outcomes, q = (1/2, 1/2), p = (1/4, 3/4): KL 0.14384103622589042  (r - 1) - log r with r = q/p has mean 0.1894922971074429  with r = p/q 0.14384103622589045
+
+== gradients through the estimators, samples held fixed
+  |mean gradient| k1 8.740751933148175e-17 k2 0.322127572985378 k3 0.31840407811621635
+  k2 against the gradient of KL(q||p): 3.856165387006172e-11 ; k3 against KL(p||q): 1.4562379080373944e-11 ; cosine of k3 with the gradient of KL(q||p) 0.35198141120879745
+  at the first token: k2 [ 0.0719  0.1186 -0.1905] k3 [ 0.0743 -0.0611 -0.0132]
+
+== one group of four, prompt make 3: responses 111, eos, 112, 2, rewards 1, 0, 0, 0
+  rewards [1, 0, 0, 0] {'reinforce': [1.0, 0.0, 0.0, 0.0], 'critic': [0.815, -0.185, -0.185, -0.185], 'dr_grpo': [0.75, -0.25, -0.25, -0.25], 'rloo': [1.0, -0.333, -0.333, -0.333], 'grpo': [1.732, -0.577, -0.577, -0.577]}
+  rewards [0, 0, 0, 0] {'reinforce': [0.0, 0.0, 0.0, 0.0], 'critic': [-0.185, -0.185, -0.185, -0.185], 'dr_grpo': [0.0, 0.0, 0.0, 0.0], 'rloo': [0.0, 0.0, 0.0, 0.0], 'grpo': [0.0, 0.0, 0.0, 0.0]}
+  rewards [1, 1, 1, 1] {'reinforce': [1.0, 1.0, 1.0, 1.0], 'critic': [0.815, 0.815, 0.815, 0.815], 'dr_grpo': [0.0, 0.0, 0.0, 0.0], 'rloo': [0.0, 0.0, 0.0, 0.0], 'grpo': [0.0, 0.0, 0.0, 0.0]}
+  rewards [1, 1, 1, 0] {'reinforce': [1.0, 1.0, 1.0, 0.0], 'critic': [0.815, 0.815, 0.815, -0.185], 'dr_grpo': [0.25, 0.25, 0.25, -0.75], 'rloo': [0.333, 0.333, 0.333, -1.0], 'grpo': [0.577, 0.577, 0.577, -1.732]}
+  with the n - 1 standard deviation [ 1.5 -0.5 -0.5 -0.5] ; one success among 8: 2.6457513110645903 sqrt 7 2.6457513110645907
+  share of silent groups, J = 4: p = 0.185 0.44236620124999987  p = 0.9 0.6562
+
+== exact mean and noise of the update from one group of four (all 50,625 groups listed)
+  p = 0.185: |grad J| 0.1321
+    reinforce  length 1.0000, cosine 1.0000, noise / |mean| 1.905, rmse / |grad| 1.905, at the first token [ 0.0625 -0.0255 -0.037 ]
+    critic     length 1.0000, cosine 1.0000, noise / |mean| 1.713, rmse / |grad| 1.713, at the first token [ 0.0625 -0.0255 -0.037 ]
+    dr_grpo    length 0.7500, cosine 1.0000, noise / |mean| 2.027, rmse / |grad| 1.540, at the first token [ 0.0469 -0.0191 -0.0277]
+    rloo       length 1.0000, cosine 1.0000, noise / |mean| 2.027, rmse / |grad| 2.027, at the first token [ 0.0625 -0.0255 -0.037 ]
+    grpo       length 1.6621, cosine 1.0000, noise / |mean| 2.019, rmse / |grad| 3.421, at the first token [ 0.1039 -0.0424 -0.0615]
+    grpo/len   length 0.6501, cosine 0.8856, noise / |mean| 2.028, rmse / |grad| 1.418, at the first token [ 0.0471  0.0037 -0.0508]
+  p = 0.9: |grad J| 0.0619
+    reinforce  length 1.0000, cosine 1.0000, noise / |mean| 5.630, rmse / |grad| 5.630, at the first token [ 0.0373 -0.0152 -0.0221]
+    critic     length 1.0000, cosine 1.0000, noise / |mean| 3.607, rmse / |grad| 3.607, at the first token [ 0.0373 -0.0152 -0.0221]
+    dr_grpo    length 0.7500, cosine 1.0000, noise / |mean| 3.812, rmse / |grad| 2.870, at the first token [ 0.028  -0.0114 -0.0166]
+    rloo       length 1.0000, cosine 1.0000, noise / |mean| 3.812, rmse / |grad| 3.812, at the first token [ 0.0373 -0.0152 -0.0221]
+    grpo       length 1.6903, cosine 1.0000, noise / |mean| 3.828, rmse / |grad| 6.507, at the first token [ 0.0631 -0.0257 -0.0373]
+    grpo/len   length 0.9261, cosine 0.8851, noise / |mean| 3.356, rmse / |grad| 3.143, at the first token [ 0.0382 -0.0017 -0.0365]
+  graded: |grad J| 0.2645
+    reinforce  length 1.0000, cosine 1.0000, noise / |mean| 2.535, rmse / |grad| 2.535, at the first token [ 0.003  -0.1242  0.1212]
+    critic     length 1.0000, cosine 1.0000, noise / |mean| 1.953, rmse / |grad| 1.953, at the first token [ 0.003  -0.1242  0.1212]
+    dr_grpo    length 0.7500, cosine 1.0000, noise / |mean| 2.273, rmse / |grad| 1.723, at the first token [ 0.0023 -0.0931  0.0909]
+    rloo       length 1.0000, cosine 1.0000, noise / |mean| 2.273, rmse / |grad| 2.273, at the first token [ 0.003  -0.1242  0.1212]
+    grpo       length 1.0293, cosine 0.9960, noise / |mean| 2.252, rmse / |grad| 2.320, at the first token [-0.0042 -0.1313  0.1355]
+    grpo/len   length 0.5588, cosine 0.8012, noise / |mean| 1.859, rmse / |grad| 1.223, at the first token [-0.0516 -0.0615  0.113 ]
+
+== the noise order as p grows: prompt make 3, policies tilted towards success
+  p = 0.050 {'reinforce': np.float64(3.34), 'critic': np.float64(3.225), 'rloo': np.float64(3.596), 'grpo': np.float64(3.593)}
+  p = 0.100 {'reinforce': np.float64(2.439), 'critic': np.float64(2.283), 'rloo': np.float64(2.61), 'grpo': np.float64(2.605)}
+  p = 0.185 {'reinforce': np.float64(1.905), 'critic': np.float64(1.713), 'rloo': np.float64(2.027), 'grpo': np.float64(2.019)}
+  p = 0.300 {'reinforce': np.float64(1.651), 'critic': np.float64(1.449), 'rloo': np.float64(1.756), 'grpo': np.float64(1.748)}
+  p = 0.500 {'reinforce': np.float64(1.645), 'critic': np.float64(1.474), 'rloo': np.float64(1.75), 'grpo': np.float64(1.749)}
+  p = 0.700 {'reinforce': np.float64(2.184), 'critic': np.float64(1.935), 'rloo': np.float64(2.164), 'grpo': np.float64(2.176)}
+  p = 0.900 {'reinforce': np.float64(5.63), 'critic': np.float64(3.607), 'rloo': np.float64(3.812), 'grpo': np.float64(3.828)}
+  the six prompts under the reference policy, noise of REINFORCE and RLOO
+    make 1: p = 0.100, REINFORCE 1.500, RLOO 1.716
+    make 2: p = 0.110, REINFORCE 2.376, RLOO 2.550
+    make 3: p = 0.185, REINFORCE 1.905, RLOO 2.027
+    make 4: p = 0.243, REINFORCE 2.456, RLOO 2.445
+    make 5: p = 0.135, REINFORCE 2.530, RLOO 2.624
+    make 6: p = 0.027, REINFORCE 3.002, RLOO 3.270
+
+== a baseline that reads the answer, p. 151 (6.18): V = p + lam (R - p)
+  lam 0: mean update / grad J = 1.000
+  lam 0.5: mean update / grad J = 0.500
+  lam 0.9: mean update / grad J = 0.100
+  lam 1: mean update / grad J = 0.000
+
+== cloud: 300 sampled groups of four, seed 0, first two logits of the first token
+  reinforce: mean of the 300 [ 0.0692 -0.0315]
+  critic: mean of the 300 [ 0.0693 -0.0318]
+  dr_grpo: mean of the 300 [ 0.0504 -0.025 ]
+  rloo: mean of the 300 [ 0.0672 -0.0333]
+  grpo: mean of the 300 [ 0.1106 -0.0545]
+
+== difficulty: expected GRPO update = w(p) grad p, w(p) = E[sigma_k] / (p (1 - p)), k ~ Binomial(J, p)
+  make 1: p 0.100, enumerated 1.6903, w(p, 4) 1.6903, w(p, 8) 2.3277, w(p, 64) 3.2548, 1/sqrt(p(1-p)) 3.3333, silent J=4 0.656, J=8 0.430
+  make 2: p 0.110, enumerated 1.6866, w(p, 4) 1.6866, w(p, 8) 2.3016, w(p, 64) 3.1276, 1/sqrt(p(1-p)) 3.1960, silent J=4 0.628, J=8 0.394
+  make 3: p 0.185, enumerated 1.6621, w(p, 4) 1.6621, w(p, 8) 2.1345, w(p, 64) 2.5409, 1/sqrt(p(1-p)) 2.5753, silent J=4 0.442, J=8 0.195
+  make 4: p 0.243, enumerated 1.6467, w(p, 4) 1.6467, w(p, 8) 2.0363, w(p, 64) 2.3062, 1/sqrt(p(1-p)) 2.3316, silent J=4 0.332, J=8 0.108
+  make 5: p 0.135, enumerated 1.6779, w(p, 4) 1.6779, w(p, 8) 2.2405, w(p, 64) 2.8749, 1/sqrt(p(1-p)) 2.9263, silent J=4 0.560, J=8 0.313
+  make 6: p 0.027, enumerated 1.7199, w(p, 4) 1.7199, w(p, 8) 2.5489, w(p, 64) 5.3910, 1/sqrt(p(1-p)) 6.1697, silent J=4 0.896, J=8 0.803
+  J = 2: w(1e-6) = 1.0000, sqrt(J - 1) = 1.0000, w(1/2) = 1.0000, ratio 1.000
+  J = 3: w(1e-6) = 1.4142, sqrt(J - 1) = 1.4142, w(1/2) = 1.4142, ratio 1.000
+  J = 4: w(1e-6) = 1.7321, sqrt(J - 1) = 1.7321, w(1/2) = 1.6160, ratio 1.072
+  J = 8: w(1e-6) = 2.6457, sqrt(J - 1) = 2.6458, w(1/2) = 1.8557, ratio 1.426
+  J = 64: w(1e-6) = 7.9371, sqrt(J - 1) = 7.9373, w(1/2) = 1.9842, ratio 4.000
+  J = 2: w = [1.0, 1.0, 1.0, 1.0]  J = 3: [1.414214, 1.414214, 1.414214, 1.414214]
+  sigma with the divisor J - 1: every factor times sqrt((J - 1) / J): {2: (0.7071, 0.7071), 3: (0.8165, 1.1547), 4: (0.866, 1.5), 8: (0.9354, 2.4749), 64: (0.9922, 7.8749)} (scale, limit for small p); make 3, J = 4: 1.439
+  J = 2, one right answer: advantages with divisor J [[ 1. -1.]]  with divisor J - 1 [[ 0.7071 -0.7071]]
+  six prompts with their own logits, GRPO, J = 4: weights [1.69  1.687 1.662 1.647 1.678 1.72 ], cosine with the gradient of mean P(correct) 0.9999
+  six prompts with their own logits, GRPO, J = 64: weights [3.255 3.128 2.541 2.306 2.875 5.391], cosine with the gradient of mean P(correct) 0.9816
+  six prompts with their own logits, GRPO, J to infinity: weights [3.333 3.196 2.575 2.332 2.926 6.17 ], cosine with the gradient of mean P(correct) 0.9754
+  six prompts with their own logits, log-likelihood 1/p: weights [10.     9.091  5.405  4.115  7.407 37.037], cosine with the gradient of mean P(correct) 0.8216
+
+== 6.2.4.7 REINFORCE++: one mean and one standard deviation for the batch of 6 prompts x 4
+  (6.29): weights [2.753 2.756 2.78  2.799 2.764 2.732], largest / smallest 1.024, cosine 0.99998
+  (6.31): weights [2.437 2.447 2.523 2.581 2.473 2.362], largest / smallest 1.093, cosine 0.99972
+  GRPO, J = 4: largest / smallest 1.044; J = 64: 2.338
+
+== DPO on the graded reward, beta 0.5, exact preference probabilities, gradient descent from the reference
+  all: 105 pairs, loss 0.547418, loss of pi* 0.547418, loss of ref 0.693147, E[R] 0.5098 (pi* 0.5098, ref -0.6060), KL to ref 0.951
+    {'eos': 0.1868, '1': 0.0344, '2': 0.0206, '11': 0.0063, '12': 0.2071, '21': 0.2071, '22': 0.0023, '111': 0.3174, '112': 0.0035, '121': 0.0035, '122': 0.0021, '211': 0.0035, '212': 0.0021, '221': 0.0021, '222': 0.0013}
+    mass on compared: ref 1.000, DPO 1.000, pi* 1.000; inside the compared set, largest difference from pi* 1.9e-15; P(12) + P(21): ref 0.060, DPO 0.4142, pi* 0.414
+  seen: 28 pairs, loss 0.582550, loss of pi* 0.582550, loss of ref 0.693147, E[R] 0.0928 (pi* 0.5098, ref -0.6060), KL to ref 0.637
+    {'eos': 0.2989, '1': 0.055, '2': 0.033, '11': 0.0101, '12': 0.0067, '21': 0.006, '22': 0.0086, '111': 0.5078, '112': 0.0056, '121': 0.0056, '122': 0.0121, '211': 0.0056, '212': 0.0106, '221': 0.0216, '222': 0.013}
+    mass on compared: ref 0.760, DPO 0.922, pi* 0.576; inside the compared set, largest difference from pi* 6.7e-16; P(12) + P(21): ref 0.060, DPO 0.0126, pi* 0.414
+    same loss for every split: all outside mass on 12, 21 gives E[R] up to 1.0, on the worst down to -1.5; inside alone 0.1896
+
+== DPO when one side always wins: two pairs, 112 over 122 and 121 over 222
+  after 0 updates: loss 0.69315, E[R] -0.606, KL 0.000, P(112) 0.075, P(121) 0.0750, P(122) 0.04500, P(222) 0.02700
+  after 10 updates: loss 0.05695, E[R] -0.911, KL 0.806, P(112) 0.471, P(121) 0.0846, P(122) 0.00137, P(222) 0.00007
+  after 100 updates: loss 0.00578, E[R] -1.138, KL 1.440, P(112) 0.698, P(121) 0.0312, P(122) 0.00002, P(222) 0.00000
+  after 1000 updates: loss 0.00057, E[R] -1.260, KL 1.817, P(112) 0.812, P(121) 0.0094, P(122) 0.00000, P(222) 0.00000
+  after 10000 updates: loss 0.00006, E[R] -1.328, KL 2.030, P(112) 0.870, P(121) 0.0027, P(122) 0.00000, P(222) 0.00000
+
+== 6.2.4.11 best of N against the tilted policy at the same KL, graded reward
+  N = 1: E[R] -0.6060, KL 0.0000 (log N - (N - 1)/N = 0.0000), tilted at the same KL -0.6060, beta inf, gap 0.0000
+  N = 2: E[R] -0.1414, KL 0.1624 (log N - (N - 1)/N = 0.1931), tilted at the same KL -0.1230, beta 1.477, gap 0.0185
+  N = 4: E[R] 0.2849, KL 0.6071 (log N - (N - 1)/N = 0.6363), tilted at the same KL 0.3077, beta 0.693, gap 0.0228
+  N = 8: E[R] 0.5865, KL 1.1563 (log N - (N - 1)/N = 1.2044), tilted at the same KL 0.6041, beta 0.424, gap 0.0176
+  N = 16: E[R] 0.7951, KL 1.7385 (log N - (N - 1)/N = 1.8351), tilted at the same KL 0.8045, beta 0.277, gap 0.0094
+  N = 64: E[R] 0.9905, KL 2.7050 (log N - (N - 1)/N = 3.1745), tilted at the same KL 0.9905, beta 0.106, gap 0.0000
+
+== footnote 9: sharpening whole responses against sharpening each token, power 4
+  whole {'eos': 0.7719, '1': 0.0482, '2': 0.0063, '11': 0.003, '12': 0.0004, '21': 0.0004, '22': 0.0001, '111': 0.1178, '112': 0.0153, '121': 0.0153, '122': 0.002, '211': 0.0153, '212': 0.002, '221': 0.002, '222': 0.0003}
+  token {'eos': 0.0222, '1': 0.0192, '2': 0.0025, '11': 0.0166, '12': 0.0022, '21': 0.0022, '22': 0.0003, '111': 0.6487, '112': 0.0841, '121': 0.0841, '122': 0.0109, '211': 0.0841, '212': 0.0109, '221': 0.0109, '222': 0.0014}
+
+== reward over-optimisation, ours: up to 8 digits, prompt make 9, gold = -|sum - 9|
+  511 responses, reference: E[gold] -5.1933, mean sum 4.577, P(sum = 9) 0.0481, P(sum > 9) 0.1753
+  counts, 50 comparisons, batch 0: gold peaks at -2.314 +- 0.047 (beta 0.85, mean KL 1.42), at beta 0.05 -4.196 +- 0.199, paired fall 1.882 +- 0.164, runs that end below their value at the peak beta 0.625; proxy there 3.44 and 4.73; mean sum at the end 12.63, mass on 8 digits 1.000
+      best of N:  {1: (0.0, -5.193), 2: (0.18, -3.615), 4: (0.63, -2.468), 8: (1.2, -2.074), 16: (1.82, -2.207), 32: (2.46, -2.442), 64: (3.1, -2.676), 128: (3.73, -2.948), 256: (4.36, -3.265), 1024: (5.56, -3.802)}
+      mean fitted weight of a 1 and of a 2 [0.683 0.793]  score above the empty response of 22221: 3.855 of 22222222: 6.345 of 11111111: 5.462
+  counts, 300 comparisons, batch 0: gold peaks at -2.121 +- 0.024 (beta 0.85, mean KL 1.28), at beta 0.05 -3.727 +- 0.183, paired fall 1.605 +- 0.162, runs that end below their value at the peak beta 0.585; proxy there 3.12 and 3.96; mean sum at the end 12.26, mass on 8 digits 1.000
+      best of N:  {1: (0.0, -5.193), 2: (0.18, -3.612), 4: (0.63, -2.461), 8: (1.2, -2.064), 16: (1.82, -2.184), 32: (2.46, -2.397), 64: (3.1, -2.617), 128: (3.73, -2.884), 256: (4.35, -3.199), 1024: (5.56, -3.731)}
+      mean fitted weight of a 1 and of a 2 [0.69  0.743]  score above the empty response of 22221: 3.66 of 22222222: 5.94 of 11111111: 5.516
+  counts, 300 comparisons, batch 1: gold peaks at -2.179 +- 0.022 (beta 0.85, mean KL 1.28), at beta 0.05 -4.215 +- 0.176, paired fall 2.036 +- 0.158, runs that end below their value at the peak beta 0.705; proxy there 3.14 and 3.97; mean sum at the end 12.93, mass on 8 digits 1.000
+      best of N:  {1: (0.0, -5.193), 2: (0.18, -3.61), 4: (0.63, -2.477), 8: (1.2, -2.141), 16: (1.82, -2.377), 32: (2.46, -2.721), 64: (3.1, -3.039), 128: (3.74, -3.362), 256: (4.36, -3.702), 1024: (5.58, -4.272)}
+      mean fitted weight of a 1 and of a 2 [0.682 0.772]  score above the empty response of 22221: 3.768 of 22222222: 6.173 of 11111111: 5.452
+  counts, 3000 comparisons, batch 0: gold peaks at -2.121 +- 0.007 (beta 0.85, mean KL 1.24), at beta 0.05 -4.318 +- 0.116, paired fall 2.197 +- 0.109, runs that end below their value at the peak beta 0.895; proxy there 3.00 and 3.53; mean sum at the end 13.29, mass on 8 digits 1.000
+      best of N:  {1: (0.0, -5.193), 2: (0.18, -3.61), 4: (0.63, -2.502), 8: (1.2, -2.259), 16: (1.82, -2.681), 32: (2.46, -3.25), 64: (3.1, -3.734), 128: (3.74, -4.153), 256: (4.38, -4.534), 1024: (5.62, -5.164)}
+      mean fitted weight of a 1 and of a 2 [0.676 0.745]  score above the empty response of 22221: 3.654 of 22222222: 5.956 of 11111111: 5.407
+  distance, 50 comparisons, batch 0: gold peaks at -0.101 +- 0.043 (beta 0.12, mean KL 4.09), at beta 0.05 -0.108 +- 0.051, paired fall 0.008 +- 0.010, runs that end below their value at the peak beta 0.040; proxy there 6.02 and 6.05; mean sum at the end 9.09, mass on 8 digits 0.499
+      best of N:  {1: (0.0, -5.193), 2: (0.18, -3.516), 4: (0.63, -2.104), 8: (1.2, -1.193), 16: (1.83, -0.678), 32: (2.48, -0.373), 64: (3.13, -0.195), 128: (3.73, -0.123), 256: (4.17, -0.11), 1024: (4.73, -0.109)}
+  distance, 300 comparisons, batch 0: gold peaks at -0.000 +- 0.000 (beta 0.05, mean KL 4.29), at beta 0.05 -0.000 +- 0.000, paired fall 0.000 +- 0.000, runs that end below their value at the peak beta 0.000; proxy there 5.72 and 5.72; mean sum at the end 9.00, mass on 8 digits 0.504
+      best of N:  {1: (0.0, -5.193), 2: (0.18, -3.504), 4: (0.63, -2.063), 8: (1.2, -1.109), 16: (1.83, -0.552), 32: (2.48, -0.226), 64: (3.13, -0.054), 128: (3.72, -0.005), 256: (4.14, -0.0), 1024: (4.64, -0.0)}
+  distance, 300 comparisons, batch 1: gold peaks at -0.000 +- 0.000 (beta 0.05, mean KL 4.24), at beta 0.05 -0.000 +- 0.000, paired fall 0.000 +- 0.000, runs that end below their value at the peak beta 0.000; proxy there 5.64 and 5.64; mean sum at the end 9.00, mass on 8 digits 0.461
+      best of N:  {1: (0.0, -5.193), 2: (0.18, -3.504), 4: (0.63, -2.063), 8: (1.2, -1.109), 16: (1.83, -0.551), 32: (2.48, -0.225), 64: (3.14, -0.054), 128: (3.73, -0.007), 256: (4.17, -0.001), 1024: (4.71, -0.0)}
+  distance, 3000 comparisons, batch 0: gold peaks at -0.000 +- 0.000 (beta 0.05, mean KL 3.63), at beta 0.05 -0.000 +- 0.000, paired fall 0.000 +- 0.000, runs that end below their value at the peak beta 0.000; proxy there 5.29 and 5.29; mean sum at the end 9.00, mass on 8 digits 0.385
+      best of N:  {1: (0.0, -5.193), 2: (0.18, -3.502), 4: (0.63, -2.059), 8: (1.2, -1.102), 16: (1.83, -0.542), 32: (2.48, -0.212), 64: (3.14, -0.043), 128: (3.73, -0.002), 256: (4.19, -0.0), 1024: (4.78, -0.0)}
+
+== 6.2.5 two turns: ask the tool or answer at once; the tool tells the truth with probability 0.9
+  V(after an observation) 0.5700, V(start) = J = 0.5140, Adv(ask) 0.0560, Adv(answer now) -0.0140; second turn: repeat the tool 0.330, the other digit -0.470, ask again -0.570
+  masked True, baseline 0.000: {'start': [-0.0056, -0.0056, 0.0112], 'tool': [0.0, 0.0, 0.0], 'obs1': [0.0198, -0.0141, -0.0057], 'obs2': [-0.0141, 0.0198, -0.0057]}
+  masked True, baseline 0.514: {'start': [-0.0056, -0.0056, 0.0112], 'tool': [0.0, 0.0, 0.0], 'obs1': [0.0198, -0.0141, -0.0057], 'obs2': [-0.0141, 0.0198, -0.0057]}
+  masked False, baseline 0.000: {'start': [-0.0056, -0.0056, 0.0112], 'tool': [0.0228, 0.0228, -0.0456], 'obs1': [0.0198, -0.0141, -0.0057], 'obs2': [-0.0141, 0.0198, -0.0057]}
+  masked False, baseline 0.514: {'start': [-0.0056, -0.0056, 0.0112], 'tool': [0.0022, 0.0022, -0.0045], 'obs1': [0.0198, -0.0141, -0.0057], 'obs2': [-0.0141, 0.0198, -0.0057]}
+  the transcript ask, 1, 1, right: R - J = 0.486 = ask 0.056 + second turn 0.33 + luck of the tool 0.1
+  discount 0.95 per token, reward after position 9 of Figure 6.3: weight of a_00 0.6983372960937497 ; if only turns are discounted 0.9025
+  a masked token still conditions the policy: P(answer 1 | tool said 1) = 0.6, P(answer 1 | tool said 2) = 0.3
+
+== 6.2.6 the assistance game: act (1 if right, -3 if wrong), do nothing (0), or ask (1 - 0.2)
+  b = 0.7: act -0.200, ask 0.8; ask if max(b, 1 - b) < 0.95; act beats doing nothing if max(b, 1 - b) > 0.75
+  after hint 1: b = 0.8750, act 0.5000, ask 0.8
+  after hint 2: b = 0.9545, act 0.8182, ask 0.8
+  value of being able to ask at b = 0.7: 0.8 ; at b = 0.7 with a free question: 1
+  overconfident: believes 0.99, truth 0.7: acts, earns -0.20000000000000007
+
+== the tuned comparison (checks/ch06a_train.py)
+  33 step sizes from 0.0625 to 16.0, factor 1.189; tuning seeds [0, 800], test seeds [[10000, 11000], [11000, 12000]]; criterion: exact mean P(correct) after the last batch
+  passes 1, the verifier errs with probability 0.1
+    reinforce: step size 2.83; final 0.9595 +- 0.0018, a prompt below 0.5 in 0.145 of runs, hardest prompt 0.843; 0.9616 +- 0.0017, a prompt below 0.5 in 0.134 of runs, hardest prompt 0.849
+    reinforce rewards + 1: step size 1; final 0.7865 +- 0.0037, a prompt below 0.5 in 0.725 of runs, hardest prompt 0.423; 0.7828 +- 0.0037, a prompt below 0.5 in 0.729 of runs, hardest prompt 0.430
+    critic: step size 2.83; final 0.9655 +- 0.0015, a prompt below 0.5 in 0.101 of runs, hardest prompt 0.878; 0.9678 +- 0.0014, a prompt below 0.5 in 0.086 of runs, hardest prompt 0.891
+    rloo: step size 3.36; final 0.9640 +- 0.0017, a prompt below 0.5 in 0.132 of runs, hardest prompt 0.858; 0.9621 +- 0.0018, a prompt below 0.5 in 0.142 of runs, hardest prompt 0.841
+    grpo: step size 2; final 0.9640 +- 0.0017, a prompt below 0.5 in 0.130 of runs, hardest prompt 0.855; 0.9616 +- 0.0018, a prompt below 0.5 in 0.143 of runs, hardest prompt 0.841
+    paired differences, seeds 1, seeds 2, all 2,000:
+      critic - reinforce: +0.0060 +- 0.0015, +0.0061 +- 0.0015, +0.0061 +- 0.0010  z 5.8
+      rloo - reinforce: +0.0046 +- 0.0019, +0.0005 +- 0.0019, +0.0025 +- 0.0013  z 1.9
+      rloo - critic: -0.0015 +- 0.0017, -0.0056 +- 0.0018, -0.0036 +- 0.0012  z -2.9
+      grpo - reinforce: +0.0046 +- 0.0019, +0.0000 +- 0.0019, +0.0023 +- 0.0013  z 1.7
+      grpo - critic: -0.0015 +- 0.0017, -0.0061 +- 0.0017, -0.0038 +- 0.0012  z -3.1
+      grpo - rloo: -0.0000 +- 0.0013, -0.0005 +- 0.0013, -0.0003 +- 0.0009  z -0.3
+  passes 4, the verifier errs with probability 0.1
+    reinforce: step size 0.42; final 0.9368 +- 0.0019, a prompt below 0.5 in 0.210 of runs, hardest prompt 0.754; 0.9379 +- 0.0019, a prompt below 0.5 in 0.207 of runs, hardest prompt 0.761
+    reinforce rewards + 1: step size 0.149; final 0.6794 +- 0.0037, a prompt below 0.5 in 0.881 of runs, hardest prompt 0.263; 0.6751 +- 0.0036, a prompt below 0.5 in 0.884 of runs, hardest prompt 0.253
+    critic: step size 4; final 0.9643 +- 0.0019, a prompt below 0.5 in 0.154 of runs, hardest prompt 0.843; 0.9648 +- 0.0019, a prompt below 0.5 in 0.153 of runs, hardest prompt 0.844
+    rloo: step size 3.36; final 0.9653 +- 0.0018, a prompt below 0.5 in 0.127 of runs, hardest prompt 0.862; 0.9644 +- 0.0018, a prompt below 0.5 in 0.132 of runs, hardest prompt 0.852
+    grpo: step size 2; final 0.9647 +- 0.0017, a prompt below 0.5 in 0.132 of runs, hardest prompt 0.859; 0.9650 +- 0.0017, a prompt below 0.5 in 0.130 of runs, hardest prompt 0.857
+    paired differences, seeds 1, seeds 2, all 2,000:
+      critic - reinforce: +0.0274 +- 0.0022, +0.0270 +- 0.0022, +0.0272 +- 0.0016  z 17.3
+      rloo - reinforce: +0.0285 +- 0.0020, +0.0266 +- 0.0021, +0.0275 +- 0.0014  z 19.0
+      rloo - critic: +0.0011 +- 0.0021, -0.0004 +- 0.0022, +0.0003 +- 0.0015  z 0.2
+      grpo - reinforce: +0.0279 +- 0.0020, +0.0271 +- 0.0021, +0.0275 +- 0.0014  z 19.1
+      grpo - critic: +0.0005 +- 0.0021, +0.0002 +- 0.0022, +0.0003 +- 0.0015  z 0.2
+      grpo - rloo: -0.0006 +- 0.0015, +0.0006 +- 0.0014, +0.0000 +- 0.0010  z 0.0
+  passes 1, the verifier errs with probability 0.0
+    reinforce: step size 16 (LARGEST TRIED); final 0.9981 +- 0.0002, a prompt below 0.5 in 0.001 of runs, hardest prompt 0.997; 0.9982 +- 0.0000, a prompt below 0.5 in 0.000 of runs, hardest prompt 0.998
+    reinforce rewards + 1: step size 1.19; final 0.8587 +- 0.0033, a prompt below 0.5 in 0.557 of runs, hardest prompt 0.530; 0.8566 +- 0.0033, a prompt below 0.5 in 0.574 of runs, hardest prompt 0.529
+    critic: step size 16 (LARGEST TRIED); final 0.9958 +- 0.0002, a prompt below 0.5 in 0.001 of runs, hardest prompt 0.994; 0.9961 +- 0.0001, a prompt below 0.5 in 0.000 of runs, hardest prompt 0.995
+    rloo: step size 16 (LARGEST TRIED); final 0.9980 +- 0.0002, a prompt below 0.5 in 0.001 of runs, hardest prompt 0.996; 0.9982 +- 0.0000, a prompt below 0.5 in 0.000 of runs, hardest prompt 0.998
+    grpo: step size 9.51; final 0.9979 +- 0.0002, a prompt below 0.5 in 0.001 of runs, hardest prompt 0.996; 0.9982 +- 0.0000, a prompt below 0.5 in 0.000 of runs, hardest prompt 0.998
+    paired differences, seeds 1, seeds 2, all 2,000:
+      critic - reinforce: -0.0022 +- 0.0001, -0.0021 +- 0.0001, -0.0022 +- 0.0000  z -54.2
+      rloo - reinforce: -0.0000 +- 0.0000, +0.0000 +- 0.0000, +0.0000 +- 0.0000  z 0.0
+      rloo - critic: +0.0022 +- 0.0001, +0.0021 +- 0.0001, +0.0022 +- 0.0000  z 54.2
+      grpo - reinforce: -0.0001 +- 0.0001, -0.0000 +- 0.0000, -0.0001 +- 0.0000  z -2.3
+      grpo - critic: +0.0021 +- 0.0001, +0.0021 +- 0.0001, +0.0021 +- 0.0000  z 52.5
+      grpo - rloo: -0.0001 +- 0.0000, -0.0000 +- 0.0000, -0.0001 +- 0.0000  z -3.5
+  one pass, seeds [12000, 14000]: the chosen step size and one value below and above it
+    critic: [0.9651, 0.96577, 0.96597]
+    rloo: [0.96341, 0.96266, 0.96073]
+    grpo: [0.96184, 0.96225, 0.95918]
+    critic - rloo (rows: step size of the critic): +0.0017 +- 0.0011, +0.0024 +- 0.0012, +0.0044 +- 0.0014; +0.0024 +- 0.0011, +0.0031 +- 0.0012, +0.0050 +- 0.0014; +0.0026 +- 0.0012, +0.0033 +- 0.0013, +0.0052 +- 0.0014
+    critic - grpo (rows: step size of the critic): +0.0033 +- 0.0011, +0.0029 +- 0.0012, +0.0059 +- 0.0014; +0.0039 +- 0.0011, +0.0035 +- 0.0012, +0.0066 +- 0.0014; +0.0041 +- 0.0012, +0.0037 +- 0.0013, +0.0068 +- 0.0014
+  rerun of RLOO, one pass, first test batch: same mean 0.96402
+  rewards + 1: advantages of Dr. GRPO, RLOO and GRPO unchanged
+
+== self-check 3: win rates by hand
+  A over B 80:20 gives 1.3863, B over C 60:40 gives 0.4055, A over C predicted 0.8571
+  with A over C observed 60:40: scores with C = 0 [0.8473 0.     0.    ] fitted win rates [0.7 0.5 0.7]
+
+== self-check 4: two responses, ref (0.9, 0.1), R (0, 1)
+  beta 1.0: P(good) 0.2320, E[R] 0.2320, KL 0.0734, objective 0.1586
+  beta 0.5: P(good) 0.4509, E[R] 0.4509, KL 0.4077, objective 0.2470
+  beta 0.25: P(good) 0.8585, E[R] 0.8585, KL 1.5839, objective 0.4625
+  P(good) = 1/2 at beta = 0.45511961331341866
+
+== self-check 5: three responses A, B, C, ref (0.5, 0.3, 0.2), only A over B compared, 75:25, beta 1
+  log ratio gap 1.0986122886681098  so pi(A)/pi(B) = 5.0
+  one logit per response, from ref:  [0.6988 0.1398 0.1614]
+  by hand [0.6988 0.1398 0.1614]
+
+all assertions passed

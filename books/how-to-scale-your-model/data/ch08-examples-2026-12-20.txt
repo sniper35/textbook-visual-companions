@@ -1,0 +1,23 @@
+=== Chapter 8 Runnable Examples (Apple M3 Max arm64, 8 virtual XLA CPU devices) ===
+JAX version: 0.12.1, devices: 8 x cpu
+
+1. LLaMA 3-70B Decode Step (int8 weights/KV, bf16 FLOPs, B=32, S=8192):
+   Y= 8: exact=17.52 ms (228.4 tok/s/chip, HBM=14.19/16 GB) | nom70B=17.43 ms (229.5 tok/s/chip)
+   Y=16: exact=8.76 ms (228.4 tok/s/chip, HBM=7.09/16 GB) | nom70B=8.72 ms (229.5 tok/s/chip)
+
+2. LLaMA 3-70B Max Fitting Batch & Latency-Throughput Snapshots (TPU v5e 4x4, int8):
+   S= 2048: B_max= 552 | B=1:  5.47 ms, 0.0114 tok/ms/chip | B_max: 39.00 ms, 0.885 tok/ms/chip (KV>FLOPs: False)
+   S= 4096: B_max= 276 | B=1:  5.50 ms, 0.0114 tok/ms/chip | B_max: 26.65 ms, 0.647 tok/ms/chip (KV>FLOPs: True)
+   S= 8192: B_max= 138 | B=1:  5.55 ms, 0.0113 tok/ms/chip | B_max: 20.47 ms, 0.421 tok/ms/chip (KV>FLOPs: True)
+   S=16384: B_max=  69 | B=1:  5.65 ms, 0.0111 tok/ms/chip | B_max: 19.74 ms, 0.219 tok/ms/chip (KV>FLOPs: True)
+   S=32768: B_max=  34 | B=1:  5.86 ms, 0.0107 tok/ms/chip | B_max: 19.53 ms, 0.109 tok/ms/chip (KV>FLOPs: True)
+
+3. Prefill & Disaggregated Serving Ratio (LLaMA 3-70B, 4x4 bf16, P=8192, G=512, B=32):
+   Prefill linear=0.910 s (+causal attn=0.979 s, +7.67%) | Decode step=17.43 ms | Ratio P:G=3.26:1
+   Eviction (P=8192, G=4096, B=32): 0.007812 seq/step, 96.0 tokens/step
+
+4. 8-Device Virtual XLA CPU jax.shard_map GQA Decode Verification:
+   unreplicated_Y8_K8: rep=1x, KV phys/log=1.0x (16384 B/chip), max_abs_err=9.54e-07, rel_l2_err=3.79e-07, median=0.231 ms (IQR 0.015 ms)
+   replicated_Y8_K4: rep=2x, KV phys/log=2.0x (16384 B/chip), max_abs_err=1.22e-06, rel_l2_err=4.17e-07, median=0.288 ms (IQR 0.064 ms)
+
+All Chapter 8 runnable examples passed self-test.

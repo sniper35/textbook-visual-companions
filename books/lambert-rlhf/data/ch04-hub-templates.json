@@ -1,0 +1,61 @@
+{
+ "transformers": "5.24.1",
+ "models": {
+  "HuggingFaceH4/zephyr-7b-beta": {
+   "chars": 410,
+   "special": [
+    "<s>",
+    "</s>",
+    "<unk>"
+   ],
+   "pirate": "<|system|>\nYou are a friendly chatbot who always responds in the style of a pirate</s>\n<|user|>\nHow many helicopters can a human eat in one sitting?</s>\n<|assistant|>\n",
+   "pirate_tokens": 55,
+   "matches_book": true
+  },
+  "allenai/OLMo-2-0425-1B-SFT": {
+   "chars": 508,
+   "special": [
+    "<|endoftext|>",
+    "<|pad|>"
+   ],
+   "pirate": "<|endoftext|><|system|>\nYou are a friendly chatbot who always responds in the style of a pirate\n<|user|>\nHow many helicopters can a human eat in one sitting?\n<|assistant|>\n",
+   "pirate_tokens": 43,
+   "tulu": "<|endoftext|><|user|>\nHow are you doing?\n<|assistant|>\nI'm just a computer program, so I don't have feelings, but I'm functioning as expected. How can I assist you today?<|endoftext|>",
+   "matches_book": false,
+   "matches_book_without_bos": true,
+   "bos": "<|endoftext|>"
+  },
+  "Qwen/Qwen3-0.6B": {
+   "chars": 4168,
+   "special": [
+    "<|im_end|>",
+    "<|endoftext|>",
+    "<|im_start|>",
+    "<|object_ref_start|>",
+    "<|object_ref_end|>",
+    "<|box_start|>",
+    "<|box_end|>",
+    "<|quad_start|>",
+    "<|quad_end|>",
+    "<|vision_start|>",
+    "<|vision_end|>",
+    "<|vision_pad|>"
+   ],
+   "pirate": "<|im_start|>system\nYou are a friendly chatbot who always responds in the style of a pirate<|im_end|>\n<|im_start|>user\nHow many helicopters can a human eat in one sitting?<|im_end|>\n<|im_start|>assistant\n",
+   "pirate_tokens": 39,
+   "agent": "<|im_start|>system\n# Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n{\"type\": \"function\", \"function\": {\"name\": \"get_weather\", \"description\": \"Current temperature in a city, in Celsius.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\"}}, \"required\": [\"city\"]}}}\n</tools>\n\nFor each function call, return a json object with function name and arguments within <tool_call></tool_call> XML tags:\n<tool_call>\n{\"name\": <function-name>, \"arguments\": <args-json-object>}\n</tool_call><|im_end|>\n<|im_start|>user\nIs it warmer in Lisbon or Oslo right now?<|im_end|>\n<|im_start|>assistant\n<think>\nI need both temperatures. Call the tool twice.\n</think>\n\n<tool_call>\n{\"name\": \"get_weather\", \"arguments\": {\"city\": \"Lisbon\"}}\n</tool_call>\n<tool_call>\n{\"name\": \"get_weather\", \"arguments\": {\"city\": \"Oslo\"}}\n</tool_call><|im_end|>\n<|im_start|>user\n<tool_response>\n{\"city\": \"Lisbon\", \"celsius\": 17}\n</tool_response>\n<tool_response>\n{\"city\": \"Oslo\", \"celsius\": -3}\n</tool_response><|im_end|>\n<|im_start|>assistant\n",
+   "no_think": "<|im_start|>system\nYou are a friendly chatbot who always responds in the style of a pirate<|im_end|>\n<|im_start|>user\nHow many helicopters can a human eat in one sitting?<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
+  },
+  "openai/gpt-oss-20b": {
+   "chars": 16714,
+   "special": [
+    "<|startoftext|>",
+    "<|return|>",
+    "<|endoftext|>"
+   ],
+   "pirate": "<|start|>system<|message|>You are ChatGPT, a large language model trained by OpenAI.\nKnowledge cutoff: 2024-06\nCurrent date: 2026-11-29\n\nReasoning: medium\n\n# Valid channels: analysis, commentary, final. Channel must be included for every message.<|end|><|start|>developer<|message|># Instructions\n\nYou are a friendly chatbot who always responds in the style of a pirate\n\n<|end|><|start|>user<|message|>How many helicopters can a human eat in one sitting?<|end|><|start|>assistant",
+   "pirate_tokens": 100,
+   "agent": "<|start|>system<|message|>You are ChatGPT, a large language model trained by OpenAI.\nKnowledge cutoff: 2024-06\nCurrent date: 2026-11-29\n\nReasoning: medium\n\n# Valid channels: analysis, commentary, final. Channel must be included for every message.\nCalls to these tools must go to the commentary channel: 'functions'.<|end|><|start|>developer<|message|># Tools\n\n## functions\n\nnamespace functions {\n\n// Current temperature in a city, in Celsius.\ntype get_weather = (_: {\ncity: string,\n}) => any;\n\n} // namespace functions<|end|><|start|>user<|message|>Is it warmer in Lisbon or Oslo right now?<|end|><|start|>assistant<|channel|>analysis<|message|>I need both temperatures. Call the tool twice.<|end|><|start|>assistant to=functions.get_weather<|channel|>commentary json<|message|>{\"city\": \"Lisbon\"}<|call|><|start|>functions.get_weather to=assistant<|channel|>commentary<|message|>\"{\\\"city\\\": \\\"Lisbon\\\", \\\"celsius\\\": 17}\"<|end|><|start|>functions.get_weather to=assistant<|channel|>commentary<|message|>\"{\\\"city\\\": \\\"Oslo\\\", \\\"celsius\\\": -3}\"<|end|><|start|>assistant"
+  }
+ }
+}

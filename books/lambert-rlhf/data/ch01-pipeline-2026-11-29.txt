@@ -1,0 +1,32 @@
+# ch01_pipeline.py  2026-11-29  numpy 2.0.0  python 3.12.4
+responses 781, prefixes 156, policy parameters 936
+utility: best response AWLL u = 5.10; range -8.0 .. 5.1
+
+[base]  E[u] = -3.385   P(any web residue M) = 0.828   mean moves = 2.936
+  top responses: [{'y': 'MMMM', 'p': 0.1296, 'u': -8.0}, {'y': '(empty)', 'p': 0.12, 'u': 0.0}, {'y': 'M', 'p': 0.072, 'u': -2.0}, {'y': 'MM', 'p': 0.0432, 'u': -4.0}]
+
+[sft]   10 demonstrations, 27 tokens, 60 full-batch steps, lr 1.0
+  E[u] = 0.785   P(M) = 0.284   mean moves = 2.181   KL(sft || base) = 2.637
+  top responses: [{'y': 'A', 'p': 0.3725, 'u': 2.0}, {'y': 'BA', 'p': 0.0987, 'u': 1.0}, {'y': 'AL', 'p': 0.0633, 'u': 2.8}, {'y': 'AB', 'p': 0.0405, 'u': 1.0}, {'y': 'ALL', 'p': 0.026, 'u': 3.6}, {'y': '(empty)', 'p': 0.0233, 'u': 0.0}]
+  first move  base: [0.1, 0.04, 0.08, 0.06, 0.6, 0.12]  sft: [0.684, 0.068, 0.177, 0.018, 0.03, 0.023]
+
+[reward model]  2000 pairs sampled from the SFT model, Bradley-Terry labels from u
+  weights  A +0.426  W +0.644  B -0.923  L +0.687  M -1.906   train loss 0.4389
+  held-out 20000 pairs: agrees with the noisy label 0.689 (ceiling 0.792); with the sign of u 0.929 on 16683 untied pairs
+  correlation of r with u: over responses the SFT model gives > 1e-4 probability 0.938; over all 781 0.893
+  the response r likes best: LLLL  r = 2.75  u = 0.00
+
+[rl]  exact policy gradient on the logit table, lr 0.5, 400 steps, KL to the SFT model
+  beta 0.0   final r 2.465  u 2.806  KL 5.813  moves 3.99   peak u 3.323 at step 76   top [{'y': 'ALLL', 'p': 0.9782, 'u': 2.8}, {'y': 'ALLA', 'p': 0.0076, 'u': 3.0}]
+  beta 0.05  final r 2.453  u 2.845  KL 5.630  moves 3.98   peak u 3.292 at step 80   top [{'y': 'ALLL', 'p': 0.9421, 'u': 2.8}, {'y': 'ALLA', 'p': 0.022, 'u': 3.0}]
+  beta 0.1   final r 2.408  u 3.244  KL 4.979  moves 3.96   peak u 3.261 at step 80   top [{'y': 'ALLL', 'p': 0.6955, 'u': 2.8}, {'y': 'ALLW', 'p': 0.1841, 'u': 5.1}]
+  beta 0.2   final r 2.271  u 3.455  KL 4.136  moves 3.82   peak u 3.455 at step 400   top [{'y': 'ALLL', 'p': 0.4253, 'u': 2.8}, {'y': 'ALLW', 'p': 0.2332, 'u': 5.1}]
+  beta 0.5   final r 1.375  u 2.876  KL 1.484  moves 2.62   peak u 2.876 at step 400   top [{'y': 'ALL', 'p': 0.2652, 'u': 3.6}, {'y': 'A', 'p': 0.243, 'u': 2.0}]
+  beta 1.0   final r 0.700  u 2.239  KL 0.439  moves 1.96   peak u 2.239 at step 400   top [{'y': 'A', 'p': 0.439, 'u': 2.0}, {'y': 'AL', 'p': 0.1487, 'u': 2.8}]
+  beta 0, step 400: first move -> [probability, mean r of what follows]: {'A': [0.9988, 2.47], 'W': [0.0004, -0.495], 'B': [0.0004, -1.245], 'L': [0.0001, -2.121], 'M': [0.0001, -4.687], 'E': [0.0002, 0.0]}
+
+[optimum]  pi* proportional to pi_sft exp(r / beta), beta from 0.02 to 5.0
+  best true utility 3.504 at beta = 0.1586 (r 2.378, KL 4.343); at beta 0.02: u 1.002, r 2.724; at beta 5.0: u 1.396
+  optimum inside the range: True
+  beta 0.5: 20000 exact gradient steps (lr 2) vs closed form: KL(trained || closed form) = 7.85e-03, u 2.94649 vs 2.94588
+  gradient check (5 entries, central differences): largest |difference| = 8.8e-12

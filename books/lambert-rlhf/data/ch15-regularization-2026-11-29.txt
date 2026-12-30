@@ -1,0 +1,66 @@
+# Chapter 15 checks, 2026-11-29, numpy 2.0.0
+
+## A. The KL listing (pp. 184-185) on two bigram models
+exact KL(pi_RL || pi_ref) over 12 generated tokens: 1.80733
+  k1 = kl_approx  mean 1.81305  (exact 1.80733, diff +0.00572, se 0.00415)  sd per sequence 1.8554  negative 16.5%
+  kl_full         mean 1.80819  (exact 1.80733, diff +0.00086, se 0.00049)  sd per sequence 0.2174  negative 0.0%
+  k3              mean 1.80976  (exact 1.80733, diff +0.00243, se 0.00129)  sd per sequence 0.5790  negative 0.0%
+  k2              mean 1.83753  (exact 1.80733, diff +0.03020, se 0.00125)  sd per sequence 0.5585  negative 0.0%
+  k2 bias +0.03020: biased, as expected (it estimates a different divergence)
+prompt of 6 tokens drawn from a third model, then 12 generated tokens:
+  masked (completion only) 1.7263 +- 0.0041; exact 1.7268
+  unmasked, as in the listing 1.8109: the prompt positions add +0.0847 +- 0.0028
+single-token estimators, x ~ P over 50 outcomes, Q fixed, P = softmax(logits_Q + s * noise):
+  s=0.05 KL 0.0011 | relative bias k1 +0.000 k2 +0.002 k3 +0.000 | sd/KL k1 43.06 k2 1.03 k3 1.01
+  s=0.1  KL 0.0043 | relative bias k1 +0.000 k2 +0.003 k3 -0.000 | sd/KL k1 21.51 k2 1.05 k3 1.01
+  s=0.2  KL 0.0173 | relative bias k1 +0.000 k2 +0.007 k3 -0.000 | sd/KL k1 10.74 k2 1.10 k3 1.03
+  s=0.4  KL 0.0686 | relative bias k1 +0.000 k2 +0.018 k3 -0.000 | sd/KL k1 5.36 k2 1.21 k3 1.10
+  s=0.7  KL 0.2030 | relative bias k1 +0.000 k2 +0.054 k3 -0.000 | sd/KL k1 3.06 k2 1.41 k3 1.27
+  s=1.0  KL 0.3971 | relative bias k1 +0.000 k2 +0.130 k3 -0.000 | sd/KL k1 2.17 k2 1.62 k3 1.50
+  s=1.5  KL 0.8463 | relative bias k1 +0.000 k2 +0.368 k3 +0.000 | sd/KL k1 1.49 k2 1.89 k3 1.94
+  s=2.0  KL 1.4678 | relative bias k1 +0.000 k2 +0.694 k3 +0.000 | sd/KL k1 1.14 k2 1.92 k3 2.54
+  s=3.0  KL 2.9694 | relative bias k1 +0.000 k2 +1.181 k3 +0.000 | sd/KL k1 0.69 k2 1.35 k3 6.32
+worked example for Scene 3 (tables in the data file):
+  token log-probs policy [-0.4104, -0.4041, -0.8582] ref [-0.7955, -0.6283, -1.7773]
+  kl_approx 1.5283; kl_full (sum of per-position full KLs) 0.3650
+
+## B. Identities (161) and (162)-(165)
+six completions, beta=0.5: Z = 2.7639, pi* = [0.2159, 0.2459, 0.3283, 0.0442, 0.1604, 0.0053]
+  under pi*: E[r] = 0.6238, KL(pi*||pi_ref) = 0.2309, J = 0.5083, beta log Z = 0.5083
+  KL(pi || pi*) = -J(pi)/beta + log Z for 1,000 random policies: largest residual 8.9e-16; no policy beats pi*
+  an example policy [0.1, 0.2, 0.4, 0.05, 0.2, 0.05]: J = 0.4468, KL(pi||pi*) = 0.1230 = (beta log Z - J)/beta
+  (161): KL(pi*||pi_theta) = 1.485284; -H(pi*) + NLL = 1.485284
+
+## C. Figure 46: two-mode simulation (Chen, Razin, Narasimhan and Chen, 2025), their settings
+  fwd_hi          lr 0.15  after 200 iterations: old-mode overlap change -0.290 +- 0.000, new-mode overlap gain +0.968 +- 0.000   (10 seeds) 
+                  gain 0.9 first reached at iteration 84, old-mode change there: mean -0.1257, median -0.125; runs whose old mode collapsed (change < -0.5): 0 of 10
+  fwd_lo          lr 0.01  after 200 iterations: old-mode overlap change -0.021 +- 0.000, new-mode overlap gain +0.435 +- 0.000   (10 seeds) 
+                  gain never reaches 0.9
+  pg              lr 0.01  after 200 iterations: old-mode overlap change -0.137 +- 0.074, new-mode overlap gain +0.968 +- 0.000   (10 seeds) 
+                  gain 0.9 first reached at iteration 118, old-mode change there: mean -0.1147, median -0.0326; runs whose old mode collapsed (change < -0.5): 1 of 10
+  fwd_hi_replay   lr 0.15  after 200 iterations: old-mode overlap change -0.001 +- 0.000, new-mode overlap gain +0.470 +- 0.001   (10 seeds) {'replay': 0.75}
+                  gain never reaches 0.9
+  fwd_hi_noslow   lr 0.15  after 200 iterations: old-mode overlap change -0.801 +- 0.000, new-mode overlap gain +0.968 +- 0.000   (10 seeds) {'slow': 1.0}
+                  gain 0.9 first reached at iteration 48, old-mode change there: mean -0.8013, median -0.8013; runs whose old mode collapsed (change < -0.5): 10 of 10
+  pg_noslow       lr 0.01  after 200 iterations: old-mode overlap change -0.802 +- 0.000, new-mode overlap gain +0.968 +- 0.000   (10 seeds) {'slow': 1.0}
+                  gain 0.9 first reached at iteration 71, old-mode change there: mean -0.8022, median -0.8026; runs whose old mode collapsed (change < -0.5): 10 of 10
+
+## D. RL's Razor analogue: linear softmax policy, old task and new task share the weights
+  6 random task pairs; base success on the new task 0.303; base old-task accuracy 0.812; matched level = 0.75
+  at new-task success 0.75: sft    old-task accuracy 0.403 +- 0.040   KL(pi0||pi) 3.048   KL(pi||pi0) 5.842
+  at new-task success 0.75: rl     old-task accuracy 0.700 +- 0.035   KL(pi0||pi) 4.356   KL(pi||pi0) 4.285
+  at new-task success 0.75: oracle old-task accuracy 0.586 +- 0.045   KL(pi0||pi) 2.705   KL(pi||pi0) 3.099
+  paired: RL - SFT old-task accuracy +0.298 +- 0.030; oracle SFT - RL -0.114 +- 0.047
+  forgetting against KL, all checkpoints of all three methods, quadratic fit per task pair:
+    R^2 with KL(pi0||pi) (the paper's measure): 0.38 (range 0.23-0.56)
+    R^2 with KL(pi||pi0):                       0.52 (range 0.25-0.71)
+
+## E. Scene numbers
+  KL terms P log P/Q [-0.0896, -0.1471, 1.8473, -0.0916] sum 1.5190; Q log Q/P [0.5375, 0.3923, -0.132, 0.2291] sum 1.0270
+  margin loss at score gap 1.5: small [0.4741, 0.3609, 0.2711, 0.2014] large [1.7014, 0.9741, 0.4741, 0.2014]
+  DPO+NLL: log p_w -60.0 log p_l -62.0: beta*margin 0.200, DPO 0.5981, NLL/token 1.0000, total 1.5981
+  DPO+NLL: log p_w -66.0 log p_l -75.0: beta*margin 0.900, DPO 0.3412, NLL/token 1.1000, total 1.4412
+  mode covering, target 0.5 N(-2,0.7^2) + 0.5 N(2,0.7^2): forward fit mean -0.00 sd 2.13 (KL 0.420); reverse fit mean +2.00 sd 0.72 (KL 0.686)
+  forward KL to a Gaussian is moment matching: mean -0.000, sd 2.1190 (analytic sqrt(0.49 + 4) = 2.1190); the grid above is within its step
+
+wrote data/ch15-results.json and assets/ch15-data.js

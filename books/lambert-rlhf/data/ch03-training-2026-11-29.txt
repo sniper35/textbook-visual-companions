@@ -1,0 +1,46 @@
+# Chapter 3 measurements (checks/ch03_training.py)
+numpy 2.0.0, 2026-11-29
+
+## 1. Thermostat: exact expected return over 30 steps (max 30), room starts uniform on 60..80 F
+heater +2/+1: random 5.345  eq.(3) on below 70: 26.386  softened 0.9/0.1: 23.598  best threshold: on below 69 -> 26.386  optimal (DP): 26.386
+   thresholds: <64:3.74  <65:3.74  <66:3.74  <67:9.46  <68:19.31  <69:26.39  <70:26.39  <71:26.39  <72:20.00  <73:9.25  <74:1.69
+   DP optimal first action: heater on at 55..68 F
+heater +3/+2: random 3.094  eq.(3) on below 70: 26.760  softened 0.9/0.1: 19.837  best threshold: on below 70 -> 26.760  optimal (DP): 26.760
+   thresholds: <64:3.74  <65:3.74  <66:7.71  <67:14.57  <68:21.66  <69:26.76  <70:26.76  <71:22.19  <72:14.45  <73:6.62  <74:1.09
+   DP optimal first action: heater on at 55..68 F
+heater +4/+3: random 2.114  eq.(3) on below 70: 23.407  softened 0.9/0.1: 14.650  best threshold: on below 69 -> 26.922  optimal (DP): 26.922
+   thresholds: <64:3.74  <65:6.74  <66:11.94  <67:17.33  <68:22.91  <69:26.92  <70:23.41  <71:17.42  <72:11.34  <73:5.17  <74:0.82
+   DP optimal first action: heater on at 55..68 F
+
+## 2. REINFORCE on the thermostat (heater +2/+1): 300 iterations x 32 episodes, lr 0.1, 5 seeds
+seed 0: sampled return first 10 iters 8.64, last 10 25.51; exact value of the learned policy 25.856
+seed 1: sampled return first 10 iters 7.15, last 10 25.86; exact value of the learned policy 25.854
+seed 2: sampled return first 10 iters 9.50, last 10 25.74; exact value of the learned policy 25.804
+seed 3: sampled return first 10 iters 8.54, last 10 26.05; exact value of the learned policy 25.866
+seed 4: sampled return first 10 iters 7.49, last 10 25.79; exact value of the learned policy 25.861
+exact value of learned policies: 25.848 +- 0.011 (s.e., 5 seeds); optimal 26.386, eq.(3) 26.386, random 5.345
+mean learned P(on|s): 60:0.83  61:0.82  62:0.88  63:0.90  64:0.90  65:0.91  66:0.93  67:0.94  68:0.98  69:0.69  70:0.09  71:0.01  72:0.01  73:0.01  74:0.02  75:0.02  76:0.03  77:0.03  78:0.03  79:0.03  80:0.06
+
+## 3. CartPole: 500 episodes per policy, start uniform in +-0.05, cap 500 steps
+    random: mean   22.0 +- 0.5 steps, median 18, reached the 500 cap in 0%
+      lean: mean   42.5 +- 0.4 steps, median 41, reached the 500 cap in 0%
+ lean_spin: mean  500.0 +- 0.0 steps, median 500, reached the 500 cap in 100%
+sweep of k in a = F sign(theta + k theta_dot), 200 starts each (seed 3):
+  k = 0.0   mean length   43.4, reached 500 in   0.0%, failures by the track edge: 0, by the angle: 200
+  k = 0.01  mean length   87.9, reached 500 in   0.0%, failures by the track edge: 0, by the angle: 200
+  k = 0.02  mean length  496.3, reached 500 in  98.0%, failures by the track edge: 0, by the angle: 4
+  k = 0.03  mean length  500.0, reached 500 in 100.0%, failures by the track edge: 0, by the angle: 0
+  k = 0.05  mean length  500.0, reached 500 in 100.0%, failures by the track edge: 0, by the angle: 0
+  k = 0.1   mean length  500.0, reached 500 in 100.0%, failures by the track edge: 0, by the angle: 0
+  k = 0.2   mean length  500.0, reached 500 in 100.0%, failures by the track edge: 0, by the angle: 0
+  k = 0.5   mean length  500.0, reached 500 in 100.0%, failures by the track edge: 0, by the angle: 0
+  k = 1.0   mean length  484.8, reached 500 in  90.5%, failures by the track edge: 19, by the angle: 0
+Scene 2 start (theta 0.05), k = 0.5, no cap: ends at step 661 with x = 2.403 (the track edge)
+
+## 4. Eq. (11) on one prompt with five completions
+beta 2.0: closed form objective 0.638319, gradient ascent 0.638319, max |pi diff| 5.6e-17; E[r] 0.718, KL 0.040
+beta 0.5: closed form objective 0.921879, gradient ascent 0.921879, max |pi diff| 2.1e-16; E[r] 1.336, KL 0.828
+beta 0.2: closed form objective 1.412899, gradient ascent 1.412899, max |pi diff| 1.1e-15; E[r] 1.946, KL 2.666
+largest residual between the two routes: 1.1e-15
+
+wrote data/ch03-results.json (5705 bytes) and assets/ch03-data.js; total 5s

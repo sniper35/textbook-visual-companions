@@ -1,0 +1,86 @@
+
+## A  (4.57)-(4.61) listwise losses on the book's ranking y2 > y3 > y1 > y4
+pairs in the human order and log Sigmoid(r_a - r_b):
+  y2>y3: -0.3133
+  y2>y1: -0.2014
+  y2>y4: -0.0789
+  y3>y1: -0.4741
+  y3>y4: -0.2014
+  y1>y4: -0.3133
+mean over the 6 ordered pairs: L = 0.2637
+(4.57) as printed: 0.9304 for every one of the 24 rankings (it does not read the ranking)
+(4.57) restricted to pairs ranked a above b, normalised by N(N-1) as printed: 0.1319 for the book's ranking; range over the 24 rankings 0.1319 .. 0.7985
+minimising the printed (4.57) from r = [0.5, 2.0, 1.0, -0.5]: rewards go to [0.75, 0.75, 0.75, 0.75] (all equal), loss 0.6931 = log 2
+Plackett-Luce stages (4.59)-(4.60):
+  pick y2 from ['y2', 'y3', 'y1', 'y4']: probs [0.597695, 0.21988, 0.133364, 0.049062]
+  pick y3 from ['y3', 'y1', 'y4']: probs [0.546549, 0.331499, 0.121952]
+  pick y1 from ['y1', 'y4']: probs [0.731059, 0.268941]
+  pick y4 from ['y4']: probs [1.0]
+log Pr(ranking) = -1.4321, Pr = 0.2388; L_pl = 1.4321
+sum of Pr over all 24 rankings = 1.000000000000000  (residual 2.2e-16)
+N = 2: Plackett-Luce equals Bradley-Terry, residual 0.0e+00
+most probable ranking under these rewards: ['y2', 'y3', 'y1', 'y4'] (the reward order)
+dL_pl/dr autograd [0.195921, -0.402305, -0.233571, 0.439955], central differences residual 3.5e-10
+
+## B  pointwise ratings against pairwise comparisons when annotators differ in offset (synthetic)
+offset sd 0.0: held-out ranking accuracy pointwise 97.4%, pairwise 95.6%, pairwise - pointwise -1.8 +- 0.1 points (paired, 200 problems)
+offset sd 0.5: held-out ranking accuracy pointwise 96.7%, pairwise 95.6%, pairwise - pointwise -1.1 +- 0.1 points (paired, 200 problems)
+offset sd 1.0: held-out ranking accuracy pointwise 95.1%, pairwise 95.6%, pairwise - pointwise +0.5 +- 0.2 points (paired, 200 problems)
+offset sd 2.0: held-out ranking accuracy pointwise 91.3%, pairwise 95.6%, pairwise - pointwise +4.3 +- 0.2 points (paired, 200 problems)
+offset sd 4.0: held-out ranking accuracy pointwise 84.0%, pairwise 95.6%, pairwise - pointwise +11.6 +- 0.4 points (paired, 200 problems)
+
+## C  (4.63): Bradley-Terry is blind to a common shift; the sign of the squared-sum term
+one pair, r_a = 1.3, r_b = 0.4, both shifted by c: L_pair ranges 0.341154 .. 0.341154 (flat)
+with + 0.1 (r_a + r_b)^2: minimum at c = -0.90, i.e. r_a + r_b = -0.10
+with - 0.1 (r_a + r_b)^2 as printed: -3.63 at c = -4, 0.05 at c = 0, -9.07 at c = 4: unbounded below
+
+## D  (4.64)-(4.66) potential-based reward shaping
+random 6-state, 3-action MDP, gamma = 0.9, five random potentials: optimal actions unchanged = True; Q'(s,a) = Q(s,a) - Phi(s) to 7.1e-15
+Phi = V^pi: the expected shaped reward E[r + gamma V(s') - V(s) | s, a] equals A^pi(s, a) to 4.4e-16
+sequence example (gamma = 1): V = [0.4, 0.55, 0.5, 0.8, 0.9], terminal reward 1 -> shaped rewards [0.15, -0.05, 0.3, 0.1, 0.1], sum 0.60 = 1 - V(s_1)
+
+## E  (4.73)-(4.82) DPO on a single prompt with six possible outputs
+pi_ref = [0.0732, 0.1861, 0.2185, 0.0278, 0.4598, 0.0346]
+r      = [1.2, -0.3, 0.6, 2.0, -1.0, 0.1]   beta = 0.5
+Z(x) = 3.2577;  pi*  = [0.2477, 0.0313, 0.2227, 0.4662, 0.0191, 0.013]
+(4.79): minimising (4.73) numerically gives pi*, residual 1.6e-09; minimum value -beta log Z, residual 0.0e+00
+(4.80): beta log(pi*/pi_ref) + beta log Z recovers r, residual 1.7e-16
+        beta log(pi*/pi_ref) alone = [0.6095, -0.8905, 0.0095, 1.4095, -1.5905, -0.4905] (r shifted by -beta log Z = -0.5905)
+(4.81): Sigmoid(r_a - r_b) = Sigmoid(beta log ratio_a - beta log ratio_b) for all 36 pairs, residual 1.1e-16
+DPO population optimum (every pair, Bradley-Terry labels from r): equals pi*, residual 2.2e-08
+DPO gradient on the pair (y4, y3) at pi = uniform: weight Sigmoid(-margin) = 0.2630, loss 0.3051; autograd vs formula residual 0.0e+00
+M =    25 pairs: KL(pi* || pi_DPO) mean 11.5977 +- 2.7272 (se, 40 seeds), median 1.7729
+M =   100 pairs: KL(pi* || pi_DPO) mean 0.2326 +- 0.0415 (se, 40 seeds), median 0.1437
+M =   400 pairs: KL(pi* || pi_DPO) mean 0.0493 +- 0.0046 (se, 40 seeds), median 0.0452
+M =  1600 pairs: KL(pi* || pi_DPO) mean 0.0168 +- 0.0030 (se, 40 seeds), median 0.0110
+M =  6400 pairs: KL(pi* || pi_DPO) mean 0.0031 +- 0.0004 (se, 40 seeds), median 0.0023
+one fit from 100 pairs: pi_DPO = [0.6921, 0.0181, 0.092, 0.1731, 0.0168, 0.0079]
+
+## F  (4.85)-(4.86) best-of-N: expected reward and KL from the policy
+n =     1: E[max of n standard normals] = -0.0000; KL formula log n - (n-1)/n = 0.0000; exact with 100,000 distinct outputs -0.0000; with 10 outputs -0.0000
+n =     2: E[max of n standard normals] = 0.5642; KL formula log n - (n-1)/n = 0.1931; exact with 100,000 distinct outputs 0.1931; with 10 outputs 0.1893
+n =     4: E[max of n standard normals] = 1.0294; KL formula log n - (n-1)/n = 0.6363; exact with 100,000 distinct outputs 0.6363; with 10 outputs 0.6288
+n =     8: E[max of n standard normals] = 1.4236; KL formula log n - (n-1)/n = 1.2044; exact with 100,000 distinct outputs 1.2044; with 10 outputs 1.1775
+n =    16: E[max of n standard normals] = 1.7661; KL formula log n - (n-1)/n = 1.8351; exact with 100,000 distinct outputs 1.8351; with 10 outputs 1.7331
+n =    32: E[max of n standard normals] = 2.0698; KL formula log n - (n-1)/n = 2.4970; exact with 100,000 distinct outputs 2.4970; with 10 outputs 2.1492
+n =    64: E[max of n standard normals] = 2.3439; KL formula log n - (n-1)/n = 3.1745; exact with 100,000 distinct outputs 3.1745; with 10 outputs 2.2935
+n =   128: E[max of n standard normals] = 2.5947; KL formula log n - (n-1)/n = 3.8598; exact with 100,000 distinct outputs 3.8598; with 10 outputs 2.3026
+n =   256: E[max of n standard normals] = 2.8270; KL formula log n - (n-1)/n = 4.5491; exact with 100,000 distinct outputs 4.5491; with 10 outputs 2.3026
+n =  1024: E[max of n standard normals] = 3.2485; KL formula log n - (n-1)/n = 5.9324; exact with 100,000 distinct outputs 5.9324; with 10 outputs 2.3026
+
+## G  best-of-N against a proxy reward: Gaussian or heavy-tailed error, one proxy or an ensemble of K
+gauss_k1     true reward of the pick: 0.00 0.40 0.73 1.01 1.25 1.46 1.66 1.83 2.00 2.15 2.29 2.43 2.55   peak at n = 4096  [peak at the edge of the range]
+             proxy reward of the pick: 0.00 0.80 1.46 2.01 2.50 2.93 3.31 3.67 4.00 4.30 4.59 4.87 5.13
+gauss_k4     true reward of the pick: 0.00 0.50 0.92 1.27 1.58 1.85 2.10 2.32 2.53 2.73 2.91 3.08 3.24   peak at n = 4096  [peak at the edge of the range]
+             proxy reward of the pick: 0.00 0.63 1.15 1.59 1.98 2.32 2.62 2.90 3.16 3.41 3.64 3.85 4.06
+t_k1         true reward of the pick: 0.00 0.38 0.67 0.85 0.91 0.84 0.69 0.50 0.35 0.24 0.18 0.13 0.10   peak at n = 16
+             proxy reward of the pick: 0.00 1.01 1.87 2.79 3.88 5.31 7.30 10.13 14.14 19.82 27.79 38.90 54.31
+t_k4         true reward of the pick: 0.00 0.45 0.82 1.09 1.26 1.32 1.26 1.07 0.82 0.56 0.37 0.26 0.17   peak at n = 32
+             proxy reward of the pick: 0.00 0.76 1.40 2.01 2.64 3.39 4.35 5.69 7.65 10.52 14.69 20.69 29.42
+t_k1_shared  true reward of the pick: 0.00 0.35 0.63 0.80 0.85 0.80 0.66 0.50 0.36 0.25 0.18 0.14 0.11   peak at n = 16
+             proxy reward of the pick: -0.00 1.06 1.97 2.92 4.04 5.49 7.48 10.28 14.25 19.83 27.59 38.31 53.28
+t_k4_shared  true reward of the pick: 0.00 0.39 0.70 0.91 1.00 0.98 0.85 0.66 0.47 0.33 0.22 0.17 0.13   peak at n = 16
+             proxy reward of the pick: -0.00 0.93 1.71 2.51 3.41 4.55 6.10 8.29 11.44 15.94 22.32 31.23 43.84
+oracle (pick by the true reward): -0.00 0.56 1.03 1.42 1.77 2.07 2.34 2.59 2.83 3.04 3.25 3.44 3.63
+
+wrote books/xiao-zhu-foundations-llm/data/ch04b-identities.json

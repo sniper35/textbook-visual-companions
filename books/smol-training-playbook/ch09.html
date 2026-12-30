@@ -1,0 +1,683 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Ch 9 · GPU Architecture, Roofline and Interconnects · Smol Playbook</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+  .c-base { color: #58C4DD; }
+  .c-cand { color: #5CD0B3; }
+  .c-lr   { color: #F0AC5F; }
+  .c-loss { color: #FF862F; }
+  .c-spk  { color: #FC6255; }
+  .c-ok   { color: #83C167; }
+  .c-data { color: #9A72AC; }
+  .c-pref { color: #FF729F; }
+  .c-hi   { color: #F4D345; }
+  .c-mem  { color: #C55F73; }
+  .widget .btn-row { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+  .widget .btn-row button { font: 500 12.5px var(--sans); padding: 5px 10px; border-radius: 6px; border: 1px solid var(--line); background: #0b0d12; color: var(--muted); cursor: pointer; }
+  .widget .btn-row button.on, .widget .btn-row button[aria-pressed="true"] { background: #58C4DD; border-color: #58C4DD; color: #06181f; font-weight: 600; }
+  .widget label { min-width: 185px; }
+  .widget input[type="range"] { width: auto; min-width: 0; flex: 1; }
+  .widget .ctrl-grid { display: grid; gap: 10px 18px; }
+  .tablewrap.mid { max-width: var(--wide-w); margin-inline: auto; margin-block: 18px; }
+  .stage canvas { min-width: 0; }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>Smol Playbook</b> · Ch 9</a>
+  <nav aria-label="Sections">
+    <a href="#s1">Inside GPU</a>
+    <a href="#s2">Roofline</a>
+    <a href="#s3">PCIe &amp; NUMA</a>
+    <a href="#s4">Interconnects</a>
+    <a href="#since">Since</a>
+    <a href="#selfchecks">Checks</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Allal et al. · The Smol Training Playbook (Hugging Face, Oct. 2025) · Ch 9 · pp. 158–186 (PDF pp. 158–186)</p>
+  <h1>GPU Architecture, Roofline and Interconnects</h1>
+  <p class="lede">Training SmolLM3 on 384 H100 GPUs for nearly a month turns hardware architecture from trivia into budgeting. Every millisecond spent waiting for HBM bytes, stalling on CPU launch round trips, or crossing PCIe and network switches directly shrinks Model FLOPs Utilization (MFU) and lengthens the bill.</p>
+  <p class="thesis">Find the active bottleneck before optimizing<small>Compare every kernel and collective against the real ceiling: achieved Tensor Core throughput, measured HBM3 bandwidth, PCIe Gen4 x8 host hops, NVLink 4.0, and multi-node AWS EFA fabrics.</small></p>
+  <p>Colour key: <span class="c-base">compute-bound ceiling / baseline hardware</span>, <span class="c-cand">Flash Attention / NVLink / achieved candidate</span>, <span class="c-lr">FP8 / Tree collective / EFA</span>, <span class="c-loss">Ring collective / measured HBM &amp; PCIe ramp</span>, <span class="c-spk">memory-bound slope / CPU SHM / bottlenecks &amp; slips</span>, <span class="c-ok">optimal utilization / NVLS All-Reduce / passing checks</span>, <span class="c-data">registers &amp; shards</span>, <span class="c-hi">ridge point / active step / highlight</span>, and <span class="c-mem">HBM3 tier / kernel overhead</span>.</p>
+  <ol class="roadmap">
+    <li><a href="#s1"><span class="n">1</span><span>Inside a GPU: SMs, Tensor Core FLOPs, precision specs, and MFU (pp. 158–161)</span></a></li>
+    <li><a href="#s2"><span class="n">2</span><span>GPU memory hierarchy, Flash Attention, nvbandwidth, and Roofline (pp. 162–167)</span></a></li>
+    <li><a href="#s3"><span class="n">3</span><span>Outside a GPU: PCIe topology, CUDA Graphs, MoE sync, and NUMA (pp. 167–173)</span></a></li>
+    <li><a href="#s4"><span class="n">4</span><span>Intra-node NVLink, inter-node EFA, Ring/Tree All-Reduce, NVSHMEM (pp. 173–186)</span></a></li>
+    <li><a href="#selfchecks"><span class="n">5</span><span>Three quantitative companion self-checks (worked answers folded)</span></a></li>
+  </ol>
+</header>
+
+<section id="s1">
+  <h2><span class="sec">1 · pp. 158–161 (PDF pp. 158–161)</span>Inside a GPU: SMs, Tensor Core FLOPs, and MFU</h2>
+  <p>At the hardware level, a GPU performs only two jobs: move and store bytes, and execute arithmetic on them (p. 158). Unlike CPUs engineered to minimize single-thread latency through wide out-of-order windows and deep caches, GPUs maximize aggregate throughput by keeping tens of thousands of lightweight threads resident at once so stalls disappear behind work from other warps.</p>
+  <p>Every local Python calculation, PyTorch online-softmax check, Ring All-Reduce simulation, and CPU dispatch micro-benchmark on this page ran on an Apple M3 Max arm64 CPU via <code>.venv/bin/python</code> (Python 3.13.9, NumPy 2.5.5, PyTorch 2.15.0). Multi-node H100, NVLink, <code>nvbandwidth</code>, NCCL, and AWS EFA runs require a GPU cluster that is offline for this build, so those cluster measurements are cited directly from Allal et al. (2025) and checked arithmetically without running remote <code>box</code> jobs.</p>
+
+  <figure id="s-gpu-sm" class="wide">
+    <figcaption><b>Scene 1</b>Inside an H100 SXM5: 132 Streaming Multiprocessors, CUDA versus Tensor Core throughput, and warp-level latency hiding across four staggered warps.</figcaption>
+  </figure>
+
+  <p>Each Streaming Multiprocessor (SM) executes instructions in lockstep groups of 32 threads called warps under the single-instruction, multiple-thread (SIMT) model (p. 159). On an H100 SXM5, 132 active SMs share a 50 MB L2 cache, while each SM houses its own warp schedulers, 256 KB register file, 256 KB combined L1 cache and shared memory (up to 228 KB configurable as shared memory), scalar CUDA cores, and specialized matrix Tensor Cores.</p>
+
+  <div class="tablewrap mid">
+    <table class="data">
+      <thead>
+        <tr>
+          <th>GPU</th>
+          <th>HBM (TB/s)</th>
+          <th>FP64 CUDA</th>
+          <th>FP32 CUDA</th>
+          <th>TF32 TC</th>
+          <th>BF16 dense</th>
+          <th>FP8 dense / sparse</th>
+          <th>NVLink bidir</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>A100 SXM4 (80 GB)</td>
+          <td>2.039</td>
+          <td>9.7</td>
+          <td>19.5</td>
+          <td>156.0</td>
+          <td>312</td>
+          <td>n/a</td>
+          <td>600 GB/s</td>
+        </tr>
+        <tr>
+          <td>H100 SXM5 (80 GB)</td>
+          <td>3.35</td>
+          <td>34</td>
+          <td>67</td>
+          <td>494.5</td>
+          <td>989</td>
+          <td>1,979 / 3,958</td>
+          <td>900 GB/s</td>
+        </tr>
+        <tr>
+          <td>H200 SXM (141 GB)</td>
+          <td>4.80</td>
+          <td>34</td>
+          <td>67</td>
+          <td>494.5</td>
+          <td>989</td>
+          <td>1,979 / 3,958</td>
+          <td>900 GB/s</td>
+        </tr>
+        <tr>
+          <td>B200 (192 GB)</td>
+          <td>8.00</td>
+          <td>40</td>
+          <td>80</td>
+          <td>1,125.0</td>
+          <td>2,250</td>
+          <td>4,500 / 9,000</td>
+          <td>1,800 GB/s</td>
+        </tr>
+      </tbody>
+    </table>
+    <p class="src">Values in TFLOPS unless noted. Compute entries combine Allal et al. (2025), p. 160, with official NVIDIA SXM datasheets (H100 FP64 Tensor Core is 67 TFLOPS dense; B200 book table p. 160 lists 5,000 TF FP8, whereas NVIDIA DGX B200 datasheet lists 4,500 TF dense and 9,000 TF with 2:4 sparsity). Note A100 has no native FP8 Tensor Core.</p>
+  </div>
+
+  <p>Marketing peak TFLOPS assume all Tensor Cores run continuously with operands already in registers. To anchor expectations before pretraining SmolLM3, the team ran the SemiAnalysis GEMM suite across five Llama 70B matrix shapes on H100 80 GB (p. 160), summarized below alongside exact dense arithmetic intensity.</p>
+
+  <div class="tablewrap mid">
+    <table class="data">
+      <thead>
+        <tr>
+          <th>Shape (M, N, K)</th>
+          <th>FP64 mm</th>
+          <th>TF32 mm</th>
+          <th>BF16 mm</th>
+          <th>BF16 % peak</th>
+          <th>BF16 AI</th>
+          <th>FP8 TE.Linear</th>
+          <th>FP8 AI</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>(16384, 8192, 1280)</td>
+          <td>51.5</td>
+          <td>364.5</td>
+          <td>714.5</td>
+          <td>72.2%</td>
+          <td>1,037.0</td>
+          <td>837.6</td>
+          <td>2,073.9</td>
+        </tr>
+        <tr>
+          <td>(16384, 1024, 8192)</td>
+          <td>56.1</td>
+          <td>396.1</td>
+          <td>757.7</td>
+          <td>76.6%</td>
+          <td>862.3</td>
+          <td>547.3</td>
+          <td>1,724.6</td>
+        </tr>
+        <tr>
+          <td>(16384, 8192, 7168)</td>
+          <td>49.5</td>
+          <td>356.5</td>
+          <td>752.9</td>
+          <td>76.1%</td>
+          <td>3,099.7</td>
+          <td>1,120.8</td>
+          <td>6,199.4</td>
+        </tr>
+        <tr>
+          <td>(16384, 3584, 8192)</td>
+          <td>51.0</td>
+          <td>373.3</td>
+          <td>733.0</td>
+          <td>74.1%</td>
+          <td>2,163.9</td>
+          <td>952.9</td>
+          <td>4,327.8</td>
+        </tr>
+        <tr>
+          <td>(8192, 8192, 8192)</td>
+          <td>51.4</td>
+          <td>372.7</td>
+          <td>729.4</td>
+          <td>73.8%</td>
+          <td>2,730.7</td>
+          <td>1,029.1</td>
+          <td>5,461.3</td>
+        </tr>
+      </tbody>
+    </table>
+    <p class="src">Throughput in TFLOPS from Allal et al. (2025), p. 160; arithmetic intensity (AI, FLOPs/byte) verified by <code>checks/ch09_checks.py</code> (<code>data/ch09-checks-2026-12-21.txt</code>). Book table header reads <code>FP32 torch.matmul</code> for the TF32 column (because PyTorch enables TF32 Tensor Cores by default), and clips the <code>FP8 TE.Linear (autoc...</code> header in the PDF export.</p>
+  </div>
+
+  <div class="note book">
+    <span class="tag">Note on the book · verified on p. 160 &amp; p. 161</span>
+    <p>Page 160 mixes precision classes and sparsity conventions in the same H100 column: it prints 34 TF FP64 (CUDA cores, while prose below compares achieved 49 to 56 TF against 67 TF FP64 Tensor Cores), 67 TF FP32 (CUDA cores, while the GEMM benchmark runs TF32 against ~495 TF dense), 990 TF BF16 (dense, rounded from 989), and <strong>3,960 TF FP8 (2:4 structured sparsity)</strong>. Dense H100 FP8 Tensor Core peak is <strong>1,979 TF</strong>. Because of that factor-of-two denominator, p. 161 reports <code>torch._scaled_mm</code> (1,210 to 1,457 TF) as 31 to 37% of peak and blames memory bandwidth. Against dense 1,979 TF, it actually reaches <strong>61.1 to 73.6%</strong>. Moreover, the square (8192, 8192, 8192) FP8 GEMM has arithmetic intensity 5,461 FLOP/B, which is <strong>9.24× above</strong> the dense FP8 ridge point of 590.7 FLOP/B (and 4.62× above sparse 1,181.5 FLOP/B). The 2× gap between <code>TE.Linear</code> and <code>torch._scaled_mm</code> comes from kernel implementation efficiency rather than HBM3 bandwidth.</p>
+  </div>
+
+  <figure id="s-flops-mfu" class="wide">
+    <figcaption><b>Scene 2</b>H100 dense versus 2:4 sparse peaks, Llama 70B GEMM utilization (72 to 77% BF16), and the drop from kernel ceiling down to end-to-end training MFU (~30% on SmolLM3).</figcaption>
+  </figure>
+
+  <p>End-to-end training efficiency is measured by Model FLOPs Utilization (MFU), defined as useful model FLOPs per second divided by the hardware theoretical peak (p. 161):</p>
+  <p class="eq">MFU = achieved model FLOP/s ÷ peak FLOP/s</p>
+  <p>Comparing reported runs against H100’s 77% achievable BF16 GEMM ceiling separates kernel quality from distributed overhead: Llama 3 405B’s 38 to 41% MFU corresponds to 49.4 to 53.2% of the 77% ceiling, SmolLM3’s ~30% sits at 39.0% of that ceiling, and DeepSeek-v3 MoE’s 20 to 30% lands at 26.0 to 39.0% which p. 161 links to tighter communication bottlenecks in MoE. The page sums these up as “roughly 50-55% efficiency relative to achievable”; that fits only Llama 3, not SmolLM3 or DeepSeek-v3. One silent software bug deserves checking on every cluster: PyTorch occasionally dispatches Turing-era <code>sm_75</code> kernels on Hopper <code>sm_90</code> GPUs, trimming GEMMs from ~720 TF down to ~500 TF (p. 161).</p>
+</section>
+
+<section id="s2">
+  <h2><span class="sec">2 · pp. 162–167 (PDF pp. 162–167)</span>Memory Hierarchy, Flash Attention, and the Roofline Model</h2>
+  <p>Modern SRAM is fast enough to feed Tensor Cores every cycle, yet physically large and expensive per bit; HBM3 DRAM is dense and economical, yet roughly an order of magnitude slower than aggregate on-chip SRAM. Nsight Compute’s Memory Chart (<code>ncu --set full</code>, pp. 162–163) exposes traffic flowing across every tier, revealing saturated links and cache misses directly.</p>
+
+  <figure id="s-mem-hierarchy" class="wide">
+    <figcaption><b>Scene 3</b>H100 SXM5 memory hierarchy (registers, L1/SMEM, 50 MB L2 cache, 80 GB HBM3) paired with the <code>device_local_copy</code> bandwidth ramp from p. 165.</figcaption>
+  </figure>
+
+  <div class="note book">
+    <span class="tag">Note on the book · verified on p. 164 &amp; p. 165</span>
+    <p>Page 164 describes H100 L1/shared memory as <em>“256 KB per SM with bandwidth of ~31 TB/s per SM”</em> (and registers as ~100s TB/s per SM). Arithmetic shows 31 TB/s is the <strong>chip-wide aggregate</strong> across all 132 SMs: at 128 bytes/cycle/SM and ~1.83 GHz boost clock, 132 × 128 × 1.83 × 10<sup>9</sup> = <strong>30.92 TB/s</strong> aggregate (about 234 GB/s per SM). Separately, p. 165 summarizes <code>device_local_copy</code> as ramping smoothly to ~1,500 GB/s for messages ≥ 1 MB, yet the plotted curve on p. 165 visibly spikes near <strong>2,000 GB/s around 16 MiB</strong> (while the buffer fits inside the 50 MB L2 cache) before dropping to 1,400 to 1,519 GB/s once transfers spill to HBM3. Mean read across the 8 printed matrix entries is 1,519.14 GB/s, giving 3.038 TB/s read plus write (90.7% of 3.35 TB/s).</p>
+  </div>
+
+  <p>Operator fusion wins speedups whenever intermediate tensors stay in fast SRAM instead of making extra round trips to HBM3. Unfused attention executes three separate passes: compute <i>S</i> = <i>QK</i><sup>⊤</sup> and write the <i>S</i>×<i>S</i> matrix to HBM, read <i>S</i> back to compute softmax <i>P</i> and write it out, then read <i>P</i> a third time to multiply by <i>V</i>. Flash Attention tiles <i>Q</i>, <i>K</i>, and <i>V</i> into SMEM and uses online softmax rescaling to avoid ever materializing the full <i>S</i>×<i>S</i> matrix in HBM (p. 164).</p>
+
+  <figure id="s-flash-attn" class="wide">
+    <figcaption><b>Scene 4</b>Unfused <i>O</i>(<i>S</i><sup>2</sup>) attention versus SRAM-tiled online softmax: peak memory capacity always drops to <i>O</i>(<i>S</i>), while uncached HBM traffic scales with tile size <i>B</i><sub>r</sub>.</figcaption>
+  </figure>
+
+  <div class="note book">
+    <span class="tag">Subtle distinction · p. 164 HBM capacity vs traffic</span>
+    <p>Page 164 summarizes Flash Attention as reducing <em>“HBM accesses from O(N²) to O(N)”</em>. Strictly speaking, <strong>peak HBM capacity allocated</strong> drops from <i>O</i>(<i>S</i><sup>2</sup>) to <i>O</i>(<i>S</i>) (only <i>Q</i>, <i>K</i>, <i>V</i>, <i>O</i>, and one FP32 log-sum-exp vector per row live in HBM). Uncached <strong>total HBM byte traffic</strong>, however, scales as Θ(<i>S</i><sup>2</sup> <i>d</i><sup>2</sup> / <i>M</i>) = Θ(<i>S</i><sup>2</sup> <i>d</i> / <i>B</i><sub>r</sub>) because each of the ⌈<i>S</i>/<i>B</i><sub>r</sub>⌉ query row tiles re-reads <i>K</i> and <i>V</i>. At <i>d</i> = 128 in BF16, tile height <i>B</i><sub>r</sub> = 64 transfers almost the same uncached bytes as BF16 standard attention (1.01× to 1.11× for <i>S</i> = 512..8,192, narrowing to 1.004× at 16k and 1.002× at 32k), whereas <i>B</i><sub>r</sub> = 128 cuts traffic <strong>2.00×</strong> versus BF16 standard attention and <strong>3.97×</strong> versus FP32 score/probability intermediates at <i>S</i> = 8,192 (ranging 3.59× at <i>S</i> = 512 to 3.99× at <i>S</i> = 32,768). L2 cache residency for <i>K</i> and <i>V</i> pushes practical traffic further toward the ideal <i>O</i>(<i>S</i>) floor.</p>
+  </div>
+
+  <h3>Implementation example: tiled online softmax in PyTorch</h3>
+  <p class="listing-cap"><code>books/smol-training-playbook/code/ch09_examples.py</code> · Exact HBM byte models and Flash-2 forward loop</p>
+  <pre class="listing" data-lang="py" data-src="code/ch09_examples.py#online_softmax_flash">def standard_attention_hbm_bytes(
+    batch_heads: int, seq_len: int, head_dim: int, elem_bytes: int = 2
+) -&gt; int:
+    """Approximate HBM traffic for unfused attention: Q@K^T -&gt; softmax -&gt; P@V.
+
+    Reads Q, K, V once and writes O once (4 * BH * S * d), plus writes and reads
+    the S x S score/probability matrices twice (4 * BH * S^2).
+    """
+    return elem_bytes * batch_heads * (4 * seq_len * head_dim + 4 * seq_len * seq_len)
+
+
+def flash_attention_hbm_bytes(
+    batch_heads: int,
+    seq_len: int,
+    head_dim: int,
+    block_r: int = 64,
+    elem_bytes: int = 2,
+) -&gt; int:
+    """Approximate HBM traffic for tiled Flash Attention (Dao et al., 2022).
+
+    Reads Q and writes O once (2 * BH * S * d); reads K and V once per Q-row tile
+    (2 * ceil(S / B_r) * BH * S * d); writes softmax log-sum-exp stats (BH * S in FP32).
+    """
+    n_q_tiles = math.ceil(seq_len / block_r)
+    q_o_bytes = 2 * batch_heads * seq_len * head_dim * elem_bytes
+    kv_bytes = 2 * n_q_tiles * batch_heads * seq_len * head_dim * elem_bytes
+    lse_bytes = batch_heads * seq_len * 4
+    return q_o_bytes + kv_bytes + lse_bytes
+
+
+def tiled_online_softmax_attention(
+    q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, block_r: int = 32, block_c: int = 32
+) -&gt; torch.Tensor:
+    """Forward Flash Attention-2 style tiled online softmax on CPU tensors.
+
+    q, k, v: shape [S, d] (float64 or float32). Keeps S_ij of shape [B_r, B_c]
+    strictly inside the inner tile loop without materializing the full [S, S] matrix.
+    """
+    seq_len, d = q.shape
+    scale = 1.0 / math.sqrt(d)
+    out = torch.zeros_like(q)
+
+    for i0 in range(0, seq_len, block_r):
+        i1 = min(i0 + block_r, seq_len)
+        qi = q[i0:i1]  # [b_r, d]
+        m_i = torch.full((i1 - i0, 1), -float("inf"), dtype=q.dtype)
+        l_i = torch.zeros((i1 - i0, 1), dtype=q.dtype)
+        o_i = torch.zeros((i1 - i0, d), dtype=q.dtype)
+
+        for j0 in range(0, seq_len, block_c):
+            j1 = min(j0 + block_c, seq_len)
+            s_ij = (qi @ k[j0:j1].T) * scale  # [b_r, b_c], stays in tile
+            m_ij = s_ij.max(dim=-1, keepdim=True).values
+            m_new = torch.maximum(m_i, m_ij)
+            alpha = torch.exp(m_i - m_new)
+            p_ij = torch.exp(s_ij - m_new)
+            l_i = alpha * l_i + p_ij.sum(dim=-1, keepdim=True)
+            o_i = alpha * o_i + p_ij @ v[j0:j1]
+            m_i = m_new
+
+        out[i0:i1] = o_i / l_i
+    return out</pre>
+  <p class="src">Verified output (<code>data/ch09-examples-2026-12-21.txt</code> and <code>data/ch09-checks-2026-12-21.txt</code>): across three non-dividing tile shapes in float64 on Apple M3 Max CPU, <code>tiled_online_softmax_attention</code> matches dense <code>torch.softmax(Q Kᵀ / √d) V</code> to relative error 4.89×10<sup>−16</sup> to 6.39×10<sup>−16</sup> (well below tolerances sized to 200·ε·√(<i>Sd</i>) = 2.84×10<sup>−12</sup> to 5.70×10<sup>−12</sup>). The real engineering difficulty on GPU lies in maximizing register and SMEM occupancy (so <i>B</i><sub>r</sub> stays large enough to amortize <i>K</i>/<i>V</i> reloads), banking conflict-free loads, and fusing causal masks plus backward recomputation.</p>
+
+  <p>To decide whether a kernel needs less memory traffic or faster compute, the Roofline model (pp. 165–167) plots attainable throughput against arithmetic intensity (AI = FLOPs / bytes transferred) on log-log axes:</p>
+  <p class="eq"><i>P</i>(AI) = min(<i>P</i><sub>peak</sub>, BW · AI)</p>
+  <p class="eq">AI<sup>*</sup> = <i>P</i><sub>peak</sub> ÷ BW</p>
+
+  <p>For a dense matrix multiply <i>C</i><sub><i>M</i>×<i>N</i></sub> = <i>A</i><sub><i>M</i>×<i>K</i></sub> <i>B</i><sub><i>K</i>×<i>N</i></sub> using <i>b</i>-byte elements (assuming single read of <i>A</i>, <i>B</i> and single write of <i>C</i>):</p>
+  <p class="eq">FLOPs = 2<i>MNK</i></p>
+  <p class="eq">Bytes = <i>b</i>(<i>MK</i> + <i>KN</i> + <i>MN</i>)</p>
+
+  <figure id="s-roofline" class="wide">
+    <figcaption><b>Scene 5</b>H100 SXM5 log-log Roofline comparing theoretical (989 TF, 3.35 TB/s) and achieved (720 TF, 3.038 TB/s) BF16 ceilings, FP8 dense versus sparse roofs, and real kernels.</figcaption>
+  </figure>
+
+  <h3>Implementation example: exact GEMM Roofline calculator</h3>
+  <p class="listing-cap"><code>books/smol-training-playbook/code/ch09_examples.py</code> · Decimal SI Roofline calculator for <i>A</i>[<i>M</i>,<i>K</i>] @ <i>B</i>[<i>K</i>,<i>N</i>]</p>
+  <pre class="listing" data-lang="py" data-src="code/ch09_examples.py#roofline_calc">def gemm_roofline(
+    m: int,
+    n: int,
+    k: int,
+    dtype_bytes: int,
+    peak_tflops: float,
+    hbm_bw_tbps: float,
+    out_bytes: int | None = None,
+) -&gt; dict[str, float | str]:
+    """Compute Roofline metrics for C[M, N] = A[M, K] @ B[K, N].
+
+    dtype_bytes: input element width (2 for FP16/BF16, 1 for FP8, 4 for FP32).
+    out_bytes: output element width (defaults to dtype_bytes).
+    peak_tflops: compute ceiling in 10^12 FLOPs/s (decimal SI units).
+    hbm_bw_tbps: memory bandwidth in 10^12 bytes/s (decimal SI units).
+    """
+    if m &lt;= 0 or n &lt;= 0 or k &lt;= 0:
+        raise ValueError(f"Matrix dims must be positive, got ({m}, {n}, {k})")
+    if dtype_bytes &lt;= 0 or peak_tflops &lt;= 0 or hbm_bw_tbps &lt;= 0:
+        raise ValueError("Element width, peak TFLOPS, and HBM bandwidth must be positive")
+    ob = dtype_bytes if out_bytes is None else out_bytes
+    flops = 2.0 * m * n * k
+    bytes_moved = (m * k + k * n) * dtype_bytes + (m * n) * ob
+    ai = flops / bytes_moved
+    ridge = peak_tflops / hbm_bw_tbps  # (10^12 FLOP/s) / (10^12 B/s) = FLOP/B
+    attainable_tflops = min(peak_tflops, hbm_bw_tbps * ai)
+    regime = "compute-bound" if ai &gt;= ridge else "memory-bound"
+    ideal_ms = (flops / (attainable_tflops * 1e12)) * 1e3
+    return {
+        "flops": flops,
+        "bytes": bytes_moved,
+        "ai": ai,
+        "ridge": ridge,
+        "attainable_tflops": attainable_tflops,
+        "regime": regime,
+        "ideal_ms": ideal_ms,
+    }</pre>
+  <p class="src">Verified output (<code>data/ch09-examples-2026-12-21.txt</code>): square (8192, 8192, 8192) reaches AI = 2,730.7 FLOP/B in BF16 (ideal 1.112 ms on 989 TF peak) and 5,461.3 FLOP/B in FP8 (ideal 0.556 ms on 1,979 TF dense peak). Notice H100’s BF16 ridge point shifts from 295.22 FLOP/B (theoretical) down to 214.93 (720 TF / 3.35 TB/s) or 236.98 (720 TF / 3.038 TB/s measured).</p>
+
+  <figure id="w-gpu-roofline" class="widget wide">
+    <figcaption><b>Explore</b>Switch between GPU Roofline &amp; GEMM arithmetic intensity (A100, H100, H200, B200; BF16, FP8 dense/sparse, TF32) and exact Flash Attention HBM traffic scaling.</figcaption>
+  </figure>
+</section>
+
+<section id="s3">
+  <h2><span class="sec">3 · pp. 167–173 (PDF pp. 167–173)</span>Outside a GPU: PCIe Topology, CUDA Graphs, MoE Sync, and NUMA</h2>
+  <p>Before tensors ever reach Tensor Cores, the host CPU schedules kernels, allocates buffers, and manages storage and network transfers. On AWS <code>p5.48xlarge</code> nodes (two 48-core AMD EPYC 7R13 sockets, eight H100 GPUs), <code>lstopo -v</code> (pp. 169–170) reveals a two-hop PCIe path: each CPU socket connects to four PCIe switches over <strong>PCIe Gen4 x8</strong> (15.754 GB/s unidirectional), and each switch connects down to one H100 over <strong>PCIe Gen5 x16</strong> (63.015 GB/s unidirectional) plus four 100 Gbps EFA NICs and NVMe SSDs.</p>
+
+  <div class="tablewrap mid">
+    <table class="data">
+      <thead>
+        <tr>
+          <th>PCIe gen</th>
+          <th>Transfer rate</th>
+          <th>Encoding</th>
+          <th>x1 (GB/s)</th>
+          <th>x8 (GB/s)</th>
+          <th>x16 (GB/s)</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td>1.0</td><td>2.5 GT/s</td><td>8b/10b</td><td>0.250</td><td>2.000</td><td>4.000</td></tr>
+        <tr><td>2.0</td><td>5.0 GT/s</td><td>8b/10b</td><td>0.500</td><td>4.000</td><td>8.000</td></tr>
+        <tr><td>3.0</td><td>8.0 GT/s</td><td>128b/130b</td><td>0.985</td><td>7.877</td><td>15.754</td></tr>
+        <tr><td>4.0</td><td>16.0 GT/s</td><td>128b/130b</td><td>1.969</td><td>15.754</td><td>31.508</td></tr>
+        <tr><td>5.0</td><td>32.0 GT/s</td><td>128b/130b</td><td>3.938</td><td>31.508</td><td>63.015</td></tr>
+        <tr><td>6.0</td><td>64.0 GT/s</td><td>242B/256B</td><td>7.562</td><td>60.500</td><td>121.000</td></tr>
+        <tr><td>7.0</td><td>128.0 GT/s</td><td>242B/256B</td><td>15.125</td><td>121.000</td><td>242.000</td></tr>
+      </tbody>
+    </table>
+    <p class="src">Exact unidirectional throughput computed as (GT/s × encoding / 8) × lanes in <code>checks/ch09_checks.py</code>, matching PCI-SIG specifications and the p. 170 x1 column (Gen 6 round 7.5625 shown as 7.563 in the book).</p>
+  </div>
+
+  <figure id="s-pcie-numa" class="wide">
+    <figcaption><b>Scene 6</b>Dual-socket AWS p5 PCIe switch topology showing the Gen4 x8 (15.75 GB/s) host bottleneck, the cross-socket Infinity Fabric path (NUMA distance 32 versus 10), and the measured H2D curve.</figcaption>
+  </figure>
+
+  <div class="note book">
+    <span class="tag">Note on the book · verified on p. 170, p. 172 &amp; p. 173</span>
+    <p>Two rendering glitches and one overreading appear in the PCIe section. On p. 170, the table prints orphaned subheaders <code>×1 | ×2 | ×4</code> beneath the main column titles even though only the single <strong>×1</strong> throughput column is present (0.25 to 15.125 GB/s). On p. 172, the <code>host_device_latency_sm</code> plot labels its vertical axis <code>Latency (μs)</code> with ticks <code>0k</code> to <code>1.4k</code> (which literally reads 1,400 μs = 1.4 ms), a <strong>1,000× unit mismatch</strong> against the caption and prose reporting approximately <strong>1.4 microseconds</strong> round-trip latency (consistent with nanoseconds plotted under a μs axis title). One reading also needs care: p. 173 turns the <code>numactl</code> distances 10 and 32 into a “3.2x difference in memory access latency”. Those distances are relative ratings reported by the firmware, not measured latencies. Measure remote access before you budget for it.</p>
+  </div>
+
+  <p>Latency across the CPU-to-GPU hop matters whenever workloads launch many short kernels or synchronize back to Python. <strong>CUDA Graphs</strong> capture an entire static sequence of kernel launches once and replay it as a single command, amortizing host launch latency (p. 172). The same principle hits Mixture-of-Experts (MoE) routing when frameworks read expert counts back to the CPU: in MakoGenerate’s DeepSeek MoE optimization (pp. 172–173), eliminating CPU-bound dispatch cut kernel launches from 1,043 down to 533 (−48.9%) and synchronization points from 67 down to 3 (−95.5% count; book cites a 97% reduction in sync overhead and 44% lower end-to-end latency). Modern MoE stacks keep routing strictly on-device. Where x86 servers still pay PCIe Gen5 x16 (126 GB/s bidir, rounded to 128 GB/s on p. 173) at a 4:1 GPU-to-CPU-socket ratio, NVIDIA Grace Hopper replaces PCIe with 900 GB/s NVLink-C2C at a 1:1 ratio.</p>
+
+  <figure id="s-cuda-graphs" class="wide">
+    <figcaption><b>Scene 7</b>Eager kernel-launch gaps and MoE host synchronization stalls versus CUDA Graph replay, paired with our local Apple M3 Max CPU dispatch-versus-batched micro-benchmark.</figcaption>
+  </figure>
+
+  <h3>Implementation example: CPU dispatch overhead versus batched matmul</h3>
+  <p class="listing-cap"><code>books/smol-training-playbook/code/ch09_examples.py</code> · Local Apple M3 Max CPU analogue of launch batching (identical FLOPs)</p>
+  <pre class="listing" data-lang="py" data-src="code/ch09_examples.py#launch_overhead">def benchmark_dispatch_vs_batched(
+    n_ops: int = 128, dim: int = 32, repeats: int = 25, warmup: int = 5
+) -&gt; dict[str, float]:
+    """Local CPU analogue of CUDA Graph batching vs eager kernel launches.
+
+    Compares n_ops separate [dim, dim] matmuls against one batched [n_ops, dim, dim]
+    matmul performing identical total FLOPs (2 * n_ops * dim^3). Measures ATen/Python
+    CPU dispatch overhead on Apple M3 Max rather than GPU PCIe launch latency.
+    """
+    torch.manual_seed(0)
+    a_b = torch.randn(n_ops, dim, dim, dtype=torch.float32)
+    b_b = torch.randn(n_ops, dim, dim, dtype=torch.float32)
+    a_list = [a_b[i] for i in range(n_ops)]
+    b_list = [b_b[i] for i in range(n_ops)]
+
+    for _ in range(warmup):
+        _ = [torch.mm(a_list[i], b_list[i]) for i in range(n_ops)]
+        _ = torch.bmm(a_b, b_b)
+
+    eager_ms, batch_ms = [], []
+    for _ in range(repeats):
+        t0 = time.perf_counter()
+        out_e = [torch.mm(a_list[i], b_list[i]) for i in range(n_ops)]
+        t1 = time.perf_counter()
+        out_b = torch.bmm(a_b, b_b)
+        t2 = time.perf_counter()
+        eager_ms.append((t1 - t0) * 1e3)
+        batch_ms.append((t2 - t1) * 1e3)
+
+    # Check numerical parity on the last iteration.
+    diff = max((out_e[i] - out_b[i]).abs().max().item() for i in range(n_ops))
+    e_arr, b_arr = np.array(eager_ms), np.array(batch_ms)
+    med_e, med_b = float(np.median(e_arr)), float(np.median(b_arr))
+    return {
+        "n_ops": float(n_ops),
+        "dim": float(dim),
+        "eager_med_ms": med_e,
+        "eager_q25_ms": float(np.percentile(e_arr, 25)),
+        "eager_q75_ms": float(np.percentile(e_arr, 75)),
+        "batch_med_ms": med_b,
+        "batch_q25_ms": float(np.percentile(b_arr, 25)),
+        "batch_q75_ms": float(np.percentile(b_arr, 75)),
+        "speedup": med_e / med_b,
+        "max_abs_diff": diff,
+    }</pre>
+  <p class="src">Verified output (<code>data/ch09-examples-2026-12-21.txt</code>, 25 repeats, and <code>data/ch09-checks-2026-12-21.txt</code>, 30 repeats): running 128 separate 32×32 FP32 matmuls takes median 0.109 ms (0.110 ms [IQR 0.109–0.112] in the 30-repeat check) versus 0.052 ms (0.053 ms [IQR 0.052–0.054]) for one batched <code>torch.bmm</code> (2.08× to 2.12× speedup, max abs diff 0.00). At 64×64, matrix arithmetic begins masking dispatch overhead and the speedup falls to 1.57×. This measures Python/ATen CPU dispatch rather than CUDA PCIe launch hardware; on GPUs, dynamic shapes and host-side branches break CUDA Graph capture and force fallback to eager launches.</p>
+</section>
+
+<section id="s4">
+  <h2><span class="sec">4 · pp. 173–186 (PDF pp. 173–186)</span>GPU-GPU Interconnects, NCCL Collectives, and Troubleshooting</h2>
+  <p>Within a single AWS p5 node, two GPUs can communicate over three completely different physical paths depending on NCCL environment flags (pp. 173–178). Crossing through host shared memory (<code>NCCL_P2P_DISABLE=1</code>, <code>FI_PROVIDER=tcp</code>) drags data across PCIe Gen4 x8 and CPU DRAM twice, yielding just <strong>3.24 GB/s</strong> on NCCL <code>sendrecv_perf</code>. Enabling GPUDirect RDMA over the four 100 Gbps EFA NICs attached to each PCIe switch (explicitly forced intra-node with <code>FI_PROVIDER=efa</code> and <code>NCCL_P2P_DISABLE=1</code>, p. 175) bypasses the CPU entirely and climbs to <strong>38.16 GB/s</strong> (of 50 GB/s theoretical unidirectional). Leaving NCCL on its default NVLink 4.0 path across the four third-generation NVSwitches delivers <strong>364.93 GB/s</strong> unidirectional SendRecv and <strong>785.95 GB/s</strong> mean bidirectional copy bandwidth across all 56 off-diagonal GPU pairs (<code>nvbandwidth</code> total sum 44,013.06 GB/s, p. 178).</p>
+
+  <figure id="s-intranode-paths" class="wide">
+    <figcaption><b>Scene 8</b>Three intra-node GPU-to-GPU communication paths on AWS p5 and measured H100 SendRecv, All-to-All (340 GB/s), and NVLS-accelerated All-Reduce (480 GB/s) bandwidths.</figcaption>
+  </figure>
+
+  <div class="note book">
+    <span class="tag">Note on the book · verified on p. 176, p. 177 &amp; p. 178</span>
+    <p>Three numerical errors appear in the intra-node NVLink section. First, on p. 176, the NVLink comparison table shifts every cell <strong>one column left</strong>: <code>NVLink 2.0 (Volta)</code> holds the row header <em>“Bandwidth”</em>, Ampere shows 300 GB/s (Volta’s spec), Hopper shows 600 GB/s (Ampere’s spec), and Blackwell shows 900 GB/s (Hopper’s NVLink 4.0 spec stated directly above the table; Blackwell NVLink 5.0 is 1,800 GB/s bidirectional per GPU). Second, p. 177 writes 364.93 versus 38.16 GB/s as <em>“9x faster, or 18x bidirectional”</em>; the measured uni-to-uni ratio is <strong>9.56×</strong>, and bidirectional NVLink (900 GB/s) over bidirectional EFA (100 GB/s) is still <strong>9.0×</strong> (18× mixes bidirectional 900 with unidirectional 50). Third, p. 178 rounds 786 / 900 to 85%; exact 785.95 / 900 = <strong>87.33%</strong>.</p>
+  </div>
+
+  <p>Within a node, H100’s <code>all_reduce_perf</code> reaches <strong>480 GB/s</strong> bus bandwidth, surpassing the 450 GB/s unidirectional NVLink 4.0 link rate (106.7%). That extra speed comes from <strong>NVLink SHARP (NVLS)</strong>, which executes reductions inside the NVSwitch fabric itself (~1.3× speedup, p. 178). No link runs above its rate. Bus bandwidth multiplies tensor size over time by the ring factor 2(<i>N</i> − 1)/<i>N</i> = 1.75, but with NVLS each GPU sends its tensor only once, at 480 / 1.75 = 274 GB/s, which is 61% of 450 GB/s. By contrast, <code>all_to_all_perf</code> performs arbitrary point-to-point shuffles that cannot reduce in-switch, topping out at <strong>340 GB/s</strong> on p. 179 (344 GB/s single-node point on p. 183). Advanced kernels such as ThunderKittens overlap NVLink transfers with matrix math by dedicating specialized warps strictly to communication (p. 180).</p>
+
+  <p>To interpret NCCL bus bandwidth correctly, examine a Ring All-Reduce on <i>N</i> GPUs holding tensors of size <i>S</i> bytes (split into <i>N</i> equal chunks of <i>S</i>/<i>N</i> bytes). Reduce-Scatter completes in <i>N</i> − 1 steps, followed by All-Gather in <i>N</i> − 1 steps. Each GPU transmits exactly 2(<i>N</i> − 1)(<i>S</i>/<i>N</i>) bytes total, giving the canonical alpha-beta latency-bandwidth equations:</p>
+  <p class="eq"><i>T</i><sub>ring</sub> = 2(<i>N</i>−1)α + 2((<i>N</i>−1)/<i>N</i>) · <i>S</i>/<i>B</i></p>
+  <p class="eq"><i>T</i><sub>tree</sub> = 2⌈log<sub>2</sub>(<i>N</i>)⌉α + 2 · <i>S</i>/<i>B</i></p>
+  <p class="eq">algbw = <i>S</i> / <i>T</i></p>
+  <p class="eq">busbw = algbw · 2(<i>N</i>−1) / <i>N</i></p>
+
+  <figure id="s-ring-allreduce" class="wide">
+    <figcaption><b>Scene 9</b>Step-by-step 4-GPU Ring All-Reduce (Reduce-Scatter followed by All-Gather), exact byte factor 2(<i>N</i>−1)/<i>N</i>, and Tree versus Ring latency scaling.</figcaption>
+  </figure>
+
+  <h3>Implementation example: Ring All-Reduce and alpha-beta NCCL model</h3>
+  <p class="listing-cap"><code>books/smol-training-playbook/code/ch09_examples.py</code> · Explicit ring Reduce-Scatter + All-Gather and collective model</p>
+  <pre class="listing" data-lang="py" data-src="code/ch09_examples.py#ring_allreduce_sim">def ring_allreduce_sim(rank_tensors: list[np.ndarray]) -&gt; tuple[list[np.ndarray], int]:
+    """Explicit Reduce-Scatter + All-Gather ring All-Reduce on N equal-length arrays.
+
+    Returns (reduced_copies, bytes_sent_per_rank). Assumes array length is divisible by N.
+    """
+    n = len(rank_tensors)
+    assert n &gt;= 2, "Need at least 2 ranks"
+    length = rank_tensors[0].size
+    assert length % n == 0, "Tensor length must divide evenly by N"
+    chunk = length // n
+    bufs = [arr.copy() for arr in rank_tensors]
+    bytes_per_chunk = chunk * bufs[0].itemsize
+    sent_per_rank = 0
+
+    # Phase 1: Reduce-Scatter (N - 1 steps).
+    for step in range(n - 1):
+        incoming = [None] * n
+        for r in range(n):
+            send_idx = (r - step) % n
+            s0 = send_idx * chunk
+            nxt = (r + 1) % n
+            incoming[nxt] = (send_idx, bufs[r][s0 : s0 + chunk].copy())
+        for r in range(n):
+            idx, data = incoming[r]
+            s0 = idx * chunk
+            bufs[r][s0 : s0 + chunk] += data
+        sent_per_rank += bytes_per_chunk
+
+    # Phase 2: All-Gather (N - 1 steps).
+    for step in range(n - 1):
+        incoming = [None] * n
+        for r in range(n):
+            send_idx = (r - step + 1) % n
+            s0 = send_idx * chunk
+            nxt = (r + 1) % n
+            incoming[nxt] = (send_idx, bufs[r][s0 : s0 + chunk].copy())
+        for r in range(n):
+            idx, data = incoming[r]
+            s0 = idx * chunk
+            bufs[r][s0 : s0 + chunk] = data
+        sent_per_rank += bytes_per_chunk
+
+    return bufs, sent_per_rank
+
+
+def nccl_allreduce_model(
+    msg_bytes: float, n_gpus: int, alpha_s: float, bw_gbps: float, algo: str = "ring"
+) -&gt; dict[str, float]:
+    """Alpha-beta latency/bandwidth model for Ring vs Tree All-Reduce.
+
+    bw_gbps: per-GPU unidirectional link bandwidth in GB/s (10^9 B/s).
+    For Ring: T = 2*(N-1)*alpha + 2*((N-1)/N)*S / B.
+    For Binary Tree: at N=2 it is one direct pair exchange (1*S/B, matching Ring);
+    for N&gt;=3, T = 2*ceil(log2(N))*alpha + 2*S / B (pipelined double binary tree: every rank sends 2S).
+    """
+    if n_gpus &lt; 2:
+        raise ValueError(f"n_gpus must be &gt;= 2, got {n_gpus}")
+    if msg_bytes &lt;= 0 or alpha_s &lt; 0 or bw_gbps &lt;= 0:
+        raise ValueError("msg_bytes and bw_gbps must be &gt; 0, alpha_s must be &gt;= 0")
+    bw_bps = bw_gbps * 1e9
+    factor = 2.0 * (n_gpus - 1) / n_gpus
+    if algo == "ring":
+        t_s = 2.0 * (n_gpus - 1) * alpha_s + factor * msg_bytes / bw_bps
+    elif algo == "tree":
+        steps = math.ceil(math.log2(n_gpus))
+        tree_bw_factor = factor if n_gpus == 2 else 2.0
+        t_s = 2.0 * steps * alpha_s + tree_bw_factor * msg_bytes / bw_bps
+    else:
+        raise ValueError(f"Unknown algo: {algo}")
+    algbw_gbps = (msg_bytes / t_s) / 1e9
+    busbw_gbps = algbw_gbps * factor
+    return {"time_us": t_s * 1e6, "algbw_gbps": algbw_gbps, "busbw_gbps": busbw_gbps}</pre>
+  <p class="src">Verified output (<code>data/ch09-examples-2026-12-21.txt</code> and <code>data/ch09-checks-2026-12-21.txt</code>): explicit simulation across 4 and 8 ranks transfers exact byte counts 6,144 B (factor 1.5000) and 7,168 B (factor 1.7500) per rank for 512 float64 elements (4,096 B/rank), matching the exact sum to relative error ≤ 1.34×10<sup>−16</sup>. On an idealized 8-GPU NVLink model (450 GB/s uni, α = 0.92 μs per step), a 1 GB All-Reduce takes 3,901.8 μs (algbw 256.3 GB/s, busbw 448.5 GB/s). Here α is our estimate: the 12.9 μs on p. 184 is the latency of a whole 8-GPU All-Reduce, so we spread it over the ring’s 14 steps. In real NCCL, Ring assumes uniform full-duplex rings while the Tree formula assumes NCCL’s double binary tree, where every GPU sends 2<i>S</i>.</p>
+
+  <p>Scaling beyond a single 8-GPU node drops from NVLink to the inter-node fabric. Table values below summarize the networking options discussed on pp. 180–181.</p>
+
+  <div class="tablewrap mid">
+    <table class="data prose">
+      <thead>
+        <tr>
+          <th>Interconnect</th>
+          <th>Vendor</th>
+          <th>Uni BW (Gbps)</th>
+          <th>End-to-end latency</th>
+          <th>RDMA</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td>Ethernet (25–100G)</td><td>Many</td><td>25–100</td><td>10–30 μs</td><td>No</td></tr>
+        <tr><td>Ethernet (200–400G)</td><td>Many</td><td>200–400</td><td>n/a in table</td><td>No</td></tr>
+        <tr><td>RoCE (ECN)</td><td>Many</td><td>100</td><td>~1 μs</td><td>Yes</td></tr>
+        <tr><td>InfiniBand NDR</td><td>NVIDIA / Mellanox</td><td>400</td><td>&lt;1 μs</td><td>Yes</td></tr>
+        <tr><td>AWS EFA (per p5 GPU)</td><td>AWS (4 × 100G)</td><td>400 (50 GB/s)</td><td>40–53 μs (SendRecv)</td><td>GDRDMA via libfabric</td></tr>
+      </tbody>
+    </table>
+    <p class="src">Source: Allal et al. (2025), pp. 180–181 and 184 (measured p5 SendRecv latency 40 to 53 μs across 2 to 16 nodes).</p>
+  </div>
+
+  <figure id="s-internode-scaling" class="wide">
+    <figcaption><b>Scene 10</b>AWS p5 multi-node scaling from 1 to 16 nodes (pp. 182–184): flat 320–350 GB/s All-Reduce versus sharp All-to-All drop and the 5-node SendRecv cliff.</figcaption>
+  </figure>
+
+  <p>Multi-node tests explain why parallelism strategies align tightly to fabric boundaries. Data-parallel All-Reduce stabilizes at 320 to 350 GB/s across 3 to 16 nodes, though small-message latency grows from 12.9 μs (1 node) to 55.5 μs (2 nodes) and 235 μs (16 nodes). MoE All-to-All drops from 344 GB/s (1 node) to 81 GB/s (2 nodes) and 45 to 58 GB/s (large clusters), with latency reaching 621 μs at 16 nodes (pp. 182–184).</p>
+  <p>One-way network rates explain both curves. Each p5 GPU has 4 × 12.5 = 50 GB/s of network bandwidth per direction, so a node has 400 GB/s. A ring enters and leaves each node once, and eight rings can use the eight GPUs’ network cards in parallel, so ring All-Reduce can reach 400 GB/s of bus bandwidth at any node count. The measured 320 to 350 GB/s is 80 to 88% of that. (The 479 GB/s at 2 nodes is above a ring’s ceiling, so NCCL must use another algorithm there; the book does not say which.) In an All-to-All, 8 of each GPU’s 15 peers sit on the other node at 2 nodes, and 120 of 127 at 16 nodes. All that traffic must fit through the GPU’s own 50 GB/s, which caps bus bandwidth at 94 GB/s (81 measured) and 53 GB/s. The book blames congestion for the drop; most of it is this arithmetic.</p>
+  <p>Meanwhile, point-to-point SendRecv halves from 42–43 GB/s (2 to 4 nodes) to ~21 GB/s at 5+ nodes because NCCL drops <code>NCCL_NCHANNELS_PER_NET_PEER</code> from 2 to 1; forcing it back to 2 recovers SendRecv yet can degrade All-to-All. For MoE All-to-All on small messages (&lt;1 KiB), <strong>NVSHMEM</strong> enables GPU-initiated one-sided transfers over GPUDirect Async, bypassing the CPU proxy for up to 9.5× higher throughput (p. 185).</p>
+
+  <figure id="w-interconnect-allreduce" class="widget wide">
+    <figcaption><b>Explore</b>Inspect α-β link latency versus bandwidth crossover across p5 interconnects, and compare Ring versus Tree All-Reduce scaling across GPU count <i>N</i> and tensor size <i>S</i>.</figcaption>
+  </figure>
+
+  <p>When cluster bandwidth falls short of spec, Allal et al. (pp. 185–186) recommend checking five items in order: (1) pin and log matching NCCL, EFA, and CUDA versions; (2) verify GPU-to-CPU NUMA affinity (testing <code>NCCL_IGNORE_CPU_AFFINITY=1</code> and <code>--cpu-bind none</code> if container bindings misfire); (3) inspect AWS EC2 Instance Topology API placement so small runs sit under the same bottom-level leaf switch; (4) verify recommended EFA/NCCL environment flags; and (5) launch Docker or Enroot containers with <code>--shm-size=1g --ulimit memlock=-1 --cap-add SYS_NICE</code> and <code>/sys</code> mounted cleanly so NCCL discovers the true PCIe topology.</p>
+</section>
+
+<section id="since">
+  <h2><span class="sec">Beyond the book · reviewed Dec. 2026</span>Since the book</h2>
+  <p>Published October 30, 2025, this chapter’s measurements belong to one H100 cluster on AWS p5; the method (measure GEMM, memory, PCIe and collective ceilings before a long run) carries over, the numbers do not.</p>
+  <p>Subsequent hardware and library releases from late 2025 and 2026 (including Blackwell Ultra / Rubin interconnects, NVLink 6 bandwidth specs, FlashAttention-4 kernels, DeepEP MoE communication libraries, and newer NCCL 2.27+ collective algorithms) are noted here only as broad trends from memory, not checked against primary 2026 datasheets or release notes. Always re-measure ridge points and collective scaling directly on the exact instance generation and library versions running your training job.</p>
+</section>
+
+<section id="recap">
+  <h2><span class="sec">Recap</span>What Chapter 9 establishes</h2>
+  <p><strong>1. Benchmark real, dense ceilings before estimating budgets.</strong> On H100 SXM5, Llama 70B BF16 GEMMs hit 714.5 to 757.7 TFLOPS (72 to 77% of 989 TF dense), while SmolLM3 training lands near ~30% MFU (39% of that 77% kernel ceiling). Never mix dense BF16 (989 TF) with 2:4 sparse FP8 (3,958 TF): against dense 1,979 TF, <code>torch._scaled_mm</code> reaches 61.1 to 73.6%, and (8192)<sup>3</sup> FP8 sits 9.24× past the dense ridge point (590.7 FLOP/B).</p>
+  <p><strong>2. Separate memory capacity from memory traffic.</strong> H100’s ~31 TB/s L1/SMEM bandwidth is chip-wide aggregate across 132 SMs, and <code>device_local_copy</code> hits 3.038 TB/s bidirectional HBM3 (90.7% of 3.35 TB/s) after peaking inside the 50 MB L2 cache near 16 MiB. Flash Attention always shrinks peak HBM <em>capacity</em> from <i>O</i>(<i>S</i><sup>2</sup>) to <i>O</i>(<i>S</i>), while uncached byte <em>traffic</em> scales as Θ(<i>S</i><sup>2</sup> <i>d</i> / <i>B</i><sub>r</sub>) and drops 2× at <i>B</i><sub>r</sub> = 128, <i>d</i> = 128.</p>
+  <p><strong>3. Mind the host hop and NUMA socket.</strong> AWS p5 CPU-to-GPU links bottleneck at PCIe Gen4 x8 (14.2 GB/s measured of 15.754 GB/s) with ~1.4 μs RTT (p. 172 axis erroneously prints 1.4k μs) and a remote socket rated at NUMA distance 32 versus 10. Batch launches via CUDA Graphs and on-device MoE routing (cutting MakoGenerate syncs from 67 to 3 and latency by 44%).</p>
+  <p><strong>4. Keep dense collectives balanced and MoE all-to-all local.</strong> Intra-node NVLink 4.0 hits 785.95 GB/s bidirectional (87.3% of 900 GB/s; p. 176 shifts the table left) and 480 GB/s NVLS All-Reduce. Across 3 to 16 p5 nodes, Ring/Tree All-Reduce holds at 320 to 350 GB/s while All-to-All falls to 45 to 58 GB/s, making topology-aware parallelism and NVSHMEM essential for sparse models.</p>
+</section>
+
+<section id="selfchecks">
+  <h2><span class="sec">Companion self-checks</span>Practice problems with worked answers</h2>
+  <p>The playbook includes no numbered exercise sets (<code>exerciseCount = 0</code>), so these three quantitative self-checks test the chapter’s core calculations directly: H100 Roofline analysis under decode versus prefill shapes, exact Flash Attention HBM traffic and capacity scaling, and multi-node Ring versus Tree All-Reduce crossover. Work each problem before opening the folded answer.</p>
+
+  <article class="ex" id="ex1">
+    <h3><span class="num">Self-check 9.1</span><span>H100 BF16 and FP8 Roofline audit: decode versus prefill</span><span class="where">Covers pp. 159–167</span></h3>
+    <p class="q">Using the Roofline definitions in <a href="#s-roofline">Scene 5</a> and <code>gemm_roofline</code>, evaluate a square hidden projection <i>C</i>[<i>M</i>, <i>N</i>] = <i>A</i>[<i>M</i>, <i>K</i>] @ <i>B</i>[<i>K</i>, <i>N</i>] with <i>N</i> = 8,192 and <i>K</i> = 8,192 on a single H100 SXM5 GPU. Assume decimal SI units (1 TB/s = 10<sup>12</sup> B/s, 1 TF = 10<sup>12</sup> FLOP/s) and single read/write traffic (<i>b</i>(<i>MK</i> + <i>KN</i> + <i>MN</i>) bytes). <b>(a)</b> Compare a small decode batch (<i>M</i> = 32) against a large prefill batch (<i>M</i> = 4,096) in BF16 (<i>b</i> = 2 B) under <em>both</em> the theoretical ceiling (989 TF, 3.35 TB/s) and the achieved/measured ceiling (720 TF, 3.038 TB/s). Report FLOPs, bytes, AI, regime, attainable TFLOPS, and ideal execution time in ms. <b>(b)</b> Switch decode (<i>M</i> = 32) to FP8 (<i>b</i> = 1 B for inputs and output) and compare the theoretical dense ceiling (1,979 TF) against the 2:4 sparse ceiling (3,958 TF). Why does switching from BF16 to FP8 speed up decode even without hitting Tensor Core peak, and why does 2:4 sparsity give zero additional Roofline benefit at <i>M</i> = 32?</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>Part (a): BF16 decode versus prefill.</b> First compute exact ridge points for the two H100 roofs: theoretical AI<sup>*</sup> = 989 / 3.35 = <b>295.22 FLOP/B</b>, and achieved/measured AI<sup>*</sup> = 720 / 3.038 = <b>236.98 FLOP/B</b> (using the exact mean measured HBM3 bidirectional rate 3.03828 TB/s from <code>nvbandwidth</code>). Next evaluate the decode shape (<i>M</i> = 32, <i>N</i> = 8,192, <i>K</i> = 8,192) with <i>b</i> = 2 bytes:</p>
+      <p class="eq">FLOPs = 2 × 32 × 8192<sup>2</sup> = 4.295 GFLOP</p>
+      <p class="eq">Bytes = 2(32·8192 + 8192<sup>2</sup> + 32·8192) = 135.27 MB</p>
+      <p class="eq">AI = 4.295 ÷ 0.13527 = 31.75 FLOP/B</p>
+      <p>Because 31.75 FLOP/B lies far below both ridge points (295.22 and 236.98), decode is deeply <strong>memory-bound</strong>. Under theoretical HBM3 (3.35 TB/s), attainable throughput is 3.35 × 31.75 = <b>106.37 TFLOPS</b> (just 10.8% of 989 TF), yielding ideal time 4.295 × 10<sup>9</sup> / (106.37 × 10<sup>12</sup>) = <b>0.0404 ms</b> (40.4 μs). Under measured HBM3 (3.038 TB/s), attainable throughput drops to <b>96.47 TFLOPS</b> and ideal time rises to <b>0.0445 ms</b> (44.5 μs). Notice that raising peak compute from 720 TF to 989 TF changes decode runtime by exactly zero microseconds.</p>
+      <p>Now evaluate prefill (<i>M</i> = 4,096, <i>N</i> = 8,192, <i>K</i> = 8,192) with <i>b</i> = 2 bytes: FLOPs scale 128× to <b>549.76 GFLOP</b>, while bytes move from weight-dominated 135.27 MB to 2(4096·8192 + 8192<sup>2</sup> + 4096·8192) = <b>268.44 MB</b> (less than 2× more bytes, because the 134.2 MB weight matrix is amortized over 128× more tokens). Thus AI = <b>2,048.00 FLOP/B</b>, sitting 6.94× above the theoretical ridge and 8.64× above the achieved ridge. Prefill is cleanly <strong>compute-bound</strong>: theoretical 989 TF predicts <b>0.5559 ms</b>, while the realistic 720 TF BF16 ceiling predicts <b>0.7635 ms</b>.</p>
+      <p><b>Part (b): FP8 decode under dense versus 2:4 sparse roofs.</b> Halving element width from <i>b</i> = 2 to <i>b</i> = 1 cuts bytes in half from 135.27 MB to <b>67.63 MB</b> while keeping FLOPs unchanged at 4.295 GFLOP. Arithmetic intensity therefore doubles to <b>63.50 FLOP/B</b>. Compare against the two FP8 ridge points: dense FP8 sits at 1,979 / 3.35 = <b>590.75 FLOP/B</b>, and 2:4 sparse FP8 sits at 3,958 / 3.35 = <b>1,181.49 FLOP/B</b>. Because 63.50 FLOP/B remains roughly 9.3× below the dense ridge point (and 18.6× below the sparse ridge point), decode stays strictly memory-bound on the identical 3.35 TB/s slope. Attained throughput doubles to 3.35 × 63.50 = <b>212.74 TFLOPS</b> and ideal time halves to <b>0.0202 ms</b>, delivering a true <b>2.000× speedup</b> over BF16 solely from smaller weight traffic. Activating 2:4 sparse Tensor Cores lifts only the flat compute ceiling far overhead, leaving ideal time unchanged at 0.0202 ms (aside from any extra metadata compression savings not modeled here). Verified in <code>data/ch09-checks-2026-12-21.txt</code> (EX1).</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex2">
+    <h3><span class="num">Self-check 9.2</span><span>Flash Attention HBM traffic, tile height, and capacity wall</span><span class="where">Covers pp. 163–166</span></h3>
+    <p class="q">Using the exact byte models in <a href="#s-flash-attn">Scene 4</a> and <code>code/ch09_examples.py</code>, analyze multi-head self-attention for <i>B</i> = 2, <i>H</i> = 32 (<i>BH</i> = 64), head dimension <i>d</i> = 128, sequence length <i>S</i> = 8,192, and BF16 inputs/outputs (<i>b</i> = 2 B). Assume total attention FLOPs are 4·<i>BH</i>·<i>S</i><sup>2</sup>·<i>d</i> (two matmuls, forward pass only). <b>(a)</b> Compute total HBM byte traffic and arithmetic intensity for standard unfused attention under both BF16 score/probability intermediates (<i>S</i>, <i>P</i> in 2 B) and FP32 intermediates (<i>S</i>, <i>P</i> in 4 B). <b>(b)</b> Compute uncached Flash Attention HBM traffic (reading <i>Q</i> and writing <i>O</i> once, reading <i>K</i> and <i>V</i> once per ⌈<i>S</i>/<i>B</i><sub>r</sub>⌉ query tile, and writing FP32 log-sum-exp stats) for tile heights <i>B</i><sub>r</sub> = 64, 128, and 256. Report the traffic reduction factor against standard BF16 and FP32 attention, and compare with the ideal <i>O</i>(<i>S</i>) floor. <b>(c)</b> Compute the peak HBM memory capacity of a single <i>S</i>×<i>S</i> matrix at <i>S</i> = 8,192 in BF16 and FP32, and solve for the sequence length <i>S</i> where a single matrix alone fills an entire 80 GB H100 HBM3.</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>Part (a): Standard unfused attention traffic and AI.</b> First compute forward FLOPs for the two GEMMs (<i>QK</i><sup>⊤</sup> and <i>PV</i>): 4 × 64 × 8,192<sup>2</sup> × 128 = <b>2.199 TFLOP</b>. The four <i>Q</i>, <i>K</i>, <i>V</i>, <i>O</i> transfers contribute 2 × 64 × 4 × 8,192 × 128 = 536,870,912 bytes (0.537 GB). The two intermediate <i>S</i>×<i>S</i> matrices (writing <i>S</i>, reading <i>S</i>, writing <i>P</i>, reading <i>P</i>) add 4 × <i>b</i><sub>sp</sub> × <i>BH</i> × <i>S</i><sup>2</sup> bytes:</p>
+      <p class="eq">BF16: 0.537 + 8·64·8192<sup>2</sup>/10<sup>9</sup> = 34.897 GB</p>
+      <p class="eq">FP32: 0.537 + 16·64·8192<sup>2</sup>/10<sup>9</sup> = 69.256 GB</p>
+      <p>Exact integer counts are 34,896,609,280 B (AI = 2.199 × 10<sup>12</sup> / 3.4897 × 10<sup>10</sup> = <b>63.02 FLOP/B</b>) for BF16 intermediates and 69,256,347,648 B (AI = <b>31.75 FLOP/B</b>) for FP32 intermediates. Both sit far below H100’s 295.22 FLOP/B BF16 ridge point, confirming unfused attention is severely memory-bound.</p>
+      <p><b>Part (b): Flash Attention tile sensitivity and ideal floor.</b> Reading <i>Q</i> and writing <i>O</i> once moves 2 × 64 × 8,192 × 128 × 2 = 0.2684 GB; writing FP32 log-sum-exp stats moves 64 × 8,192 × 4 = 0.0021 GB. Re-reading <i>K</i> and <i>V</i> once per query tile adds 2 × (8,192 / <i>B</i><sub>r</sub>) × 64 × 8,192 × 128 × 2 bytes:</p>
+      <ul>
+        <li><b><i>B</i><sub>r</sub> = 64</b> (128 tiles): <b>34.630 GB</b> (AI = 63.50 FLOP/B). Reduction is only <b>1.008×</b> vs BF16 standard (and <b>2.000×</b> vs FP32 standard), because 2(<i>d</i>/<i>B</i><sub>r</sub>) = 4 matches BF16 standard’s 4 <i>S</i><sup>2</sup> reads/writes element-for-element.</li>
+        <li><b><i>B</i><sub>r</sub> = 128</b> (64 tiles): <b>17.450 GB</b> (AI = 126.02 FLOP/B). Reduction doubles to <b>2.000×</b> vs BF16 standard and <b>3.969×</b> vs FP32 standard, matching the asymptotic 2<i>B</i><sub>r</sub>/<i>d</i> law.</li>
+        <li><b><i>B</i><sub>r</sub> = 256</b> (32 tiles): <b>8.860 GB</b> (AI = 248.18 FLOP/B). Reduction reaches <b>3.938×</b> vs BF16 standard and <b>7.816×</b> vs FP32 standard, pushing AI past the achieved H100 ridge point (236.98 FLOP/B).</li>
+      </ul>
+      <p>Compare against the ideal <i>O</i>(<i>S</i>) floor (if <i>K</i> and <i>V</i> were read once and stayed resident in L2 cache): 0.5369 + 0.0021 = <b>0.5390 GB</b>, which is <b>64.7× below</b> standard BF16 traffic. This demonstrates why real speedups combine tiling (large <i>B</i><sub>r</sub> fitting in H100’s 228 KB SMEM) with L2 cache reuse and avoiding FP32 score writes.</p>
+      <p><b>Part (c): Peak capacity wall.</b> A single <i>S</i>×<i>S</i> matrix across <i>BH</i> = 64 heads occupies <i>BH</i> · <i>S</i><sup>2</sup> · <i>b</i><sub>sp</sub> bytes: at <i>S</i> = 8,192, that equals <b>8.590 GB</b> in BF16 and <b>17.180 GB</b> in FP32 (before storing both <i>S</i> and <i>P</i> plus activations for backward pass), versus Flash Attention’s total <i>O</i>(<i>S</i>) capacity of just <b>0.5390 GB</b> (<i>Q</i>, <i>K</i>, <i>V</i>, <i>O</i>, and LSE). Setting 64 · <i>S</i><sup>2</sup> · <i>b</i><sub>sp</sub> = 80 × 10<sup>9</sup> bytes yields <i>S</i> = √(80 × 10<sup>9</sup> / 128) = <b>25,000 tokens</b> in BF16 and <i>S</i> = √(80 × 10<sup>9</sup> / 256) = <b>17,678 tokens</b> in FP32, even with zero model weights or optimizer states in memory. Verified in <code>data/ch09-checks-2026-12-21.txt</code> (EX2).</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex3">
+    <h3><span class="num">Self-check 9.3</span><span>Multi-node Ring versus Tree All-Reduce crossover</span><span class="where">Covers pp. 178–184</span></h3>
+    <p class="q">Using the alpha-beta equations in <a href="#s-ring-allreduce">Scene 9</a> and <code>nccl_allreduce_model</code>, analyze an All-Reduce collective across <i>N</i> = 16 GPUs with per-step latency α = 50 μs and per-GPU unidirectional link bandwidth <i>B</i> = 25 GB/s (decimal 25 × 10<sup>9</sup> B/s). Use the canonical NCCL bus-bandwidth factor 2(<i>N</i> − 1)/<i>N</i> for both Ring and Tree. <b>(a)</b> Compute total time (ms), algo-BW (GB/s), and bus-BW (GB/s) for both Ring and idealized binary Tree (⌈log<sub>2</sub> 16⌉ = 4) at two message sizes: a small gradient bucket <i>S</i> = 16 MiB (16 × 2<sup>20</sup> B) and a large layer shard <i>S</i> = 2 GiB (2 × 2<sup>30</sup> B). <b>(b)</b> Derive the exact analytical crossover tensor size <i>S</i><sub>cross</sub> where Ring time equals Tree time, check the units in decimal MB and binary MiB, and state which collective wins above and below <i>S</i><sub>cross</sub> and why.</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>Part (a): Time, algo-BW, and bus-BW at 16 MiB and 2 GiB.</b> First evaluate the constants for <i>N</i> = 16: the ring bandwidth factor is 2(16 − 1)/16 = 30/16 = <b>1.8750</b>. Ring takes 2(15) = 30 latency steps (30 × 50 μs = <b>1,500 μs = 1.500 ms</b> fixed startup), whereas binary Tree takes 2(4) = 8 latency steps (8 × 50 μs = <b>400 μs = 0.400 ms</b> fixed startup). On the bandwidth side, Ring moves 1.875 · <i>S</i> per GPU while an ideal double binary tree moves 2.000 · <i>S</i> per GPU. (In one binary tree an interior GPU sends 3<i>S</i>: one copy up and two down. NCCL runs two trees with half the tensor each and makes every GPU interior in only one of them, so each sends 1.5<i>S</i> + 0.5<i>S</i> = 2<i>S</i>.)</p>
+      <p>For the small bucket <i>S</i> = 16 MiB = 16,777,216 bytes, note <i>S</i> / <i>B</i> = 16,777,216 / (25 × 10<sup>9</sup> B/s) = 671.09 μs:</p>
+      <p class="eq"><i>T</i><sub>ring</sub> = 1,500 + 1.875 · 671.09 = 2,758.29 μs</p>
+      <p class="eq"><i>T</i><sub>tree</sub> = 400 + 2.000 · 671.09 = 1,742.18 μs</p>
+      <p>Converting to milliseconds and bandwidths (decimal GB/s = 10<sup>9</sup> B/s): Ring takes <b>2.7583 ms</b> with algbw = 16.777 MB / 2.7583 ms = <b>6.082 GB/s</b> and busbw = 6.082 × 1.875 = <b>11.405 GB/s</b> (45.6% of link rate). Tree finishes 36.8% faster at <b>1.7422 ms</b>, reaching algbw = <b>9.630 GB/s</b> and busbw = <b>18.056 GB/s</b> (72.2% of link rate) because latency dominates at 16 MiB.</p>
+      <p>For the large tensor <i>S</i> = 2 GiB = 2,147,483,648 bytes, startup microseconds become negligible compared with transfer time: Ring takes 1.500 + 161.061 = <b>162.5613 ms</b> (algbw = <b>13.210 GB/s</b>, busbw = <b>24.769 GB/s</b>, 99.1% of the 25 GB/s wire), whereas Tree takes 0.400 + 171.799 = <b>172.1987 ms</b> (algbw = <b>12.471 GB/s</b>, busbw = <b>23.383 GB/s</b>, 93.5% of the wire). Ring saves 9.64 ms per collective purely by moving 6.25% less data per rank (1.875 versus 2.000).</p>
+      <p><b>Part (b): Exact crossover size.</b> Set <i>T</i><sub>ring</sub> = <i>T</i><sub>tree</sub> and isolate <i>S</i>:</p>
+      <p class="eq">2(<i>N</i>−1)α + 2((<i>N</i>−1)/<i>N</i>)(<i>S</i>/<i>B</i>) = 2 log<sub>2</sub>(<i>N</i>)α + 2(<i>S</i>/<i>B</i>)</p>
+      <p class="eq">2(<i>N</i> − 1 − log<sub>2</sub> <i>N</i>)α = (2/<i>N</i>)(<i>S</i>/<i>B</i>)</p>
+      <p class="eq"><i>S</i><sub>cross</sub> = <i>N</i>(<i>N</i> − 1 − log<sub>2</sub> <i>N</i>) · α · <i>B</i></p>
+      <p>Substitute <i>N</i> = 16, log<sub>2</sub> 16 = 4, α = 50 × 10<sup>−6</sup> s, and <i>B</i> = 25 × 10<sup>9</sup> B/s: <i>S</i><sub>cross</sub> = 16 × (15 − 4) × 50 × 10<sup>−6</sup> × 25 × 10<sup>9</sup> = 176 × 1.25 × 10<sup>6</sup> = <b>220,000,000 bytes</b> = <b>220.00 MB</b> (decimal) = <b>209.81 MiB</b> (binary). At exactly <i>S</i><sub>cross</sub>, both Ring and Tree complete in <b>18.000 ms</b>. Below 209.81 MiB, Tree wins by cutting startup hops from 2(<i>N</i> − 1) to 2 log<sub>2</sub> <i>N</i>; above 209.81 MiB, Ring wins by eliminating the extra (1/<i>N</i>) fraction of traffic. A single binary tree would do worse, because its interior GPUs send 3<i>S</i>. Verified in <code>data/ch09-checks-2026-12-21.txt</code> (EX3).</p>
+    </div></details>
+  </article>
+</section>
+
+<footer class="end">
+  <p>Source: Loubna Ben Allal, Lewis Tunstall, Nouamane Tazi, et al., <i>The Smol Training Playbook: The Secrets to Building World-Class LLMs</i> (Hugging Face, Oct. 30, 2025), Ch 9, pp. 158–186 (PDF pp. 158–186; offset 0). Tables, diagrams, and charts verified against single-page PNG renders <code>p-159.png</code> through <code>p-186.png</code>. Hardware datasheet cross-checks (H100 dense FP8 1,979 TF, H200 4.8 TB/s HBM3e, B200 4,500 TF dense FP8 / 8 TB/s HBM3e / 1,800 GB/s NVLink 5.0, and H100 chip-aggregate L1/SMEM 30.9 TB/s) verified against official NVIDIA specifications. Local verification scripts run on Apple M3 Max arm64 CPU via <code>.venv/bin/python</code> (<code>code/ch09_examples.py</code>, <code>checks/ch09_checks.py</code>) and log to <code>data/ch09-examples-2026-12-21.txt</code> and <code>data/ch09-checks-2026-12-21.txt</code>; multi-node H100, NVLink, <code>nvbandwidth</code>, and EFA benchmarks are cited from the book without remote cluster runs. Cross-links: <a href="ch02.html">Ch 2 (Attention &amp; KV-cache)</a>, <a href="ch03.html">Ch 3 (MoE routing)</a>, <a href="ch05.html">Ch 5 (Training marathon)</a>, <a href="ch10.html">Ch 10 (Storage, resilience &amp; 3D parallelism)</a>.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch09-data.js"></script>
+<script src="assets/ch09.js"></script>
+<script src="assets/ch09-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

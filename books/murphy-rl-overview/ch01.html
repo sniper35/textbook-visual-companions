@@ -1,0 +1,470 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Murphy RL Chapter 1 Companion: Sequential Decision Making and What RL Is</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+  .k-state { color: #58C4DD; } .k-act { color: #FF862F; } .k-rew { color: #F0AC5F; } .k-val { color: #83C167; } .k-pol { color: #5CD0B3; }
+  .eq.parts { white-space: normal; } .eq.parts > span { display: inline-block; white-space: nowrap; margin: 0 0.12em; }   /* long equations break between parts on a narrow screen */
+  .k-adv { color: #E07BD2; } .k-model { color: #CAA3E8; } .k-off { color: #ECABC1; }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>Murphy RL</b> · Chapter 1</a>
+  <nav aria-label="Sections">
+    <a href="#s11"><span>1.1</span>Decisions over time</a>
+    <a href="#s12"><span>1.2</span>Canonical models</a>
+    <a href="#s13"><span>1.3</span>What RL is</a>
+    <a href="#since"><span>+</span>Since the book</a>
+    <a href="#recap"><span>+</span>Recap</a>
+    <a href="#exercises"><span>?</span>Self-checks</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Murphy, Reinforcement Learning: An Overview (arXiv 2412.05265v5, December 2025) · Chapter 1 · pp. 13–30 (PDF pages are the same)</p>
+  <h1>Sequential decision making, and what RL is</h1>
+  <p class="lede">An agent acts, the world changes, and a number called reward says how well it is going. This chapter fixes the words the rest of the survey uses: return, value, policy, belief state, POMDP, MDP, bandit. Then it sorts the methods by what they learn, and ends with what goes wrong in rewards and in experiments.</p>
+  <p class="thesis">π* = argmax<sub>π</sub> E[<i>r</i><sub>0</sub> + γ <i>r</i><sub>1</sub> + γ<sup>2</sup> <i>r</i><sub>2</sub> + …]<small>Choose the rule for acting whose discounted total reward is largest on average. Everything else is about not knowing the world.</small></p>
+  <p>Colours, kept for the whole book: <span class="k-state">states, observations and beliefs</span>, <span class="k-act">actions</span>, <span class="k-rew">rewards and returns</span>, <span class="k-val">values</span>, <span class="k-pol">the policy</span>, <span class="k-adv">errors and regret</span>, <span class="k-model">the world and models of it</span>, <span class="k-off">someone else’s data, or a reference such as a potential</span>. Yellow marks what a step is about.</p>
+  <ol class="roadmap">
+    <li><a href="#s11"><span class="n">1.1</span><span>Decisions over time<small>The loop, expected utility, the return, and three uses of the discount factor</small></span></a></li>
+    <li><a href="#s12"><span class="n">1.2</span><span>Canonical models<small>Belief states, MDPs, contextual and goal-conditioned variants, bandits, optimisation</small></span></a></li>
+    <li><a href="#s13"><span class="n">1.3</span><span>RL, a high-level summary<small>Three families measured on one MDP, memory, exploration, reward design, honest experiments</small></span></a></li>
+    <li><a href="#exercises"><span class="n">?</span><span>Five self-checks<small>Discounting, when to explore, a shaping bug, a bootstrapping bug, error bars by hand</small></span></a></li>
+  </ol>
+</header>
+
+<!-- ============================================================ 1.1 -->
+<section id="s11">
+  <h2><span class="sec">1.1 · pp. 13–17</span>Sequential decision making</h2>
+  <p>An <b>agent</b> keeps an internal <span class="k-state">state <i>z<sub>t</sub></i></span>. Its <b>policy</b> <span class="k-pol">π</span> turns that state into an <span class="k-act">action <i>a<sub>t</sub></i></span>. The <b>environment</b> answers with an observation <span class="k-state"><i>o</i><sub><i>t</i>+1</sub></span>, and the agent updates its state with it. Then it all happens again. The world has a <span class="k-model">state <i>w<sub>t</sub></i></span> of its own, usually larger than anything the agent sees.</p>
+  <figure id="s-loop" class="wide"><figcaption><b>Scene 1</b>One turn of the loop, after Figure 1.2</figcaption></figure>
+  <p>In symbols the agent has a policy and five more functions, <i>P</i>, <i>U</i>, <i>E</i>, <i>D</i> and 𝒜, equations (1.10) to (1.13):</p>
+  <p class="eq"><span class="k-state"><i>z</i><sub><i>t</i>+1</sub></span> = <i>U</i>(<i>P</i>(<i>z<sub>t</sub></i>, <i>a<sub>t</sub></i>), <i>E</i>(<i>o</i><sub><i>t</i>+1</sub>)) <span class="no">(1.12)</span></p>
+  <p class="eq"><i>ô</i><sub><i>t</i>+1</sub> = <i>D</i>(<i>z</i><sub><i>t</i>+1|<i>t</i></sub>), &nbsp; <span class="k-pol">θ<sub><i>t</i></sub></span> = 𝒜(θ<sub><i>t</i>−1</sub>, <i>a<sub>t</sub></i>, <i>z<sub>t</sub></i>, <i>r<sub>t</sub></i>) <span class="no">(1.13)</span></p>
+  <p>Three random processes run at once: the world’s states, the agent’s states, and the policy’s parameters. Supervised learning has only the last of them, since its data do not react to what the learner does. Figure 1.1 adds pieces an agent may own. It can keep past experience in a replay buffer, learn a model of the world, and compute the reward itself by comparing its state with an internal goal <i>g</i>.</p>
+  <p>The model asks little of the world. Any process becomes Markov if its state is allowed to contain the whole past, so assuming a Markov world state costs nothing in principle. In the same way the agent could store the full history <i>h<sub>t</sub></i> = (<i>o</i><sub>1:<i>t</i></sub>, <i>a</i><sub>1:<i>t</i>−1</sub>) as its state. That grows without bound, so practical agents compress it.</p>
+  <div class="note book">
+    <span class="tag">Figure 1.2 · p. 16</span>
+    <p>The printed figure has no arrow from <i>a<sub>t</sub></i> into <i>P</i>, though (1.11) predicts with <i>P</i>(<i>z<sub>t</sub></i>, <i>a<sub>t</sub></i>). Scene 1 draws it. The caption also writes the update as <i>U</i>(<i>z<sub>t</sub></i>, <i>a<sub>t</sub></i>, <i>e</i><sub><i>t</i>+1</sub>) where (1.12) has <i>U</i>(<i>P</i>(<i>z<sub>t</sub></i>, <i>a<sub>t</sub></i>), <i>e</i><sub><i>t</i>+1</sub>): same information, different <i>U</i>.</p>
+  </div>
+
+  <h3>1.1.1 Maximum expected utility</h3>
+  <p>The agent wants the policy with the largest expected sum of rewards. For a start state <i>s</i><sub>0</sub> that sum is the <b>value function</b> of the policy, and the optimal policy maximises it on average over start states:</p>
+  <p class="eq parts"><span><span class="k-val"><i>V</i><sub>π</sub>(<i>s</i><sub>0</sub>)</span> = E<sub>π</sub>[∑<sub><i>t</i></sub> <span class="k-rew"><i>R</i>(<i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>)</span> | <i>s</i><sub>0</sub>],</span> <span><span class="k-pol">π*</span> = argmax<sub>π</sub> E<sub><i>p</i><sub>0</sub>(<i>s</i><sub>0</sub>)</sub>[<i>V</i><sub>π</sub>(<i>s</i><sub>0</sub>)]</span> <span><span class="no">(1.1), (1.5)</span></span></p>
+  <figure id="s-meu" class="wide"><figcaption><b>Scene 2</b>Two decisions, priced from the last one back</figcaption></figure>
+  <p>The expectation runs over everything random along the way: the policy’s own draws and the world’s. Equations (1.2) to (1.4) write that distribution out as a product, one policy factor and one environment factor per step. Measuring a policy by how far it falls short of a reference policy gives the <b>regret</b>, which <a href="ch07a.html">Chapter 7</a> takes up.</p>
+
+  <h3>1.1.2 Episodic and continual tasks, and the discount factor</h3>
+  <p>In an <b>episodic</b> task the interaction ends when a <b>terminal</b> (absorbing) state is reached, one that leads only to itself with reward 0. The length <i>T</i> is usually random, like the length of a chat. If <i>T</i> is fixed and known we have a <b>finite horizon</b> problem. A <b>continual</b> task may go on for ever, and then the sum of rewards is replaced by the average reward per step, or kept finite by discounting. The <b>return</b> from time <i>t</i> is</p>
+  <p class="eq"><span class="k-rew"><i>G<sub>t</sub></i></span> = <i>r<sub>t</sub></i> + γ <i>r</i><sub><i>t</i>+1</sub> + γ<sup>2</sup> <i>r</i><sub><i>t</i>+2</sub> + … + γ<sup><i>T</i>−<i>t</i>−1</sup> <i>r</i><sub><i>T</i>−1</sub> = <i>r<sub>t</sub></i> + γ <i>G</i><sub><i>t</i>+1</sub></p>
+  <p class="eq"><span class="k-val"><i>V</i><sub>π</sub>(<i>s</i>)</span> = E<sub>π</sub>[<i>G<sub>t</sub></i> | <i>s<sub>t</sub></i> = <i>s</i>] <span class="no">(1.6) to (1.9)</span></p>
+  <p>The return is random. The value is its mean. The discount factor γ lies between 0 and 1. (The sum in (1.1) runs to <i>t</i> = <i>T</i> and the one in (1.6) to <i>T</i> − 1. We use <i>r</i><sub>0</sub>, …, <i>r</i><sub><i>T</i>−1</sub> throughout, with <i>G<sub>t</sub></i> = 0 from <i>T</i> on.)</p>
+  <figure id="s-return" class="wide"><figcaption><b>Scene 3</b>The return, computed backwards in one pass</figcaption></figure>
+  <p>The survey gives γ two jobs. It keeps an infinite sum finite, provided γ &lt; 1 and the rewards are bounded. It also prefers early rewards: with γ = 0.99, a reward of 1 reached in 15 steps counts 0.99<sup>15</sup> = 0.86 and in 17 steps 0.84. There is a third way to look at it, and it is the most useful for choosing a value.</p>
+  <figure id="s-survive" class="wide"><figcaption><b>Scene 4</b>Discounting is the same as a chance of ending</figcaption></figure>
+  <figure id="w-gamma" class="widget wide"><figcaption><b>Explore</b>A small reward soon, or a larger one later</figcaption></figure>
+  <p>At γ = 0 the agent is <b>myopic</b> and sees only the current reward. In a finite horizon problem the end is known, so γ = 1 is allowed.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch01_examples.py</code> · the MDP of Figure 1.3, the loop, and the returns</p>
+  <pre class="listing" data-lang="py" data-src="code/ch01_examples.py#mdp"># Figure 1.3: P[s, a, s2] = p(s2 | s, a) and R[s, a, s2] = expected reward of that transition.
+P = np.zeros((3, 2, 3))
+R = np.zeros((3, 2, 3))
+P[0, 0] = [0.5, 0.0, 0.5]
+P[0, 1] = [0.0, 0.0, 1.0]
+P[1, 0] = [0.7, 0.1, 0.2]
+P[1, 1] = [0.0, 0.95, 0.05]
+P[2, 0] = [0.4, 0.0, 0.6]
+P[2, 1] = [0.3, 0.3, 0.4]
+R[1, 0, 0] = 5.0
+R[2, 1, 0] = -1.0
+
+
+def rollout(policy, start, steps, rng):
+    """Let an agent and the MDP take turns. Returns the transitions (s, a, r, s2)."""
+    s, out = start, []
+    for _ in range(steps):
+        a = rng.choice(2, p=policy[s])        # agent: a ~ pi(. | s)
+        s2 = rng.choice(3, p=P[s, a])         # environment: s2 ~ p(. | s, a)
+        out.append((s, a, R[s, a, s2], s2))
+        s = s2
+    return out
+
+
+def returns(rewards, gamma):
+    """G_t for every t, computed backwards with G_t = r_t + gamma * G_{t+1}."""
+    G, out = 0.0, []
+    for r in reversed(rewards):
+        G = r + gamma * G
+        out.append(G)
+    return out[::-1]</pre>
+  <p>These are the pieces of every RL program: something that steps the world, a policy that is sampled, and a backward pass over rewards. The difficulty in real code is at the boundaries. A returned “next state” may belong to a new episode, or the episode may have been cut by a time limit without having ended. <a href="#sc4">Self-check 4</a> shows what one missed boundary costs.</p>
+</section>
+
+<!-- ============================================================ 1.2 -->
+<section id="s12">
+  <h2><span class="sec">1.2 · pp. 17–22</span>Canonical models</h2>
+
+  <h3>1.2.1 Partially observed MDPs</h3>
+  <p>The loop of Scene 1 is a <b>partially observable Markov decision process</b>, POMDP for short. It is given by a transition distribution <span class="k-model"><i>p</i>(<i>w</i><sub><i>t</i>+1</sub> | <i>w<sub>t</sub></i>, <i>a<sub>t</sub></i>)</span> and an observation distribution <span class="k-state"><i>p</i>(<i>o</i><sub><i>t</i>+1</sub> | <i>w</i><sub><i>t</i>+1</sub>)</span>, equations (1.14) and (1.15). The world state is Markov. The observations are not: what comes next can depend on all that was seen before.</p>
+  <p>If both distributions are known, the best agent state is the <b>belief state</b> <i>b<sub>t</sub></i> = <i>p</i>(<i>w<sub>t</sub></i> | <i>h<sub>t</sub></i>), the probability of each world state given the history. It is a sufficient statistic: an optimal policy needs nothing else from the past. Bayes’ rule updates it in two moves.</p>
+  <figure id="s-belief" class="wide"><figcaption><b>Scene 5</b>A robot that cannot tell three doors apart</figcaption></figure>
+  <p class="listing-cap"><b>Code</b><code>code/ch01_examples.py</code> · the two moves and the corridor</p>
+  <pre class="listing" data-lang="py" data-src="code/ch01_examples.py#belief">def predict(belief, T_a):
+    """P in (1.11): push the belief through the dynamics of the action taken. T_a[w, w2] = p(w2 | w, a)."""
+    return belief @ T_a
+
+
+def update(predicted, likelihood):
+    """U in (1.11): weigh each world state by p(o | w), then normalise (Bayes' rule)."""
+    joint = predicted * likelihood
+    return joint / joint.sum()
+
+
+CELLS = 6
+DOOR = np.array([0, 1, 1, 0, 0, 1], bool)     # three cells look alike: perceptual aliasing
+P_DOOR = np.where(DOOR, 0.9, 0.1)             # p(o = door | w); the sensor errs one time in ten
+RIGHT = np.zeros((CELLS, CELLS))              # the action "right" succeeds with probability 0.8
+for w in range(CELLS):
+    RIGHT[w, min(w + 1, CELLS - 1)] += 0.8
+    RIGHT[w, w] += 0.2</pre>
+  <p>With six cells this is arithmetic. With a world state made of many variables the belief has one number for every combination, and an optimal policy is a function on the space of all beliefs. The survey calls the exact solution wildly intractable. Section 1.3.4 lists what people do in its place. For more on planning with beliefs see Kochenderfer’s companion.</p>
+  <div class="note book">
+    <span class="tag">Equations (1.3), (1.4), (1.16) · pp. 13 and 17</span>
+    <p>Equation (1.16) predicts the next observation from <i>p</i>(<i>w</i><sub><i>t</i>+1</sub> | <i>a</i><sub>1:<i>t</i></sub>), a distribution that ignores everything observed so far. It should be <i>p</i>(<i>w</i><sub><i>t</i>+1</sub> | <i>o</i><sub>1:<i>t</i></sub>, <i>a</i><sub>1:<i>t</i></sub>), the predicted belief. In the corridor, after one door and one move to the right, the chance of a second door is 0.671. Enumerating all paths gives that number and so does the belief. The formula as printed gives 0.607, the chance for a robot that never looked.</p>
+    <p>In (1.3) and (1.4) the conditioning on past actions should also start with <i>a</i><sub>0</sub>, the action (1.2) begins with: <i>p</i><sub>env</sub>(<i>o</i><sub>2</sub> | <i>a</i><sub>0:1</sub>, <i>o</i><sub>1</sub>).</p>
+  </div>
+
+  <h3>1.2.2 Markov decision processes</h3>
+  <p>An <b>MDP</b> is the case where the state is seen, <i>w<sub>t</sub></i> = <i>o<sub>t</sub></i> = <i>s<sub>t</sub></i>. It is specified by the transition distribution <span class="k-model"><i>p<sub>S</sub></i>(<i>s</i>′ | <i>s</i>, <i>a</i>)</span> and a reward signal sent by the environment. Averaging out the randomness of the reward, and then of the next state, gives</p>
+  <p class="eq"><span class="k-rew"><i>R</i>(<i>s</i>, <i>a</i>)</span> = ∑<sub><i>s</i>′</sub> <span class="k-model"><i>p<sub>S</sub></i>(<i>s</i>′ | <i>s</i>, <i>a</i>)</span> <i>R</i>(<i>s</i>, <i>a</i>, <i>s</i>′) <span class="no">(1.20)</span></p>
+  <p class="eq parts"><span><i>p</i>(τ) = <i>p</i><sub>0</sub>(<i>s</i><sub>0</sub>)</span> <span>∏<sub><i>t</i>=0</sub><sup><i>T</i>−1</sup> <span class="k-pol">π(<i>a<sub>t</sub></i> | <i>s<sub>t</sub></i>)</span></span> <span><i>p<sub>S</sub></i>(<i>s</i><sub><i>t</i>+1</sub> | <i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>)</span> <span><i>p<sub>R</sub></i>(<i>r<sub>t</sub></i> | <i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>, <i>s</i><sub><i>t</i>+1</sub>)</span> <span><span class="no">(1.21)</span></span></p>
+  <p>The tuple (<i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>, <i>r<sub>t</sub></i>, <i>s</i><sub><i>t</i>+1</sub>) is a <b>transition</b> and τ is a <b>trajectory</b>. When states and actions are finite the functions are tables, a <b>tabular representation</b>, and the whole MDP can be drawn.</p>
+  <figure id="s-mdp" class="wide"><figcaption><b>Scene 6</b>The three-state MDP of Figure 1.3</figcaption></figure>
+  <p>Control theory studies the same object under other names: the environment is the plant, the agent the controller, states are <b>x</b>, actions <b>u</b>, and a cost to minimise replaces the reward. If the model is known and small, dynamic programming solves it (<a href="ch02a.html">Section 2.2</a>). RL is for the case where the model is unknown or the tables would not fit.</p>
+  <div class="note book">
+    <span class="tag">Two conditioning slips · pp. 18 and 19</span>
+    <p>The caption of Figure 1.3 writes <i>p</i>(<i>s</i>′ = <i>s</i><sub>0</sub> | <i>a</i> = <i>a</i><sub>0</sub>, <i>s</i>′ = <i>s</i><sub>1</sub>) = 0.7. The second <i>s</i>′ should be <i>s</i>, the state the action is taken in. In Section 1.2.3 the sparse goal reward is printed as <i>R</i>(<i>s</i>, <i>a</i> | <i>s</i>) = 𝕀(<i>s</i> = <i>g</i>), and it should be conditioned on the goal, <i>R</i>(<i>s</i>, <i>a</i> | <i>g</i>).</p>
+  </div>
+
+  <h3>1.2.3 to 1.2.5 Goals, contexts and bandits</h3>
+  <p>The other standard problems come from adding or removing arrows in one graph.</p>
+  <figure id="s-models" class="wide"><figcaption><b>Scene 7</b>Seven problem classes on one graph</figcaption></figure>
+  <p>A policy π(<i>a</i> | <i>s</i>, <i>g</i>) that takes the goal as an input is a <b>universal policy</b>. Its reward can be sparse, 1 when <i>s</i> = <i>g</i> and 0 otherwise, or dense, a similarity between an embedding of the state and one of the goal. With an image as state and a sentence as goal the survey uses the cosine</p>
+  <p class="eq">sim(<i>s</i>, <i>g</i>) = <span class="fr"><span>ϕ(<i>s</i>)<sup>T</sup> ψ(<i>g</i>)</span><span>||ϕ(<i>s</i>)|| ||ψ(<i>g</i>)||</span></span> <span class="no">(1.22)</span></p>
+  <p>In a contextual MDP the hidden parameter forces the agent to generalise across environments. This differs from generalising across the states of one environment, and an agent can be good at one and poor at the other. Because the hidden thing is the model itself, the problem has been called an <b>epistemic POMDP</b>. Contextual bandits model advertising, where the context is the page, the action is the advert, and the mean reward is the click-through rate. They also model clinical trials, with a patient’s features as context and a treatment as action.</p>
+
+  <h3>1.2.6 Belief-state MDPs</h3>
+  <p>In a bandit the world never changes and yet the agent has something to plan about: what it knows. Let <i>b<sub>t</sub></i> = <i>p</i>(<b>w</b> | <i>h<sub>t</sub></i>) be the posterior over the unknown parameters <b>w</b> of the reward. Given the last action and reward, Bayes’ rule fixes the next belief, equation (1.23), and the predicted reward is an average over the belief, equation (1.24). So <i>b<sub>t</sub></i> is the state of an ordinary MDP. An optimal policy of that MDP explores exactly as much as is worthwhile.</p>
+  <p>For rewards of 0 and 1 with a Beta prior on each arm’s success rate the update counts what arm <i>a</i> has paid:</p>
+  <p class="eq parts"><span>μ<sub><i>a</i></sub> | data ~ Beta(α<sub>0</sub><sup><i>a</i></sup> + successes,</span> <span>β<sub>0</sub><sup><i>a</i></sup> + failures)</span> <span><span class="no">(1.26), corrected</span></span></p>
+  <figure id="s-beta" class="wide"><figcaption><b>Scene 8</b>Two arms, two pulls, and the price of not knowing (Figure 1.4)</figcaption></figure>
+  <div class="note book">
+    <span class="tag">Equation (1.26) · p. 20</span>
+    <p>The printed posterior is Beta(α<sub>0</sub> + <i>N</i><sup>0</sup>, β<sub>0</sub> + <i>N</i><sup>1</sup>), where <i>N<sup>r</sup></i> counts how often arm <i>a</i> paid <i>r</i>. The two counts are swapped. The first parameter of a Beta distribution for a success rate collects successes. As printed, one success on a uniform prior would lower the mean from 1/2 to 1/3. Figure 1.4 on the next page has it right: after a success the curve rises to the right.</p>
+  </div>
+  <p>Other reward models change only how the posterior is computed. It is exact for Gaussian rewards and for a <b>linear regression bandit</b>, approximate for a <b>logistic regression bandit</b>, and hard for a <b>neural bandit</b>, where it is inference in a Bayesian neural network. The same idea covers unknown transition probabilities of an MDP. Solving the belief MDP exactly is rarely possible, and Thompson sampling and upper confidence bounds are the practical substitutes (<a href="ch07a.html">Section 7.2</a>).</p>
+
+  <h3>1.2.7 Optimisation as a decision problem</h3>
+  <p>Finding the maximum of a fixed unknown function <i>R</i> fits the same frame. The action is where to evaluate, the observation is the value there, and the world does not react. What differs between fields is the score and what a query returns.</p>
+  <figure id="s-query" class="wide"><figcaption><b>Scene 9</b>One unknown function, four ways to query it</figcaption></figure>
+  <div class="tablewrap"><table class="data prose">
+    <thead><tr><th>Problem</th><th>Action</th><th>A query returns</th><th>What is scored</th></tr></thead>
+    <tbody>
+      <tr><td>Bandit</td><td>one of <i>K</i> arms</td><td>a noisy reward</td><td>the sum of rewards, or the cumulative regret</td></tr>
+      <tr><td>Best-arm identification (1.28)</td><td>one of <i>K</i> arms, <i>T</i> trials</td><td>a noisy reward</td><td>only the arm named at the end by the terminal policy, that is the simple regret</td></tr>
+      <tr><td>Bayesian optimisation (1.29)</td><td>any point <b>w</b></td><td>the value <i>R</i>(<b>w</b>)</td><td>the best point found, in few queries</td></tr>
+      <tr><td>Active learning</td><td>any point <b>w</b></td><td>the value <i>R</i>(<b>w</b>)</td><td>knowledge of the whole function</td></tr>
+      <tr><td>Gradient ascent, SGD</td><td>a step size α<sub><i>t</i></sub> along the gradient</td><td>the value and the gradient at <b>w</b><sub><i>t</i></sub></td><td>the final <b>w</b><sub><i>T</i></sub></td></tr>
+    </tbody>
+  </table></div>
+  <p>Seen this way a learning-rate schedule is a policy, normally designed by hand, whose state is the current point plus quantities such as Adam’s two moments.</p>
+</section>
+
+<!-- ============================================================ 1.3 -->
+<section id="s13">
+  <h2><span class="sec">1.3 · pp. 22–30</span>Reinforcement learning, a high-level summary</h2>
+  <p>RL computes good policies when the model of the environment is not given. The survey sorts methods by three questions. What is learned: a value function, a policy, a model, or a mix? How is it represented: a table, or a function approximator (<b>deep RL</b> when that is a deep network)? And who chooses the actions: the current policy (<b>on-policy</b>), or anyone, human demonstrators included (<b>off-policy</b>)?</p>
+  <figure id="s-families" class="wide"><figcaption><b>Scene 10</b>One transition, three learners</figcaption></figure>
+  <div class="tablewrap"><table class="data prose">
+    <thead><tr><th>Approach (Table 1.1)</th><th>Method</th><th>Learns</th><th>On or off policy</th><th>Where</th></tr></thead>
+    <tbody>
+      <tr><td>Value-based</td><td>SARSA</td><td><i>Q</i>(<i>s</i>, <i>a</i>)</td><td>on</td><td><a href="ch02b.html">2.4</a></td></tr>
+      <tr><td>Value-based</td><td>Q-learning</td><td><i>Q</i>(<i>s</i>, <i>a</i>)</td><td>off</td><td><a href="ch02b.html">2.5</a></td></tr>
+      <tr><td>Policy-based</td><td>REINFORCE</td><td>π(<i>a</i> | <i>s</i>)</td><td>on</td><td><a href="ch03a.html">3.1.3</a></td></tr>
+      <tr><td>Policy-based</td><td>A2C</td><td>π(<i>a</i> | <i>s</i>), <i>V</i>(<i>s</i>)</td><td>on</td><td><a href="ch03a.html">3.2.1</a></td></tr>
+      <tr><td>Policy-based</td><td>TRPO, PPO</td><td>π(<i>a</i> | <i>s</i>), Adv(<i>s</i>, <i>a</i>)</td><td>on</td><td><a href="ch03b.html">3.3.3</a></td></tr>
+      <tr><td>Policy-based</td><td>DDPG</td><td><i>a</i> = π(<i>s</i>), <i>Q</i>(<i>s</i>, <i>a</i>)</td><td>off</td><td><a href="ch03a.html">3.2.6.2</a></td></tr>
+      <tr><td>Policy-based</td><td>Soft actor-critic</td><td>π(<i>a</i> | <i>s</i>), <i>Q</i>(<i>s</i>, <i>a</i>)</td><td>off</td><td><a href="ch03c.html">3.6.8</a></td></tr>
+      <tr><td>Model-based</td><td>MBRL</td><td><i>p</i>(<i>s</i>′ | <i>s</i>, <i>a</i>)</td><td>off</td><td><a href="ch04a.html">4</a></td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>1.3.1 Value-based RL</h3>
+  <p>The optimal value function satisfies <b>Bellman’s equation</b>: the value of a state is the best available sum of reward now and discounted value next.</p>
+  <p class="eq"><span class="k-val"><i>V</i>*(<i>s</i>)</span> = max<sub><i>a</i></sub> { <i>R</i>(<i>s</i>, <i>a</i>) + γ E<sub><i>p<sub>S</sub></i>(<i>s</i>′|<i>s</i>,<i>a</i>)</sub>[<i>V</i>*(<i>s</i>′)] } <span class="no">(1.31)</span></p>
+  <p>Replace the expectation by one sampled next state, and move the estimate a fraction η toward the result. That is <b>temporal difference</b> learning, and the bracket is the <span class="k-adv">TD error</span>:</p>
+  <p class="eq"><i>V</i>(<i>s</i>) ← <i>V</i>(<i>s</i>) + η <span class="k-adv">[<i>r</i> + γ <i>V</i>(<i>s</i>′) − <i>V</i>(<i>s</i>)]</span> <span class="no">(1.32)</span></p>
+  <p>A table of <i>V</i> alone does not say how to act, because comparing actions needs to know where each one leads. The <b>Q function</b> <i>Q</i><sub>π</sub>(<i>s</i>, <i>a</i>), the expected return after taking <i>a</i> in <i>s</i> and following π from then on, repairs that: the action is argmax<sub><i>a</i></sub> <i>Q</i>(<i>s</i>, <i>a</i>). Its sampled Bellman update is <b>Q-learning</b>:</p>
+  <p class="eq parts"><span><i>Q</i>(<i>s</i>, <i>a</i>) ← <i>Q</i>(<i>s</i>, <i>a</i>)</span> <span>+ η <span class="k-adv">[<i>r</i> + γ max<sub><i>a</i>′</sub> <i>Q</i>(<i>s</i>′, <i>a</i>′) − <i>Q</i>(<i>s</i>, <i>a</i>)]</span></span> <span><span class="no">(1.35), corrected</span></span></p>
+  <div class="note book">
+    <span class="tag">Equation (1.35) · p. 24</span>
+    <p>The printed update is <i>Q</i>(<i>s</i>, <i>a</i>) ← <i>r</i> + γ max <i>Q</i>(<i>s</i>′, <i>a</i>′) − <i>Q</i>(<i>s</i>, <i>a</i>). It overwrites <i>Q</i> with the TD error: the leading <i>Q</i>(<i>s</i>, <i>a</i>) and the step size η of (1.32) are missing. Take one state that returns to itself with reward 1 and γ = 0.9, whose true value is 1/(1 − 0.9) = 10. The corrected update settles at 10. The printed one settles at 1/1.1 = 0.909.</p>
+  </div>
+  <p class="listing-cap"><b>Code</b><code>code/ch01_examples.py</code> · exact answers when the model is known, used here to grade learners</p>
+  <pre class="listing" data-lang="py" data-src="code/ch01_examples.py#solve">def optimal_q(P, R, gamma, tol=1e-12):
+    """Bellman's equation (1.34) used as an update, for a known model."""
+    r_sa = (P * R).sum(axis=2)                # (1.20): average the reward over the next state
+    Q = np.zeros(r_sa.shape)
+    while True:
+        new = r_sa + gamma * P @ Q.max(axis=1)
+        if np.abs(new - Q).max() &lt; tol:
+            return new
+        Q = new
+
+
+def policy_value(P, R, policy, gamma):
+    """V_pi exactly: solve the linear system V = r_pi + gamma * P_pi V."""
+    P_pi = np.einsum('sa,sat-&gt;st', policy, P)
+    r_pi = np.einsum('sa,sat,sat-&gt;s', policy, P, R)
+    return np.linalg.solve(np.eye(len(P)) - gamma * P_pi, r_pi)</pre>
+
+  <h3>1.3.2 Policy-based RL</h3>
+  <p>Policy search maximises <i>J</i>(π<sub>θ</sub>) = E[<i>V</i><sub>π<sub>θ</sub></sub>(<i>s</i><sub>0</sub>)] directly over the parameters θ, by stochastic gradient ascent when <i>J</i> is differentiable. The survey lists the trade. Policy gradients provably converge to a local optimum for many common policy classes, while Q-learning with function approximation may diverge. They also need no maximum over actions, which suits continuous actions. Against them, the gradient estimate can have very high variance. Subtracting a learned value <i>V</i><sub><b>w</b></sub>(<i>s</i>) from the return reduces it, and that gives the <b>actor-critic</b> methods: the policy is the actor and the value function the critic.</p>
+
+  <h3>1.3.3 Model-based RL</h3>
+  <p>Methods that learn no model can be <b>sample inefficient</b>: they need many interactions, and real interactions may be slow or costly. Model-based RL first estimates <i>p<sub>S</sub></i>(<i>s</i>′ | <i>s</i>, <i>a</i>) and <i>R</i>(<i>s</i>, <i>a</i>), then plans in the estimate. In practice learning and planning alternate, so that the current policy decides which data to collect next.</p>
+  <p>How large is the difference? We ran one simple learner of each kind on the MDP of Figure 1.3 and computed the exact value of what it had learned.</p>
+  <figure id="w-families" class="widget wide"><figcaption><b>Measured</b>Value of the learned policy, mean of 200 seeds</figcaption></figure>
+  <div class="note box">
+    <span class="tag">Measured · Figure 1.3 MDP, γ = 0.9, 200 seeds</span>
+    <p>The optimum is 3.79. After 100 transitions the model-based learner’s policy is worth 3.68 on average (standard error 0.05), Q-learning’s 2.25 (0.12), and REINFORCE’s 1.78 (0.06). The first two saw the same random transitions, so they can be compared run by run: the paired difference is 1.43 (0.12). From 200 transitions on, all 200 model-based runs had the optimal policy. At 3,000 transitions 92.5 percent of the Q-learning runs had it.</p>
+    <p>Read this with its limits. The MDP has 18 transition probabilities, so a table of counts fits it well. Large problems offer no such table, and a wrong model misleads the planner (<a href="ch04b.html">Chapter 4</a>). For Q-learning and REINFORCE we tried five step sizes each and show the one with the best average over the marks in the chart, 0.1 and 0.3. Another criterion picks another step: Q-learning with 0.02 learns more slowly, yet it has reached the optimum by 1,000 transitions and at 3,000 is worth 3.79 against the 3.61 shown. REINFORCE uses episodes of 50 steps, no baseline, and data from its own policy.</p>
+    <p>The model-based learner and Q-learning are graded by their greedy policy, REINFORCE by the stochastic policy it samples from. Graded by its more likely action instead, REINFORCE is worth 1.47 (0.13) at 100 transitions and 3.06 (0.08) at 3,000 (1.78 and 3.08 in the chart), and the order of the three is the same at every mark.</p>
+  </div>
+
+  <h3>1.3.4 State uncertainty: acting on partial observations</h3>
+  <p>If the observation is not the state, a policy <i>a<sub>t</sub></i> = π(<i>o<sub>t</sub></i>) can be far from optimal, and the right input is the history.</p>
+  <figure id="s-memory" class="wide"><figcaption><b>Scene 11</b>How much of the past must the agent keep?</figcaption></figure>
+  <p>The survey lists three ways out. With a known world model, compute the belief state and plan with it, which is optimal and expensive. Keep the last <i>k</i> observations and pretend that this is a state (<b>frame stacking</b> when they are images). Or let a recurrent network carry a state of its own. The recurrent policy is widely used. According to the survey it does not usually plan to gather information, since it has no explicit measure of what it does not know, though meta-learning can bring such behaviour out. A fourth idea drops hidden states altogether: a <b>predictive state representation</b> learns to predict future observations directly from the history.</p>
+
+  <h3>1.3.5 Model uncertainty: exploring and exploiting</h3>
+  <p>An agent that always takes the action with the best current estimate, the <b>greedy</b> policy (1.37), never finds out that another estimate was wrong. Two simple repairs:</p>
+  <p class="eq parts"><span><span class="k-act">ϵ-greedy</span>: best action with probability 1 − ϵ,</span> <span>else a random one</span></p>
+  <p class="eq"><span class="k-pol">Boltzmann</span>: π<sub>τ</sub>(<i>a</i> | <i>s</i>) = <span class="fr"><span>exp(<i>R̂<sub>t</sub></i>(<i>s</i>, <i>a</i>)/τ)</span><span>∑<sub><i>a</i>′</sub> exp(<i>R̂<sub>t</sub></i>(<i>s</i>, <i>a</i>′)/τ)</span></span> <span class="no">(1.38)</span></p>
+  <figure id="s-explore" class="wide"><figcaption><b>Scene 12</b>Table 1.2 as a picture</figcaption></figure>
+  <figure id="w-policy" class="widget wide"><figcaption><b>Explore</b>Three actions under both rules</figcaption></figure>
+  <p class="listing-cap"><b>Code</b><code>code/ch01_examples.py</code> · both rules</p>
+  <pre class="listing" data-lang="py" data-src="code/ch01_examples.py#explore">def epsilon_greedy(estimates, eps):
+    """With probability 1 - eps the best estimate, otherwise any action, the best one included."""
+    p = np.full(len(estimates), eps / len(estimates))
+    p[np.argmax(estimates)] += 1 - eps
+    return p
+
+
+def boltzmann(estimates, tau):
+    """Equation (1.38). Subtracting the maximum first keeps exp() from overflowing."""
+    z = (np.asarray(estimates, float) - np.max(estimates)) / tau
+    p = np.exp(z)
+    return p / p.sum()</pre>
+  <div class="note book">
+    <span class="tag">Table 1.2 · p. 26</span>
+    <p>The column heads read π(<i>a</i> | <i>s</i><sub>1</sub>) and π(<i>a</i> | <i>s</i><sub>2</sub>). Each row is one state and the columns are its two actions, so they should read π(<i>a</i><sub>1</sub> | <i>s</i>) and π(<i>a</i><sub>2</sub> | <i>s</i>). In the fourth row the Boltzmann probability is 1/(1 + <i>e</i><sup>−0.1</sup>) = 0.52498, which rounds to 0.52. The table prints 0.53 beside 0.48, and those add to 1.01.</p>
+  </div>
+  <p>A constant ϵ keeps exploring for ever, at a cost, even when everything is known. Letting ϵ fall to zero over time fixes that. A second weakness shows when the reward is far away.</p>
+  <figure id="s-dither" class="wide"><figcaption><b>Scene 13</b>Random steps against repeated random actions</figcaption></figure>
+
+  <h3>1.3.6 Reward functions</h3>
+  <p><b>The reward hypothesis</b> says that all we mean by goals and purposes can be thought of as maximising the expected sum of one scalar signal. Whether it holds depends on what counts as a goal. The survey points to work that makes the question precise as preferences over trajectories.</p>
+  <p><b>Rewards may need a history.</b> Most methods assume a Markovian reward <i>R</i>(<i>s</i>, <i>a</i>) or <i>R</i>(<i>s</i>, <i>a</i>, <i>s</i>′). “Shear the sheep to obtain wool” in Minecraft cannot be judged from one frame. The MineDojo project trained a reward model, MineCLIP, that scores the last <i>K</i> = 16 frames against the text of the goal.</p>
+  <p><b>Reward hacking.</b> An agent maximises the reward that was written, which may differ from what was wanted. The standard fable is the optimal paperclip maker that turns the world into a factory. <b>Sparse rewards</b> are the opposite trouble: a correct reward that is zero almost everywhere gives a learner nothing to follow, as in Scene 13. <b>Reward shaping</b> adds hints <i>r</i>′ = <i>r</i> + <i>F</i>, and careless hints lead straight back to hacking.</p>
+  <figure id="s-shaping" class="wide"><figcaption><b>Scene 14</b>A bonus that can be farmed, and one that cannot</figcaption></figure>
+  <p>The safe form is a difference of a <b>potential</b> Φ over states:</p>
+  <p class="eq parts"><span><span class="k-off"><i>F</i>(<i>s</i>, <i>a</i>, <i>s</i>′) = γ Φ(<i>s</i>′) − Φ(<i>s</i>)</span></span> <span>⇒&nbsp; ∑<sub><i>t</i>=0</sub><sup><i>T</i>−1</sup> γ<sup><i>t</i></sup> <i>F<sub>t</sub></i> = γ<sup><i>T</i></sup> Φ(<i>s<sub>T</sub></i>) − Φ(<i>s</i><sub>0</sub>)</span> <span><span class="no">(1.39)</span></span></p>
+  <p>All the middle terms cancel. The first term on the right vanishes in an endless task when γ &lt; 1 and Φ is bounded, and in an episodic task when Φ is 0 at every terminal state. Then the shaped return is the original one minus Φ(<i>s</i><sub>0</sub>), which no action can change. In the tabular case shaping with Φ is the same as starting the value table at Φ. We ran Q-learning both ways on one stream of 2,000 transitions, and the two tables differed by Φ to within 4 · 10<sup>−15</sup> throughout. Down-weighting or up-weighting the shaping term by a learned factor <i>z</i><sub>ϕ</sub>(<i>s</i>, <i>a</i>), equation (1.40), is one published extension.</p>
+  <div class="note book">
+    <span class="tag">Potential-based advice · p. 28</span>
+    <p>For a potential over pairs, <i>F</i> = γ Φ(<i>s</i>′, <i>a</i>′) − Φ(<i>s</i>, <i>a</i>), the survey says it “is also valid”. One condition is missing. The shift −Φ(<i>s</i>, <i>a</i>) now differs between the actions of a state, so an agent that acts greedily on the shaped <i>Q</i> is misled. It must take argmax<sub><i>a</i></sub> [<i>Q</i>(<i>s</i>, <i>a</i>) + Φ(<i>s</i>, <i>a</i>)]. In 2,000 random MDPs the plain greedy choice on the shaped values of the optimal policy kept all optimal actions in 51, and the corrected choice in all 2,000.</p>
+    <p>The citation is also off. [TMM19] is a paper on constrained policy optimisation. We found this advice rule, with the corrected greedy choice, in Wiewiora, Cottrell and Elkan, <i>Principled Methods for Advising Reinforcement Learning Agents</i> (2003), Section 4.1, where it is called look-ahead advice.</p>
+  </div>
+  <p><b>Intrinsic rewards</b> need no outside signal at all: the agent is rewarded for finding things out. <a href="ch07a.html">Section 7.4</a> covers them.</p>
+
+  <h3>1.3.7 Good practice in experiments</h3>
+  <p>RL has no stable loss that falls as training goes well, and results vary from seed to seed. The survey’s advice is to build on existing libraries (its Table 1.3 lists twelve, among them CleanRL, Stable Baselines 3 and Dopamine), and to report a robust average with its uncertainty.</p>
+  <p>The average it names is the <b>interquartile mean</b>, the mean of the middle half. The survey recommends it for results pooled over environments of different difficulty, such as many Atari games. Such scores first have to be put on one scale, for example as a share of the best possible score. Our scene has one environment and pools over seeds only, so it shows the arithmetic and the error bar, and leaves the mixing of tasks aside.</p>
+  <figure id="s-iqm" class="wide"><figcaption><b>Scene 15</b>What twenty runs can tell you</figcaption></figure>
+  <div class="tablewrap mid"><table class="data">
+    <thead><tr><th>Runs <i>n</i></th><th>True sd of the IQM</th><th>Trimmed sd / √<i>n</i></th><th>Winsorised</th><th>Bootstrap</th><th>Coverage: trimmed</th><th>winsorised</th><th>bootstrap</th></tr></thead>
+    <tbody>
+      <tr><td>10</td><td>0.120</td><td>0.058</td><td>0.110</td><td>0.113</td><td>62.7%</td><td>91.0%</td><td>93.2%</td></tr>
+      <tr><td>20</td><td>0.091</td><td>0.035</td><td>0.088</td><td>0.088</td><td>54.2%</td><td>92.6%</td><td>94.0%</td></tr>
+      <tr><td>50</td><td>0.058</td><td>0.023</td><td>0.058</td><td>0.057</td><td>56.2%</td><td>94.0%</td><td>94.3%</td></tr>
+      <tr><td>100</td><td>0.042</td><td>0.016</td><td>0.042</td><td>0.042</td><td>53.6%</td><td>95.3%</td><td>94.8%</td></tr>
+    </tbody>
+  </table></div>
+  <p class="src">Estimated standard errors are averages over 4,000 draws of <i>n</i> runs from 200,000 (2,000 draws for the bootstrap). Coverage is the share of nominal 95% intervals that contain the IQM of all 200,000 runs, known to about one percentage point. The trimmed interval is ±1.96 standard errors, as a Gaussian approximation has it. The winsorised one is ± the 97.5 percent point of Student’s <i>t</i> with (runs kept − 1) degrees of freedom: 2.57, 2.26, 2.06 and 2.01 for the four rows. With one multiplier for both, the gap at 10 runs is 62.7% against 85.4% (1.96) or 74.0% against 91.0% (2.57), and at 20 runs 54.2% against 89.5% (1.96) or 60.0% against 92.6% (2.26).</p>
+  <div class="note book">
+    <span class="tag">The standard error of a trimmed mean · p. 28</span>
+    <p>The survey’s Gaussian approximation divides the standard deviation of “the (trimmed) data” by √<i>n</i>. That is too small, and more runs do not help: the ratio to the truth stays near 0.4 here. Dividing by the root of the number of runs kept is better and still covers only about 70 percent with ±1.96. The usual formula for a trimmed mean first <b>winsorises</b>: it moves each dropped run to the nearest kept value, takes the standard deviation of all <i>n</i>, and divides by (1 − 2 · 0.25)√<i>n</i>. The bootstrap, which the survey names first, needs no such correction.</p>
+  </div>
+  <p class="listing-cap"><b>Code</b><code>code/ch01_examples.py</code> · IQM, its standard error, and the bootstrap</p>
+  <pre class="listing" data-lang="py" data-src="code/ch01_examples.py#iqm">def iqm(x):
+    """Interquartile mean: sort, drop the lowest and the highest quarter, average the rest."""
+    x = np.sort(x)
+    cut = len(x) // 4
+    return x[cut:len(x) - cut].mean()
+
+
+def iqm_standard_error(x):
+    """Tukey and McLaughlin: winsorise (pull the dropped runs in to the nearest kept one), then rescale."""
+    x = np.sort(x)
+    n, cut = len(x), len(x) // 4
+    w = np.clip(x, x[cut], x[n - cut - 1])
+    return w.std(ddof=1) / ((1 - 2 * cut / n) * np.sqrt(n))
+
+
+def bootstrap_interval(x, rng, draws=2000, level=0.95):
+    """Resample the runs with replacement and take the middle `level` of the recomputed IQMs."""
+    stats = [iqm(rng.choice(x, len(x))) for _ in range(draws)]
+    return np.quantile(stats, [(1 - level) / 2, (1 + level) / 2])</pre>
+  <p>The hard part in practice is deciding what one “run” is. Seeds are the independent units. Evaluation episodes of one trained agent are not, and pooling them makes every interval too narrow.</p>
+</section>
+
+<section id="since">
+  <h2><span class="sec">Since the book · written 22 December 2026</span>What has changed</h2>
+  <p>Version 5 of the survey, from 1 December 2025, is still the newest on arXiv (page opened on 22 December 2026). The definitions of this chapter are settled mathematics, and nothing in them has moved.</p>
+  <p>The advice on experiments has been refined. Burushkina and Thomas, <a href="https://rlj.cs.umass.edu/2026/papers/Paper28.pdf">Confidence Intervals for the Interquartile Mean</a> (Reinforcement Learning Journal, 2026; we read the paper only in part), define the IQM as a property of a distribution, show cases where the percentile bootstrap covers it less often than promised, and derive intervals with guaranteed coverage for bounded scores. Our table shows the mild version of that effect at 10 runs. Tanaka and Mahmood, <a href="https://arxiv.org/abs/2606.06746">Performance Variation in Deep Reinforcement Learning</a> (arXiv, June 2026; we read the abstract), make a separate point: an interval on the mean says how well the average is known, and it does not say how much one run differs from the next. A user who will train the agent once cares about the second.</p>
+</section>
+
+<section id="recap">
+  <h2><span class="sec">Recap</span>What to carry into Chapter 2</h2>
+  <ul>
+    <li>The agent chooses with its own state <i>z<sub>t</sub></i>. Only in an MDP is that the state of the world.</li>
+    <li>The return obeys <i>G<sub>t</sub></i> = <i>r<sub>t</sub></i> + γ <i>G</i><sub><i>t</i>+1</sub>, and the value is its expectation. A discount γ acts like a chance 1 − γ of ending after each step, with a horizon of 1/(1 − γ) steps.</li>
+    <li>With a known POMDP the belief state <i>p</i>(<i>w<sub>t</sub></i> | <i>h<sub>t</sub></i>) summarises the history: predict with the action, then weigh by the observation.</li>
+    <li>MDPs, contextual MDPs and bandits are POMDPs with arrows removed or fixed. In a bandit only the belief moves, and planning over beliefs says when to explore.</li>
+    <li>Value-based methods learn <i>Q</i>, policy-based methods learn π, model-based methods learn <i>p</i>(<i>s</i>′ | <i>s</i>, <i>a</i>). Off-policy learners can reuse anyone’s transitions.</li>
+    <li>A shaping reward γΦ(<i>s</i>′) − Φ(<i>s</i>) leaves the optimal policy alone when Φ is 0 at terminal states, or when the task is endless, γ &lt; 1 and Φ is bounded.</li>
+    <li>Report the IQM over seeds with a bootstrap or a winsorised standard error. The standard deviation of the trimmed runs is too small.</li>
+  </ul>
+</section>
+
+<!-- ============================================================ self-checks -->
+<section id="exercises">
+  <h2><span class="sec">Self-checks</span>Five questions of our own</h2>
+  <p>The survey has no exercises; these are the companion’s own. Pencil and paper are enough for all of them.</p>
+
+  <article class="ex" id="sc1">
+    <h3><span class="num">Self-check 1</span>Discounting as a coin flip<span class="where">Section 1.1.2, p. 15</span></h3>
+    <p class="q">In <a href="#s-survive">Scene 4</a> an episode collects reward <i>r</i><sub>0</sub> for certain and then, before each later step, continues with probability γ. (a) Show that the expected plain total is ∑ γ<sup><i>t</i></sup> <i>r<sub>t</sub></i> for any fixed bounded rewards and γ &lt; 1. (b) What goes wrong at γ = 1? (c) An agent acts every 0.1 s with γ = 0.95. Its controller is upgraded to act every 0.05 s. Which γ keeps its foresight the same in seconds?</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>(a)</b> Let <i>L</i> be the number of rewards collected. The reward at step <i>t</i> is collected exactly when the episode has survived <i>t</i> flips, so the total is ∑<sub><i>t</i></sub> 𝕀(<i>L</i> &gt; <i>t</i>) <i>r<sub>t</sub></i>. Take expectations term by term. This is allowed because the rewards are bounded, |<i>r<sub>t</sub></i>| ≤ <i>M</i>, and ∑ γ<sup><i>t</i></sup> <i>M</i> is finite. The flips are independent, so P(<i>L</i> &gt; <i>t</i>) = γ<sup><i>t</i></sup> and</p>
+      <p class="eq">E[∑<sub><i>t</i>&lt;<i>L</i></sub> <i>r<sub>t</sub></i>] = ∑<sub><i>t</i></sub> P(<i>L</i> &gt; <i>t</i>) <i>r<sub>t</sub></i> = ∑<sub><i>t</i></sub> γ<sup><i>t</i></sup> <i>r<sub>t</sub></i></p>
+      <p>With <i>r<sub>t</sub></i> = 1 this is E[<i>L</i>] = 1/(1 − γ), the horizon. A simulation with rewards 0, 1, 2, 0, 1, 2, … and γ = 0.9 gave a mean total of 9.26 with standard error 0.02, against a discounted sum of 9.30.</p>
+      <p><b>(b)</b> At γ = 1 the coin never stops the episode. If the task has no terminal state of its own the sum may be infinite: with <i>r<sub>t</sub></i> = 1 every policy is worth infinity, and an argmax over policies has nothing to compare. An algorithm that bootstraps, <i>V</i>(<i>s</i>) ← <i>r</i> + <i>V</i>(<i>s</i>′), would raise its estimates for ever. One either keeps γ below 1, or has a guarantee that episodes end, or changes the goal to the average reward per step.</p>
+      <p><b>(c)</b> Two new steps take the time of one old step. The survival probability over 0.1 s must stay 0.95, so γ<sup>2</sup> = 0.95 and γ = 0.9747. The horizon is then 1/(1 − 0.9747) = 39.5 steps, or 1.97 s, close to the old 20 steps or 2 s. Keeping γ = 0.95 would have halved the foresight to 1 s without anyone deciding so. The discount belongs to a step, and it must be changed with the step length.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="sc2">
+    <h3><span class="num">Self-check 2</span>When is a worse arm the better choice?<span class="where">Section 1.2.6, pp. 20–21</span></h3>
+    <p class="q">Two pulls are left. Arm A is known to pay 1 with probability <i>p</i>. Nothing is known about arm B: its success rate has the prior Beta(1, 1). For which <i>p</i> should the first pull go to B? Work it out as in <a href="#s-beta">Scene 8</a>, and compare with the answer when only one pull is left.</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>One pull left.</b> Information has no use any more. B pays 1/2 on average, so choose B only if <i>p</i> &lt; 1/2.</p>
+      <p><b>Two pulls left.</b> Consider the plans in turn. Pulling A teaches nothing. If A is the right choice now, it is still the right choice at the next pull, because the belief has not changed and there is one pull less in which to use information. So starting with A means A twice, worth 2<i>p</i>. (For <i>p</i> &lt; 1/2 one would switch to B for the last pull. That case is covered below, since B is then better at once.)</p>
+      <p>Pulling B first pays 1/2 on average and changes the belief. With probability 1/2 it succeeds, the belief becomes Beta(2, 1) with mean 2/3, and the last pull takes the better of 2/3 and <i>p</i>. With probability 1/2 it fails, the mean drops to 1/3, and the last pull takes the better of 1/3 and <i>p</i>. For <i>p</i> between 1/3 and 2/3 the total is</p>
+      <p class="eq">1/2 + 1/2 · 2/3 + 1/2 · <i>p</i> = 5/6 + <i>p</i>/2</p>
+      <p>B first is better when 5/6 + <i>p</i>/2 &gt; 2<i>p</i>, that is <i>p</i> &lt; 5/9 ≈ 0.556. For <i>p</i> of 2/3 or more, one success on B would not change the mind of anyone, and A is better from the start.</p>
+      <p><b>What it means.</b> Between 0.5 and 0.556 the right first pull goes to the arm with the lower mean. At <i>p</i> = 0.55 the numbers are 1.1083 for B first against 1.1000 for A twice. The gain comes from the freedom to switch: a success is followed up and a failure is walked away from. With more pulls left the lesson can be used more often, and the threshold rises: the same computation gives 0.591 for three pulls and 0.652 for six. A greedy agent, which compares 0.5 with 0.55, never pulls B at all, and so never finds out.</p>
+      <p>For <i>p</i> &lt; 1/2, B has the larger mean and the larger uncertainty, so both reasons point to B.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="sc3">
+    <h3><span class="num">Self-check 3</span>A potential that breaks the task<span class="where">Section 1.3.6.5, p. 28</span></h3>
+    <p class="q">From state <i>s</i> two exits lead to two terminal states. Exit A pays 1 and exit B pays 2. A colleague shapes the reward with a potential, as in <a href="#s-shaping">Scene 14</a>, using γ = 0.9, Φ(<i>s</i>) = 0, Φ(A) = 5 and Φ(B) = 0. The trained agent leaves through A every time. The theorem promised that the optimal policy would not change. What happened, and what is the fix?</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>What the agent sees.</b> The shaping term is <i>F</i> = γΦ(<i>s</i>′) − Φ(<i>s</i>). Exit A now pays 1 + 0.9 · 5 − 0 = 5.5. Exit B pays 2 + 0 − 0 = 2. The agent did its job: under the shaped reward A is better.</p>
+      <p><b>Where the argument fails.</b> Sum the shaping terms along an episode of length <i>T</i>. Each Φ(<i>s<sub>t</sub></i>) with 0 &lt; <i>t</i> &lt; <i>T</i> appears twice, once as γ<sup><i>t</i>−1</sup> · γΦ(<i>s<sub>t</sub></i>) when it is entered and once as −γ<sup><i>t</i></sup>Φ(<i>s<sub>t</sub></i>) when it is left, and the two cancel. The ends remain:</p>
+      <p class="eq">∑<sub><i>t</i>=0</sub><sup><i>T</i>−1</sup> γ<sup><i>t</i></sup> <i>F<sub>t</sub></i> = γ<sup><i>T</i></sup> Φ(<i>s<sub>T</sub></i>) − Φ(<i>s</i><sub>0</sub>)</p>
+      <p>The second term is the same for every policy. The first depends on which terminal state is reached, and here it is 0.9 · 5 = 4.5 for A and 0 for B. The potential of a terminal state is paid on entering and never given back, since nobody leaves a terminal state. It is a plain bonus for ending at A.</p>
+      <p><b>The fix.</b> Set Φ = 0 at every terminal state. The remaining sum is then −Φ(<i>s</i><sub>0</sub>) for every episode, and the original comparison, 1 against 2, returns. Another way to see it: a terminal state is absorbing with reward 0. If we kept simulating it, the agent would receive γΦ(A) − Φ(A) = −0.5 at every further step. Discounted to the moment of arrival, those payments add up to −0.5/(1 − 0.9) = −5. The move into A was paid 0.9 · 5 = 4.5 one step earlier, which is worth 5 at the moment of arrival, so the two cancel. Cutting the episode drops those payments.</p>
+      <p><b>In practice</b> this bug is easy to write: Φ is often a heuristic such as “progress so far”, which is largest exactly at the end. A cut by a time limit is a different matter. The state there is not terminal, and its potential, like its value, should stay in the target.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="sc4">
+    <h3><span class="num">Self-check 4</span>Find the bug<span class="where">Sections 1.1.2 and 1.3.1, pp. 14–15 and 23</span></h3>
+    <p class="q">An episode visits <i>s</i><sub>0</sub>, then <i>s</i><sub>1</sub>, then ends, and pays 1 on the last step. With γ = 0.9 the values should be <i>V</i>(<i>s</i><sub>1</sub>) = 1 and <i>V</i>(<i>s</i><sub>0</sub>) = 0.9, as the backward recursion of <a href="#s-return">Scene 3</a> gives. The code below, which uses the update (1.32), settles somewhere else. Where, exactly, and why? Predict both numbers before running it.</p>
+    <p class="listing-cap"><b>Code</b><code>code/ch01_examples.py</code> · as written</p>
+    <pre class="listing" data-lang="py" data-src="code/ch01_examples.py#chain_as_written">def learn_chain(gamma=0.9, lr=0.1, steps=20000):
+    """TD learning on the episode s0 -&gt; s1 -&gt; end, with reward 1 on the last step.
+    The environment restarts itself: after the end it returns the first state of the next episode."""
+    V = np.zeros(2)
+    s = 0
+    for _ in range(steps):
+        done = s == 1
+        r = 1.0 if done else 0.0
+        s2 = 0 if done else 1
+        V[s] += lr * (r + gamma * V[s2] - V[s])
+        s = s2
+    return V</pre>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>The bug.</b> On the last step the environment has already restarted, so the “next state” it returns is <i>s</i><sub>0</sub> of the following episode. The update adds γ<i>V</i>(<i>s</i><sub>0</sub>) to the final reward, as if the first episode went on into the second. The definition says <i>G<sub>t</sub></i> = 0 from the end of the episode, so nothing may be added there.</p>
+      <p><b>Where it settles.</b> The update stops changing when each value equals its target. The transitions are deterministic, so that gives two equations:</p>
+      <p class="eq"><i>V</i>(<i>s</i><sub>0</sub>) = 0 + 0.9 <i>V</i>(<i>s</i><sub>1</sub>), &nbsp;&nbsp; <i>V</i>(<i>s</i><sub>1</sub>) = 1 + 0.9 <i>V</i>(<i>s</i><sub>0</sub>)</p>
+      <p>Put the first into the second: <i>V</i>(<i>s</i><sub>1</sub>) = 1 + 0.81 <i>V</i>(<i>s</i><sub>1</sub>), so <i>V</i>(<i>s</i><sub>1</sub>) = 1/0.19 = 5.263 and <i>V</i>(<i>s</i><sub>0</sub>) = 0.9 · 5.263 = 4.737. The run gives 5.2632 and 4.7368. These are the correct values of another problem, the endless one in which a reward of 1 arrives every second step.</p>
+      <p><b>The fix</b> is to count the value after the last step as 0:</p>
+      <p class="listing-cap"><b>Code</b><code>code/ch01_examples.py</code> · corrected</p>
+      <pre class="listing" data-lang="py" data-src="code/ch01_examples.py#chain_fixed">def learn_chain_fixed(gamma=0.9, lr=0.1, steps=20000):
+    V = np.zeros(2)
+    s = 0
+    for _ in range(steps):
+        done = s == 1
+        r = 1.0 if done else 0.0
+        s2 = 0 if done else 1
+        after = 0.0 if done else V[s2]      # nothing follows the end
+        V[s] += lr * (r + gamma * after - V[s])
+        s = s2
+    return V</pre>
+      <p>It gives 1.0 and 0.9.</p>
+      <p><b>Why it is hard to notice.</b> Nothing crashes, the loss goes to zero, and the values are finite. In this chain the policy has no choice to get wrong. In a real task the error changes decisions, because ending early now looks attractive or harmless according to the value of a fresh start. A quick test is the one used here: a tiny episode whose values are known. The mask must be 1, however, when an episode is only cut by a time limit. There the future exists and was not simulated, and the target should use the value of the true last state, taken before the restart.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="sc5">
+    <h3><span class="num">Self-check 5</span>Error bars for eight runs<span class="where">Section 1.3.7, p. 28</span></h3>
+    <p class="q">Eight seeds of one agent score 10, 40, 50, 52, 56, 58, 60 and 90. Compute the interquartile mean, the standard error by the survey’s recipe, and the standard error with winsorised runs. A second agent has an IQM of 57 on the same task. Is it better? <a href="#s-iqm">Scene 15</a> shows the same quantities for 20 runs.</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>IQM.</b> A quarter of eight is two, so drop 10 and 40 at the bottom and 60 and 90 at the top. The mean of 50, 52, 56 and 58 is 216/4 = 54. The plain mean is 416/8 = 52.</p>
+      <p><b>The survey’s recipe.</b> The deviations of the four kept runs from 54 are −4, −2, 2 and 4. Their squares add up to 40, so the standard deviation is √(40/3) = 3.65. Divided by √8 that is 1.29.</p>
+      <p><b>Winsorised.</b> Move the dropped runs to the nearest kept value: 50, 50, 50, 52, 56, 58, 58, 58. The mean is 54 again. The squared deviations are 16, 16, 16, 4, 4, 16, 16 and 16, together 104, so the standard deviation is √(104/7) = 3.85. Now divide by (1 − 2 · 1/4)√8 = 1.414, which gives 2.73.</p>
+      <p>The second number is 2.1 times the first. Two things make the difference. Trimmed runs still count as observations that landed far out, and winsorising keeps them at the edge of the kept range, where the first recipe forgets them. And an average of half the runs moves about twice as much for each kept run as an average of all of them, hence the factor 1/2 in the denominator.</p>
+      <p><b>The second agent.</b> The gap is 57 − 54 = 3. By the survey’s recipe that is 2.3 standard errors and looks like a finding. With the winsorised error it is 1.1, before counting the uncertainty of the second agent’s own IQM, which can only make the case weaker. These eight runs do not show that it is better. What would: more seeds, or runs paired by seed and environment, so that shared luck cancels in the differences. With eight runs even the winsorised formula is rough. Four runs are kept, so its 95 percent interval should use Student’s <i>t</i> with 3 degrees of freedom, ±3.18 standard errors or ±8.7, in place of ±1.96. In our table such intervals covered 91 percent at 10 runs, and with ±1.96 only 85.</p>
+    </div></details>
+  </article>
+</section>
+
+<footer class="end">
+  <p>Companion to Chapter 1 of Kevin P. Murphy, <i>Reinforcement Learning: An Overview</i>, arXiv 2412.05265v5 (December 2025), pp. 13–30. The text paraphrases the survey. The delivery tree, corridor, T-maze, unknown function and chain are ours; the three-state MDP, the two-armed bandit and Table 1.2 are the survey’s. Every number comes from <code>checks/ch01_checks.py</code> (log: <code>data/ch01-checks-2026-12-22.txt</code>) or <code>code/ch01_examples.py</code> (log: <code>data/ch01-examples-2026-12-22.txt</code>). See also Sutton and Barto for the tabular methods at leisure and PML 2, Chapter 34 for an earlier treatment of the same models.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch01-data.js"></script>
+<script src="assets/ch01.js"></script>
+<script src="assets/ch01-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

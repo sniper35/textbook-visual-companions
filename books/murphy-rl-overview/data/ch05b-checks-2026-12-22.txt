@@ -1,0 +1,260 @@
+
+== team game: A,A pays 8, one alone on A costs 12, the rest 0; the other agent plays A with x
+  x = 0.000: value of A -12.000, of B +0.000, of C +0.000
+  x = 0.333: value of A -5.333, of B -4.000, of C -4.000
+  x = 0.375: value of A -4.500, of B -4.500, of C -4.500
+  x = 0.500: value of A -2.000, of B -6.000, of C -6.000
+  x = 1.000: value of A +8.000, of B -12.000, of C -12.000
+  joint table for n agents with 3 actions: {2: 9, 5: 243, 10: 59049} separate tables: {2: 6, 5: 15, 10: 30}
+  both learn from x = 0.333: P(A) after 100 steps 0.015, after 400 0.003
+  both learn from x = 0.360: P(A) after 100 steps 0.017, after 400 0.003
+  both learn from x = 0.390: P(A) after 100 steps 0.990, after 400 0.998
+  both learn from x = 0.450: P(A) after 100 steps 0.992, after 400 0.998
+
+== Algorithm 18, two-step game: value agent 1 learns for entering B, against 1 + 7 (1 - eps/2); 20 seeds, two batches
+  eps 1.0: exact 4.50; learned 4.545 (se 0.098), 4.502 (se 0.063); runs in which the greedy team earns 8: 0, 0 of 20
+  eps 0.5: exact 6.25; learned 6.194 (se 0.057), 6.252 (se 0.062); runs in which the greedy team earns 8: 0, 0 of 20
+  eps 0.3: exact 6.95; learned 6.881 (se 0.046), 6.829 (se 0.052); runs in which the greedy team earns 8: 6, 5 of 20
+  eps 0.1: exact 7.65; learned 7.660 (se 0.023), 7.620 (se 0.026); runs in which the greedy team earns 8: 20, 20 of 20
+  threshold: 1 + 7 (1 - eps/2) = 7 at eps = 2/7 = 0.2857
+
+== Algorithm 19, two-step game: 6000 updates, actor step 0.05, 40 seeds, two batches
+  critic step 0.05, K = 32: runs with P(game B) > 0.5: 0, 0 of 40; mean J 7.000 (se 0.000), 7.000 (se 0.000)
+  critic step 0.05, K = 256: runs with P(game B) > 0.5: 0, 0 of 40; mean J 7.000 (se 0.000), 7.000 (se 0.000)
+  critic step 2.0, K = 32: runs with P(game B) > 0.5: 21, 23 of 40; mean J 7.484 (se 0.074), 7.555 (se 0.075)
+  critic step 2.0, K = 256: runs with P(game B) > 0.5: 34, 37 of 40; mean J 7.805 (se 0.052), 7.852 (se 0.039)
+  exact gradient ascent from uniform play in game B: P(enter B) goes from 0.5 to 0.9931; it needs a start above 0.427 to end in B
+  (5.39) with (5.40) at the start state: [1.125, -1.125]; finite difference for the logit of B -1.1250
+
+== matching pennies, gradient ascent (5.44)
+  step 0.05: growth per step sqrt(1 + 16 k^2) = 1.01980, measured 1.01980; angle per step atan(4k) = 0.19740 rad, a turn takes 31.8 steps, growth per turn 1.867
+  start (0.7, 0.5): first touches the border at step 48; predicted from radius 0.2 to 0.5: 46.7 steps
+  steps 10000 to 20000: P(heads) of player 1 between 0.000 and 1.000; current exploitability mean 0.670
+  exploitability of the average {1: 0.2, 3: 0.23733, 10: 0.25964, 30: 0.04404, 100: 0.02702, 300: 0.01207, 1000: 0.00318, 3000: 0.00147, 10000: 0.0004, 20000: 0.00016}
+  exploitability of the current {1: 0.2, 3: 0.272, 10: 0.282, 30: 0.487, 100: 0.714, 300: 0.503, 1000: 0.731, 3000: 0.587, 10000: 0.718, 20000: 0.762}
+  step 0.1: from radius 0.2 to the border 12 steps, 0.75 turns
+  step 0.05: from radius 0.2 to the border 47 steps, 1.47 turns
+  step 0.01: from radius 0.2 to the border 1146 steps, 7.29 turns
+  step 0.001: from radius 0.2 to the border 114537 steps, 72.92 turns
+
+== constant steps: where does the average of gradient ascent settle? start (0.8, 0.5)
+  pennies, step 0.01: exploitability of the average after 400, 10000, 100000 updates [0.0513, 0.0022, 0.0003], average policies [0.5, 0.5]
+  pennies, step 0.05: exploitability of the average after 400, 10000, 100000 updates [0.0136, 0.0005, 0.0001], average policies [0.5, 0.5]
+  pennies, step 0.1: exploitability of the average after 400, 10000, 100000 updates [0.0057, 0.0002, 0.0], average policies [0.5, 0.5]
+  biased pennies, step 0.01: exploitability of the average after 400, 10000, 100000 updates [0.0359, 0.0109, 0.011], average policies [0.408, 0.397]
+  biased pennies, step 0.05: exploitability of the average after 400, 10000, 100000 updates [0.0667, 0.0689, 0.0685], average policies [0.455, 0.387]
+  biased pennies, step 0.1: exploitability of the average after 400, 10000, 100000 updates [0.0815, 0.0898, 0.0899], average policies [0.475, 0.41]
+
+== WoLF, small rate half of the large one
+  step 0.05: distance at the first quarter turns [0.1632, 0.1291, 0.1024, 0.0818, 0.0651, 0.0522]; one full turn multiplies by 0.399
+  step 0.01: distance at the first quarter turns [0.1448, 0.1047, 0.0757, 0.0547, 0.0396, 0.0286]; one full turn multiplies by 0.273
+  step 0.001: distance at the first quarter turns [0.1417, 0.1004, 0.0712, 0.0504, 0.0358, 0.0253]; one full turn multiplies by 0.252
+  theory for small steps: a factor sqrt(1/2) = 0.7071 per quarter, 1/4 per turn
+  WoLF, step 0.05: exploitability of the current policies at 0, 50, 100, 200, 300: [0.2, 0.1008, 0.0258, 0.0038, 0.0005]
+  magnet, alpha 0.2, eta 0.1: exploitability of the current policies at 0, 50, 100, 200, 300: [0.2, 0.1127, 0.0619, 0.015, 0.0026]
+  no magnet, eta 0.1: exploitability of the current policies at 0, 50, 100, 200, 300: [0.2, 0.2461, 0.3197, 0.5753, 0.6901]
+
+== two-step game: sum and monotone mix
+  additive fit of game B [[-1.5, 2.5], [2.5, 6.5]] max 6.5 ; game A fits exactly at 7, so VDN enters A
+  monotone fit of game B [[0.0, 1.0], [1.0, 8.0]] error 0.0 greedy (1, 1)
+  trained, batch 0, two-step, sum, lr 0.01: enters B in 0 of 100 runs, median values at the start [7.0, 6.5], median table of B [[-1.5, 2.5], [2.5, 6.5]]
+  trained, batch 0, two-step, sum, lr 0.03: enters B in 0 of 100 runs, median values at the start [7.0, 6.5], median table of B [[-1.5, 2.5], [2.5, 6.5]]
+  trained, batch 0, two-step, mixing, lr 0.03: enters B in 100 of 100 runs, median values at the start [7.0, 8.0], median table of B [[0.0, 1.0], [1.0, 8.0]]
+  trained, batch 0, two-step, mixing, lr 0.01: enters B in 91 of 100 runs, median values at the start [7.0, 8.0], median table of B [[0.0, 1.0], [1.0, 8.0]]
+  trained, batch 1, two-step, sum, lr 0.01: enters B in 0 of 100 runs, median values at the start [7.0, 6.5], median table of B [[-1.5, 2.5], [2.5, 6.5]]
+  trained, batch 1, two-step, sum, lr 0.03: enters B in 0 of 100 runs, median values at the start [7.0, 6.5], median table of B [[-1.5, 2.5], [2.5, 6.5]]
+  trained, batch 1, two-step, mixing, lr 0.03: enters B in 100 of 100 runs, median values at the start [7.0, 8.0], median table of B [[0.0, 1.0], [1.0, 8.0]]
+  trained, batch 1, two-step, mixing, lr 0.01: enters B in 88 of 100 runs, median values at the start [7.0, 8.0], median table of B [[0.0, 1.0], [1.0, 8.0]]
+
+== penalty game, 9 cells weighted equally
+  p = 12: additive fit [[-6.222, -4.889, -4.889], [-4.889, -3.556, -3.556], [-4.889, -3.556, -3.556]] error 455.11
+  p = 12: best monotone fit [[8.0, -6.0, -6.0], [-6.0, -6.0, -6.0], [-6.0, -6.0, -6.0]] error 288.0 greedy (0, 0)
+  p = 12: best fit with A ranked last [[-8.0, -8.0, -8.0], [-8.0, 0.0, 0.0], [-8.0, 0.0, 0.0]] error 320.0
+  errors for a general penalty p: 2 p^2 with A on top, 0.8 (8 + p)^2 with A last; equal at p = 8/(sqrt(5/2) - 1) = 13.766; the additive fit prefers A for p < 8
+    p = 4: additive picks A,A: True; best monotone fit: error 32.00, picks A,A: True
+    p = 7.9: additive picks A,A: True; best monotone fit: error 124.82, picks A,A: True
+    p = 8.1: additive picks A,A: False; best monotone fit: error 131.22, picks A,A: True
+    p = 10: additive picks A,A: False; best monotone fit: error 200.00, picks A,A: True
+    p = 12: additive picks A,A: False; best monotone fit: error 288.00, picks A,A: True
+    p = 13.7: additive picks A,A: False; best monotone fit: error 375.38, picks A,A: True
+    p = 13.8: additive picks A,A: False; best monotone fit: error 380.19, picks A,A: False
+    p = 16: additive picks A,A: False; best monotone fit: error 460.80, picks A,A: False
+    p = 20: additive picks A,A: False; best monotone fit: error 627.20, picks A,A: False
+  trained mixing networks, batch 0, p4: step 0.01: right in 100 of 100, median error 32.0; step 0.03: right in 100 of 100, median error 32.0
+  trained mixing networks, batch 0, p12: step 0.01: right in 1 of 100, median error 320.0; step 0.03: right in 1 of 100, median error 320.0
+  trained mixing networks, batch 0, p20: step 0.01: right in 0 of 100, median error 627.3; step 0.03: right in 0 of 100, median error 627.2
+  trained mixing networks, batch 1, p4: step 0.01: right in 100 of 100, median error 32.0; step 0.03: right in 100 of 100, median error 32.0
+  trained mixing networks, batch 1, p12: step 0.01: right in 0 of 100, median error 320.0; step 0.03: right in 0 of 100, median error 320.0
+  trained mixing networks, batch 1, p20: step 0.01: right in 0 of 100, median error 627.3; step 0.03: right in 0 of 100, median error 627.2
+  the same networks in eight setups (width, start scale, step size), new seeds, two batches of 100: counts that choose A,A; for the two-step game counts that enter B
+    width 32, scale 0.3, lr 0.01: p = 4 [100, 99], p = 12 [1, 3] (of these in the best fit [1, 3]), p = 20 [0, 0], two-step [88, 91]
+    width 32, scale 0.3, lr 0.03: p = 4 [100, 100], p = 12 [1, 1] (of these in the best fit [1, 1]), p = 20 [0, 0], two-step [100, 100]
+    width 32, scale 1.0, lr 0.01: p = 4 [86, 86], p = 12 [10, 13] (of these in the best fit [10, 13]), p = 20 [5, 8], two-step [73, 79]
+    width 32, scale 1.0, lr 0.03: p = 4 [87, 87], p = 12 [8, 12] (of these in the best fit [8, 12]), p = 20 [6, 7], two-step [75, 83]
+    width 8, scale 0.3, lr 0.01: p = 4 [100, 100], p = 12 [8, 9] (of these in the best fit [8, 9]), p = 20 [6, 6], two-step [91, 94]
+    width 8, scale 0.3, lr 0.03: p = 4 [100, 100], p = 12 [9, 9] (of these in the best fit [9, 9]), p = 20 [7, 6], two-step [100, 100]
+    width 8, scale 1.0, lr 0.01: p = 4 [84, 80], p = 12 [20, 22] (of these in the best fit [19, 22]), p = 20 [15, 14], two-step [62, 75]
+    width 8, scale 1.0, lr 0.03: p = 4 [89, 83], p = 12 [20, 23] (of these in the best fit [20, 23]), p = 20 [14, 14], two-step [82, 92]
+    of 200, smallest and largest over the setups: {'p4': (164, 200), 'p12': (2, 43), 'p20': (0, 29), 'two': (137, 200)}
+  the run with the median error: table [[-8.0, -8.0, -8.0], [-8.0, -0.01, -0.01], [-8.0, -0.01, -0.01]], greedy (1, 1)
+  data from exploring agents, P(A) = x each: the additive fit and independent values prefer A for x > p/(8 + 2p)
+    p = 12, x = 0.37: additive picks A: False, independent value of A minus B -0.160, threshold 0.375
+    p = 12, x = 0.38: additive picks A: True, independent value of A minus B +0.160, threshold 0.375
+    p = 20, x = 0.41: additive picks A: False, independent value of A minus B -0.320, threshold 0.417
+    p = 20, x = 0.42: additive picks A: True, independent value of A minus B +0.160, threshold 0.417
+
+== one-sample gradient of agent 1, team reward = how many of n agents choose action 1, all policies 1/2
+  n, variance with no baseline, V, counterfactual: [[1, 0.125, 0.0, 0.0], [2, 0.625, 0.125, 0.0], [3, 1.375, 0.25, 0.0], [4, 2.375, 0.375, 0.0], [5, 3.625, 0.5, 0.0], [6, 5.125, 0.625, 0.0], [7, 6.875, 0.75, 0.0], [8, 8.875, 0.875, 0.0], [9, 11.125, 1.0, 0.0], [10, 13.625, 1.125, 0.0]] = (n^2 + n - 1)/8, (n - 1)/8, 0
+  penalty game, uniform policies: mean [-0.2963, 0.1481, 0.1481] variances [47.28, 34.11, 33.84]
+  its counterfactual baselines for the partner on A, B, C: [-5.333, -4.0, -4.0] and V = -4.444
+
+== is it always better? random teams: rewards normal(0, 1), policies uniform on the simplex, two actions each
+  n = 2, batch 0, 1000 cases: counterfactual baseline has the larger variance in 0.403; median ratio to V 0.937
+  n = 2, batch 1, 1000 cases: counterfactual baseline has the larger variance in 0.434; median ratio to V 0.955
+  n = 3, batch 0, 1000 cases: counterfactual baseline has the larger variance in 0.417; median ratio to V 0.921
+  n = 3, batch 1, 1000 cases: counterfactual baseline has the larger variance in 0.397; median ratio to V 0.879
+  n = 4, batch 0, 500 cases: counterfactual baseline has the larger variance in 0.380; median ratio to V 0.796
+  n = 4, batch 1, 500 cases: counterfactual baseline has the larger variance in 0.400; median ratio to V 0.861
+  n = 6, batch 0, 100 cases: counterfactual baseline has the larger variance in 0.320; median ratio to V 0.740
+  n = 6, batch 1, 100 cases: counterfactual baseline has the larger variance in 0.350; median ratio to V 0.824
+  n = 2, agent 1 plays 1/2: largest ratio in 500 cases 1.0000
+  n = 4, agent 1 plays 1/2: largest ratio in 500 cases 0.9575
+
+== self-check 3: agent 1 plays action 1 with 9/10, agent 2 with 1/2, reward 1 only if agent 1 plays 1 and agent 2 plays 0
+  none: mean [-0.045, 0.045], variance 0.0049
+  V: mean [-0.045, 0.045], variance 0.0333
+  COMA: mean [-0.045, 0.045], variance 0.0617
+  with the best baseline 0.1 for partner on 0: 0.0041; formula check at 0.9: 0.0617
+  a baseline equal to half of the own reward halves the mean gradient, so it is biased
+
+== Figure 5.7: PSRO on rock, paper, scissors from (R, P)
+  k = 1: sets R, P; sigma1 ['1', '0', '0'], sigma2 ['0', '1', '0']; values for player 1 ['-1', '0', '1'], for player 2 ['0', '1', '-1']; best responses S and P; exploitability 1.0000
+  k = 2: sets RS, P; sigma1 ['0', '0', '1'], sigma2 ['0', '1', '0']; values for player 1 ['-1', '0', '1'], for player 2 ['1', '-1', '0']; best responses S and R; exploitability 1.0000
+  k = 3: sets RS, RP; sigma1 ['2/3', '0', '1/3'], sigma2 ['2/3', '1/3', '0']; values for player 1 ['-1/3', '2/3', '-1/3'], for player 2 ['1/3', '1/3', '-2/3']; best responses P and RP; exploitability 0.5000
+  k = 4: sets RPS, RP; sigma1 ['0', '2/3', '1/3'], sigma2 ['1/3', '2/3', '0']; values for player 1 ['-2/3', '1/3', '1/3'], for player 2 ['-1/3', '-1/3', '2/3']; best responses PS and S; exploitability 0.5000
+  k = 5: sets RPS, RPS; sigma1 ['1/3', '1/3', '1/3'], sigma2 ['1/3', '1/3', '1/3']; values for player 1 ['0', '0', '0'], for player 2 ['0', '0', '0']; best responses RPS and RPS; exploitability 0.0000
+
+== responding in Kuhn poker (64 by 64 matrix), 100 random starts, two batches; exploitability
+  self, batch 0, 100 starts: 1: 0.6425 (0.0252), 2: 0.3958 (0.0177), 5: 0.5133 (0.0248), 10: 0.4650 (0.0224), 20: 0.4317 (0.0198), 50: 0.4550 (0.0228); smallest 0.1667, largest at the end 0.9167
+    share of runs whose exploitability is ever below 0.1: 0.00
+  self, batch 1, 100 starts: 1: 0.6358 (0.0266), 2: 0.3875 (0.0159), 5: 0.5708 (0.0247), 10: 0.4400 (0.0221), 20: 0.4742 (0.0232), 50: 0.4400 (0.0190); smallest 0.1667, largest at the end 0.9167
+    share of runs whose exploitability is ever below 0.1: 0.00
+  fp, batch 0, 30 starts: 1: 0.5500 (0.0409), 2: 0.3778 (0.0255), 5: 0.1928 (0.0122), 10: 0.1094 (0.0058), 20: 0.0649 (0.0027), 50: 0.0367 (0.0010), 100: 0.0244 (0.0005), 300: 0.0130 (0.0002), 1000: 0.0068 (0.0001); smallest 0.0060, largest at the end 0.0076
+  fp, batch 1, 30 starts: 1: 0.5972 (0.0498), 2: 0.4111 (0.0237), 5: 0.2022 (0.0102), 10: 0.1153 (0.0048), 20: 0.0658 (0.0023), 50: 0.0352 (0.0009), 100: 0.0241 (0.0005), 300: 0.0129 (0.0002), 1000: 0.0068 (0.0001); smallest 0.0060, largest at the end 0.0073
+  psro, batch 0, 100 starts: 1: 0.6817 (0.0232), 2: 0.3842 (0.0154), 3: 0.2229 (0.0090), 4: 0.1444 (0.0050), 5: 0.0943 (0.0052), 6: 0.0575 (0.0036), 7: 0.0292 (0.0031), 8: 0.0102 (0.0022), 9: 0.0038 (0.0011), 10: 0.0010 (0.0005), 12: 0.0003 (0.0003), 15: 0.0000 (0.0000); smallest -0.0000, largest at the end 0.0000
+    zero for the first time in round: min 4, median 7, max 11; runs in which it rises at least once 0.73
+    runs in which it rises again after a zero, since the game among policies has several equilibria: 18 of 100
+  psro, batch 1, 100 starts: 1: 0.5908 (0.0245), 2: 0.3808 (0.0177), 3: 0.2222 (0.0088), 4: 0.1569 (0.0069), 5: 0.0898 (0.0052), 6: 0.0513 (0.0044), 7: 0.0263 (0.0032), 8: 0.0097 (0.0020), 9: 0.0021 (0.0009), 10: 0.0012 (0.0007), 12: 0.0004 (0.0003), 15: 0.0000 (0.0000); smallest -0.0000, largest at the end 0.0000
+    zero for the first time in round: min 4, median 7, max 10; runs in which it rises at least once 0.68
+    runs in which it rises again after a zero, since the game among policies has several equilibria: 13 of 100
+
+== the same on random 20 by 20 zero-sum games with normal(0, 1) entries, 20 games, two batches
+  batch 0: self: 5: 1.846 (0.064), 10: 1.844 (0.110), 20: 1.951 (0.106), 40: 1.948 (0.097); fp: 5: 0.878 (0.029), 10: 0.631 (0.017), 20: 0.444 (0.015), 40: 0.313 (0.010); psro: 5: 0.981 (0.077), 10: 0.451 (0.040), 20: 0.000 (0.000), 40: 0.000 (0.000)
+  batch 1: self: 5: 1.806 (0.083), 10: 1.829 (0.086), 20: 1.825 (0.077), 40: 1.764 (0.084); fp: 5: 0.934 (0.037), 10: 0.634 (0.023), 20: 0.470 (0.017), 40: 0.329 (0.013); psro: 5: 1.010 (0.084), 10: 0.436 (0.038), 20: 0.000 (0.000), 40: 0.000 (0.000)
+
+== CFR on Kuhn poker
+  iteration 1, J: {'q': {'c': '-5/12', 'b': '-1/6'}, 'v': '-7/24', 'regret': {'c': '-1/8', 'b': '1/8'}, 'own': '1', 'others': '1/3'}
+  iteration 1, Q: {'q': {'c': '-1/12', 'b': '1/6'}, 'v': '1/24', 'regret': {'c': '-1/8', 'b': '1/8'}, 'own': '1', 'others': '1/3'}
+  iteration 1, K: {'q': {'c': '1/4', 'b': '1/2'}, 'v': '3/8', 'regret': {'c': '-1/8', 'b': '1/8'}, 'own': '1', 'others': '1/3'}
+  iteration 1, Jcb: {'q': {'f': '-1/6', 'c': '-1/3'}, 'v': '-1/4', 'regret': {'f': '1/12', 'c': '-1/12'}, 'own': '1/2', 'others': '1/6'}
+  iteration 1, Qcb: {'q': {'f': '-1/6', 'c': '0'}, 'v': '-1/12', 'regret': {'f': '-1/12', 'c': '1/12'}, 'own': '1/2', 'others': '1/6'}
+  iteration 1, Kcb: {'q': {'f': '-1/6', 'c': '1/3'}, 'v': '1/12', 'regret': {'f': '-1/4', 'c': '1/4'}, 'own': '1/2', 'others': '1/6'}
+  iteration 1, Jc: {'q': {'c': '-1/6', 'b': '-1/12'}, 'v': '-1/8', 'regret': {'c': '-1/24', 'b': '1/24'}, 'own': '1', 'others': '1/6'}
+  iteration 1, Qc: {'q': {'c': '0', 'b': '1/12'}, 'v': '1/24', 'regret': {'c': '-1/24', 'b': '1/24'}, 'own': '1', 'others': '1/6'}
+  iteration 1, Kc: {'q': {'c': '1/6', 'b': '1/4'}, 'v': '5/24', 'regret': {'c': '-1/24', 'b': '1/24'}, 'own': '1', 'others': '1/6'}
+  iteration 1, Jb: {'q': {'f': '-1/6', 'c': '-1/3'}, 'v': '-1/4', 'regret': {'f': '1/12', 'c': '-1/12'}, 'own': '1', 'others': '1/6'}
+  iteration 1, Qb: {'q': {'f': '-1/6', 'c': '0'}, 'v': '-1/12', 'regret': {'f': '-1/12', 'c': '1/12'}, 'own': '1', 'others': '1/6'}
+  iteration 1, Kb: {'q': {'f': '-1/6', 'c': '1/3'}, 'v': '1/12', 'regret': {'f': '-1/4', 'c': '1/4'}, 'own': '1', 'others': '1/6'}
+  by hand at Qb: {'f': '-1/6', 'c': '0'}
+  iteration 1: P(second action) {'J': 0.5, 'Jcb': 0.5, 'Q': 0.5, 'Qcb': 0.5, 'K': 0.5, 'Kcb': 0.5, 'Qc': 0.5, 'Qb': 0.5, 'Kc': 0.5, 'Kb': 0.5, 'Jc': 0.5, 'Jb': 0.5}; at Qb: others 1/6, q ['-1/6', '0'], R ['-1/12', '1/12'], next ['0', '1']
+  iteration 2: P(second action) {'J': 1.0, 'Jcb': 0.0, 'Q': 1.0, 'Qcb': 1.0, 'K': 1.0, 'Kcb': 1.0, 'Qc': 1.0, 'Qb': 1.0, 'Kc': 1.0, 'Kb': 1.0, 'Jc': 1.0, 'Jb': 0.0}; at Qb: others 1/3, q ['-1/3', '0'], R ['-5/12', '1/12'], next ['0', '1']
+  iteration 3: P(second action) {'J': 0.375, 'Jcb': 0.0, 'Q': 0.75, 'Qcb': 1.0, 'K': 0.75, 'Kcb': 1.0, 'Qc': 1.0, 'Qb': 1.0, 'Kc': 1.0, 'Kb': 1.0, 'Jc': 1.0, 'Jb': 0.0}; at Qb: others 3/16, q ['-3/16', '-1/8'], R ['-23/48', '1/12'], next ['0', '1']
+  after 1: exploitability of the average 0.45833 (times sqrt k 0.458), of the current 0.4583; value of the average 0.12500
+  after 2: exploitability of the average 0.31250 (times sqrt k 0.442), of the current 0.3333; value of the average -0.03125
+  after 3: exploitability of the average 0.27083 (times sqrt k 0.469), of the current 0.2500; value of the average -0.06713
+  after 5: exploitability of the average 0.18857 (times sqrt k 0.422), of the current 0.1667; value of the average -0.02598
+  after 10: exploitability of the average 0.09621 (times sqrt k 0.304), of the current 0.1183; value of the average -0.03519
+  after 20: exploitability of the average 0.06628 (times sqrt k 0.296), of the current 0.2292; value of the average -0.04862
+  after 50: exploitability of the average 0.03622 (times sqrt k 0.256), of the current 0.2351; value of the average -0.05057
+  after 100: exploitability of the average 0.02567 (times sqrt k 0.257), of the current 0.2377; value of the average -0.05599
+  after 200: exploitability of the average 0.01731 (times sqrt k 0.245), of the current 0.2500; value of the average -0.05442
+  after 500: exploitability of the average 0.01068 (times sqrt k 0.239), of the current 0.2500; value of the average -0.05526
+  after 1000: exploitability of the average 0.00727 (times sqrt k 0.230), of the current 0.2081; value of the average -0.05556
+  after 2000: exploitability of the average 0.00529 (times sqrt k 0.236), of the current 0.3029; value of the average -0.05546
+  after 5000: exploitability of the average 0.00330 (times sqrt k 0.234), of the current 0.1667; value of the average -0.05551
+  after 10000: exploitability of the average 0.00232 (times sqrt k 0.232), of the current 0.1504; value of the average -0.05555
+  value -1/18 = -0.05556; slope of the average on log axes from 100 on -0.52; current policy from 100 on between 0.150 and 0.303 at these marks
+  average policy after 10000: {'J': 0.208, 'Jcb': 0.0, 'Q': 0.0, 'Qcb': 0.551, 'K': 0.613, 'Kcb': 1.0, 'Qc': 0.0, 'Qb': 0.339, 'Kc': 1.0, 'Kb': 1.0, 'Jc': 0.335, 'Jb': 0.0}
+  at 60 marks: current policy from 100 on between 0.150 and 0.333; current better than the average at [3, 4, 5]
+  t = P(bet J) = 0.208; an equilibrium has bet K = 3t = 0.623 (here 0.613), call Qcb = t + 1/3 = 0.541 (here 0.551)
+  bound on the exploitability after 10000 iterations, 4 * 6 * sqrt(2) / 100 = 0.339; measured 0.0023
+  sum of positive counterfactual regrets / T: [0.00235, 0.00231], half their sum 0.00233 is at least the exploitability
+
+== one deal sampled per iteration, 20 seeds, two batches
+  batch 0: average {10: 0.2862, 30: 0.1718, 100: 0.0864, 300: 0.0462, 1000: 0.0245, 3000: 0.0137} (se [0.0117, 0.0071, 0.0053, 0.0028, 0.0019, 0.001]), current {10: 0.291, 30: 0.173, 100: 0.213, 300: 0.23, 1000: 0.216, 3000: 0.203} (se [0.012, 0.011, 0.015, 0.016, 0.012, 0.014])
+  batch 1: average {10: 0.2779, 30: 0.1717, 100: 0.0936, 300: 0.0469, 1000: 0.0257, 3000: 0.0136} (se [0.0132, 0.0091, 0.0041, 0.0035, 0.0022, 0.0009]), current {10: 0.27, 30: 0.181, 100: 0.199, 300: 0.217, 1000: 0.211, 3000: 0.209} (se [0.013, 0.011, 0.012, 0.014, 0.013, 0.012])
+
+== the average policy: weights by own reach, and a plain mean
+  first 10 policies of player 1 against one fixed random opponent: mean return 0.22710, weighted average 0.22710, plain mean 0.22737; exploitability 0.09621 and 0.09682
+  first 100 policies of player 1 against one fixed random opponent: mean return 0.20605, weighted average 0.20605, plain mean 0.20986; exploitability 0.02567 and 0.02657
+  first 1000 policies of player 1 against one fixed random opponent: mean return 0.05320, weighted average 0.05320, plain mean 0.05310; exploitability 0.00727 and 0.00738
+
+== biased pennies [[2, -1], [-1, 1]]: Nash equilibrium heads with 2/5 for both, value 1/5
+  LP: [0.4, 0.6] [0.4, 0.6] 0.2
+  alpha 0.05: QRE (0.4042, 0.3961), exploitability 0.0081; MMD with eta 0.1 ends at [0.1706, 0.1285]; locally stable for eta < 0.070; theorem allows eta <= alpha/4 = 0.0125
+  alpha 0.1: QRE (0.4087, 0.3926), exploitability 0.0161; MMD with eta 0.1 ends at [0.4087, 0.3926]; locally stable for eta < 0.140; theorem allows eta <= alpha/4 = 0.0250
+  alpha 0.2: QRE (0.4184, 0.3868), exploitability 0.0316; MMD with eta 0.1 ends at [0.4184, 0.3868]; locally stable for eta < 0.285; theorem allows eta <= alpha/4 = 0.0500
+  alpha 0.5: QRE (0.4491, 0.3796), exploitability 0.0695; MMD with eta 0.1 ends at [0.4491, 0.3796]; locally stable for eta < 0.829; theorem allows eta <= alpha/4 = 0.1250
+  alpha 1.0: QRE (0.4887, 0.3909), exploitability 0.0977; MMD with eta 0.1 ends at [0.4887, 0.3909]; locally stable for eta < 4.103; theorem allows eta <= alpha/4 = 0.2500
+  alpha 2.0: QRE (0.5171, 0.4273), exploitability 0.1581; MMD with eta 0.1 ends at [0.5171, 0.4273]; locally stable for eta < inf; theorem allows eta <= alpha/4 = 0.5000
+  alpha 0.05, eta 0.06: distance from the QRE after 20000 steps 2.11e-06
+  alpha 0.05, eta 0.08: distance from the QRE after 20000 steps 1.86e-01
+  alpha 0.2, eta 0.04: KL distance to the QRE falls by 0.98649 a step; the theorem promises at least 0.99206
+  one update of (0.7, 0.3) with q = (0, 1), alpha 0.5, eta 1: [0.4746, 0.5254]
+  none: exploitability of the last policies {10: 0.5844, 30: 0.7031, 100: 0.811, 300: 0.8564, 1000: 0.9885, 3000: 0.9619, 10000: 0.9999, 30000: 1.0, 100000: 1.5}; on 81 marks it goes up 39 times
+  fixed: exploitability of the last policies {10: 0.5153, 30: 0.4335, 100: 0.1563, 300: 0.0214, 1000: 0.0316, 3000: 0.0316, 10000: 0.0316, 30000: 0.0316, 100000: 0.0316}; on 81 marks it goes up 13 times
+  both fall: exploitability of the last policies {10: 0.186, 30: 0.1428, 100: 0.0885, 300: 0.069, 1000: 0.0626, 3000: 0.0361, 10000: 0.0349, 30000: 0.0212, 100000: 0.0152}; on 81 marks it goes up 33 times
+  both fall, quarter step: exploitability of the last policies {10: 0.3701, 30: 0.3103, 100: 0.231, 300: 0.2144, 1000: 0.1644, 3000: 0.0956, 10000: 0.0721, 30000: 0.0524, 100000: 0.0688}; on 81 marks it goes up 39 times
+  only alpha falls: exploitability of the last policies {10: 0.4296, 30: 0.3283, 100: 0.1985, 300: 0.1946, 1000: 0.8972, 3000: 1.1115, 10000: 1.4322, 30000: 1.474, 100000: 0.9993}; on 81 marks it goes up 37 times
+  weak magnet, constant step: exploitability of the last policies {10: 0.5665, 30: 0.6359, 100: 0.4864, 300: 0.8144, 1000: 0.8024, 3000: 0.33, 10000: 0.7906, 30000: 0.566, 100000: 0.5163}; on 81 marks it goes up 40 times
+
+== MMD on Kuhn poker, last policy, uniform magnet
+  alpha = eta = 0.5: exploitability at 100, 1000, 3000: [0.1124, 0.1124, 0.1124]; distance from softmax(q/alpha) 3.9e-16
+  alpha = eta = 0.2: exploitability at 100, 1000, 3000: [0.0426, 0.0436, 0.0436]; distance from softmax(q/alpha) 1.8e-15
+  alpha = eta = 0.1: exploitability at 100, 1000, 3000: [0.086, 0.0189, 0.0189]; distance from softmax(q/alpha) 2.4e-11
+  24 settings, from 0.0042 to 0.2259; below the CFR average 0.0073: [(0.5, 1.0), (1.0, 1.0), (1.0, 2.0), (1.0, 4.0)]
+  alpha = a / sqrt(k), eta = e / sqrt(k), exploitability after 1000: {(0.5, 0.5): 0.0461, (0.5, 1.0): 0.0072, (0.5, 2.0): 0.0095, (0.5, 4.0): 0.0799, (0.5, 8.0): 0.1072, (0.5, 16.0): 0.1389, (1.0, 0.5): 0.0153, (1.0, 1.0): 0.0051, (1.0, 2.0): 0.0043, (1.0, 4.0): 0.0042, (1.0, 8.0): 0.0841, (1.0, 16.0): 0.2259, (2.0, 0.5): 0.0136, (2.0, 1.0): 0.0117, (2.0, 2.0): 0.0108, (2.0, 4.0): 0.0104, (2.0, 8.0): 0.0102, (2.0, 16.0): 0.0111, (4.0, 0.5): 0.0298, (4.0, 1.0): 0.0276, (4.0, 2.0): 0.0266, (4.0, 4.0): 0.026, (4.0, 8.0): 0.0258, (4.0, 16.0): 0.0256} best (1.0, 4.0)
+  best setting: {100: np.float64(0.02045), 1000: np.float64(0.00417), 3000: np.float64(0.00227), 10000: np.float64(0.00124)}
+  five cards, same setting: CFR average {100: np.float64(0.0191), 300: np.float64(0.0104), 1000: np.float64(0.0054)} CFR current {100: np.float64(0.199), 300: np.float64(0.169), 1000: np.float64(0.204)} MMD last {100: np.float64(0.0205), 300: np.float64(0.0089), 1000: np.float64(0.0031)}
+
+== (5.66) and (5.67): the first terms
+  pi_old [0.9, 0.1], pi [0.4, 0.6], q [0.0, 1.0]: <pi, q> = 0.60; E_old[ratio * A] = 0.50 = <pi, q> - v_old with v_old = 0.10; E_old[pi q] = 0.06
+
+== Algorithm 20: player 2 holds the queen after a check. Blueprint: uniform, but player 1 opens with a bet 1/4 (J), 3/4 (K)
+  belief (J, K): [0.75, 0.25] exact values {'c': 0.5, 'b': 1.0}
+  update alpha 0.1, eta 1: [0.3883, 0.6117] by hand 1/(1 + exp(-0.5/1.1)) = 0.6117
+  budget 1: values [0.54, 1.063] with standard deviation [0.843, 1.159]; P(bet) mean 0.603, standard deviation 0.166
+  budget 10: values [0.482, 1.006] with standard deviation [0.284, 0.366]; P(bet) mean 0.615, standard deviation 0.057
+  budget 100: values [0.502, 0.991] with standard deviation [0.086, 0.123]; P(bet) mean 0.609, standard deviation 0.019
+  budget 1000: values [0.501, 1.002] with standard deviation [0.029, 0.037]; P(bet) mean 0.612, standard deviation 0.006
+  if line 9 stays in the loop, expected values after 100 passes: [0.00505, 0.0101] and the update gives P(bet) = 0.5011
+  exact search at all 12 sets equals one MMD step; exploitability of the uniform blueprint 0.4583 and after the step 0.2406
+
+== self-check 1: a mixer with a zero weight
+  f(q1, q2) = q2: joint maximisers [(0, 1), (1, 1)] ; individual maximisers (1, 1)
+  the penalty game with q1 = q2 = (1, 0, 0) satisfies IGM, although its table falls from f(0, 0) = 0 to f(1, 0) = -12: True
+
+== self-check 2: steps that shrink, and players who move in turn
+  kappa = 0.05/k: distance from 0.2 to 0.2066 after 100000 steps; exp(8 * 0.05^2 * pi^2/6) * 0.2 = 0.2067
+  in turn, kappa 0.05: distance between 0.1907 and 0.2108 over 100000 steps
+
+== self-check 4: equilibrium family at Qb with P(bet J) = b, P(bet K) = 3b
+  b = 0.100: fold -0.06667, call -0.06667, -4b/6 = -0.06667
+  b = 0.250: fold -0.16667, call -0.16667, -4b/6 = -0.16667
+  b = 0.333: fold -0.22222, call -0.22222, -4b/6 = -0.22222
+  bet J 0.3, bet K 0.6: fold -0.1500, call -0.1000; the average of the two is the value of a coin -0.1250
+
+== self-check 5: two policies, enter then left, and stay out then right
+  weighted: enter 1/2, left 1; plain mean: enter 1/2, left 1/2
+
+all assertions passed

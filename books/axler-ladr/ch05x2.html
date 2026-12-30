@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Ch 5x2 · Worked Exercises 5A.16-5A.29 (Matrix Entry Eigenvalue Bound, Complexification T_C, Forward & Backward Shifts on F^inf, Inverse Eigenvalues, eig(ST) = eig(TS), Row/Column-Stochastic Matrices, Universal Eigenvectors & k-Subspaces, Rank Bound 1 + dim range T & R^3 Linear Solve): Axler LADR 4e Companion</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+.c-bd { color: #29ABCA; }
+.c-te { color: #49A88F; }
+.c-ge { color: #C78D46; }
+.w-auto-body { display: grid; gap: 12px; }
+.w-auto-body .controls label { display: inline-flex; gap: 8px; align-items: center; margin-right: 14px; flex-wrap: wrap; }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="index.html"><b>LADR 4e</b> · Ch 5x2 · Exercises 5A.16-5A.29</a>
+  <nav aria-label="Sections">
+    <a href="#s-overview"><span>5A.16-29</span>Overview & Strategy</a>
+    <a href="#exercises"><span>Ex</span>5A.16-5A.29</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Chapter 5 Exercises 5A.16-5A.29 · Section 5A · Book pp. 140-141 (≈ 100√2) · PDF pp. 154-155</p>
+  <h1>Worked Exercises 5A.16-5A.29: Matrix Max-Entry Eigenvalue Bound |lambda| <= n max |M(T)_{j,k}|, Complexification Spectra & Conjugate Pairs, Forward & Backward Shifts on F^inf, Inverse Operator T^{-1}, Two-Cycle Tu = 3w & Tw = 3u, Spectrum Equality eig(ST) = eig(TS), Row & Column Sum-1 Matrices, Sum of Eigenvectors, Universal k-Subspace Invariance, Rank Spectrum Cap 1 + dim range T, and Surjectivity of T - 9I on R^3</h1>
+  <p class="lede">Complete rigorous proofs, infinite-dimensional shift analyses, and interactive Gershgorin/max-entry, complexification, and rank-bound explorers for Exercises 5A.16 through 5A.29 (Book pp. 140-141, PDF pp. 154-155) in Sheldon Axler's Linear Algebra Done Right (4th ed.).</p>
+  <p class="thesis">Verified Results Across Exercises 5A.16-5A.29 (Book pp. 140-141 · PDF pp. 154-155): &nbsp; <span class="c-n">5A.16-5A.18 <code>|&lambda;| &le; n max|&#8499;(T)<sub>j,k</sub>|</code> &amp; Complexification <code>T<sub><b>C</b></sub></code> Preserves Real Spectrum + Conjugate Pairs</span>, &nbsp; <span class="c-e">5A.19-5A.24 Forward Shift (`empty`) vs Backward Shift (`all F`), <code>eig(T<sup>&minus;1</sup>) = 1/eig(T)</code>, <code>eig(ST) = eig(TS)</code> &amp; Row/Column-Sum-1 Eigenvalue <code>1</code></span>, &nbsp; and &nbsp; <span class="c-u">5A.25-5A.29 Universal <i>k</i>-Subspace Invariance <code>&rArr; cI</code>, <code>#eig(T) &le; 1 + dim range T</code> &amp; Solving <code>Tx &minus; 9x = (&minus;4, 5, &radic;7)</code></span></p>
+  <p class="src">Colour key: <span class="c-q">vector <i>v</i> &isin; <i>V</i>, domain basis &amp; coordinates &#8499;(<i>v</i>) (blue)</span> · <span class="c-t">codomain vector <i>w</i> &isin; <i>W</i>, image <i>Tv</i> &amp; range <i>T</i> (teal)</span> · <span class="c-r">linear map / operator <i>T</i> &amp; matrix &#8499;(<i>T</i>) (gold)</span> · <span class="c-n">scalar in <b>F</b>, norm, inner product, dim &amp; rank (green)</span> · <span class="c-u">subspace <i>U</i>, sum <i>U</i><sub>1</sub> + <i>U</i><sub>2</sub>, eigenspace &amp; projection <i>P<sub>U</sub>v</i> (purple)</span> · <span class="c-e">eigenvalue &lambda;, singular value <i>s<sub>k</sub></i> &amp; polynomial zero (pink)</span> · <span class="c-h">polynomial <i>p</i>(<i>z</i>) &amp; operator polynomial <i>p</i>(<i>T</i>) (orange)</span> · <span class="c-pi">functional &phi; &isin; <i>V</i>&prime;, dual/adjoint <i>T</i>&prime;, <i>T</i><sup>&lowast;</sup> &amp; form (maroon)</span> · <span class="c-bad">null <i>T</i>, dependent vector, residual &amp; failed hypothesis (red)</span>.</p>
+</header>
+
+<section id="s-overview">
+  <h2><span class="sec">Exercises 5A.16-5A.29 · Section 5A · Book pp. 140-141 · PDF pp. 154-155</span>Bounding eigenvalues from matrix entries, contrasting infinite-dimensional shift operators with finite-dimensional product symmetry, and forcing scalar multiples of I from subspace invariance</h2>
+  <p>Exercises <code>5A.16-5A.29</code> (Book pp. 140-141, PDF pp. 154-155: including Book p. 141's running-header joke page number <code>&approx; 100&radic;2</code>; return to <a href="ch05a.html#s5a-invariant-eigen">Ch 5a Section 5A</a>) test every corner of eigenvalue theory: bounding <code>|&lambda;| &le; n max|&#8499;(T)<sub>j,k</sub>|</code> by inspecting the largest coordinate of <code>&#8499;(v)</code> (<code>5A.16</code>), lifting real operators to their complexification <code>T<sub><b>C</b></sub></code> on <code>V<sub><b>C</b></sub> = V &times; V</code> to show real eigenvalues match while nonreal eigenvalues come in conjugate pairs <code>&lambda;, &lambda;&#772;</code> (<code>5A.17-5A.18</code>), contrasting the eigenvalue-free forward shift on <b>F</b><sup>&infin;</sup> against the backward shift whose geometric sequences realize <i>every</i> scalar in <b>F</b> as an eigenvalue (<code>5A.19-5A.20</code>), inverting nonzero eigenvalues for <code>T<sup>&minus;1</sup></code> while keeping identical eigenvectors (<code>5A.21</code>), extracting <code>3</code> or <code>&minus;3</code> from a 2-cycle <code>Tu = 3w, Tw = 3u</code> (<code>5A.22</code>), proving <code>eig(ST) = eig(TS)</code> on finite-dimensional <i>V</i> by separating <code>&lambda; &ne; 0</code> from <code>&lambda; = 0</code> (<code>5A.23</code>), proving <code>1 &isin; eig(T)</code> when either rows or columns of <i>A</i> sum to <code>1</code> via duality (<code>5A.24</code>), proving that if <i>u</i>, <i>w</i>, and <code>u + w</code> are eigenvectors then <i>u</i> and <i>w</i> share an eigenvalue: and hence universal 1D or <i>k</i>-dimensional invariance forces <code>T = cI</code> (<code>5A.25-5A.27</code>), sharpening Theorem 5.12 to <code>1 + dim range T</code> distinct eigenvalues (<code>5A.28</code>), and solving <code>Tx &minus; 9x = (&minus;4, 5, &radic;7)</code> on <b>R</b><sup>3</sup> via Theorem 5.7 (<code>5A.29</code>).</p>
+  <details class="scene-fold answer"><summary>Show Scene 1 (it gives away answers to 5A.16 to 5A.18)</summary><div>
+    <figure id="s-5a16-5a18-bound-and-complexification" class="scene"><figcaption><b>Scene 1</b>5A.16-5A.18: the max-entry bound on <span class="keep">|λ|</span>, and real and conjugate eigenvalues of the complexification T<sub>C</sub></figcaption></figure>
+  </div></details>
+  <details class="scene-fold answer"><summary>Show Scene 2 (it gives away answers to 5A.19 to 5A.21)</summary><div>
+    <figure id="s-5a19-5a21-shifts-and-inverse" class="scene"><figcaption><b>Scene 2</b>5A.19-5A.21: forward shift with no eigenvalues, backward shift with every <span class="keep">λ ∈ F</span>, eigenvalues of T<sup>−1</sup></figcaption></figure>
+  </div></details>
+  <details class="scene-fold answer"><summary>Show Scene 3 (it gives away answers to 5A.22 to 5A.24)</summary><div>
+    <figure id="s-5a22-5a24-cycles-products-stochastic" class="scene"><figcaption><b>Scene 3</b>5A.22-5A.24: 3 or −3 from a two-cycle, <span class="keep">eig(ST) = eig(TS)</span>, and eigenvalue 1 when rows or columns sum to 1</figcaption></figure>
+  </div></details>
+  <details class="scene-fold answer"><summary>Show Scene 4 (it gives away answers to 5A.25 to 5A.27)</summary><div>
+    <figure id="s-5a25-5a27-scalar-operator-rigidity" class="scene"><figcaption><b>Scene 4</b>5A.25-5A.27: eigenvectors <span class="keep">u, w, u + w</span> share one eigenvalue, so universal invariance forces T = cI</figcaption></figure>
+  </div></details>
+  <details class="scene-fold answer"><summary>Show Scene 5 (it gives away answers to 5A.28 and 5A.29)</summary><div>
+    <figure id="s-5a28-5a29-rank-cap-and-r3-solve" class="scene"><figcaption><b>Scene 5</b>5A.28-5A.29: at most 1 <span class="keep">+ dim range T</span> distinct eigenvalues, and solving Tx <span class="keep">− 9x = (−4</span>, 5, √(7)) on R<sup>3</sup></figcaption></figure>
+  </div></details>
+  <details class="scene-fold answer wide"><summary>Show Widget 1 (it gives away answers to 5A.16)</summary><div>
+    <figure id="w-5a16-max-entry-eigenvalue-bound" class="widget wide"><figcaption><b>5A.16 Max-Entry Disk Lab</b>Exercise 5A.16: Live Verification of <span class="keep">|λ| ≤ n · max<sub>j,k</sub> |M(T)<sub>j,k</sub>|</span> on <span class="keep">2x2</span> Matrices</figcaption><div class="w-auto-body"></div></figure>
+  </div></details>
+  <details class="scene-fold answer wide"><summary>Show Widget 2 (it gives away answers to 5A.19, 5A.20 and 5A.23)</summary><div>
+    <figure id="w-5a19-5a23-shift-vs-findim-commutation" class="widget wide"><figcaption><b>5A.19-5A.23 Shifts & ST vs TS</b>Exercises 5A.19-5A.20 &amp; 5A.23: Infinite-Dimensional Shifts vs Finite-Dimensional Spectrum Equality <span class="keep">eig(ST) = eig(TS)</span></figcaption><div class="w-auto-body"></div></figure>
+  </div></details>
+  <details class="scene-fold answer wide"><summary>Show Widget 3 (it gives away answers to 5A.28 and 5A.29)</summary><div>
+    <figure id="w-5a28-5a29-rank-cap-and-resolvent" class="widget wide"><figcaption><b>5A.28-5A.29 Rank Cap & R^3 Solve</b>Exercises 5A.28-5A.29: Distinct-Eigenvalue Cap 1 <span class="keep">+ dim range T</span> and Unique Resolvent Solution <span class="keep">(T − μ I)x = b</span></figcaption><div class="w-auto-body"></div></figure>
+  </div></details>
+  <details class="scene-fold answer wide"><summary>Show the table of solutions</summary><div>
+    <figure id="w-ch05x2-table" class="widget wide"><figcaption><b>Summary</b>Verified Solutions Matrix for Section 5A Exercises 5A.16-5A.29</figcaption><div class="tablewrap"><table class="data"><thead><tr><th>Exercises</th><th>Mathematical Scope</th><th>Verified Answer / Formula</th></tr></thead><tbody id="ch05x2-summary-tbody"></tbody></table></div></figure>
+  </div></details>
+</section>
+
+<section id="exercises">
+  <h2><span class="sec">Worked Exercises 5A.16-5A.29 · Book pp. 140-141 · PDF pp. 154-155</span>Complete Worked Proofs and Solutions for Exercises 5A.16-5A.29</h2>
+  <article class="ex" id="ex-5a-16">
+    <h3><b>Exercise 5A.16</b>Bounding Every Eigenvalue by |lambda| <= n max{|M(T)_{j,k}| : 1 <= j, k <= n} (Book p. 140 · PDF p. 154)</h3>
+    <p>Suppose <code>v<sub>1</sub>, &hellip;, v<sub>n</sub></code> is a basis of <i>V</i> and <code>T &isin; &#8466;(V)</code>. Prove that if <code>&lambda;</code> is an eigenvalue of <i>T</i>, then <code>|&lambda;| &le; n max{|&#8499;(T)<sub>j,k</sub>| : 1 &le; j, k &le; n}</code>, where <code>&#8499;(T)<sub>j,k</sub></code> denotes the entry in row <i>j</i>, column <i>k</i> of the matrix of <i>T</i> with respect to the basis <code>v<sub>1</sub>, &hellip;, v<sub>n</sub></code>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-5a16-5a18-bound-and-complexification">Scene 1</a>, <a href="#w-5a16-max-entry-eigenvalue-bound">Widget 1</a>.</p><p><b>1. Expanding an Eigenvector in the Basis and Selecting Its Largest Coordinate:</b> Let <code>A = &#8499;(T) &isin; <b>F</b><sup>n,n</sup></code> with respect to <code>v<sub>1</sub>, &hellip;, v<sub>n</sub></code>, and set <code>M = max{|A<sub>j,k</sub>| : 1 &le; j, k &le; n}</code>. Because <code>&lambda;</code> is an eigenvalue of <i>T</i>, there exists a nonzero vector <code>v &isin; V</code> (<code>v ≠ 0</code>) such that <code>Tv = &lambda;v</code>. Expand <i>v</i> uniquely in the basis <code>v<sub>1</sub>, &hellip;, v<sub>n</sub></code> as <code>v = b<sub>1</sub>v<sub>1</sub> + &hellip; + b<sub>n</sub>v<sub>n</sub></code> (<code>M(v) = (b_1, .., b_n)^t</code>). Because <code>v &ne; 0</code>, not all scalars <code>b<sub>1</sub>, &hellip;, b<sub>n</sub></code> are zero; choose an index <code>m &isin; {1, &hellip;, n}</code> maximizing <code>|b<sub>m</sub>| = max{|b<sub>1</sub>|, &hellip;, |b<sub>n</sub>|} &gt; 0</code>.</p>
+      <p><b>2. Inspecting Row <i>m</i> of <code>&#8499;(Tv) = &#8499;(T)&#8499;(v)</code> and Applying the Triangle Inequality:</b> By Result 3.76, <code>&#8499;(&lambda;v) = &#8499;(Tv) = A&#8499;(v)</code>. Equating the <i>m</i>-th entry of these two <i>n</i>-by-1 column matrices gives:<br><code>&lambda;b<sub>m</sub> = &Sigma;<sub>k=1</sub><sup>n</sup> A<sub>m,k</sub>b<sub>k</sub></code>.<br>Taking absolute values and applying the triangle inequality and modulus multiplicativity (4.4) yields:<br><code>|&lambda;||b<sub>m</sub>| = |&Sigma;<sub>k=1</sub><sup>n</sup> A<sub>m,k</sub>b<sub>k</sub>| &le; &Sigma;<sub>k=1</sub><sup>n</sup> |A<sub>m,k</sub>||b<sub>k</sub>| &le; &Sigma;<sub>k=1</sub><sup>n</sup> M|b<sub>m</sub>| = nM|b<sub>m</sub>|</code>.<br>Dividing both sides by the strictly positive real number <code>|b<sub>m</sub>| &gt; 0</code> gives <b><code>|&lambda;| &le; nM = n max{|&#8499;(T)<sub>j,k</sub>| : 1 &le; j, k &le; n}</code></b>. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-5a-17">
+    <h3><b>Exercise 5A.17</b>Proving a Real Scalar lambda in R Is an Eigenvalue of Real T If and Only If lambda Is an Eigenvalue of the Complexification T_C (Book p. 140 · PDF p. 154)</h3>
+    <p>Suppose <code><b>F</b> = <b>R</b></code>, <code>T &isin; &#8466;(V)</code>, and <code>&lambda; &isin; <b>R</b></code>. Prove that <code>&lambda;</code> is an eigenvalue of <i>T</i> if and only if <code>&lambda;</code> is an eigenvalue of the complexification <code>T<sub><b>C</b></sub></code>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-5a16-5a18-bound-and-complexification">Scene 1</a>.</p><p><b>1. Recalling the Complexification <code>(V<sub><b>C</b></sub>, T<sub><b>C</b></sub>)</code> From Exercise 3B.33:</b> Recall from Exercise <code>3B.33</code> that elements of the complex vector space <code>V<sub><b>C</b></sub></code> are formal sums <code>u + iv</code> (ordered pairs <code>(u, v) &isin; V &times; V</code>) with zero vector <code>0 + i0</code>, complex scalar multiplication <code>(a + bi)(u + iv) = (au &minus; bv) + i(av + bu)</code> for <code>a, b &isin; <b>R</b></code>, and complexified operator <code>T<sub><b>C</b></sub>(u + iv) = Tu + iTv</code>.</p>
+      <p><b>2. Both Directions for Real <code>&lambda; = &lambda; + 0i &isin; <b>R</b></code>:</b> Notice that for real <code>&lambda; &isin; <b>R</b></code> (<code>b = 0</code>), scalar multiplication on <code>V<sub><b>C</b></sub></code> simplifies to <code>&lambda;(u + iv) = (&lambda;u) + i(&lambda;v)</code>.<br>&bull; <i>(&rArr;):</i> Suppose <code>&lambda; &isin; <b>R</b></code> is an eigenvalue of <i>T</i>, so there exists <code>u &isin; V</code> with <code>u &ne; 0</code> and <code>Tu = &lambda;u</code>. Then <code>u + i0 &ne; 0 + i0</code> in <code>V<sub><b>C</b></sub></code>, and <code>T<sub><b>C</b></sub>(u + i0) = Tu + iT(0) = &lambda;u + i0 = &lambda;(u + i0)</code>, so <code>&lambda;</code> is an eigenvalue of <code>T<sub><b>C</b></sub></code>.<br>&bull; <i>(&lArr;):</i> Conversely, suppose <code>&lambda; &isin; <b>R</b></code> is an eigenvalue of <code>T<sub><b>C</b></sub></code>, so there exists <code>u + iv &isin; V<sub><b>C</b></sub></code> with <code>u + iv &ne; 0 + i0</code> and <code>T<sub><b>C</b></sub>(u + iv) = &lambda;(u + iv)</code>. Equating real and imaginary slots in <code>Tu + iTv = (&lambda;u) + i(&lambda;v)</code> yields <i>both</i> <code>Tu = &lambda;u</code> and <code>Tv = &lambda;v</code> in <i>V</i>. Because <code>u + iv &ne; 0 + i0</code>, either <code>u &ne; 0</code> (making <i>u</i> a <code>&lambda;</code>-eigenvector of <i>T</i>) or <code>v &ne; 0</code> (making <i>v</i> a <code>&lambda;</code>-eigenvector of <i>T</i>). In either case, <code>&lambda;</code> is an eigenvalue of <i>T</i>. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-5a-18">
+    <h3><b>Exercise 5A.18</b>Proving lambda in C Is an Eigenvalue of the Complexification T_C If and Only If conj(lambda) Is an Eigenvalue of T_C (Book p. 140 · PDF p. 154)</h3>
+    <p>Suppose <code><b>F</b> = <b>R</b></code>, <code>T &isin; &#8466;(V)</code>, and <code>&lambda; &isin; <b>C</b></code>. Prove that <code>&lambda;</code> is an eigenvalue of the complexification <code>T<sub><b>C</b></sub></code> if and only if <code>&lambda;&#772;</code> is an eigenvalue of <code>T<sub><b>C</b></sub></code>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-5a16-5a18-bound-and-complexification">Scene 1</a>.</p><p><b>1. Conjugating an Eigenvector <code>u + iv &mapsto; u &minus; iv</code> in <code>V<sub><b>C</b></sub></code>:</b> Write <code>&lambda; = a + bi</code> with <code>a, b &isin; <b>R</b></code>, so <code>&lambda;&#772; = a &minus; bi</code>. Suppose first that <code>&lambda;</code> is an eigenvalue of <code>T<sub><b>C</b></sub></code>, so there exists a nonzero vector <code>u + iv &isin; V<sub><b>C</b></sub></code> (meaning <code>u &ne; 0</code> or <code>v &ne; 0</code> in <i>V</i>) satisfying:<br><code>T<sub><b>C</b></sub>(u + iv) = &lambda;(u + iv) = (a + bi)(u + iv)</code>.<br>Expanding both sides via Exercise <code>3B.33</code> gives:<br><code>Tu + iTv = (au &minus; bv) + i(av + bu)</code>,<br>which is equivalent to the pair of equations in <i>V</i>: <b><code>Tu = au &minus; bv</code></b> and <b><code>Tv = av + bu</code></b>.</p>
+      <p><b>2. Evaluating <code>T<sub><b>C</b></sub></code> on <code>u &minus; iv = u + i(&minus;v)</code> and Using Involution <code>&lambda;&#772;&#772; = &lambda;</code>:</b> Consider the vector <code>u + i(&minus;v) &isin; V<sub><b>C</b></sub></code>. Because <code>u &ne; 0</code> or <code>&minus;v &ne; 0</code>, we have <code>u + i(&minus;v) &ne; 0 + i0</code>. Applying <code>T<sub><b>C</b></sub></code> and using real linearity <code>T(-v) = -Tv</code> gives:<br><code>T<sub><b>C</b></sub>(u + i(&minus;v)) = Tu + i(&minus;Tv) = (au &minus; bv) + i(&minus;av &minus; bu)</code><br><code>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;= (au &minus; (&minus;b)(&minus;v)) + i(a(&minus;v) + (&minus;b)u) = (a &minus; bi)(u + i(&minus;v)) = &lambda;&#772;(u + i(&minus;v))</code>.<br>Hence <code>&lambda;&#772;</code> is an eigenvalue of <code>T<sub><b>C</b></sub></code>. Applying this implication to <code>&lambda;&#772;</code> in place of <code>&lambda;</code> (using <code>&lambda;&#772;&#772; = &lambda;</code>, 4.4) proves the converse direction immediately. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-5a-19">
+    <h3><b>Exercise 5A.19</b>Proving the Forward Shift Operator T(z_1, z_2, ..) = (0, z_1, z_2, ..) on F^inf Has No Eigenvalues (Book p. 140 · PDF p. 154)</h3>
+    <p>Show that the forward shift operator <code>T &isin; &#8466;(<b>F</b><sup>&infin;</sup>)</code> defined by <code>T(z<sub>1</sub>, z<sub>2</sub>, &hellip;) = (0, z<sub>1</sub>, z<sub>2</sub>, &hellip;)</code> has no eigenvalues.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-5a19-5a21-shifts-and-inverse">Scene 2</a>, <a href="#w-5a19-5a23-shift-vs-findim-commutation">Widget 2</a>.</p><p><b>1. Coordinate Equations From <code>Tz = &lambda;z</code>:</b> Suppose <code>&lambda; &isin; <b>F</b></code> and <code>z = (z<sub>1</sub>, z<sub>2</sub>, z<sub>3</sub>, &hellip;) &isin; <b>F</b><sup>&infin;</sup></code> satisfy <code>Tz = &lambda;z</code>, which reads:<br><code>(0, z<sub>1</sub>, z<sub>2</sub>, z<sub>3</sub>, &hellip;) = (&lambda;z<sub>1</sub>, &lambda;z<sub>2</sub>, &lambda;z<sub>3</sub>, &lambda;z<sub>4</sub>, &hellip;)</code>.<br>Equating coordinates slot by slot gives:<br><code>0 = &lambda;z<sub>1</sub></code> &nbsp; and &nbsp; <code>z<sub>k</sub> = &lambda;z<sub>k+1</sub></code> for every positive integer <code>k &ge; 1</code>.</p>
+      <p><b>2. Case Split on <code>&lambda; = 0</code> vs <code>&lambda; &ne; 0</code> Forces <code>z = 0</code>:</b><br>&bull; <i>Case 1 (<code>&lambda; = 0</code>):</i> For every <code>k &ge; 1</code>, the equation <code>z<sub>k</sub> = 0 &middot; z<sub>k+1</sub> = 0</code> immediately gives <code>z<sub>1</sub> = z<sub>2</sub> = &hellip; = 0</code>.<br>&bull; <i>Case 2 (<code>&lambda; &ne; 0</code>):</i> Dividing <code>0 = &lambda;z<sub>1</sub></code> by <code>&lambda; &ne; 0</code> gives <code>z<sub>1</sub> = 0</code>. By induction on <i>k</i>, if <code>z<sub>k</sub> = 0</code>, then dividing <code>0 = z<sub>k</sub> = &lambda;z<sub>k+1</sub></code> by <code>&lambda; &ne; 0</code> forces <code>z<sub>k+1</sub> = 0</code>. Thus <code>z<sub>k</sub> = 0</code> for all <code>k &ge; 1</code>.<br>In every case, the only solution to <code>Tz = &lambda;z</code> is the zero sequence <code>z = (0, 0, &hellip;)</code>, so <i>T</i> has no eigenvalues. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-5a-20">
+    <h3><b>Exercise 5A.20</b>Proving Every Scalar in F Is an Eigenvalue of the Backward Shift S(z_1, z_2, z_3, ..) = (z_2, z_3, ..) on F^inf and Finding All Eigenvectors (Book p. 140 · PDF p. 154)</h3>
+    <p>Define the backward shift operator <code>S &isin; &#8466;(<b>F</b><sup>&infin;</sup>)</code> by <code>S(z<sub>1</sub>, z<sub>2</sub>, z<sub>3</sub>, &hellip;) = (z<sub>2</sub>, z<sub>3</sub>, &hellip;)</code>. (a) Show that every element of <b>F</b> is an eigenvalue of <i>S</i>. (b) Find all eigenvectors of <i>S</i>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-5a19-5a21-shifts-and-inverse">Scene 2</a>, <a href="#w-5a19-5a23-shift-vs-findim-commutation">Widget 2</a>.</p><p><b>1. Solving the Recurrence <code>Sz = &lambda;z</code> for Arbitrary <code>&lambda; &isin; <b>F</b></code>:</b> Let <code>&lambda; &isin; <b>F</b></code> be any scalar and let <code>z = (z<sub>1</sub>, z<sub>2</sub>, z<sub>3</sub>, &hellip;) &isin; <b>F</b><sup>&infin;</sup></code>. Equating coordinates in <code>(z<sub>2</sub>, z<sub>3</sub>, z<sub>4</sub>, &hellip;) = (&lambda;z<sub>1</sub>, &lambda;z<sub>2</sub>, &lambda;z<sub>3</sub>, &hellip;)</code> yields the first-order recurrence:<br><code>z<sub>k+1</sub> = &lambda;z<sub>k</sub></code> &nbsp; for every positive integer <code>k = 1, 2, 3, &hellip;</code><br>By induction on <i>k</i> (understanding <code>&lambda;<sup>0</sup> = 1</code> even when <code>&lambda; = 0</code>, so for <code>&lambda; = 0</code> the sequence is <code>(z<sub>1</sub>, 0, 0, &hellip;)</code>), this system holds if and only if <code>z<sub>k</sub> = &lambda;<sup>k&minus;1</sup>z<sub>1</sub></code> for all <code>k &ge; 1</code>, i.e.:<br><code>z = z<sub>1</sub>(1, &lambda;, &lambda;<sup>2</sup>, &lambda;<sup>3</sup>, &hellip;)</code>.</p>
+      <p><b>2. Completing Parts (a) and (b):</b><br>&bull; <i>Part (a):</i> For every <code>&lambda; &isin; <b>F</b></code>, choosing <code>z<sub>1</sub> = 1</code> gives the nonzero vector <code>v<sub>&lambda;</sub> = (1, &lambda;, &lambda;<sup>2</sup>, &lambda;<sup>3</sup>, &hellip;) &ne; (0, 0, &hellip;)</code> (its first slot is <code>1 ≠ 0</code>) satisfying <code>Sv<sub>&lambda;</sub> = (&lambda;, &lambda;<sup>2</sup>, &lambda;<sup>3</sup>, &hellip;) = &lambda;v<sub>&lambda;</sub></code>. Thus <b>every <code>&lambda; &isin; <b>F</b></code> is an eigenvalue of <i>S</i></b>.<br>&bull; <i>Part (b):</i> In <code>z = z<sub>1</sub>(1, &lambda;, &lambda;<sup>2</sup>, &hellip;)</code>, we have <code>z &ne; 0</code> if and only if <code>z<sub>1</sub> &ne; 0</code>. Hence for each <code>&lambda; &isin; <b>F</b></code>, the eigenvectors of <i>S</i> corresponding to <code>&lambda;</code> are <b><code>{c(1, &lambda;, &lambda;<sup>2</sup>, &lambda;<sup>3</sup>, &hellip;) : c &isin; <b>F</b>, c &ne; 0}</code></b> (including <code>{(c, 0, 0, &hellip;) : c &ne; 0}</code> for <code>&lambda; = 0</code>). &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-5a-21">
+    <h3><b>Exercise 5A.21</b>Proving lambda ≠ 0 Is an Eigenvalue of Invertible T If and Only If 1/lambda Is an Eigenvalue of T^{-1}, With Identical Eigenvectors (Book p. 141 · PDF p. 155)</h3>
+    <p>Suppose <code>T &isin; &#8466;(V)</code> is invertible. (a) Suppose <code>&lambda; &isin; <b>F</b></code> with <code>&lambda; &ne; 0</code>. Prove that <code>&lambda;</code> is an eigenvalue of <i>T</i> if and only if <code>1/&lambda;</code> is an eigenvalue of <code>T<sup>&minus;1</sup></code>. (b) Prove that <i>T</i> and <code>T<sup>&minus;1</sup></code> have the same eigenvectors.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-5a19-5a21-shifts-and-inverse">Scene 2</a>.</p><p><b>1. Core Equivalence <code>Tv = &lambda;v &hArr; T<sup>&minus;1</sup>v = (1/&lambda;)v</code> for Nonzero <code>&lambda;</code>:</b> Let <code>&lambda; &isin; <b>F</b> &setminus; {0}</code> and let <code>v &isin; V</code> be any vector. If <code>Tv = &lambda;v</code>, applying <code>T<sup>&minus;1</sup></code> to both sides yields <code>v = T<sup>&minus;1</sup>(Tv) = T<sup>&minus;1</sup>(&lambda;v) = &lambda;(T<sup>&minus;1</sup>v)</code>, and multiplying by <code>1/&lambda;</code> gives <code>T<sup>&minus;1</sup>v = (1/&lambda;)v</code>. Conversely, if <code>T<sup>&minus;1</sup>v = (1/&lambda;)v</code>, applying <i>T</i> and multiplying by <code>&lambda;</code> gives <code>Tv = &lambda;v</code>. Thus for every <code>v &isin; V</code> and <code>&lambda; &ne; 0</code>:<br><code>(v &ne; 0 and Tv = &lambda;v) &hArr; (v &ne; 0 and T<sup>&minus;1</sup>v = (1/&lambda;)v)</code>.</p>
+      <p><b>2. Deductions for Parts (a) and (b):</b><br>&bull; <i>Part (a):</i> Taking existential quantification over <code>v &isin; V &setminus; {0}</code> in the displayed equivalence directly proves that <code>&lambda;</code> is an eigenvalue of <i>T</i> if and only if <code>1/&lambda;</code> is an eigenvalue of <code>T<sup>&minus;1</sup></code>.<br>&bull; <i>Part (b):</i> Because both <i>T</i> and <code>T<sup>&minus;1</sup></code> are invertible (3D.1), both are injective (<code>null T = {0}</code> and <code>null T^{-1} = {0}</code>, 3.63), so <code>0</code> is an eigenvalue of <i>neither</i> <i>T</i> <i>nor</i> <code>T<sup>&minus;1</sup></code>. Therefore <code>v &isin; V</code> is an eigenvector of <i>T</i> &hArr; <code>v &ne; 0</code> and <code>Tv = &lambda;v</code> for some <code>&lambda; &ne; 0</code> &hArr; <code>v &ne; 0</code> and <code>T<sup>&minus;1</sup>v = &mu;v</code> for some <code>&mu; = 1/&lambda; &ne; 0</code> &hArr; <i>v</i> is an eigenvector of <code>T<sup>&minus;1</sup></code>. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-5a-22">
+    <h3><b>Exercise 5A.22</b>Proving That Tu = 3w and Tw = 3u (u, w ≠ 0) Forces 3 or -3 to Be an Eigenvalue of T (Book p. 141 · PDF p. 155)</h3>
+    <p>Suppose <code>T &isin; &#8466;(V)</code> and there exist nonzero vectors <i>u</i> and <i>w</i> in <i>V</i> such that <code>Tu = 3w</code> and <code>Tw = 3u</code>. Prove that <code>3</code> or <code>&minus;3</code> is an eigenvalue of <i>T</i>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-5a22-5a24-cycles-products-stochastic">Scene 3</a>.</p><p><b>1. Testing the Symmetric Combination <code>u + w</code>:</b> By linearity of <i>T</i>, apply <i>T</i> to the sum <code>u + w &isin; V</code>:<br><code>T(u + w) = Tu + Tw = 3w + 3u = 3(u + w)</code>.<br>Now split into two exhaustive cases according to whether <code>u + w</code> is nonzero or zero:</p>
+      <p><b>2. Exhaustive Case Analysis:</b><br>&bull; <i>Case 1 (<code>u + w &ne; 0</code>):</i> Then <code>v = u + w</code> is a nonzero vector in <i>V</i> satisfying <code>Tv = 3v</code>, so by Definition 5.5, <b><code>3</code> is an eigenvalue of <i>T</i></b>.<br>&bull; <i>Case 2 (<code>u + w = 0</code>):</i> Then <code>w = &minus;u</code>. Substituting <code>w = &minus;u</code> into the given equation <code>Tu = 3w</code> gives:<br><code>Tu = 3(&minus;u) = &minus;3u</code>.<br>Because <code>u &ne; 0</code> by hypothesis, Definition 5.5 immediately shows that <b><code>&minus;3</code> is an eigenvalue of <i>T</i></b> (with eigenvector <i>u</i>).<br>In both cases, <code>3</code> or <code>&minus;3</code> is an eigenvalue of <i>T</i>. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-5a-23">
+    <h3><b>Exercise 5A.23</b>Proving ST and TS Have the Same Eigenvalues on Finite-Dimensional V (Book p. 141 · PDF p. 155)</h3>
+    <p>Suppose <i>V</i> is finite-dimensional and <code>S, T &isin; &#8466;(V)</code>. Prove that <code>ST</code> and <code>TS</code> have the same eigenvalues.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-5a22-5a24-cycles-products-stochastic">Scene 3</a>, <a href="#w-5a19-5a23-shift-vs-findim-commutation">Widget 2</a>.</p><p><b>1. Case 1: Nonzero Eigenvalues <code>&lambda; &ne; 0</code> (By Direct Vector Pushforward):</b> Suppose <code>&lambda; &isin; <b>F</b> &setminus; {0}</code> is a nonzero eigenvalue of <code>ST</code>, so there exists <code>v &isin; V</code> with <code>v &ne; 0</code> and <code>(ST)v = &lambda;v</code>. First verify that <code>Tv &ne; 0</code>: if <code>Tv = 0</code>, then <code>&lambda;v = S(Tv) = S(0) = 0</code>, contradicting <code>&lambda; &ne; 0</code> and <code>v &ne; 0</code>. Now apply <code>TS</code> to the nonzero vector <code>Tv</code>:<br><code>(TS)(Tv) = T(S(Tv)) = T((ST)v) = T(&lambda;v) = &lambda;(Tv)</code>.<br>Thus <code>&lambda;</code> is an eigenvalue of <code>TS</code> (with eigenvector <code>Tv &ne; 0</code>). By symmetry (swapping the roles of <i>S</i> and <i>T</i>), every nonzero eigenvalue of <code>TS</code> is also an eigenvalue of <code>ST</code>.</p>
+      <p><b>2. Case 2: Zero Eigenvalue <code>&lambda; = 0</code> (Using Finite-Dimensionality via Theorem 5.7 &amp; Exercise 3D.11):</b> Because <i>V</i> is finite-dimensional, Theorem 5.7 <code>(a) <=> (d)</code> and Exercise <code>3D.11</code> (<code>AB</code> is invertible &hArr; both <code>A</code> and <code>B</code> are invertible) yield:<br><code>0</code> is an eigenvalue of <code>ST</code><br><code>&hArr; ST = ST &minus; 0I</code> is not invertible &nbsp; (Theorem 5.7)<br><code>&hArr;</code> at least one of <i>S</i>, <i>T</i> is not invertible &nbsp; (contrapositive of Exercise <code>3D.11</code>)<br><code>&hArr; TS = TS &minus; 0I</code> is not invertible &nbsp; (contrapositive of Exercise <code>3D.11</code>)<br><code>&hArr; 0</code> is an eigenvalue of <code>TS</code> &nbsp; (Theorem 5.7).<br>Combining Cases 1 and 2 proves that <code>ST</code> and <code>TS</code> have the exact same eigenvalues. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-5a-24">
+    <h3><b>Exercise 5A.24</b>Proving 1 Is an Eigenvalue of Tx = Ax When Each Row of A Sums to 1 or Each Column of A Sums to 1 (Book p. 141 · PDF p. 155)</h3>
+    <p>Suppose <i>A</i> is an <i>n</i>-by-<i>n</i> matrix with entries in <b>F</b>. Define <code>T &isin; &#8466;(<b>F</b><sup>n</sup>)</code> by <code>Tx = Ax</code>, where elements of <code><b>F</b><sup>n</sup></code> are thought of as <i>n</i>-by-1 column vectors. (a) Suppose the sum of the entries in each row of <i>A</i> equals <code>1</code>. Prove that <code>1</code> is an eigenvalue of <i>T</i>. (b) Suppose the sum of the entries in each column of <i>A</i> equals <code>1</code>. Prove that <code>1</code> is an eigenvalue of <i>T</i>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-5a22-5a24-cycles-products-stochastic">Scene 3</a>.</p><p><b>Part (a): Each Row Sums to <code>1</code> (Explicit All-Ones Eigenvector):</b> Let <code>e = (1, 1, &hellip;, 1)<sup>t</sup> &isin; <b>F</b><sup>n</sup></code> (note <code>n &ge; 1</code> for an <i>n</i>-by-<i>n</i> matrix, so <code>e &ne; 0</code>). For each row <code>j &isin; {1, &hellip;, n}</code>, the <i>j</i>-th entry of <code>Te = Ae</code> is:<br><code>(Ae)<sub>j,1</sub> = &Sigma;<sub>k=1</sub><sup>n</sup> A<sub>j,k</sub> &middot; 1 = &Sigma;<sub>k=1</sub><sup>n</sup> A<sub>j,k</sub> = 1 = (1 &middot; e)<sub>j,1</sub></code>.<br>Thus <code>Te = 1 &middot; e</code> with <code>e &ne; 0</code>, proving <b><code>1</code> is an eigenvalue of <i>T</i></b>.</p>
+      <p><b>Part (b): Each Column Sums to <code>1</code> (Via Dual Transpose 3.132 &amp; Exercise 5A.15):</b> Let <code>B = A<sup>t</sup> &isin; <b>F</b><sup>n,n</sup></code> be the transpose of <i>A</i>, and define <code>S &isin; &#8466;(<b>F</b><sup>n</sup>)</code> by <code>Sx = A<sup>t</sup>x</code>. For each row <i>j</i> of <code>A<sup>t</sup></code>, the row sum is <code>&Sigma;<sub>k=1</sub><sup>n</sup> (A<sup>t</sup>)<sub>j,k</sub> = &Sigma;<sub>k=1</sub><sup>n</sup> A<sub>k,j</sub> = 1</code> (the <i>j</i>-th column sum of <i>A</i>). By Part (a), <code>1</code> is an eigenvalue of <i>S</i> (<code>(A^t - I)e = 0</code>). With respect to the standard basis of <code><b>F</b><sup>n</sup></code> and its dual basis of <code>(<b>F</b><sup>n</sup>)&prime;</code>, Theorem 3.132 shows that <code>&#8499;(T&prime;) = (&#8499;(T))<sup>t</sup> = A<sup>t</sup> = &#8499;(S)</code>, so <code>T&prime; &minus; I</code> has the noninvertible matrix <code>A<sup>t</sup> &minus; I</code> (3.86) and thus <code>1</code> is an eigenvalue of <code>T&prime;</code> (5.7). By Exercise <code>5A.15</code>, <b><code>1</code> is an eigenvalue of <i>T</i></b>. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-5a-25">
+    <h3><b>Exercise 5A.25</b>Proving That If u, w, and u + w Are All Eigenvectors of T, Then u and w Share the Same Eigenvalue (Book p. 141 · PDF p. 155)</h3>
+    <p>Suppose <code>T &isin; &#8466;(V)</code> and <i>u</i>, <i>w</i> are eigenvectors of <i>T</i> such that <code>u + w</code> is also an eigenvector of <i>T</i>. Prove that <i>u</i> and <i>w</i> are eigenvectors of <i>T</i> corresponding to the same eigenvalue.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-5a25-5a27-scalar-operator-rigidity">Scene 4</a>.</p><p><b>1. Setting Up the Three Eigenvalue Equations:</b> Because <i>u</i>, <i>w</i>, and <code>u + w</code> are eigenvectors of <i>T</i>, all three vectors are nonzero (<code>u ≠ 0, w ≠ 0, u + w ≠ 0</code>) and there exist scalars <code>&lambda;<sub>1</sub>, &lambda;<sub>2</sub>, &mu; &isin; <b>F</b></code> such that:<br><code>Tu = &lambda;<sub>1</sub>u</code>, &nbsp; <code>Tw = &lambda;<sub>2</sub>w</code>, &nbsp; and &nbsp; <code>T(u + w) = &mu;(u + w)</code>.<br>Using linearity <code>T(u + w) = Tu + Tw</code>, equate the two expressions for <code>T(u + w)</code>:<br><code>&lambda;<sub>1</sub>u + &lambda;<sub>2</sub>w = &mu;u + &mu;w &rArr; (&lambda;<sub>1</sub> &minus; &mu;)u + (&lambda;<sub>2</sub> &minus; &mu;)w = 0</code>.</p>
+      <p><b>2. Contradiction From Theorem 5.11 If <code>&lambda;<sub>1</sub> &ne; &lambda;<sub>2</sub></code>:</b> Suppose for contradiction that <code>&lambda;<sub>1</sub> &ne; &lambda;<sub>2</sub></code>. Because <i>u</i> and <i>w</i> are eigenvectors of <i>T</i> corresponding to distinct eigenvalues <code>&lambda;<sub>1</sub></code> and <code>&lambda;<sub>2</sub></code>, Theorem 5.11 implies that the list <code>u, w</code> is linearly independent. Applying linear independence of <code>u, w</code> to the relation <code>(&lambda;<sub>1</sub> &minus; &mu;)u + (&lambda;<sub>2</sub> &minus; &mu;)w = 0</code> forces both coefficients to vanish:<br><code>&lambda;<sub>1</sub> &minus; &mu; = 0</code> &nbsp; and &nbsp; <code>&lambda;<sub>2</sub> &minus; &mu; = 0</code>,<br>which gives <code>&lambda;<sub>1</sub> = &mu; = &lambda;<sub>2</sub></code>: contradicting <code>&lambda;<sub>1</sub> &ne; &lambda;<sub>2</sub></code>. Therefore <b><code>&lambda;<sub>1</sub> = &lambda;<sub>2</sub></code></b>. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-5a-26">
+    <h3><b>Exercise 5A.26</b>Proving That If Every Nonzero Vector in V Is an Eigenvector of T, Then T Is a Scalar Multiple of I (Book p. 141 · PDF p. 155)</h3>
+    <p>Suppose <code>T &isin; &#8466;(V)</code> is such that every nonzero vector in <i>V</i> is an eigenvector of <i>T</i>. Prove that <i>T</i> is a scalar multiple of the identity operator.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-5a25-5a27-scalar-operator-rigidity">Scene 4</a>.</p><p><b>1. Trivial Case <code>V = {0}</code> and Pinning Down the Target Scalar <code>&lambda;</code>:</b> If <code>V = {0}</code>, then <code>T = 0 &middot; I</code> trivially. Otherwise <code>V &ne; {0}</code>, so fix one nonzero vector <code>u &isin; V &setminus; {0}</code>. By hypothesis, <i>u</i> is an eigenvector of <i>T</i>, so there exists a scalar <code>&lambda; &isin; <b>F</b></code> such that <code>Tu = &lambda;u</code>. We show that <code>Tw = &lambda;w</code> holds for <i>every</i> <code>w &isin; V</code> (using the same fixed scalar <code>&lambda;</code>.).</p>
+      <p><b>2. Checking Dependent vs Independent Vectors <i>w</i> via Exercise 5A.25:</b> Let <code>w &isin; V</code>.<br>&bull; If <code>w = 0</code>, then <code>T(0) = 0 = &lambda; &middot; 0</code>.<br>&bull; If <code>w &ne; 0</code> and <code>u, w</code> is linearly dependent, then because <code>u &ne; 0</code> we have <code>w = cu</code> for some <code>c &isin; <b>F</b></code>, so <code>Tw = T(cu) = c(Tu) = c(&lambda;u) = &lambda;(cu) = &lambda;w</code>.<br>&bull; If <code>w &ne; 0</code> and <code>u, w</code> is linearly independent, then <code>u + w &ne; 0</code> (otherwise <code>1*u + 1*w = 0</code> would violate independence.). By hypothesis, <i>u</i>, <i>w</i>, and <code>u + w</code> are all nonzero and hence are all eigenvectors of <i>T</i>. By Exercise <code>5A.25</code>, <i>w</i> and <i>u</i> must correspond to the <i>same</i> eigenvalue <code>&lambda;</code>, giving <code>Tw = &lambda;w</code>.<br>Thus <code>Tw = &lambda;w = (&lambda;I)w</code> for all <code>w &isin; V</code>, proving <b><code>T = &lambda;I</code></b>. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-5a-27">
+    <h3><b>Exercise 5A.27</b>Proving That If Every k-Dimensional Subspace of V (1 <= k <= dim V - 1) Is T-Invariant, Then T = lambda I (Book p. 141 · PDF p. 155)</h3>
+    <p>Suppose that <i>V</i> is finite-dimensional and <code>k &isin; {1, &hellip;, dim V &minus; 1}</code>. Suppose <code>T &isin; &#8466;(V)</code> is such that every subspace of <i>V</i> of dimension <i>k</i> is invariant under <i>T</i>. Prove that <i>T</i> is a scalar multiple of the identity operator.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-5a25-5a27-scalar-operator-rigidity">Scene 4</a>.</p><p><b>1. Strategy: Intersecting <i>k</i>-Dimensional Subspaces to Show Every <code>span(v)</code> Is <i>T</i>-Invariant:</b> Let <code>n = dim V</code> (note <code>1 &le; k &le; n &minus; 1</code> implies <code>n &ge; 2</code>). By Exercise <code>5A.26</code>, it suffices to show that every nonzero vector <code>v &isin; V &setminus; {0}</code> is an eigenvector of <i>T</i>, i.e., that <code>span(v)</code> is <i>T</i>-invariant. If <code>k = 1</code>, <code>dim span(v) = 1 = k</code>, so <code>span(v)</code> is <i>T</i>-invariant directly by hypothesis.</p>
+      <p><b>2. General Case <code>2 &le; k &le; n &minus; 1</code> via Basis Extension and Exercise 5A.3:</b> Fix any <code>v &isin; V &setminus; {0}</code> and extend <code>(v)</code> via Theorem 2.32 to a basis <code>v, u<sub>1</sub>, u<sub>2</sub>, &hellip;, u<sub>n&minus;1</sub></code> of <i>V</i>. Notice that after setting aside one vector <code>u<sub>j</sub></code> from <code>{u<sub>1</sub>, &hellip;, u<sub>n&minus;1</sub>}</code>, there remain <code>n &minus; 2</code> vectors, and our hypothesis <code>k &le; n &minus; 1</code> guarantees <code>0 &lt; k &minus; 1 &le; n &minus; 2</code>. Therefore, for each <code>j &isin; {1, &hellip;, n &minus; 1}</code>, we can pick a subset <code>S<sub>j</sub> &sube; {u<sub>1</sub>, &hellip;, u<sub>n&minus;1</sub>} &setminus; {u<sub>j</sub>}</code> of cardinality <code>k &minus; 1</code> and define:<br><code>U<sub>j</sub> = span({v} &cup; S<sub>j</sub>)</code>.<br>Because <code>{v} &cup; S<sub>j</sub></code> consists of <i>k</i> distinct vectors from a basis of <i>V</i>, <code>dim U<sub>j</sub> = k</code>, so each <code>U<sub>j</sub></code> is invariant under <i>T</i>. By Exercise <code>5A.3</code>, the intersection <code>U = &bigcap;<sub>j=1</sub><sup>n&minus;1</sup> U<sub>j</sub></code> is also invariant under <i>T</i>. If <code>x = av + &Sigma;<sub>i=1</sub><sup>n&minus;1</sup> b<sub>i</sub>u<sub>i</sub> &isin; U</code>, then for each <i>j</i> the membership <code>x &isin; U<sub>j</sub></code> (whose basis omits <code>u<sub>j</sub></code>) forces <code>b<sub>j</sub> = 0</code> by uniqueness of basis expansion (2.28), leaving <code>x = av &isin; span(v)</code>. Hence <code>U = span(v)</code> is <i>T</i>-invariant for every <code>v &ne; 0</code>, and Exercise <code>5A.26</code> proves <b><code>T = &lambda;I</code></b>. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-5a-28">
+    <h3><b>Exercise 5A.28</b>Proving T on Finite-Dimensional V Has at Most 1 + dim range T Distinct Eigenvalues (Book p. 141 · PDF p. 155)</h3>
+    <p>Suppose <i>V</i> is finite-dimensional and <code>T &isin; &#8466;(V)</code>. Prove that <i>T</i> has at most <code>1 + dim range T</code> distinct eigenvalues.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-5a28-5a29-rank-cap-and-r3-solve">Scene 5</a>, <a href="#w-5a28-5a29-rank-cap-and-resolvent">Widget 3</a>.</p><p><b>1. Placing Every Nonzero-Eigenvalue Eigenvector Inside <code>range T</code>:</b> First note from Theorem 5.12 that <i>T</i> has finitely many distinct eigenvalues. Let <code>&lambda;<sub>1</sub>, &hellip;, &lambda;<sub>m</sub></code> be all the distinct <b>nonzero</b> eigenvalues of <i>T</i> (<code>lambda_k ≠ 0</code> for <code>k = 1, .., m</code>, taking <code>m = 0</code> if <code>T</code> has no nonzero eigenvalues), and choose a corresponding eigenvector <code>v<sub>k</sub> &isin; V &setminus; {0}</code> for each <code>&lambda;<sub>k</sub></code> (<code>Tv_k = lambda_k v_k</code>). Because <code>&lambda;<sub>k</sub> &ne; 0</code>, we can divide by <code>&lambda;<sub>k</sub></code>:<br><code>v<sub>k</sub> = (1/&lambda;<sub>k</sub>)(Tv<sub>k</sub>) = T((1/&lambda;<sub>k</sub>)v<sub>k</sub>) &isin; range T</code> &nbsp; for every <code>k = 1, &hellip;, m</code>.</p>
+      <p><b>2. Applying Theorem 5.11 Inside the Subspace <code>range T</code>:</b> By Theorem 5.11, the list <code>v<sub>1</sub>, &hellip;, v<sub>m</sub></code> of eigenvectors corresponding to the distinct eigenvalues <code>&lambda;<sub>1</sub>, &hellip;, &lambda;<sub>m</sub></code> is linearly independent in <i>V</i>, and hence linearly independent inside the finite-dimensional subspace <code>range T &sube; V</code>. By Theorem 2.22 (length of linearly independent list &le; dimension), we have:<br><code>m &le; dim range T</code>.<br>Finally, the only possible eigenvalue of <i>T</i> not counted among <code>&lambda;<sub>1</sub>, &hellip;, &lambda;<sub>m</sub></code> is the single scalar <code>0</code>. Therefore the total number of distinct eigenvalues of <i>T</i> is at most <b><code>m + 1 &le; 1 + dim range T</code></b>. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-5a-29">
+    <h3><b>Exercise 5A.29</b>Proving Existence of x in R^3 With Tx - 9x = (-4, 5, sqrt(7)) When -4, 5, sqrt(7) Are Eigenvalues of T in L(R^3) (Book p. 141 · PDF p. 155)</h3>
+    <p>Suppose <code>T &isin; &#8466;(<b>R</b><sup>3</sup>)</code> and <code>&minus;4</code>, <code>5</code>, and <code>&radic;7</code> are eigenvalues of <i>T</i>. Prove that there exists <code>x &isin; <b>R</b><sup>3</sup></code> such that <code>Tx &minus; 9x = (&minus;4, 5, &radic;7)</code>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-5a28-5a29-rank-cap-and-r3-solve">Scene 5</a>, <a href="#w-5a28-5a29-rank-cap-and-resolvent">Widget 3</a>.</p><p><b>1. Ruling Out <code>9</code> as an Eigenvalue of <i>T</i> via Theorem 5.12:</b> Because <code>dim <b>R</b><sup>3</sup> = 3</code>, Theorem 5.12 states that <code>T &isin; &#8466;(<b>R</b><sup>3</sup>)</code> has at most <code>3</code> distinct eigenvalues. We are given three pairwise distinct eigenvalues of <i>T</i>: <code>&minus;4</code>, <code>5</code>, and <code>&radic;7</code> (<code>2 < sqrt(7) < 3</code>). Consequently, <code>{&minus;4, 5, &radic;7}</code> is the <i>complete</i> set of eigenvalues of <i>T</i>. In particular, because <code>9 &notin; {&minus;4, 5, &radic;7}</code>, the scalar <b><code>9</code> is not an eigenvalue of <i>T</i></b>.</p>
+      <p><b>2. Deducing Surjectivity of <code>T &minus; 9I</code> via Theorem 5.7:</b> Notice that the equation <code>Tx &minus; 9x = (&minus;4, 5, &radic;7)</code> can be rewritten in terms of the shifted operator <code>T &minus; 9I &isin; &#8466;(<b>R</b><sup>3</sup>)</code> as:<br><code>(T &minus; 9I)x = (&minus;4, 5, &radic;7)</code>.<br>Because <code><b>R</b><sup>3</sup></code> is finite-dimensional and <code>9</code> is not an eigenvalue of <i>T</i>, the contrapositive of Theorem 5.7 <code>(c) <=> (a)</code> proves that <b><code>T &minus; 9I</code> is surjective</b> (in fact invertible), meaning <code>range(T &minus; 9I) = <b>R</b><sup>3</sup></code>. Since <code>(&minus;4, 5, &radic;7) &isin; <b>R</b><sup>3</sup> = range(T &minus; 9I)</code>, there exists (a unique) <code>x &isin; <b>R</b><sup>3</sup></code> satisfying <code>Tx &minus; 9x = (&minus;4, 5, &radic;7)</code>. &#8718;</p>
+    </details>
+  </article>
+</section>
+
+<footer class="end">
+  <p>Verified by <code>checks/ch05x2_checks.py</code> (<code>data/ch05x2-checks-2026-12-07.txt</code>). Throughout Axler 4e, <b>F</b> denotes <b>R</b> or <b>C</b>, lists are ordered tuples (not sets), inner products are linear in the first slot and conjugate-linear in the second, and PDF page = Book page + 14.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch05x2-data.js"></script>
+<script src="assets/ch05x2.js"></script>
+<script src="assets/ch05x2-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

@@ -1,0 +1,107 @@
+=== ch09_checks.py | Python 3.13.9 | arm64 | numpy 2.5.5 | torch 2.15.0 (CPU) ===
+Note: Multi-node H100 / NVLink / EFA / nvbandwidth / NCCL runs are skipped (no box cluster);
+      published cluster measurements from Allal et al. (2025) pp. 158-186 are verified arithmetically.
+
+[1] H100 SXM5 Roofline Ridge Points
+    BF16 theo (989 TF / 3.35 TB/s):    295.22 FLOP/B
+    BF16 book (990 TF / 3.35 TB/s):    295.52 FLOP/B
+    BF16 ach  (720 TF / 3.35 TB/s):    214.93 FLOP/B
+    BF16 ach / meas HBM (3.038 TB/s): 236.98 FLOP/B
+    FP8 dense (1979 TF / 3.35 TB/s):   590.75 FLOP/B
+    FP8 sparse (3958 TF / 3.35 TB/s):  1181.49 FLOP/B
+    Measured local HBM3 mean read = 1519.14 GB/s; bidir = 3.038 TB/s (90.7% of 3.35 TB/s)
+
+[2] SemiAnalysis Llama 70B GEMMs on H100 (p. 160)
+    16384x8192x1280 | BF16=714.5 TF (72.2%), AI=1037.0 | FP8 TE= 837.6 TF, AI=2073.9 ( 3.5x dense ridge)
+    16384x1024x8192 | BF16=757.7 TF (76.6%), AI= 862.3 | FP8 TE= 547.3 TF, AI=1724.6 ( 2.9x dense ridge)
+    16384x8192x7168 | BF16=752.9 TF (76.1%), AI=3099.7 | FP8 TE=1120.8 TF, AI=6199.4 (10.5x dense ridge)
+    16384x3584x8192 | BF16=733.0 TF (74.1%), AI=2163.9 | FP8 TE= 952.9 TF, AI=4327.8 ( 7.3x dense ridge)
+     8192x8192x8192 | BF16=729.4 TF (73.8%), AI=2730.7 | FP8 TE=1029.1 TF, AI=5461.3 ( 9.2x dense ridge)
+    torch._scaled_mm FP8 (p. 161): 1210-1457 TF = 61.1-73.6% of dense 1,979 TF (vs 30.6-36.8% of sparse 3,960 TF)
+    (8192,8192,8192) FP8 AI = 5461.3 FLOP/B = 9.24x dense FP8 ridge
+
+[3] MFU vs Kernel Ceiling (p. 161)
+    Llama 3 405B    : 38.0-41.0% MFU = 49.4-53.2% of 77% BF16 GEMM ceiling
+    DeepSeek-v3 MoE : 20.0-30.0% MFU = 26.0-39.0% of 77% BF16 GEMM ceiling
+    SmolLM3         : 30.0-30.0% MFU = 39.0-39.0% of 77% BF16 GEMM ceiling
+
+[4] H100 On-Chip L1/SMEM check (p. 164): 132 SMs * 128 B/cyc * 1.83 GHz = 30.92 TB/s aggregate (book says '~31 TB/s per SM')
+
+[5] Attention HBM Traffic & Capacity (BH=32, d=128, BF16)
+    S=  512 | std=  0.084G (FP32 S/P=  0.151G) | FA64= 0.076G FA128= 0.042G FA256= 0.025G | ideal=0.017G | cap=  0.05G vs 0.017G
+    S= 1024 | std=  0.302G (FP32 S/P=  0.570G) | FA64= 0.285G FA128= 0.151G FA256= 0.084G | ideal=0.034G | cap=  0.17G vs 0.034G
+    S= 2048 | std=  1.141G (FP32 S/P=  2.215G) | FA64= 1.108G FA128= 0.571G FA256= 0.302G | ideal=0.067G | cap=  0.60G vs 0.067G
+    S= 4096 | std=  4.429G (FP32 S/P=  8.724G) | FA64= 4.363G FA128= 2.215G FA256= 1.141G | ideal=0.135G | cap=  2.28G vs 0.135G
+    S= 8192 | std= 17.448G (FP32 S/P= 34.628G) | FA64=17.315G FA128= 8.725G FA256= 4.430G | ideal=0.269G | cap=  8.86G vs 0.269G
+    S=16384 | std= 69.256G (FP32 S/P=137.976G) | FA64=68.990G FA128=34.630G FA256=17.450G | ideal=0.539G | cap= 34.90G vs 0.539G
+    S=32768 | std=275.952G (FP32 S/P=550.830G) | FA64=275.419G FA128=137.980G FA256=69.261G | ideal=1.078G | cap=138.51G vs 1.078G
+    PyTorch online softmax (128,32) tiles=(32,32): rel_err=4.89e-16 < tol=2.84e-12 PASS
+    PyTorch online softmax (192,32) tiles=(29,37): rel_err=5.66e-16 < tol=3.48e-12 PASS
+    PyTorch online softmax (257,64) tiles=(48,33): rel_err=6.39e-16 < tol=5.70e-12 PASS
+
+[6] PCIe Bandwidth Exact Check (p. 170)
+    PCIe 1.0:   2.5 GT/s | x1= 0.250 GB/s | x8=  2.000 GB/s | x16=  4.000 GB/s
+    PCIe 2.0:   5.0 GT/s | x1= 0.500 GB/s | x8=  4.000 GB/s | x16=  8.000 GB/s
+    PCIe 3.0:   8.0 GT/s | x1= 0.985 GB/s | x8=  7.877 GB/s | x16= 15.754 GB/s
+    PCIe 4.0:  16.0 GT/s | x1= 1.969 GB/s | x8= 15.754 GB/s | x16= 31.508 GB/s
+    PCIe 5.0:  32.0 GT/s | x1= 3.938 GB/s | x8= 31.508 GB/s | x16= 63.015 GB/s
+    PCIe 6.0:  64.0 GT/s | x1= 7.562 GB/s | x8= 60.500 GB/s | x16=121.000 GB/s
+    PCIe 7.0: 128.0 GT/s | x1=15.125 GB/s | x8=121.000 GB/s | x16=242.000 GB/s
+    p5 CPU->GPU measured 14.2 GB/s / 15.754 GB/s (Gen4 x8) = 90.1%
+    MoE kernels 1043->533 (48.9% cut); syncs 67->3 (95.5% count cut; book states 97% sync overhead cut, 44% latency cut)
+
+[7] Local CPU Dispatch vs Batched Matmul (Apple M3 Max arm64, 30 repeats)
+     64 x (32x32): eager=0.053 ms [IQR 0.053-0.054] | bmm=0.026 ms [IQR 0.026-0.026] | 2.05x
+    128 x (32x32): eager=0.110 ms [IQR 0.109-0.112] | bmm=0.053 ms [IQR 0.052-0.054] | 2.08x
+    256 x (32x32): eager=0.213 ms [IQR 0.211-0.215] | bmm=0.101 ms [IQR 0.099-0.102] | 2.10x
+    128 x (64x64): eager=0.169 ms [IQR 0.168-0.172] | bmm=0.108 ms [IQR 0.107-0.109] | 1.57x
+
+[8] Intra-Node NVLink vs EFA vs CPU (pp. 177-179)
+    SendRecv: NVLink/EFA = 9.56x (book says '9x, or 18x bidirectional'); NVLink/CPU = 112.6x
+    nvbandwidth bidir 8x8 off-diag sum = 44013.06 -> mean = 785.95 GB/s (87.33% of 900 GB/s; book says 85%)
+    All-Reduce 480 GB/s vs NVLink 4.0 uni 450 GB/s (106.7%); All-to-All 340-344 GB/s (75.6-76.4%)
+
+[9] Ring All-Reduce Simulation Verification
+    N=4: bytes/rank=6144 (factor 2(N-1)/N = 1.5000), max_rel_err=9.75e-17 < tol=8.88e-14 PASS
+    N=8: bytes/rank=7168 (factor 2(N-1)/N = 1.7500), max_rel_err=1.31e-16 < tol=1.26e-13 PASS
+
+    NIC ceilings: All-to-All bus-BW <= 50 / (share of traffic that leaves the node); Ring All-Reduce bus-BW <= 8 rails x 50 = 400 GB/s
+       2 nodes: 8/15 leaves -> All-to-All cap 93.8 GB/s
+       3 nodes: 16/23 leaves -> All-to-All cap 71.9 GB/s
+       4 nodes: 24/31 leaves -> All-to-All cap 64.6 GB/s
+       8 nodes: 56/63 leaves -> All-to-All cap 56.2 GB/s
+      16 nodes: 120/127 leaves -> All-to-All cap 52.9 GB/s
+      measured 81 GB/s at 2 nodes = 86% of cap; All-Reduce 320 to 350 = 80% to 88% of 400
+      NVLS 480 GB/s bus-BW = 274.3 GB/s algo-BW = 61% of the 450 GB/s one-way link
+
+[EX1] Self-check 9.1: H100 BF16 & FP8 decode vs prefill projection
+    Decode  (32,8192,8192) BF16 theo         | FLOPs=    4.29G | B= 135.27MB | AI=  31.75 | ridge= 295.22 | att=106.37 TF | t=0.0404 ms | memory-bound
+    Decode  (32,8192,8192) BF16 ach/meas     | FLOPs=    4.29G | B= 135.27MB | AI=  31.75 | ridge= 236.98 | att= 96.47 TF | t=0.0445 ms | memory-bound
+    Prefill (4096,8192,8192) BF16 theo       | FLOPs=  549.76G | B= 268.44MB | AI=2048.00 | ridge= 295.22 | att=989.00 TF | t=0.5559 ms | compute-bound
+    Prefill (4096,8192,8192) BF16 ach/meas   | FLOPs=  549.76G | B= 268.44MB | AI=2048.00 | ridge= 236.98 | att=720.00 TF | t=0.7635 ms | compute-bound
+    Decode  (32,8192,8192) FP8 dense         | FLOPs=    4.29G | B=  67.63MB | AI=  63.50 | ridge= 590.75 | att=212.74 TF | t=0.0202 ms | memory-bound
+    Decode  (32,8192,8192) FP8 2:4 sparse    | FLOPs=    4.29G | B=  67.63MB | AI=  63.50 | ridge=1181.49 | att=212.74 TF | t=0.0202 ms | memory-bound
+    Decode FP8/BF16 attained speedup = 2.000x (dense vs sparse FP8 time identical = True)
+
+[EX2] Self-check 9.2: Flash Attention vs standard attention (BH=64, d=128, BF16)
+    BH=64, S=8192, d=128, BF16, FLOPs=2.199 TFLOP:
+    std(BF16 S/P) HBM traffic = 34,896,609,280 B (34.897 GB), AI = 63.02 FLOP/B
+    std(FP32 S/P) HBM traffic = 69,256,347,648 B (69.256 GB), AI = 31.75 FLOP/B
+    Flash B_r= 64: 34,630,270,976 B (34.630 GB), std(BF16)/FA=1.008x, std(FP32)/FA=2.000x, AI=63.50 FLOP/B
+    Flash B_r=128: 17,450,401,792 B (17.450 GB), std(BF16)/FA=2.000x, std(FP32)/FA=3.969x, AI=126.02 FLOP/B
+    Flash B_r=256: 8,860,467,200 B (8.860 GB), std(BF16)/FA=3.938x, std(FP32)/FA=7.816x, AI=248.18 FLOP/B
+    Ideal O(S) HBM floor (single Q,K,V,O + FP32 LSE) = 538,968,064 B (0.5390 GB), std(BF16)/ideal=64.7x
+    Peak capacity of single SxS matrix: BF16=8.590 GB, FP32=17.180 GB (vs Flash O(S) cap=0.5390 GB)
+    S where single BH=64 attention matrix alone hits 80 GB: BF16 S=25000, FP32 S=17678
+
+[EX3] Self-check 9.3: Multi-node Ring vs Tree All-Reduce (N=16, alpha=50 us, B=25 GB/s)
+    16 MiB (  16777216 B) | Ring:    2758.29 us ( 2.7583 ms), algbw= 6.082, busbw=11.405 GB/s
+                      | Tree:    1742.18 us ( 1.7422 ms), algbw= 9.630, busbw=18.056 GB/s
+    2 GiB  (2147483648 B) | Ring:  162561.27 us (162.5613 ms), algbw=13.210, busbw=24.769 GB/s
+                      | Tree:  172198.69 us (172.1987 ms), algbw=12.471, busbw=23.383 GB/s
+    Factor 2(N-1)/N = 1.8750
+    Exact Ring-Tree crossover S_cross = 220,000,000 B = 220.00 MB = 209.81 MiB (T=18000.00 us)
+    Regression: N=2 Tree==Ring parity PASS; ValueError guards (M=0, N=1, msg=0) PASS
+
+Wrote assets/ch09-data.js (14,669 bytes)
+ALL CHECKS PASSED

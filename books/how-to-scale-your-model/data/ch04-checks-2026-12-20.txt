@@ -1,0 +1,40 @@
+Chapter 4 independent verification suite (Apple M3 Max arm64)
+========================================================================
+
+--- Section 4.1 & 4.1.1: Counting Dots and Reverse-Mode FLOPs ---
+  General contraction C[GHIJKL]*D[GHMNKL]: 725,760 FLOPs (exact match)
+  VJP check vs jax.grad: max_err_dA=0.00e+00, max_err_dB=0.00e+00
+  VJP check vs fp64 finite diff: max_err_dA=2.62e-09, max_err_dB=2.92e-09 (tol=1.77e-06)
+
+--- Sections 4.2 & 4.3: Transformer Accounting and 6NT Rule ---
+  LLaMA-3-8B   : total=  8.03B, active=  8.03B, T_cross=26,624 (8D=32,768), KV_bf16=128.0 KiB/tok
+  LLaMA-3-70B  : total= 70.55B, active= 70.55B, T_cross=52,224 (8D=65,536), KV_bf16=320.0 KiB/tok
+  Gemma-2-27B  : total= 27.23B, active= 27.23B, T_cross=69,120 (8D=36,864), KV_bf16=368.0 KiB/tok
+  Mixtral-8x7B : total= 46.70B, active= 12.88B, T_cross=48,132 (8D=32,768), KV_bf16=128.0 KiB/tok
+  Ex4.1-17.4B  : total= 17.44B, active= 17.44B, T_cross=32,768 (8D=32,768), KV_bf16=1024.0 KiB/tok
+
+--- Section 4.4: MoE, Gradient Checkpointing, and KV Caching ---
+  Mixtral-8x7B: total=46.70B, active=12.88B (dense 7B=7.24B)
+  Grad ckpt (BT=4M, L=64, D=8192, bf16): save-all=83.89 TB, 7-matmuls=29.36 TB, block-remat=4.19 TB
+  2-layer Transformer StableHLO dots: none=51, dots_no_batch(7-matmul)=55 (+4 attn dots), block_remat=67 (+16 total), grad_diff=1.40e-09
+  KV cache (S=8192, L=64, D=8192, int8): MHA=8.00 GiB, GQA(G=8)=1.00 GiB, MQA(K=1)=128 MiB
+
+--- Section 4.7 Appendix A: Flash Attention & VJP Identity ---
+  Flash HBM traffic law 12 N^2 d^2 / M (FA-1) and 8 N^2 d^2 / M (FA-2) exact at (d, M KiB) = [(64, 256), (128, 256), (128, 512), (256, 1024)]
+  Flash forward (non-dividing Br=11, Bc=13): err_noncausal=6.66e-16, err_causal=4.44e-16, err_fp32=3.58e-07
+  Two-chunk online softmax: err_correct=2.04e-16, err_book_p49_typo=1.58e+01
+  End-to-end Flash VJP vs jax.grad: err_dQ=8.94e-08, err_dK=5.96e-08, err_dV=0.00e+00
+  HBM I/O at N=8192, d=128, bf16 (256 KB SRAM): std_unfused=545.3 MB, FA1=205.5 MB (2.7x), FA2=138.4 MB (3.9x)
+  HBM I/O at N=8192, d=128, bf16 (16 MB VMEM):  std_unfused=545.3 MB, FA1=10.5 MB (52.0x), FA2=8.4 MB (65.0x)
+
+--- Exercises 4.1 to 4.7 (book p. 48, Ch 12 sols pp. 133-134) ---
+  Ex 4.1: exact=17,442,275,328 (17.44B) vs 4e3-rounded=16.64B; attn_frac=25.00% (layer) / 24.62% (total); KV=512 KiB/tok
+  Ex 4.2: mesh 4x8x4=128 chips -> total FLOPs = 4x theoretical (2BDF*Z = 8BDF), per-chip = 2BDF/32 = BDF/16
+  Ex 4.3: contract=['I', 'J'], batch=[] -> FLOPs = 2*I*J*K*L*M*N*O (verified=8,640)
+  Ex 4.4: TPU v5e I_crit=243.21; prefill T_crit(MHA)=486.4 (floor=0.0198), T_crit(GQA8)=273.6 (floor=0.0111); decode I <= G
+  Ex 4.5: 24 B T D N H = 12 B T^2 N H => T = 2D = 8,192 for D=4096 (book Sol 4.5 prints '4' instead of '24')
+  Ex 4.6: 7-matmul remat extra FLOPs = 4 B T^2 N H + O(BTF); at T=D=4096 overhead is 3.70% vs 33.33% block remat
+  Ex 4.7: DeepSeek-V3 model=3.2856e+24 FLOPs, H800-PCIe avail=1.5197e+25 -> MFU=21.62% (book rounded: 21.71%; H800-SXM5: 16.53%)
+
+Wrote books/how-to-scale-your-model/assets/ch04-data.js
+ALL CHAPTER 4 CHECKS PASSED.

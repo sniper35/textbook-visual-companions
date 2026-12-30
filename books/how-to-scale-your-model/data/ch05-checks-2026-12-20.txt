@@ -1,0 +1,15 @@
+Chapter 5 independent verification suite (Austin et al., book pp. 51 to 71)
+==============================================================================
+[1. hardware]    TPU v5p: I_HBM=163.9, I_ICI_1D=2550.0, I_ICI_3D=850.0, B_pod_DCN=73440
+[2. dp & fsdp]   ZeRO (7.5B, N=64): base=120.0GB, Z1=31.41GB, Z2=16.64GB, Z3=1.88GB | LLaMA3-70B 16M FSDP=18824 chips (16.88d @50%)
+[3. tensor par]  Y_max(LLaMA3-70B, v5p)=11.24 (v4p=9.38), Y_max(Gemma-7B, v5p)=19.28 (F_req 8-way v5p=20400)
+[4. mixed 2D]    4x4x4 X_opt(F=32768)=13.69 (F=32k: 13.86) | B/N_min=396.88 | Fig16 B_crit=1625625 (book slip 1.6e10)
+[5. pipelines]   P=4, M=8 bubbles: GPipe=27.27% (peak 8), 1F1B=27.27% (peak 4), Interleaved(v=2)=15.79% (formula 15.79%), ZB=17.24%
+[6. multi-pod]   v5p B_pod_DCN=73440 (book ~76k, reversed sign verified) | 10 pods LLaMA3-70B: 1.77d (100%), 3.55d (50%)
+   Ex5.3 open 4-chip TP line: overlapped 2-matrix 0.90, SwiGLU 1.36, sequential SwiGLU 0.85
+   Ex5.4 B=1M step (ms): 1024x4_ovl=54.2, 1024x4_seq=84.9, 512x8_ovl=61.3, 512x8_seq=88.4 | FSDP compute-bound up to 1176 chips, 1024 chips take 166.1
+[7. exercises]   Ex5.1=13.016B | Ex5.2=130.2GB state + 41.94TB act | Ex5.3 FSDP=1.95GB/chip (ratio 0.862), 2D(1024,4) ovl=1.355, step=124.6ms | Ex5.4 B=1M ratio=0.678, B=10M FSDP=2.87
+[8. JAX 8-vCPU]  FSDP dWin=1.14e-07, 2D(4x2) dWin=1.89e-07, TF-block=3.39e-07, PP 1F1B=1.05e-07 (peaks (4, 3, 2, 1))
+==============================================================================
+Wrote books/how-to-scale-your-model/data/ch05-results.json and books/how-to-scale-your-model/assets/ch05-data.js
+ALL CHAPTER 5 CHECKS PASSED

@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Ch 2x2 · Worked Exercises 2A.11-2A.20 (Termwise Sums, v_k + w Shift Lemma, Adjoining Vectors, Prefix-Sum Independence, P_4(F) Bounds & Infinite-Dimensional Spaces): Axler LADR 4e Companion</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+.c-bd { color: #29ABCA; }
+.c-te { color: #49A88F; }
+.c-ge { color: #C78D46; }
+.w-auto-body { display: grid; gap: 12px; }
+.w-auto-body .controls label { display: inline-flex; gap: 8px; align-items: center; margin-right: 14px; flex-wrap: wrap; }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="index.html"><b>LADR 4e</b> · Ch 2x2 · Exercises 2A.11-2A.20</a>
+  <nav aria-label="Sections">
+    <a href="#s-overview"><span>2A.11-20</span>Overview & Tools</a>
+    <a href="#exercises"><span>Ex</span>2A.11-2A.20</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Chapter 2 Exercises 2A.11-2A.20 · Section 2A · Book p. 38 · PDF p. 52</p>
+  <h1>Worked Exercises 2A.11-2A.20: Termwise-Sum Counterexamples, the v_k + w Shift Lemma, Single-Vector Extension & Prefix-Sum Independence, Zero-Computation Bounds in P_4(F), Infinite-Dimensional Characterizations of F^inf & C([0,1]), and Vanishing Polynomials in P_m(F)</h1>
+  <p class="lede">Complete rigorous proofs, minimal counterexamples, and interactive linear-dependence and infinite-dimensionality explorers for Exercises 2A.11 through 2A.20 (Book p. 38, PDF p. 52) of Sheldon Axler's Linear Algebra Done Right (4th ed.).</p>
+  <p class="thesis">Verified Results Across Exercises 2A.11-2A.20 (Book p. 38 · PDF p. 52): &nbsp; <span class="c-bad">2A.11 false via <code>w<sub>k</sub> = &minus;v<sub>k</sub></code> | 2A.12 <code>v<sub>k</sub> + w</code> Dependent &rArr; <code>&Sigma;a<sub>k</sub> &ne; 0</code> &rArr; <code>w &isin; span</code></span>, &nbsp; <span class="c-n">2A.13-2A.14 Adjoining <i>w</i> &amp; Prefix-Sum Independence | 2A.15-2A.16 <code>&#8473;<sub>4</sub>(<b>F</b>)</code> Length-5 Barrier via 2.22</span>, &nbsp; and &nbsp; <span class="c-h">2A.17-2A.19 Infinite-Dimensional <b>F</b><sup>&infin;</sup> &amp; <i>C</i>([0,1]) | 2A.20 <code>p<sub>k</sub>(2) = 0</code> in <code>span((z&minus;2)<sup>1.m</sup>)</code></span></p>
+  <p class="src">Colour key: <span class="c-q">vector <i>v</i> &isin; <i>V</i>, domain basis &amp; coordinates &#8499;(<i>v</i>) (blue)</span> · <span class="c-t">codomain vector <i>w</i> &isin; <i>W</i>, image <i>Tv</i> &amp; range <i>T</i> (teal)</span> · <span class="c-r">linear map / operator <i>T</i> &amp; matrix &#8499;(<i>T</i>) (gold)</span> · <span class="c-n">scalar in <b>F</b>, norm, inner product, dim &amp; rank (green)</span> · <span class="c-u">subspace <i>U</i>, sum <i>U</i><sub>1</sub> + <i>U</i><sub>2</sub>, eigenspace &amp; projection <i>P<sub>U</sub>v</i> (purple)</span> · <span class="c-e">eigenvalue &lambda;, singular value <i>s<sub>k</sub></i> &amp; polynomial zero (pink)</span> · <span class="c-h">polynomial <i>p</i>(<i>z</i>) &amp; operator polynomial <i>p</i>(<i>T</i>) (orange)</span> · <span class="c-pi">functional &phi; &isin; <i>V</i>&prime;, dual/adjoint <i>T</i>&prime;, <i>T</i><sup>&lowast;</sup> &amp; form (maroon)</span> · <span class="c-bad">null <i>T</i>, dependent vector, residual &amp; failed hypothesis (red)</span>.</p>
+</header>
+
+<section id="s-overview">
+  <h2><span class="sec">Exercises 2A.11-2A.20 · Section 2A · Book p. 38 · PDF p. 52</span>Deploying the Linear Dependence Lemma (2.19) and the Fundamental Length Bound (2.22) across polynomial, sequence, and function spaces</h2>
+  <p>Exercises <code>2A.11-2A.20</code> (Book p. 38, PDF p. 52; return to <a href="ch02.html#s2a">Ch 2 Section 2A</a>) unlock the full power of the Linear Dependence Lemma (2.19) and Theorem 2.22: refuting naive sum stability of independent lists (<code>2A.11</code>), proving the affine-shift lemma for <code>v<sub>1</sub> + w, &hellip;, v<sub>m</sub> + w</code> (<code>2A.12</code>), establishing the single-vector independence equivalence <code>w &notin; span(v<sub>1</sub>, &hellip;, v<sub>m</sub>)</code> and prefix-sum independence (<code>2A.13-2A.14</code>), deducing zero-computation length barriers in <code>&#8473;<sub>4</sub>(<b>F</b>)</code> (<code>2A.15-2A.16</code>), characterizing infinite-dimensional spaces via infinite independent sequences with applications to <b>F</b><sup>&infin;</sup> and <code>C([0, 1])</code> (<code>2A.17-2A.19</code>), and proving dependence of <code>m + 1</code> polynomials in <code>&#8473;<sub>m</sub>(<b>F</b>)</code> sharing a root at <code>z = 2</code> (<code>2A.20</code>).</p>
+  <details class="scene-fold answer"><summary>Show Scene 1 (it gives away answers to 2A.11 and 2A.12)</summary><div>
+    <figure id="s-2a11-2a12-sums-and-shifts" class="scene"><figcaption><b>Scene 1</b>2A.11-2A.12: Termwise sums with <span class="keep">w<sub>k</sub> = −v<sub>k</sub></span> collapse to 0, and a dependent shift <span class="keep">v<sub>k</sub> + w</span> puts <span class="keep">w</span> in the span</figcaption></figure>
+  </div></details>
+  <details class="scene-fold answer"><summary>Show Scene 2 (it gives away answers to 2A.13 and 2A.14)</summary><div>
+    <figure id="s-2a13-2a14-adjoin-and-prefix" class="scene"><figcaption><b>Scene 2</b>2A.13-2A.14: Adjoining <span class="keep">w</span> keeps independence exactly when <span class="keep">w</span> is outside the span, and prefix sums keep it too</figcaption></figure>
+  </div></details>
+  <details class="scene-fold answer"><summary>Show Scene 3 (it gives away answers to 2A.15 and 2A.16)</summary><div>
+    <figure id="s-2a15-2a16-p4-length-barriers" class="scene"><figcaption><b>Scene 3</b>2A.15-2A.16: The length-5 list 1, <span class="keep">z, z<sup>2</sup>, z<sup>3</sup>, z<sup>4</sup></span> and Theorem 2.22 bound every list length in P<sub>4</sub>(F)</figcaption></figure>
+  </div></details>
+  <details class="scene-fold answer"><summary>Show Scene 4 (it gives away answers to 2A.17 to 2A.19)</summary><div>
+    <figure id="s-2a17-2a19-infinite-dim-spaces" class="scene"><figcaption><b>Scene 4</b>2A.17-2A.19: Infinite-dimensional spaces via independent sequences, with F<sup>∞</sup> and C([0,1]) as examples</figcaption></figure>
+  </div></details>
+  <details class="scene-fold answer"><summary>Show Scene 5 (it gives away answers to 2A.20)</summary><div>
+    <figure id="s-2a20-vanishing-polynomials" class="scene"><figcaption><b>Scene 5</b>2A.20: Each <span class="keep">p ∈ P<sub>m</sub>(F)</span> with <span class="keep">p(2) = 0</span> lies in span((z-2), …, <span class="keep">(z-2)<sup>m</sup>)</span>, so <span class="keep">m + 1</span> of them are dependent</figcaption></figure>
+  </div></details>
+  <details class="scene-fold answer wide"><summary>Show Widget 1 (it gives away answers to 2A.11 to 2A.14)</summary><div>
+    <figure id="w-2a11-2a13-shift-and-adjoin-lab" class="widget wide"><figcaption><b>2A.11-2A.14 Shift & Adjoin Lab</b>Exercises 2A.11-2A.14: Interactive Diagnostic for Termwise Sums, Uniform Shifts <span class="keep">v<sub>k</sub> + w</span>, and Single-Vector Extension</figcaption><div class="w-auto-body"></div></figure>
+  </div></details>
+  <details class="scene-fold answer wide"><summary>Show Widget 2 (it gives away answers to 2A.15, 2A.16 and 2A.20)</summary><div>
+    <figure id="w-2a15-2a20-polynomial-bound-lab" class="widget wide"><figcaption><b>2A.15-16 & 2A.20 P_m(F) Bounds</b>Exercises 2A.15, 2A.16 &amp; 2A.20: Interactive Polynomial Length &amp; Root-Constraint Barrier Calculator via Theorem 2.22</figcaption><div class="w-auto-body"></div></figure>
+  </div></details>
+  <details class="scene-fold answer wide"><summary>Show Widget 3 (it gives away answers to 2A.17 to 2A.19)</summary><div>
+    <figure id="w-2a17-2a19-infinite-dim-witness" class="widget wide"><figcaption><b>2A.17-2A.19 Inf-Dim Builder</b>Exercises 2A.17-2A.19: Interactive Infinite Independent Sequence Inspector for P(F), F<sup>∞</sup>, and C([0, 1])</figcaption><div class="w-auto-body"></div></figure>
+  </div></details>
+  <details class="scene-fold answer wide"><summary>Show the table of solutions</summary><div>
+    <figure id="w-ch02x2-table" class="widget wide"><figcaption><b>Summary</b>Verified Solutions Matrix for Section 2A Exercises 2A.11-2A.20</figcaption><div class="tablewrap"><table class="data"><thead><tr><th>Exercises</th><th>Mathematical Scope</th><th>Verified Answer / Proof Mechanism</th></tr></thead><tbody id="ch02x2-summary-tbody"></tbody></table></div></figure>
+  </div></details>
+</section>
+
+<section id="exercises">
+  <h2><span class="sec">Worked Exercises 2A.11-2A.20 · Book p. 38 · PDF p. 52</span>Complete Worked Proofs and Solutions for Exercises 2A.11-2A.20</h2>
+  <article class="ex" id="ex-2a-11">
+    <h3><b>Exercise 2A.11</b>Counterexample: Termwise Sums v_1 + w_1, .., v_m + w_m of Two Linearly Independent Lists Need Not Be Linearly Independent (Book p. 38 · PDF p. 52)</h3>
+    <p>Prove or give a counterexample: If <code>v<sub>1</sub>, &hellip;, v<sub>m</sub></code> and <code>w<sub>1</sub>, &hellip;, w<sub>m</sub></code> are linearly independent lists of vectors in <i>V</i>, then the list <code>v<sub>1</sub> + w<sub>1</sub>, &hellip;, v<sub>m</sub> + w<sub>m</sub></code> is linearly independent.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-2a11-2a12-sums-and-shifts">Scene 1</a>, <a href="#w-2a11-2a13-shift-and-adjoin-lab">Widget 1</a>.</p><p><b>1. Verdict: false:</b> We provide a concrete counterexample in <code>V = <b>F</b><sup>2</sup></code> with <code>m = 2</code> (and note immediately below how it works for every nonzero vector space and every <code>m &ge; 1</code>).</p>
+      <p><b>2. Explicit Minimal Counterexample in <b>F</b><sup>2</sup> (<code>m = 2</code>):</b> Let <code>V = <b>F</b><sup>2</sup></code> and consider the two lists of length 2:<br><code>v<sub>1</sub> = (1, 0), &nbsp; v<sub>2</sub> = (0, 1)</code> &nbsp;&nbsp; and &nbsp;&nbsp; <code>w<sub>1</sub> = (&minus;1, 0), &nbsp; w<sub>2</sub> = (0, &minus;1)</code>.<br>&bull; <i>Independence of <code>v<sub>1</sub>, v<sub>2</sub></code>:</i> <code>a(1, 0) + b(0, 1) = (a, b) = (0, 0) &rArr; a = b = 0</code>.<br>&bull; <i>Independence of <code>w<sub>1</sub>, w<sub>2</sub></code>:</i> <code>a(&minus;1, 0) + b(0, &minus;1) = (&minus;a, &minus;b) = (0, 0) &rArr; a = b = 0</code> (also follows directly from Exercise <code>2A.10</code> with <code>&lambda; = &minus;1 &ne; 0</code>).<br>&bull; <i>Failure of Termwise Sum:</i> Forming <code>v<sub>1</sub> + w<sub>1</sub>, v<sub>2</sub> + w<sub>2</sub></code> produces:<br><code>(1, 0) + (&minus;1, 0), &nbsp; (0, 1) + (0, &minus;1) &nbsp;=&nbsp; (0, 0), &nbsp; (0, 0)</code>.<br>Because <code>1(0, 0) + 0(0, 0) = (0, 0)</code> has nonzero first scalar <code>1 &ne; 0</code> (every list containing <code>0</code> is linearly dependent, Example 2.18), <code>v<sub>1</sub> + w<sub>1</sub>, v<sub>2</sub> + w<sub>2</sub></code> is linearly dependent.</p>
+      <p><b>3. Nonzero-Entry Permutation Counterexample for <code>m &ge; 2</code>:</b> Even if one tried to forbid zero vectors in the sum, taking <code>v<sub>1</sub> = (1, 0), v<sub>2</sub> = (0, 1)</code> and swapped list <code>w<sub>1</sub> = (0, 1), w<sub>2</sub> = (1, 0)</code> gives two independent lists whose termwise sum <code>(1, 1), (1, 1)</code> consists of two nonzero identical vectors, satisfying <code>1(1, 1) + (&minus;1)(1, 1) = (0, 0)</code>. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-2a-12">
+    <h3><b>Exercise 2A.12</b>Uniform-Shift Dependence Lemma: If v_1, .., v_m Is Independent and v_1 + w, .., v_m + w Is Dependent, Then w in span(v_1, .., v_m) (Book p. 38 · PDF p. 52)</h3>
+    <p>Suppose <code>v<sub>1</sub>, &hellip;, v<sub>m</sub></code> is linearly independent in <i>V</i> and <code>w &isin; V</code>. Prove that if <code>v<sub>1</sub> + w, &hellip;, v<sub>m</sub> + w</code> is linearly dependent, then <code>w &isin; span(v<sub>1</sub>, &hellip;, v<sub>m</sub>)</code>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-2a11-2a12-sums-and-shifts">Scene 1</a>, <a href="#w-2a11-2a13-shift-and-adjoin-lab">Widget 1</a>.</p><p><b>1. Unpacking Linear Dependence of <code>v<sub>1</sub> + w, &hellip;, v<sub>m</sub> + w</code>:</b> <i>(Note: if <code>m = 0</code>, the empty list <code>()</code> is linearly independent by Definition 2.15, so the hypothesis 'linearly dependent' implies <code>m >= 1</code>.)</i> By Definition 2.17, there exist scalars <code>a<sub>1</sub>, &hellip;, a<sub>m</sub> &isin; <b>F</b></code>, <b>not all zero</b>, such that:<br><code>a<sub>1</sub>(v<sub>1</sub> + w) + a<sub>2</sub>(v<sub>2</sub> + w) + &hellip; + a<sub>m</sub>(v<sub>m</sub> + w) = 0</code>.<br>Distributing each <code>a<sub>k</sub></code> and grouping all <i>w</i> terms together via scalar distributivity gives:<br><code>(a<sub>1</sub>v<sub>1</sub> + &hellip; + a<sub>m</sub>v<sub>m</sub>) + (a<sub>1</sub> + &hellip; + a<sub>m</sub>)w = 0</code>.</p>
+      <p><b>2. Proving the Scalar Sum <code>S = a<sub>1</sub> + &hellip; + a<sub>m</sub></code> Cannot Vanish:</b> Let <code>S = a<sub>1</sub> + &hellip; + a<sub>m</sub> &isin; <b>F</b></code>. Suppose for contradiction that <code>S = 0</code>. Substituting <code>S = 0</code> (and using <code>0w = 0</code>, Result 1.30) into the grouped equation collapses it to:<br><code>a<sub>1</sub>v<sub>1</sub> + &hellip; + a<sub>m</sub>v<sub>m</sub> = 0</code>.<br>Because <code>v<sub>1</sub>, &hellip;, v<sub>m</sub></code> is linearly independent in <i>V</i>, this forces <code>a<sub>1</sub> = &hellip; = a<sub>m</sub> = 0</code>, contradicting the fact that <code>a<sub>1</sub>, &hellip;, a<sub>m</sub></code> are not all zero. Therefore <b><code>S &ne; 0</code></b>.</p>
+      <p><b>3. Solving Explicitly for <i>w</i> in <code>span(v<sub>1</sub>, &hellip;, v<sub>m</sub>)</code>:</b> Because <code>S &ne; 0</code> in the field <b>F</b>, we may multiply <code>Sw = &minus;a<sub>1</sub>v<sub>1</sub> &minus; &hellip; &minus; a<sub>m</sub>v<sub>m</sub></code> by <code>1/S</code> to obtain:<br><code>w = (&minus;a<sub>1</sub>/S)v<sub>1</sub> + &hellip; + (&minus;a<sub>m</sub>/S)v<sub>m</sub> &isin; span(v<sub>1</sub>, &hellip;, v<sub>m</sub>)</code>. <i>(Notice that the coefficients <code>c_k = -a_k/S</code> satisfy <code>c_1 + .. + c_m = -1</code>, showing that the exact necessary and sufficient condition for dependence is <code>w = sum c_k v_k</code> with <code>sum c_k = -1</code>.)</i> &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-2a-13">
+    <h3><b>Exercise 2A.13</b>Single-Vector Extension Criterion: v_1, .., v_m, w Is Linearly Independent If and Only If w notin span(v_1, .., v_m) (Book p. 38 · PDF p. 52)</h3>
+    <p>Suppose <code>v<sub>1</sub>, &hellip;, v<sub>m</sub></code> is linearly independent in <i>V</i> and <code>w &isin; V</code>. Show that <code>v<sub>1</sub>, &hellip;, v<sub>m</sub>, w</code> is linearly independent <code>&hArr; w &notin; span(v<sub>1</sub>, &hellip;, v<sub>m</sub>)</code>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-2a13-2a14-adjoin-and-prefix">Scene 2</a>, <a href="#w-2a11-2a13-shift-and-adjoin-lab">Widget 1</a>.</p><p><b>1. Contrapositive Equivalence Formulation:</b> Proving <code>(v<sub>1</sub>, &hellip;, v<sub>m</sub>, w</code> independent<code>) &hArr; (w &notin; span(v<sub>1</sub>, &hellip;, v<sub>m</sub>))</code> is logically equivalent to proving its negated equivalence:<br><code>v<sub>1</sub>, &hellip;, v<sub>m</sub>, w</code> is linearly dependent <code>&hArr; w &isin; span(v<sub>1</sub>, &hellip;, v<sub>m</sub>)</code>.<br><i>(Note: this argument works cleanly even at <code>m = 0</code>, where <code>span(()) = {0}</code> and length-1 list <code>w</code> is independent iff <code>w ≠ 0</code>, i.e., <code>w notin {0}</code>.)</i></p>
+      <p><b>2. Proof of <code>(&lArr;)</code> (<code>w &isin; span(v<sub>1</sub>, &hellip;, v<sub>m</sub>) &rArr;</code> Dependent):</b> Suppose <code>w &isin; span(v<sub>1</sub>, &hellip;, v<sub>m</sub>)</code>. By Definition 2.4, there exist scalars <code>a<sub>1</sub>, &hellip;, a<sub>m</sub> &isin; <b>F</b></code> such that <code>w = a<sub>1</sub>v<sub>1</sub> + &hellip; + a<sub>m</sub>v<sub>m</sub></code>. Subtracting <i>w</i> from both sides yields:<br><code>a<sub>1</sub>v<sub>1</sub> + &hellip; + a<sub>m</sub>v<sub>m</sub> + (&minus;1)w = 0</code>.<br>Because the final scalar coefficient is <code>&minus;1 &ne; 0</code>, not all coefficients in this zero combination vanish, so <code>v<sub>1</sub>, &hellip;, v<sub>m</sub>, w</code> is linearly dependent.</p>
+      <p><b>3. Proof of <code>(&rArr;)</code> (Dependent <code>&rArr; w &isin; span(v<sub>1</sub>, &hellip;, v<sub>m</sub>)</code>):</b> Conversely, suppose <code>v<sub>1</sub>, &hellip;, v<sub>m</sub>, w</code> is linearly dependent. Then there exist scalars <code>a<sub>1</sub>, &hellip;, a<sub>m</sub>, b &isin; <b>F</b></code>, not all zero, such that:<br><code>a<sub>1</sub>v<sub>1</sub> + &hellip; + a<sub>m</sub>v<sub>m</sub> + bw = 0</code>.<br>If <code>b = 0</code>, this reduces to <code>a<sub>1</sub>v<sub>1</sub> + &hellip; + a<sub>m</sub>v<sub>m</sub> = 0</code>; linear independence of <code>v<sub>1</sub>, &hellip;, v<sub>m</sub></code> then forces <code>a<sub>1</sub> = &hellip; = a<sub>m</sub> = 0</code>, contradicting that <code>a<sub>1</sub>, &hellip;, a<sub>m</sub>, b</code> are not all zero. Thus <code>b &ne; 0</code>, and dividing by <i>b</i> yields <code>w = (&minus;a<sub>1</sub>/b)v<sub>1</sub> + &hellip; + (&minus;a<sub>m</sub>/b)v<sub>m</sub> &isin; span(v<sub>1</sub>, &hellip;, v<sub>m</sub>)</code>. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-2a-14">
+    <h3><b>Exercise 2A.14</b>Prefix-Sum Independence Equivalence: v_1, .., v_m Is Linearly Independent If and Only If w_1, .., w_m Is Linearly Independent (Book p. 38 · PDF p. 52)</h3>
+    <p>Suppose <code>v<sub>1</sub>, &hellip;, v<sub>m</sub></code> is a list of vectors in <i>V</i>, and for each <code>k &isin; {1, &hellip;, m}</code> let <code>w<sub>k</sub> = v<sub>1</sub> + &hellip; + v<sub>k</sub></code>. Show that <code>v<sub>1</sub>, &hellip;, v<sub>m</sub></code> is linearly independent if and only if <code>w<sub>1</sub>, &hellip;, w<sub>m</sub></code> is linearly independent.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-2a13-2a14-adjoin-and-prefix">Scene 2</a>.</p><p><b>1. Forward Direction (<code>v<sub>1</sub>, &hellip;, v<sub>m</sub></code> Independent <code>&rArr; w<sub>1</sub>, &hellip;, w<sub>m</sub></code> Independent):</b> Assume <code>v<sub>1</sub>, &hellip;, v<sub>m</sub></code> is linearly independent (the case <code>m = 0</code> is trivial), and let scalars <code>a<sub>1</sub>, &hellip;, a<sub>m</sub> &isin; <b>F</b></code> satisfy <code>a<sub>1</sub>w<sub>1</sub> + &hellip; + a<sub>m</sub>w<sub>m</sub> = 0</code>. Substituting <code>w<sub>k</sub> = v<sub>1</sub> + &hellip; + v<sub>k</sub></code> and collecting the coefficient of each <code>v<sub>j</sub></code> (which appears in <code>w<sub>j</sub>, w<sub>j+1</sub>, &hellip;, w<sub>m</sub></code>) yields:<br><code>(a<sub>1</sub> + a<sub>2</sub> + &hellip; + a<sub>m</sub>)v<sub>1</sub> + (a<sub>2</sub> + &hellip; + a<sub>m</sub>)v<sub>2</sub> + &hellip; + (a<sub>m&minus;1</sub> + a<sub>m</sub>)v<sub>m&minus;1</sub> + a<sub>m</sub>v<sub>m</sub> = 0</code>.<br>By linear independence of <code>v<sub>1</sub>, &hellip;, v<sub>m</sub></code>, every tail sum <code>S<sub>j</sub> = a<sub>j</sub> + &hellip; + a<sub>m</sub> = 0</code> for <code>j = 1, &hellip;, m</code>. Hence <code>a<sub>m</sub> = S<sub>m</sub> = 0</code>, and for each <code>j = m &minus; 1, &hellip;, 1</code>, <code>a<sub>j</sub> = S<sub>j</sub> &minus; S<sub>j+1</sub> = 0 &minus; 0 = 0</code>. Thus <code>w<sub>1</sub>, &hellip;, w<sub>m</sub></code> is linearly independent.</p>
+      <p><b>2. Reverse Direction (<code>w<sub>1</sub>, &hellip;, w<sub>m</sub></code> Independent <code>&rArr; v<sub>1</sub>, &hellip;, v<sub>m</sub></code> Independent):</b> Conversely, assume <code>w<sub>1</sub>, &hellip;, w<sub>m</sub></code> is linearly independent, and suppose scalars <code>c<sub>1</sub>, &hellip;, c<sub>m</sub> &isin; <b>F</b></code> satisfy <code>c<sub>1</sub>v<sub>1</sub> + &hellip; + c<sub>m</sub>v<sub>m</sub> = 0</code>. Using the inverse telescoping identities <code>v<sub>1</sub> = w<sub>1</sub></code> and <code>v<sub>k</sub> = w<sub>k</sub> &minus; w<sub>k&minus;1</sub></code> for <code>k = 2, &hellip;, m</code> gives:<br><code>c<sub>1</sub>w<sub>1</sub> + c<sub>2</sub>(w<sub>2</sub> &minus; w<sub>1</sub>) + &hellip; + c<sub>m</sub>(w<sub>m</sub> &minus; w<sub>m&minus;1</sub>) = (c<sub>1</sub> &minus; c<sub>2</sub>)w<sub>1</sub> + &hellip; + (c<sub>m&minus;1</sub> &minus; c<sub>m</sub>)w<sub>m&minus;1</sub> + c<sub>m</sub>w<sub>m</sub> = 0</code>.<br>Independence of <code>w<sub>1</sub>, &hellip;, w<sub>m</sub></code> forces <code>c<sub>m</sub> = 0</code> and <code>c<sub>j</sub> &minus; c<sub>j+1</sub> = 0</code> for <code>j = m &minus; 1, &hellip;, 1</code>, cascading backward to <code>c<sub>m</sub> = c<sub>m&minus;1</sub> = &hellip; = c<sub>1</sub> = 0</code>. Hence <code>v<sub>1</sub>, &hellip;, v<sub>m</sub></code> is linearly independent. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-2a-15">
+    <h3><b>Exercise 2A.15</b>Why No List of Six Polynomials Is Linearly Independent in P_4(F) (Book p. 38 · PDF p. 52)</h3>
+    <p>Explain why there does not exist a list of six polynomials that is linearly independent in <code>&#8473;<sub>4</sub>(<b>F</b>)</code>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-2a15-2a16-p4-length-barriers">Scene 3</a>, <a href="#w-2a15-2a20-polynomial-bound-lab">Widget 2</a>.</p><p><b>1. Exhibiting an Explicit Spanning List of Length Five in <code>&#8473;<sub>4</sub>(<b>F</b>)</code>:</b> By Notation 2.12 (Book p. 31, PDF p. 45), <code>&#8473;<sub>4</sub>(<b>F</b>)</code> consists of all polynomials with coefficients in <b>F</b> of degree at most <code>4</code> (including the zero polynomial of degree <code>&minus;&infin; &lt; 4</code>). Every <code>p &isin; &#8473;<sub>4</sub>(<b>F</b>)</code> has the form:<br><code>p(z) = a<sub>0</sub> &middot; 1 + a<sub>1</sub>z + a<sub>2</sub>z<sup>2</sup> + a<sub>3</sub>z<sup>3</sup> + a<sub>4</sub>z<sup>4</sup></code><br>for some scalars <code>a<sub>0</sub>, a<sub>1</sub>, a<sub>2</sub>, a<sub>3</sub>, a<sub>4</sub> &isin; <b>F</b></code>. Consequently, the monomial list<br><code>1, &nbsp; z, &nbsp; z<sup>2</sup>, &nbsp; z<sup>3</sup>, &nbsp; z<sup>4</sup></code><br>(which has length <b><code>5</code></b>, counting powers <code>0, 1, 2, 3, 4</code>) spans <code>&#8473;<sub>4</sub>(<b>F</b>)</code>. In particular, by Definition 2.9, <code>&#8473;<sub>4</sub>(<b>F</b>)</code> is a finite-dimensional vector space.</p>
+      <p><b>2. Applying Theorem 2.22 (Independent Length <code>&le;</code> Spanning Length):</b> By Theorem 2.22 (Book p. 35, PDF p. 49), in any finite-dimensional vector space, the length of every linearly independent list of vectors is less than or equal to the length of every spanning list of vectors. Because <code>1, z, z<sup>2</sup>, z<sup>3</sup>, z<sup>4</sup></code> spans <code>&#8473;<sub>4</sub>(<b>F</b>)</code> and has length <code>5</code>, every linearly independent list in <code>&#8473;<sub>4</sub>(<b>F</b>)</code> has length at most <code>5</code>. Since <code>6 &gt; 5</code>, no list of six polynomials in <code>&#8473;<sub>4</sub>(<b>F</b>)</code> can be linearly independent: without expanding or solving a single linear system. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-2a-16">
+    <h3><b>Exercise 2A.16</b>Why No List of Four Polynomials Spans P_4(F) (Book p. 38 · PDF p. 52)</h3>
+    <p>Explain why no list of four polynomials spans <code>&#8473;<sub>4</sub>(<b>F</b>)</code>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-2a15-2a16-p4-length-barriers">Scene 3</a>, <a href="#w-2a15-2a20-polynomial-bound-lab">Widget 2</a>.</p><p><b>1. Exhibiting a Linearly Independent List of Length Five in <code>&#8473;<sub>4</sub>(<b>F</b>)</code>:</b> First note that <code>&#8473;<sub>4</sub>(<b>F</b>) = span(1, z, z<sup>2</sup>, z<sup>3</sup>, z<sup>4</sup>)</code> is a finite-dimensional vector space (Notation 2.12 and Definition 2.9). Furthermore, each of the five monomials<br><code>1, &nbsp; z, &nbsp; z<sup>2</sup>, &nbsp; z<sup>3</sup>, &nbsp; z<sup>4</sup></code><br>has degree at most <code>4</code> (namely degrees <code>0, 1, 2, 3, 4</code>), so all five belong to <code>&#8473;<sub>4</sub>(<b>F</b>)</code>. By Example 2.16(b) (Book p. 32, PDF p. 46: if <code>a<sub>0</sub> + a<sub>1</sub>z + a<sub>2</sub>z<sup>2</sup> + a<sub>3</sub>z<sup>3</sup> + a<sub>4</sub>z<sup>4</sup> = 0</code> for all <code>z &isin; <b>F</b></code>, uniqueness of polynomial coefficients forces <code>a<sub>0</sub> = a<sub>1</sub> = a<sub>2</sub> = a<sub>3</sub> = a<sub>4</sub> = 0</code>), this list of length <b><code>5</code></b> is linearly independent in <code>&#8473;<sub>4</sub>(<b>F</b>)</code>.</p>
+      <p><b>2. Applying Theorem 2.22 (Spanning Length <code>&ge;</code> Independent Length):</b> By Theorem 2.22 (Book p. 35, PDF p. 49), in a finite-dimensional vector space, the length of every spanning list is greater than or equal to the length of every linearly independent list. Because <code>&#8473;<sub>4</sub>(<b>F</b>)</code> contains the linearly independent list <code>1, z, z<sup>2</sup>, z<sup>3</sup>, z<sup>4</sup></code> of length <code>5</code>, every list that spans <code>&#8473;<sub>4</sub>(<b>F</b>)</code> must have length at least <code>5</code>. Since <code>4 &lt; 5</code>, no list of four polynomials can span <code>&#8473;<sub>4</sub>(<b>F</b>)</code>. <i>(Together, Exercises <code>2A.15</code> and <code>2A.16</code> preview <code>dim P_4(F) = 5</code> in Section 2C.)</i> &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-2a-17">
+    <h3><b>Exercise 2A.17</b>Characterizing Infinite-Dimensional Vector Spaces via Infinite Linearly Independent Sequences (Book p. 38 · PDF p. 52)</h3>
+    <p>Prove that <i>V</i> is infinite-dimensional if and only if there is a sequence <code>v<sub>1</sub>, v<sub>2</sub>, &hellip;</code> of vectors in <i>V</i> such that <code>v<sub>1</sub>, &hellip;, v<sub>m</sub></code> is linearly independent for every positive integer <i>m</i>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-2a17-2a19-infinite-dim-spaces">Scene 4</a>, <a href="#w-2a17-2a19-infinite-dim-witness">Widget 3</a>.</p><p><b>1. Reverse Direction <code>(&lArr;)</code> (Infinite Independent Sequence <code>&rArr;</code> Infinite-Dimensional):</b> Suppose there exists a sequence <code>v<sub>1</sub>, v<sub>2</sub>, &hellip;</code> in <i>V</i> such that <code>v<sub>1</sub>, &hellip;, v<sub>m</sub></code> is linearly independent for every positive integer <i>m</i>. Suppose for contradiction that <i>V</i> were finite-dimensional. Then by Definition 2.9 some finite list <code>w<sub>1</sub>, &hellip;, w<sub>n</sub></code> (of nonnegative integer length <i>n</i>) spans <i>V</i>. Choosing <code>m = n + 1 &ge; 1</code> provides a linearly independent list <code>v<sub>1</sub>, &hellip;, v<sub>n+1</sub></code> of length <code>n + 1</code> strictly larger than the spanning list of length <i>n</i>, contradicting Theorem 2.22 (<code>n + 1 <= n</code> is false). Hence <i>V</i> is infinite-dimensional.</p>
+      <p><b>2. Forward Direction <code>(&rArr;)</code> (Infinite-Dimensional <code>&rArr;</code> Inductive Construction of <code>v<sub>1</sub>, v<sub>2</sub>, &hellip;</code>):</b> Conversely, assume <i>V</i> is infinite-dimensional (so no finite list spans <i>V</i>). We construct <code>v<sub>1</sub>, v<sub>2</sub>, &hellip;</code> recursively so that <code>v<sub>1</sub>, &hellip;, v<sub>m</sub></code> is linearly independent for every <code>m &ge; 1</code>:<br>&bull; <i>Base step (<code>m = 1</code>):</i> Because <code>span(()) = {0}</code>, <i>V</i> cannot equal <code>{0}</code> (else the empty list would span <i>V</i>). Pick any nonzero vector <code>v<sub>1</sub> &isin; V \ {0}</code>; by Exercise <code>2A.4(a)</code>, the length-1 list <code>v<sub>1</sub></code> is linearly independent.<br>&bull; <i>Inductive step (<code>m &rarr; m + 1</code>):</i> Suppose <code>v<sub>1</sub>, &hellip;, v<sub>m</sub></code> has been chosen and is linearly independent. Because <i>V</i> is infinite-dimensional, <code>v<sub>1</sub>, &hellip;, v<sub>m</sub></code> does not span <i>V</i>, so <code>V \ span(v<sub>1</sub>, &hellip;, v<sub>m</sub>)</code> is nonempty. Choose any <code>v<sub>m+1</sub> &isin; V \ span(v<sub>1</sub>, &hellip;, v<sub>m</sub>)</code>. By Exercise <code>2A.13</code>, <code>v<sub>1</sub>, &hellip;, v<sub>m</sub>, v<sub>m+1</sub></code> is linearly independent. By induction, every prefix <code>v<sub>1</sub>, &hellip;, v<sub>m</sub></code> is linearly independent. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-2a-18">
+    <h3><b>Exercise 2A.18</b>Proving That the Infinite Sequence Space F^inf Is Infinite-Dimensional (Book p. 38 · PDF p. 52)</h3>
+    <p>Prove that <b>F</b><sup>&infin;</sup> is infinite-dimensional.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-2a17-2a19-infinite-dim-spaces">Scene 4</a>, <a href="#w-2a17-2a19-infinite-dim-witness">Widget 3</a>.</p><p><b>1. Defining the Standard Unit Sequence <code>e<sub>1</sub>, e<sub>2</sub>, &hellip;</code> in <b>F</b><sup>&infin;</sup>:</b> Recall from Example 1.23 (Book p. 13, PDF p. 27) that <code><b>F</b><sup>&infin;</sup> = {(x<sub>1</sub>, x<sub>2</sub>, &hellip;) : x<sub>j</sub> &isin; <b>F</b>}</code> with coordinatewise addition, coordinatewise scalar multiplication, and zero vector <code>0 = (0, 0, 0, &hellip;)</code>. For each positive integer <code>k = 1, 2, &hellip;</code>, define <code>e<sub>k</sub> &isin; <b>F</b><sup>&infin;</sup></code> to be the sequence having <code>1</code> in position <i>k</i> and <code>0</code> in every position <code>j &ne; k</code>:<br><code>e<sub>1</sub> = (1, 0, 0, 0, &hellip;), &nbsp; e<sub>2</sub> = (0, 1, 0, 0, &hellip;), &nbsp; e<sub>3</sub> = (0, 0, 1, 0, &hellip;), &nbsp; &hellip;</code></p>
+      <p><b>2. Verifying Linear Independence of Every Prefix <code>e<sub>1</sub>, &hellip;, e<sub>m</sub></code>:</b> Let <i>m</i> be an arbitrary positive integer, and suppose scalars <code>a<sub>1</sub>, &hellip;, a<sub>m</sub> &isin; <b>F</b></code> satisfy:<br><code>a<sub>1</sub>e<sub>1</sub> + a<sub>2</sub>e<sub>2</sub> + &hellip; + a<sub>m</sub>e<sub>m</sub> = 0</code>.<br>Evaluating the left-hand side term-by-term via Example 1.23 produces the sequence whose first <i>m</i> terms are <code>a<sub>1</sub>, a<sub>2</sub>, &hellip;, a<sub>m</sub></code> and all subsequent terms are <code>0</code>:<br><code>(a<sub>1</sub>, a<sub>2</sub>, &hellip;, a<sub>m</sub>, 0, 0, &hellip;) = (0, 0, &hellip;, 0, 0, 0, &hellip;)</code>.<br>Equating the first <i>m</i> coordinates forces <code>a<sub>1</sub> = a<sub>2</sub> = &hellip; = a<sub>m</sub> = 0</code>. Thus <code>e<sub>1</sub>, &hellip;, e<sub>m</sub></code> is linearly independent for every positive integer <i>m</i>.</p>
+      <p><b>3. Concluding Infinite-Dimensionality via Exercise 2A.17 (and Direct Alternative):</b> By Exercise <code>2A.17</code>, the existence of the sequence <code>e<sub>1</sub>, e<sub>2</sub>, &hellip;</code> immediately implies <b>F</b><sup>&infin;</sup> is infinite-dimensional. <i>(Note: do not say <code>e_1, e_2, ..</code> is a basis of <code>F^inf</code>. Lists in Axler are strictly finite, and finite combinations of <code>e_k</code> only reach sequences with finitely many nonzeros, never <code>(1, 1, 1, ..)</code>.)</i> &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-2a-19">
+    <h3><b>Exercise 2A.19</b>Proving That C([0, 1]) (Continuous Real-Valued Functions on [0, 1]) Is Infinite-Dimensional (Book p. 38 · PDF p. 52)</h3>
+    <p>Prove that the real vector space of all continuous real-valued functions on the interval <code>[0, 1]</code> is infinite-dimensional.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-2a17-2a19-infinite-dim-spaces">Scene 4</a>, <a href="#w-2a17-2a19-infinite-dim-witness">Widget 3</a>.</p><p><b>1. Defining an Infinite Sequence of Continuous Functions on <code>[0, 1]</code>:</b> Let <i>V</i> denote the real vector space of all continuous functions <code>f : [0, 1] &rarr; <b>R</b></code> (verified to be a subspace of <code><b>R</b><sup>[0,1]</sup></code> in Example 1.35b). We present two self-contained proofs via Exercise <code>2A.17</code>: one via monomials and elementary calculus, and a second purely algebraic piecewise-hat construction.</p>
+      <p><b>2. Method A: Restricted Monomials <code>f<sub>k</sub>(x) = x<sup>k&minus;1</sup></code> and Repeated Differentiation:</b> For each integer <code>k &ge; 1</code>, define <code>f<sub>k</sub> &isin; V</code> by <code>f<sub>k</sub>(x) = x<sup>k&minus;1</sup></code> (<code>f_1(x) = 1, f_2(x) = x, f_3(x) = x^2, ..</code>), each of which is continuous on <code>[0, 1]</code>. Fix any positive integer <i>m</i> and suppose real scalars <code>a<sub>1</sub>, &hellip;, a<sub>m</sub> &isin; <b>R</b></code> satisfy <code>a<sub>1</sub>f<sub>1</sub> + &hellip; + a<sub>m</sub>f<sub>m</sub> = 0</code> in <i>V</i>, meaning that for <i>every</i> <code>x &isin; [0, 1]</code>:<br><code>g(x) = a<sub>1</sub> + a<sub>2</sub>x + a<sub>3</sub>x<sup>2</sup> + &hellip; + a<sub>m</sub>x<sup>m&minus;1</sup> = 0</code>.<br>Because <i>g</i> vanishes identically on the open interval <code>(0, 1)</code>, all derivatives <code>g<sup>(j)</sup>(x)</code> (<code>j = 0, 1, .., m - 1</code>) vanish identically on <code>(0, 1)</code>, and by continuity of polynomials:<br><code>0 = lim<sub>x &rarr; 0<sup>+</sup></sub> g<sup>(j)</sup>(x) = j. &middot; a<sub>j+1</sub> &nbsp;&rArr;&nbsp; a<sub>j+1</sub> = 0</code> &nbsp; for every <code>j = 0, &hellip;, m &minus; 1</code>.<br>Thus <code>f<sub>1</sub>, &hellip;, f<sub>m</sub></code> is linearly independent for every <code>m &ge; 1</code>, so <i>V</i> is infinite-dimensional by Exercise <code>2A.17</code>.</p>
+      <p><b>3. Method B: Disjoint-Support Tent Functions (Zero Calculus Needed):</b> Alternatively, for each <code>k &ge; 1</code> let <code>h<sub>k</sub> &isin; V</code> be the continuous tent function supported on <code>[1/(2k + 1), 1/(2k)]</code> peaking at height <code>1</code> at the midpoint <code>x<sub>k</sub></code> and vanishing outside that subinterval. Because the subintervals are pairwise disjoint, evaluating <code>&Sigma;<sub>k=1</sub><sup>m</sup> a<sub>k</sub>h<sub>k</sub>(x<sub>j</sub>) = 0</code> at <code>x<sub>j</sub></code> immediately isolates <code>a<sub>j</sub> = 0</code>. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-2a-20">
+    <h3><b>Exercise 2A.20</b>Proving That Any m + 1 Polynomials p_0, p_1, .., p_m in P_m(F) With p_k(2) = 0 Are Linearly Dependent (Book p. 38 · PDF p. 52)</h3>
+    <p>Suppose <code>p<sub>0</sub>, p<sub>1</sub>, &hellip;, p<sub>m</sub></code> are polynomials in <code>&#8473;<sub>m</sub>(<b>F</b>)</code> such that <code>p<sub>k</sub>(2) = 0</code> for each <code>k &isin; {0, &hellip;, m}</code>. Prove that <code>p<sub>0</sub>, p<sub>1</sub>, &hellip;, p<sub>m</sub></code> is not linearly independent in <code>&#8473;<sub>m</sub>(<b>F</b>)</code>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-2a20-vanishing-polynomials">Scene 5</a>, <a href="#w-2a15-2a20-polynomial-bound-lab">Widget 2</a>.</p><p><b>1. Edge Case <code>m = 0</code> and Defining the Evaluation-Zero Subspace <i>U</i>:</b> First check <code>m = 0</code>: any <code>p<sub>0</sub> &isin; &#8473;<sub>0</sub>(<b>F</b>)</code> is a constant function <code>p<sub>0</sub>(z) = c</code>, so <code>p<sub>0</sub>(2) = 0</code> forces <code>p<sub>0</sub> = 0</code>, and the length-1 list <code>0</code> is linearly dependent (<code>2A.4a</code>). Now fix any integer <code>m &ge; 1</code> and define:<br><code>U = {p &isin; &#8473;<sub>m</sub>(<b>F</b>) : p(2) = 0}</code>.<br>By Result 1.34, <i>U</i> is a subspace of <code>&#8473;<sub>m</sub>(<b>F</b>)</code> (<code>0(2) = 0</code>, <code>(p + q)(2) = p(2) + q(2) = 0</code>, and <code>(ap)(2) = a p(2) = 0</code>), and by hypothesis all <b><code>m + 1</code></b> polynomials <code>p<sub>0</sub>, p<sub>1</sub>, &hellip;, p<sub>m</sub></code> belong to <i>U</i>.</p>
+      <p><b>2. Spanning <i>U</i> With a List of Length <i>m</i> Centered at <code>z = 2</code>:</b> Take any <code>p &isin; U</code>, so <code>p(z) = a<sub>0</sub> + a<sub>1</sub>z + &hellip; + a<sub>m</sub>z<sup>m</sup></code> with <code>p(2) = 0</code>. Writing <code>z = (z &minus; 2) + 2</code> and expanding each power <code>((z &minus; 2) + 2)<sup>j</sup></code> by the binomial theorem expresses <i>p</i> as a combination of <code>1, z &minus; 2, (z &minus; 2)<sup>2</sup>, &hellip;, (z &minus; 2)<sup>m</sup></code>:<br><code>p(z) = c<sub>0</sub> + c<sub>1</sub>(z &minus; 2) + c<sub>2</sub>(z &minus; 2)<sup>2</sup> + &hellip; + c<sub>m</sub>(z &minus; 2)<sup>m</sup></code>.<br>(Alternatively, subtract <code>p(2) = 0</code> directly: <code>p(z) = p(z) &minus; p(2) = &Sigma;<sub>j=1</sub><sup>m</sup> a<sub>j</sub>(z<sup>j</sup> &minus; 2<sup>j</sup>)</code>, Showing <i>U</i> is spanned by the length-<i>m</i> list <code>z &minus; 2, z<sup>2</sup> &minus; 4, &hellip;, z<sup>m</sup> &minus; 2<sup>m</sup></code>.) Evaluating the centered form at <code>z = 2</code> gives <code>0 = p(2) = c<sub>0</sub></code>, so every <code>p &isin; U</code> lies in <code>span(z &minus; 2, (z &minus; 2)<sup>2</sup>, &hellip;, (z &minus; 2)<sup>m</sup>)</code>.</p>
+      <p><b>3. Applying Theorem 2.22 Inside <i>U</i>:</b> Thus the list <code>z &minus; 2, (z &minus; 2)<sup>2</sup>, &hellip;, (z &minus; 2)<sup>m</sup></code> (which lies in <i>U</i> and has length <b><code>m</code></b>) spans the vector space <i>U</i>. By Theorem 2.22 applied to <i>U</i>, every linearly independent list in <i>U</i> has length at most <i>m</i>. Because <code>p<sub>0</sub>, p<sub>1</sub>, &hellip;, p<sub>m</sub></code> lies in <i>U</i> and has length <code>m + 1 &gt; m</code>, it cannot be linearly independent in <i>U</i> (nor in <code>&#8473;<sub>m</sub>(<b>F</b>)</code>, since linear combinations in <i>U</i> and <code>&#8473;<sub>m</sub>(<b>F</b>)</code> are identical). &#8718;</p>
+    </details>
+  </article>
+</section>
+
+<footer class="end">
+  <p>Verified by <code>checks/ch02x2_checks.py</code> (<code>data/ch02x2-checks-2026-12-07.txt</code>). Throughout Axler 4e, <b>F</b> denotes <b>R</b> or <b>C</b>, lists are ordered tuples (not sets), inner products are linear in the first slot and conjugate-linear in the second, and PDF page = Book page + 14.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch02x2-data.js"></script>
+<script src="assets/ch02x2.js"></script>
+<script src="assets/ch02x2-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

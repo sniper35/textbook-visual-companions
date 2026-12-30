@@ -1,0 +1,848 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>How to Scale Your Model · Chapter 7 Companion</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+  .sel-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 6px 12px; margin-bottom: 8px; }
+  .sel-grid label { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 12.5px; }
+  .sel-grid select { background: #141824; color: #e6eaf2; border: 1px solid #2c3347; border-radius: 4px; padding: 2px 6px; font-family: var(--mono); font-size: 12px; }
+  .rng-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px 16px; margin-bottom: 8px; }
+  .rng-row label { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
+  .rng-row input[type=range] { flex: 1; }
+  .rng-row output { min-width: 48px; text-align: right; font-family: var(--mono); font-size: 12px; color: #e6eaf2; }
+  .btn-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+  .btn-row button { background: #141824; color: #b5bfd4; border: 1px solid #2c3347; border-radius: 5px; padding: 5px 11px; font-size: 12.5px; cursor: pointer; }
+  .btn-row button[aria-pressed="true"] { background: #23314d; color: #ffffff; border-color: #58c4dd; font-weight: 600; }
+  .w-svg svg { width: 100%; min-width: 680px; height: auto; display: block; }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>Scaling TPUs</b> · Chapter 7</a>
+  <nav aria-label="Sections">
+    <a href="#s71"><span>7.1</span>Basics</a>
+    <a href="#s72"><span>7.2</span>KV &amp; Spec</a>
+    <a href="#s73"><span>7.3</span>Sharding</a>
+    <a href="#s74"><span>7.4</span>Engine</a>
+    <a href="#s76"><span>7.6</span>Appendices</a>
+    <a href="#since"><span>+</span>Since</a>
+    <a href="#recap"><span>=</span>Recap</a>
+    <a href="#exercises"><span>?</span>Exercises</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Jacob Austin, Sholto Douglas, Roy Frostig et al., How to Scale Your Model (Google DeepMind, 2025) · Chapter 7 · book pp. 77–101 · PDF pp. 78–102</p>
+  <h1>All about Transformer inference</h1>
+  <p class="lede">Training optimizes one objective: aggregate tokens per second. Inference introduces a sharp second axis, user-facing latency, and splits every request into two structurally opposite workloads: compute-bound parallel prefill (TTFT) and memory-bandwidth-bound sequential decode (ITL) dominated by the growing KV cache.</p>
+  <p class="thesis"><span class="c-t"><i>T</i><sub>step</sub> = <span class="fr"><span><i>B</i> &middot; KV</span><span><i>W</i><sub>HBM</sub></span></span></span> + max(<span class="c-n"><span class="fr"><span>2<i>BP</i></span><span><i>C</i></span></span></span>, <span class="c-u"><span class="fr"><span>Bytes(<i>P</i>)</span><span><i>W</i><sub>HBM</sub></span></span></span>), &emsp; <span class="c-r"><i>B</i><sub>crit</sub> = <span class="fr"><span><i>b</i><sub>w</sub><i>C</i></span><span>2<i>W</i><sub>HBM</sub></span></span> &approx; 243</span>
+    <small>Every decode step streams each active sequence's KV cache from HBM at arithmetic intensity ~1 FLOP/byte, while linear projections remain HBM-bound until batch size crosses <i>B</i><sub>crit</sub> (~243 on TPU v5e bf16, ~122 for W8A16). Scaling latency and throughput together requires shrinking KV caches, weight-stationary TP with batch-sharded KVs, and disaggregated prefill/decode engines.</small></p>
+  <p>Every scene can be played, stepped, or scrubbed. Colours: <span class="c-n">green for compute-bound regimes, MXU FLOPs/s <i>C</i>, and <i>T</i><sub>math</sub></span>, <span class="c-bad">red for bandwidth/latency-bound regimes, <i>T</i><sub>comms</sub>, and OOM/padding bottlenecks</span>, <span class="c-u">purple for model weights (<i>W</i><sub>Q</sub>, <i>W</i><sub>K</sub>, <i>W</i><sub>V</sub>, <i>W</i><sub>O</sub>, <i>W</i><sub>in</sub>, <i>W</i><sub>out</sub>)</span>, <span class="c-q">blue for activations and HBM reads</span>, <span class="c-h">orange for ICI collectives (<code>AllGather</code>, <code>AllReduce</code>, <code>AllToAll</code>)</span>, <span class="c-t">teal for the KV cache (2<i>BSLKH</i>) and mesh axis <i>X</i></span>, <span class="c-r">gold for the Tensor-Parallel axis <i>Y</i>, roofline ridge points, and Pareto frontiers</span>, <span class="c-e">pink for the third mesh axis <i>Z</i> and DCN transfer links</span>, <span class="c-pi">maroon for the HBM capacity wall</span>, and <span class="c-a">yellow for active highlights, resampled tokens, and operating points</span>.</p>
+  <div class="note box"><span class="tag">Local verification disclosure (Apple M3 Max arm64)</span><p>Every roofline bound, Pop Quiz calculation, LLaMA 2-13B latency table, speculative sampling check, distributed TP limit, Appendix A–C crossover, book-slip audit, and worked exercise (7.1–7.7) on this page is verified deterministically by <code>checks/ch07_checks.py</code> (log: <code>data/ch07-checks-2026-12-20.txt</code>) and <code>code/ch07_examples.py</code> (log: <code>data/ch07-examples-2026-12-20.txt</code>) locally on <b>Apple M3 Max (arm64)</b> using Python 3.13, NumPy 2.5.5, and JAX 0.12.1. Section 7.3.3's 12-line 2D KV batch-sharded decode algorithm (<code>TP = 8 &gt; K = 4</code> with two <code>jax.lax.all_to_all</code> collectives) executes for real on <b>8 virtual XLA CPU devices</b> via <code>jax.shard_map</code> and matches unsharded causal prefill to 5.01 &times; 10<sup>&minus;6</sup> (output) and 0.00 (KV cache). TPU v5e/v5p/v6e FLOPs, HBM bandwidth, ICI bandwidth, and hop latency are analytical hardware specifications from Chapter 2 (p. 19) and Chapter 7; no physical Cloud TPU hardware is present in this local environment.</p></div>
+  <ol class="roadmap">
+    <li><a href="#s71"><span class="n">7.1</span><span>The Basics of Transformer Inference (7.1.1–7.1.7)<small>Prefill vs decode, TTFT vs ITL, linear and Flash Attention rooflines, Eq. (4) latency/throughput Pareto frontier, and LLaMA 2-13B MHA vs 1:5 GQA</small></span></a></li>
+    <li><a href="#s72"><span class="n">7.2</span><span>Tricks for Improving Generation Throughput &amp; Latency (7.2.1)<small>GQA/MQA, local sliding windows, cross-layer KV sharing, quantization, PagedAttention, and exact Metropolis-Hastings speculative sampling</small></span></a></li>
+    <li><a href="#s73"><span class="n">7.3</span><span>Distributing Inference Over Multiple Accelerators (7.3.1–7.3.3)<small>Prefill TP + SP, why FSDP fails in decode, HBM-ICI crossover <i>Y</i> &le; <i>F</i>/(<i>B&beta;</i>), and 2D batch-sharded KV attention when <i>Y</i> &gt; <i>K</i></small></span></a></li>
+    <li><a href="#s74"><span class="n">7.4</span><span>Designing an Effective Inference Engine (7.4.1–7.4.3)<small>Static vs interleaved continuous batching, disaggregated prefill/decode slices, LRU trie prefix caching, and JetStream</small></span></a></li>
+    <li><a href="#s76"><span class="n">7.6</span><span>Appendices A–C<small>Empirical <i>B</i> &gt; 240 knee, 2D weight-stationary sharding, and Appendix C's 45 kB/shard ICI latency floor</small></span></a></li>
+    <li><a href="#exercises"><span class="n">7.5</span><span>Worked Problems (Pop Quiz + Exercises 7.1–7.7)<small>Full folded derivations with independent verification and Chapter 12 solution audits</small></span></a></li>
+  </ol>
+</header>
+
+<!-- ================================================================== 7.1 -->
+<section id="s71">
+  <h2><span class="sec">7.1 · book pp. 77–86 · PDF pp. 78–87</span>The Basics of Transformer Inference</h2>
+  <p>Sampling a continuation autoregressively looks deceptively simple: pass the current sequence into a Transformer, sample one next token from the final position's logits, append it, and repeat. Doing that naively re-processes every past token on every step, burning <i>O</i>(<i>n</i><sup>2</sup>) FLOPs in the MLP blocks and <i>O</i>(<i>n</i><sup>3</sup>) FLOPs in attention to generate <i>n</i> tokens. Because causal attention only looks backward, saving each token's key and value projections in a <b>KV cache</b> cuts generation complexity to <i>O</i>(<i>n</i>) in the MLP and <i>O</i>(<i>n</i><sup>2</sup>) in attention, splitting inference into two distinct phases:</p>
+  <ul>
+    <li><b>Prefill:</b> process all <i>T</i> prompt tokens in parallel, populate the initial KV cache, and emit the first token's logits. Its primary user metric is <b>Time To First Token (TTFT)</b>.</li>
+    <li><b>Generation (decode):</b> feed one newly sampled token (<i>T</i> = 1) back through the model, attend against all <i>S</i> cached keys and values, append one new KV slot, and sample the next token. Its primary user metric is <b>per-token step latency (inter-token latency, ITL)</b>.</li>
+  </ul>
+
+  <figure id="s-prefill-decode" class="wide"><figcaption><b>Scene 1</b>Naive re-computation vs KV-cached prefill and incremental decode: causal attention matrix, growing KV cache slots, and complexity reduction</figcaption></figure>
+
+  <h3>7.1.1–7.1.4 Linear vs Attention Rooflines</h3>
+  <p>Different workloads weigh latency against throughput differently: offline batch evaluation maximizes aggregate tokens per second, interactive chat must keep both TTFT and ITL faster than human reading speed while staying cost-efficient at scale, and single-user edge inference optimizes pure latency under tight memory bandwidth. To see what physically limits each phase, Chapter 7 separates every Transformer block into <b>linear projections</b> (<i>W</i><sub>Q</sub>, <i>W</i><sub>K</sub>, <i>W</i><sub>V</sub>, <i>W</i><sub>O</sub>, <i>W</i><sub>in</sub>, <i>W</i><sub>out</sub>) and <b>dot-product attention</b> (fusing norms, activations, and RoPE into those kernels).</p>
+  <p>For a <code>bf16</code> linear multiplication of activations <code>[B, D]</code> by weights <code>[D, F]</code>, total compute is 2<i>BDF</i> FLOPs and HBM traffic is 2<i>BD</i> + 2<i>DF</i> + 2<i>BF</i> bytes. Under the large-matrix hypothesis <i>D, F</i> &gg; <i>B</i> (for example, at <i>D</i> = 8,192, <i>F</i> = 28,672, <i>B</i> = 240, exact intensity differs from <i>B</i> by 3.6%), the weight read 2<i>DF</i> dominates HBM bytes, so arithmetic intensity simplifies to <i>I</i> &approx; <i>B</i>. More generally, when weights use <i>b</i><sub>w</sub> bytes per parameter (2 for <code>bf16</code>, 1 for <code>int8</code>, 0.5 for <code>int4</code>) and peak MXU throughput is <i>C</i> FLOPs/s (or int8 OPs/s), a linear matmul becomes compute-bound when:</p>
+  <p class="eq"><span class="fr"><span>2<i>BDF</i></span><span><i>b</i><sub>w</sub><i>DF</i></span></span> &ge; <span class="fr"><span><i>C</i></span><span><i>W</i><sub>HBM</sub></span></span> &emsp;&rArr;&emsp; <i>B</i> &ge; <i>B</i><sub>crit</sub> = <span class="fr"><span><i>b</i><sub>w</sub><i>C</i></span><span>2<i>W</i><sub>HBM</sub></span></span></p>
+  <p>Using Chapter 2's TPU v5e specification (<i>C</i><sub>bf16</sub> = 1.97 &times; 10<sup>14</sup> FLOPs/s, <i>C</i><sub>int8</sub> = 3.94 &times; 10<sup>14</sup> OPs/s, <i>W</i><sub>HBM</sub> = 8.1 &times; 10<sup>11</sup> B/s), <i>B</i><sub>crit</sub> equals <b>243.2</b> in <code>bf16</code> (book p. 80 uses the rounded 8.2 &times; 10<sup>11</sup> B/s to obtain <b>240.2</b>, rounded to <b>240</b>). Quantizing weights to <code>int8</code> while computing in <code>bf16</code> (<b>W8A16</b>) halves HBM bytes and drops <i>B</i><sub>crit</sub> to <b>121.6</b> (book 120). Quantizing both weights and activations to <code>int8</code> (<b>W8A8</b>) doubles peak MXU throughput to 394 TOPs/s, lifting <i>B</i><sub>crit</sub> back to <b>243.2</b> at twice the peak speed; <b>W4A8</b> halves weight traffic again to <i>B</i><sub>crit</sub> = <b>121.6</b>. For comparison, TPU v5p (2.8 TB/s HBM, 459 TF/s) has <i>B</i><sub>crit</sub> = <b>163.9</b>, while compute-dense TPU v6e Trillium (1.6 TB/s HBM, 920 TF/s) requires <i>B</i><sub>crit</sub> = <b>575.0</b> tokens per chip.</p>
+  <p>Fused Flash Attention behaves completely differently because it never materializes the <i>S</i> &times; <i>T</i> score matrix in HBM. In <code>bf16</code>, reading <i>Q</i>[<i>B, T, D</i>], reading <i>K, V</i>[<i>B, S, D</i>], executing 4<i>BSTD</i> FLOPs across <i>QK</i><sup>T</sup> and <i>AV</i>, and writing <i>O</i>[<i>B, T, D</i>] yields an arithmetic intensity independent of batch size <i>B</i> and width <i>D</i>:</p>
+  <p class="eq"><i>I</i><sub>MHA</sub>(<i>S, T</i>) = <span class="fr"><span>4<i>BSTD</i></span><span>4<i>BSD</i> + 4<i>BTD</i></span></span> = <span class="fr"><span><i>ST</i></span><span><i>S</i> + <i>T</i></span></span></p>
+  <p>During <b>prefill</b> (<i>S</i> = <i>T</i>), <i>I</i><sub>MHA</sub> = <i>T</i> / 2, crossing TPU v5e's bf16 ridge point for any prompt longer than <i>T</i> &gt; 2<i>B</i><sub>crit</sub> = <b>486.4 tokens</b> (book p. 81: &gt; 480). During <b>decode</b> (<i>T</i> = 1, <i>S</i> &gg; 1), <i>I</i><sub>MHA</sub> = <i>S</i> / (<i>S</i> + 1) &lt; 1 (at <i>S</i> = 8,192, <i>I</i> = <b>0.99988 FLOPs/byte</b>, 243.2&times; below the compute ridge). Because every sequence in a batch carries its own KV cache, increasing <i>B</i> cancels out completely: decode attention is permanently HBM bandwidth-bound.</p>
+
+  <figure id="s-inference-roofline" class="wide"><figcaption><b>Scene 2</b>TPU v5e roofline comparing linear matmul batch scaling (bf16, W8A16, W8A8) against Flash Attention in prefill (<i>T</i>/2) and decode (<i>I</i> &approx; 1)</figcaption></figure>
+
+  <h3>7.1.5–7.1.7 Theoretical Latency/Throughput Bounds &amp; LLaMA 2-13B Memory Wall</h3>
+  <p>Combining permanently HBM-bound decode attention with roofline-governed linear projections yields Chapter 7's central equation (Eq. (4), book p. 82) for per-step generation latency on a slice with aggregate HBM bandwidth <i>W</i><sub>HBM,tot</sub> and aggregate FLOPs/s <i>C</i><sub>tot</sub>:</p>
+  <p class="eq"><i>T</i><sub>step</sub> = <span class="fr"><span><i>B</i> &middot; KV<sub>seq</sub></span><span><i>W</i><sub>HBM,tot</sub></span></span> + max(<span class="fr"><span>2<i>BP</i></span><span><i>C</i><sub>tot</sub></span></span>, <span class="fr"><span>Bytes(<i>P</i>)</span><span><i>W</i><sub>HBM,tot</sub></span></span>) <span class="no">(4)</span></p>
+  <p>At small batches (<i>B</i> &lt; <i>B</i><sub>crit</sub>), both terms are HBM-bound, giving <i>T</i><sub>step</sub> = (<i>B</i> &middot; KV<sub>seq</sub> + Bytes(<i>P</i>)) / <i>W</i><sub>HBM,tot</sub> and throughput <i>B</i> / <i>T</i><sub>step</sub>. Increasing <i>B</i> raises throughput at the cost of latency along the Pareto frontier (book Fig. 20, Pope et al. 2022 ESTI), with sharply diminishing returns once <i>B</i> &middot; KV<sub>seq</sub> rivals Bytes(<i>P</i>). Try applying Eq. (4) yourself on the <a href="#ex-pop">Chapter 7 Pop Quiz (p. 82)</a> in the exercises section before opening its solution. In practice, XLA cannot always hide 100% of HBM reads or ICI collectives behind MXU compute, so real serving curves soften the sharp roofline knee and can see latency rise earlier on sharded linears (around <i>BS</i> = 32).</p>
+  <p>Inference memory differs sharply from training: there are no fp32 optimizer states, no gradients, and no activation checkpoints (a single 8,192-token LLaMA 2-13B bf16 activation tensor uses only 8,192 &times; 5,120 &times; 2 = <b>83.89 MB = 80.0 MiB</b>). Instead, memory is dominated by one copy of the weights plus the KV cache across all <i>B</i> active sequences:</p>
+  <p class="eq">KV<sub>seq</sub> = 2 &middot; <i>b</i><sub>kv</sub> &middot; <i>H</i> &middot; <i>K</i> &middot; <i>L</i> &middot; <i>S</i></p>
+  <p>For <b>LLaMA 2-13B</b> (<i>L</i> = 40, <i>D</i> = 5,120, <i>F</i> = 13,824, <i>N</i> = <i>K</i> = 40, <i>H</i> = 128, <i>V</i> = 32,000; exact parameters = 8.49B MLP + 4.19B attention + 0.33B untied vocab = <b>13.02B</b>, 26.03 GB in bf16), a single 8,192-token bf16 KV cache consumes <b>6.711 GB</b> (6.250 GiB). Just four sequences exceed the entire model's weight footprint. On an 8&times; TPU v5e slice (128 GB HBM, 6.48 TB/s exact Ch 2 HBM BW, 1,576 TF/s), standard MHA already runs out of memory at <i>B</i> = 16 (133.4 GB), so <i>B</i> = 15 (126.7 GB, 767 tok/s) is the largest batch that fits, and the curve would cap below 960 tok/s even with more memory. Replacing MHA with 1:5 GQA (<i>K</i> = 8, 1.342 GB per 8K sequence) lets <i>B</i> = 64 fit in 108.6 GB at 3,820 tok/s, about 5&times; the best MHA batch that fits. (Book p. 85 says "We OOM beyond batch size 16", yet its own table puts <i>B</i> = 16 at 133.2 against 128 of HBM.) Note that book p. 85's second table holds total weights fixed at 13B (26.0 GB, giving 4.17 ms at <i>B</i> = 1) while shrinking only the KV cache 5&times;, whereas our exact Ch 2 GQA columns also reflect shrinking <i>W</i><sub>K</sub> and <i>W</i><sub>V</sub> from 40 to 8 heads (11.34B parameters, 22.68 GB, giving 3.71 ms at <i>B</i> = 1).</p>
+
+  <div class="note book"><span class="tag">Slips in the book (pp. 84–85)</span><p>Three minor slips appear in Section 7.1.6–7.1.7 (verified on PDF pp. 85–86): (1) the LLaMA 2-13B attention-parameter row on p. 84 prints <code>80 * (2 * 5,120 * 40 * 128 + 2 * 5,1220 * 40 * 128) = 4.2e9</code>, mistyping <i>L</i> = 40 as <code>80</code> and <i>D</i> = 5,120 as <code>5,1220</code> (the printed expression evaluates to 46.15B, whereas true 40 &times; 4 &times; 5,120<sup>2</sup> = <b>4.19B</b> matches the 4.2e9 result); (2) the prose on p. 84 omits the number "80MB" immediately before footnote 6; and (3) the tables on p. 85 label decimal gigabytes (6.71 GB, 133.2 GB) as <code>GiB</code> and use rounded 8 &times; 0.82 = 6.56 TB/s HBM bandwidth (reproducing every table entry to &lt; 0.015 ms in <code>checks/ch07_checks.py</code>) rather than Ch 2's 8 &times; 0.81 = 6.48 TB/s.</p></div>
+
+  <div class="tablewrap mid">
+    <table class="data">
+      <thead><tr><th>Batch <i>B</i></th><th>MHA HBM (GB)</th><th>MHA Step (Ch 2 / p. 85)</th><th>MHA Tok/s (Ch 2)</th><th>1:5 GQA HBM (GB)</th><th>GQA Step (Ch 2 / p. 85)</th><th>GQA Tok/s (Ch 2)</th></tr></thead>
+      <tbody>
+        <tr><td>1</td><td>32.74 (fits)</td><td>5.05 / 4.98 ms</td><td>197.9</td><td>24.01 (fits)</td><td>3.71 / 4.17 ms</td><td>269.8</td></tr>
+        <tr><td>8</td><td>79.72 (fits)</td><td>12.30 / 12.13 ms</td><td>650.3</td><td>33.41 (fits)</td><td>5.16 / 5.60 ms</td><td>1,551.6</td></tr>
+        <tr><td>16</td><td>133.41 (<span class="c-bad">OOM</span>)</td><td>20.59 / 20.30 ms</td><td>777.2</td><td>44.15 (fits)</td><td>6.81 / 7.23 ms</td><td>2,348.5</td></tr>
+        <tr><td>32</td><td>240.78 (<span class="c-bad">OOM</span>)</td><td>37.16 / 36.65 ms</td><td>861.2</td><td>65.62 (fits)</td><td>10.13 / 10.50 ms</td><td>3,159.9</td></tr>
+        <tr><td>64</td><td>455.53 (<span class="c-bad">OOM</span>)</td><td>70.30 / 69.33 ms</td><td>910.4</td><td>108.57 (<span class="c-n">fits</span>)</td><td>16.76 / 17.04 ms</td><td>3,819.7</td></tr>
+        <tr><td>240</td><td>1,636.64 (<span class="c-bad">OOM</span>)</td><td>252.57 / 249.09 ms</td><td>950.2</td><td>344.79 (<span class="c-bad">OOM</span>)</td><td>53.21 / 52.99 ms</td><td>4,510.5</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <figure id="s-pareto-kv" class="wide"><figcaption><b>Scene 3</b>LLaMA 2-13B latency-throughput Pareto frontier on 8x TPU v5e: how 1:5 GQA fits <i>B</i> = 64 under the 128 GB HBM wall, for about 5x the throughput of the largest MHA batch that fits</figcaption></figure>
+
+  <figure id="w-decode-pareto" class="widget wide">
+    <figcaption><b>Explore</b>Prefill vs Decode Roofline &amp; Latency-Throughput Pareto Explorer (Eq. 4, HBM capacity wall, and quantization)</figcaption>
+    <div class="controls">
+      <div class="sel-grid">
+        <label>Model <select id="w1-model">
+          <option value="l2_mha">LLaMA 2-13B (MHA)</option>
+          <option value="l2_gqa">LLaMA 2-13B (1:5 GQA)</option>
+          <option value="l3_8b">LLaMA 3-8B (GQA)</option>
+          <option value="l3_70b">LLaMA 3-70B (GQA)</option>
+        </select></label>
+        <label>TPU <select id="w1-tpu">
+          <option value="v5e">TPU v5e (16 GB)</option>
+          <option value="v5p">TPU v5p (96 GB)</option>
+          <option value="v6e">TPU v6e (32 GB)</option>
+        </select></label>
+        <label>Chips <select id="w1-chips">
+          <option value="1">1</option>
+          <option value="4">4</option>
+          <option value="8" selected>8</option>
+          <option value="16">16</option>
+          <option value="32">32</option>
+          <option value="64">64</option>
+        </select></label>
+        <label>Quant <select id="w1-quant">
+          <option value="bf16">bf16 (W16A16)</option>
+          <option value="w8a16">W8A16 (int8 W/KV)</option>
+          <option value="w8a8">W8A8 (int8 MXU)</option>
+          <option value="w4a8">W4A8 (int4 W)</option>
+        </select></label>
+      </div>
+      <div class="rng-row">
+        <label>Context <i>S</i> <input id="w1-seq" type="range" min="512" max="32768" step="512" value="8192"><output id="w1-seq-out">8,192</output></label>
+        <label>Batch <i>B</i> <input id="w1-batch" type="range" min="1" max="512" step="1" value="16"><output id="w1-batch-out">16</output></label>
+      </div>
+      <div class="btn-row">
+        <button id="w1-log" type="button" aria-pressed="true">Log X-axis</button>
+      </div>
+    </div>
+    <div class="scroll"><div class="w-svg"></div></div>
+    <div class="readout"><p>Loading Pareto explorer.</p></div>
+  </figure>
+
+  <h3>Implementation example: exact Eq. (4) roofline and Pareto evaluator</h3>
+  <p class="listing-cap">Exact decode step latency, HBM capacity, and critical batch size evaluator (<code>books/how-to-scale-your-model/code/ch07_examples.py#roofline_pareto</code>).</p>
+  <pre class="listing" data-lang="py" data-src="code/ch07_examples.py#roofline_pareto">@dataclass(frozen=True)
+class HardwareSpec:
+    name: str
+    hbm_bytes: float          # HBM capacity per chip (bytes)
+    hbm_bw: float             # HBM bandwidth per chip (B/s)
+    flops_bf16: float         # Peak bf16 MXU FLOPs/s per chip
+    flops_int8: float         # Peak int8 MXU OPs/s per chip
+    ici_bidi_bw: float        # Bidirectional ICI BW per axis (B/s)
+    ici_hop_lat_s: float = 1e-6  # Fixed latency per ring hop (s)
+
+
+@dataclass(frozen=True)
+class ModelSpec:
+    name: str
+    L: int     # layers
+    D: int     # d_model
+    F: int     # d_ff
+    N: int     # query heads
+    K: int     # KV heads
+    H: int     # head dim
+    V: int     # vocab size
+    mlp_mats: int = 3          # 3 for SwiGLU/gated MLP, 2 for standard MLP
+    tied_vocab: bool = False   # True if input and output embeddings are shared
+
+    @property
+    def total_params(self) -&gt; int:
+        mlp = self.L * self.mlp_mats * self.D * self.F
+        attn = self.L * 2 * self.D * self.H * (self.N + self.K)
+        vocab = (1 if self.tied_vocab else 2) * self.V * self.D
+        return mlp + attn + vocab
+
+    def kv_bytes_per_token(self, kv_dtype_bytes: float) -&gt; float:
+        return 2.0 * kv_dtype_bytes * self.L * self.K * self.H
+
+
+def decode_step_metrics(
+    model: ModelSpec,
+    hw: HardwareSpec,
+    n_chips: int,
+    batch_size: int,
+    seq_len: int,
+    w_bytes: float = 2.0,
+    kv_bytes: float = 2.0,
+    act_is_int8: bool = False,
+) -&gt; dict[str, float]:
+    """Exact Chapter 7 Eq. (4) analytical decode latency, throughput, and HBM."""
+    n_chips = max(1, int(n_chips))
+    B = max(1, int(batch_size))
+    S = max(1, int(seq_len))
+
+    param_bytes = model.total_params * w_bytes
+    kv_per_seq = model.kv_bytes_per_token(kv_bytes) * S
+    total_kv_bytes = B * kv_per_seq
+    total_hbm_bytes = param_bytes + total_kv_bytes
+    slice_hbm_bytes = n_chips * hw.hbm_bytes
+
+    total_bw = n_chips * hw.hbm_bw
+    peak_flops = n_chips * (hw.flops_int8 if act_is_int8 else hw.flops_bf16)
+
+    # Attention is always HBM bandwidth-bound during decode (I = S/(S+1) ~ 1).
+    t_attn = total_kv_bytes / total_bw
+    # Linear projections (MLP + QKV/O) follow the compute/HBM roofline.
+    t_mlp_math = (2.0 * B * model.total_params) / peak_flops
+    t_mlp_hbm = param_bytes / total_bw
+    t_mlp = max(t_mlp_math, t_mlp_hbm)
+    t_step = t_attn + t_mlp
+
+    # Critical batch size where MLP transitions from HBM-bound to compute-bound.
+    b_crit = (w_bytes * peak_flops) / (2.0 * total_bw)
+
+    return {
+        "B": float(B),
+        "S": float(S),
+        "param_gb": param_bytes / 1e9,
+        "kv_gb": total_kv_bytes / 1e9,
+        "total_hbm_gb": total_hbm_bytes / 1e9,
+        "fits_hbm": float(total_hbm_bytes &lt;= slice_hbm_bytes),
+        "t_attn_ms": t_attn * 1e3,
+        "t_mlp_math_ms": t_mlp_math * 1e3,
+        "t_mlp_hbm_ms": t_mlp_hbm * 1e3,
+        "t_step_ms": t_step * 1e3,
+        "throughput_tok_s": B / t_step,
+        "tok_s_per_chip": (B / t_step) / n_chips,
+        "b_crit": b_crit,
+    }</pre>
+  <p>Running <code>code/ch07_examples.py</code> confirms <i>B</i><sub>crit</sub> = 243.21 on TPU v5e bf16, flags LLaMA 2-13B MHA at <i>B</i> = 16 as OOM (133.41 GB &gt; 128 GB, 20.59 ms, 777.2 tok/s), and confirms 1:5 GQA fits <i>B</i> = 64 in 108.57 GB at 16.76 ms (3,819.7 tok/s). The engineering difficulty in real serving is that <i>S</i> varies across requests in the same batch, requiring ragged or paged attention kernels rather than uniform max-length reads.</p>
+</section>
+
+<!-- ================================================================== 7.2 -->
+<section id="s72">
+  <h2><span class="sec">7.2 · book pp. 86–90 · PDF pp. 87–91</span>Tricks for Improving Generation Throughput and Latency</h2>
+  <p>Because KV cache reads govern both HBM capacity and decode latency at long contexts, Chapter 7 surveys five orthogonal KV optimizations that together shrink KV footprints by over an order of magnitude:</p>
+  <ul>
+    <li><b>Grouped / Multi-Query Attention (GQA / MQA):</b> sharing <i>K</i> KV heads across <i>N</i> query heads cuts KV size by <i>N / K</i> and multiplies decode attention arithmetic intensity from ~1 up to <i>N / K</i> (e.g., 8&times; in LLaMA 3-70B).</li>
+    <li><b>Interleaved local sliding-window attention:</b> masking most layers to a fixed diagonal window <i>w</i> caps their KV ring buffer at <i>O</i>(<i>w</i>) instead of <i>O</i>(<i>S</i>), leaving only occasional global layers to scale with full context (Character.ai, book Fig. 21).</li>
+    <li><b>Cross-layer KV sharing:</b> tying KV projections across adjacent layers shrinks HBM capacity for larger batches and prefix caches, though shared KVs may still be re-read from HBM across layers unless fused.</li>
+    <li><b>Weight and KV quantization:</b> <code>int8</code>, <code>fp8</code>, or <code>int4</code> post-training quantization simultaneously lowers HBM capacity, cuts bandwidth time, and halves <i>B</i><sub>crit</sub> under W8A16.</li>
+    <li><b>Ragged HBM reads &amp; PagedAttention (Kwon et al., 2023):</b> storing KV caches in non-contiguous OS-style fixed-size pages eliminates static max-length padding without changing model math. On 64 simulated requests (lengths 128–4,096 against an 8,192 ceiling), static allocation wastes <b>75.5%</b> of KV HBM, while 16-token PagedAttention pages waste just <b>0.41%</b>.</li>
+  </ul>
+
+  <figure id="s-kv-tricks" class="wide"><figcaption><b>Scene 4</b>Four KV-cache optimizations: GQA/MQA head sharing, local sliding windows, cross-layer sharing with quantization, and PagedAttention block tables</figcaption></figure>
+
+  <h3>7.2.1 Speculative Sampling</h3>
+  <p>When end-to-end latency matters most and decode sits deep inside the memory-bandwidth-bound regime (<i>B</i> &ll; <i>B</i><sub>crit</sub>), <b>speculative sampling</b> (Leviathan et al., 2023; Chen et al., 2023) turns idle MXU FLOPs into extra tokens per target step. A cheap draft model <i>q</i> proposes <i>K</i> candidate tokens sequentially, and the large target model <i>p</i> evaluates all <i>K</i> + 1 positions in a single parallel forward pass (costing nearly the same HBM weight read as scoring 1 token). For greedy decoding, we accept the longest prefix matching <i>p</i>'s argmax plus one correction or bonus token. For non-greedy sampling, modified Metropolis-Hastings rejection preserves target distribution <i>p</i> identically:</p>
+  <p class="eq"><i>P</i>(accept <i>x</i>) = min(1, <span class="fr"><span><i>p</i>(<i>x</i>)</span><span><i>q</i>(<i>x</i>)</span></span>), &emsp;&emsp; <i>p</i><sub>res</sub>(<i>v</i>) = <span class="fr"><span>max(0, <i>p</i>(<i>v</i>) &minus; <i>q</i>(<i>v</i>))</span><span>&Sigma;<sub><i>u</i></sub> max(0, <i>p</i>(<i>u</i>) &minus; <i>q</i>(<i>u</i>))</span></span></p>
+  <p>With per-token acceptance probability <i>&alpha;</i> = &Sigma;<sub><i>v</i></sub> min(<i>p</i>(<i>v</i>), <i>q</i>(<i>v</i>)) and draft-to-target step cost ratio <i>c</i>, the expected exact target tokens emitted per cycle and net speedup are (guarded at <i>&alpha;</i> = 0 yielding 1 token and <i>&alpha;</i> = 1 yielding <i>K</i> + 1 tokens):</p>
+  <p class="eq"><i>E</i>[tokens] = <span class="fr"><span>1 &minus; &alpha;<sup><i>K</i>+1</sup></span><span>1 &minus; &alpha;</span></span>, &emsp;&emsp; Speedup(<i>K</i>) = <span class="fr"><span>1 &minus; &alpha;<sup><i>K</i>+1</sup></span><span>(1 &minus; &alpha;)(1 + <i>Kc</i>)</span></span></p>
+  <p>Using Figure 23's measured Chinchilla 70B + 4B drafter loop-time slope (14 ms at <i>K</i> = 0 rising to 28 ms at <i>K</i> = 7, giving <i>c</i> = 2.0 / 14.0 = 0.143), our analytical formula lands on the same optima as the book's measured curves, with <i>&alpha;</i> picked by hand: prose (XSum-like, <i>&alpha;</i> = 0.70) peaks at <b><i>K</i>* = 3</b> (<b>1.77&times;</b> speedup, 2.53 tok/step; the figure shows about 1.9&times;), whereas more predictable code (HumanEval-like, <i>&alpha;</i> = 0.88) keeps accelerating out to <b><i>K</i>* = 7</b> (<b>2.67&times;</b> speedup, 5.34 tok/step, close to the figure's 1,800 ms to about 680 ms). Note the tradeoff: speculative sampling spends extra total FLOPs on rejected draft tokens, so at saturated batch sizes it trades throughput for lower latency, whereas at HBM-constrained small batches it is a pure win-win.</p>
+
+  <figure id="s-speculative" class="wide"><figcaption><b>Scene 5</b>Speculative sampling cycle: draft proposals, single parallel target verification, modified rejection with exact residual resampling, and speedup vs lookahead <i>K</i></figcaption></figure>
+
+  <h3>Implementation example: exact Metropolis-Hastings speculative draw</h3>
+  <p class="listing-cap">Analytical token expectation and exact non-greedy speculative sampler (<code>books/how-to-scale-your-model/code/ch07_examples.py#speculative_sampling</code>).</p>
+  <pre class="listing" data-lang="py" data-src="code/ch07_examples.py#speculative_sampling">def expected_speculative_tokens(alpha: float, K: int) -&gt; float:
+    """Analytical expected tokens per verification step (Leviathan et al., 2023).
+
+    Guarded at alpha = 0 (returns 1.0) and alpha = 1 (returns K + 1.0).
+    """
+    K = max(0, int(K))
+    if K == 0 or alpha &lt;= 0.0:
+        return 1.0
+    if abs(1.0 - alpha) &lt; 1e-12:
+        return float(K + 1)
+    return (1.0 - alpha ** (K + 1)) / (1.0 - alpha)
+
+
+def speculative_step_sample(
+    p: np.ndarray, q: np.ndarray, rng: np.random.Generator
+) -&gt; tuple[int, bool]:
+    """Single-token exact Metropolis-Hastings speculative draw from target p using draft q.
+
+    1. Sample x ~ q.
+    2. Accept x with probability min(1, p(x) / q(x)).
+    3. On rejection, sample from the normalized positive residual max(0, p - q).
+    Theorem: marginal P(output = v) == p(v) identically for every token v.
+    """
+    x = int(rng.choice(len(q), p=q))
+    accept_prob = min(1.0, float(p[x]) / max(float(q[x]), 1e-30))
+    if rng.random() &lt; accept_prob:
+        return x, True
+    residual = np.maximum(0.0, p - q)
+    residual_sum = float(residual.sum())
+    if residual_sum &lt;= 0.0:
+        return x, True
+    residual /= residual_sum
+    return int(rng.choice(len(p), p=residual)), False</pre>
+  <p>In <code>checks/ch07_checks.py</code>, verifying the analytical marginal identity gives 0.00 error to machine precision, and 200,000 Monte Carlo draws yield empirical acceptance <b>0.8202 &plusmn; 0.0009</b> (exact <i>&alpha;</i> = 0.8200) and total variation distance <b>TV = 0.00147</b> from target <i>p</i>. In production engines, the subtle engineering complexity is managing rollback of ragged KV cache slots whenever a draft token rejects mid-sequence.</p>
+</section>
+
+<!-- ================================================================== 7.3 -->
+<section id="s73">
+  <h2><span class="sec">7.3 · book pp. 90–93 · PDF pp. 91–94</span>Distributing Inference Over Multiple Accelerators</h2>
+
+  <h3>7.3.1–7.3.2 Prefill vs Generation Sharding</h3>
+  <p>Because prefill is compute-bound like training, almost every training strategy carries over: apply <b>Megatron Tensor Parallelism</b> up to the FLOPs-ICI bound <i>Y</i> &le; <i>F / &alpha;</i> (where <i>&alpha; = C / W</i><sub>ICI,bidi</sub> is 2,189 on TPU v5e bf16, 2,550 on v5p, and 5,111 on v6e, typically 4–8 ways per axis), then add <b>Sequence Parallelism</b> (with Ring Attention overlap) for long contexts while retaining the produced KV cache.</p>
+  <p>Generation eliminates three of training's four tools at once: (1) <b>FSDP fails catastrophically</b> because streaming massive weight matrices over ICI (9&times; slower than HBM on TPU v5e) destroys HBM-bound decode latency; (2) <b>pure Data Parallelism</b> replicates weights without speeding up weight loads (running independent smaller replicas is strictly better); and (3) <b>Sequence Parallelism</b> has no sequence dimension when <i>T</i> = 1. That leaves <b>weight-stationary Tensor Parallelism</b>, which pins sharded weights in HBM and communicates only tiny <code>[B, D]</code> activations over ICI.</p>
+  <p>Crucially, low-batch generation can push TP far <em>past</em> the compute-ICI bound <i>F / &alpha;</i>. When weight loading dominates MXU compute, extra TP chips add aggregate HBM bandwidth until ICI activation communication overtakes HBM weight loading (book p. 91):</p>
+  <p class="eq"><i>T</i><sub>ICI</sub> = <span class="fr"><span>2<i>BD</i></span><span><i>W</i><sub>ICI</sub></span></span> &gt; <i>T</i><sub>HBM</sub> = <span class="fr"><span>2<i>DF</i></span><span><i>Y</i> &middot; <i>W</i><sub>HBM</sub></span></span> &emsp;&rArr;&emsp; <i>Y</i> &gt; <span class="fr"><span><i>F</i></span><span><i>B</i> &middot; &beta;</span></span>, &emsp; &beta; = <span class="fr"><span><i>W</i><sub>HBM</sub></span><span><i>W</i><sub>ICI</sub></span></span></p>
+  <p>On TPU v5e (<i>&beta;</i> = 8.1 &times; 10<sup>11</sup> / 9.0 &times; 10<sup>10</sup> = <b>9.0</b>; book approximates &beta; &approx; 8) and TPU v6e (<i>&beta;</i> = <b>8.89</b>), a model with <i>F</i> = 16,384 at <i>B</i> = 32 can theoretically scale TP up to 16,384 / (32 &times; 9) = <b>56.9 ways</b> on one axis (book's &beta; = 8 gives 64 ways) before ICI bandwidth bottlenecks weight loading, provided the KV cache does not become replicated.</p>
+
+  <figure id="s-tp-sharding" class="wide"><figcaption><b>Scene 6</b>Why FSDP fails during decode, Megatron weight-stationary TP, and why low-batch decode shards past <i>F/&alpha;</i> up to <i>F/(B&beta;)</i></figcaption></figure>
+
+  <h3>7.3.3 Sharding the KV Cache Beyond <i>K</i> Heads</h3>
+  <p>Pure head sharding of the KV cache hits a hard ceiling at <i>Y = K</i> (only 8 KV heads in LLaMA 3-70B, or 1 in MQA). Naively pushing TP to <i>Y</i> &gt; <i>K</i> replicates the KV cache <i>Y / K</i> times, stalling attention HBM latency. Section 7.3.3 solves this by factoring the TP mesh into two axes <i>Y &times; Z</i>: shard KV heads across <i>Y</i> (up to <i>K</i>) and shard the <b>batch dimension</b> across <i>Z</i>, keeping <code>KV[2, B_Z, S, K_Y, H]</code> completely un-replicated and stationary in HBM. Wrapping dot-product attention with two cheap activation <code>AllToAll</code> collectives along <i>Z</i> (each 1/4 the cost of an <code>AllGather</code> of the same array on a long bidirectional ring, 1/2 when <i>Z</i> = 2) shifts <code>Q</code> from head-sharded <code>[B, K_Y, M_Z, H]</code> to batch-sharded <code>[B_Z, K_Y, M, H]</code> (where <i>M = N / K</i>) and shifts attention output <code>O</code> back before <i>W</i><sub>O</sub> and <code>AllReduce<sub>YZ</sub></code>. When <i>B</i> is too small to split across <i>Z</i> (for example <i>B</i> = 1), sequence sharding along <i>S</i> provides an alternative using Flash-Attention-style log-sum-exp reduction across shards.</p>
+
+  <div class="note book"><span class="tag">Slip in the book (p. 93)</span><p>In Section 7.3.3's 12-line attention listing (book p. 93, PDF p. 94), line 2 writes <code>V[B_Z, S, K, H]</code> (omitting the <i>Y</i> subscript on <i>K</i>, though line 8 correctly writes <code>V[B_Z, S, K_Y, H]</code>), and line 7 writes <code>O[B_Z, S, K, M] = Softmax_S(O[B_Z, S, K_Y])</code> (dropping both the <i>M</i> dimension inside <code>Softmax</code> and the <i>Y</i> subscript on <i>K</i> in lines 7 and 8). Our runnable JAX implementation below keeps <i>K</i><sub>Y</sub> and <i>M</i> consistent throughout.</p></div>
+
+  <figure id="s-kv-batch-shard" class="wide"><figcaption><b>Scene 7</b>Section 7.3.3 12-line KV batch-sharded attention on an 8-chip 2D mesh (<i>Z</i>=2, <i>Y</i>=4, <i>K</i>=4): stationary KV caches and dual activation <code>AllToAll</code>s</figcaption></figure>
+
+  <figure id="w-dist-inference" class="widget wide">
+    <figcaption><b>Explore</b>Distributed TP Sharding, KV-Replication &amp; ICI Latency Simulator (plus Speculative Speedup Explorer)</figcaption>
+    <div class="controls">
+      <div class="btn-row">
+        <button id="w2-mode-tp" type="button" aria-pressed="true">Mode A: TP Sharding, KV Rep &amp; ICI Floor</button>
+        <button id="w2-mode-spec" type="button" aria-pressed="false">Mode B: Speculative Speedup Curve</button>
+      </div>
+      <div id="w2-tp-controls">
+        <div class="sel-grid">
+          <label>KV Heads <i>K</i> <select id="w2-k">
+            <option value="1">1 (MQA)</option>
+            <option value="4">4</option>
+            <option value="8" selected>8 (LLaMA 3)</option>
+            <option value="40">40 (MHA)</option>
+          </select></label>
+          <label>Precision <select id="w2-prec">
+            <option value="bf16">bf16 (2 B)</option>
+            <option value="int8" selected>int8 (1 B)</option>
+          </select></label>
+        </div>
+        <div class="rng-row">
+          <label>TP Chips <i>Y</i> <input id="w2-y" type="range" min="1" max="64" step="1" value="16"><output id="w2-y-out">16</output></label>
+          <label>Batch <i>B</i> <input id="w2-b" type="range" min="1" max="256" step="1" value="32"><output id="w2-b-out">32</output></label>
+        </div>
+        <div class="btn-row">
+          <button id="w2-kv-batch" type="button" aria-pressed="true">2D Batch-Sharded KV (Zero Dup)</button>
+        </div>
+      </div>
+      <div id="w2-spec-controls" style="display:none">
+        <div class="rng-row">
+          <label>Accept &alpha; <input id="w2-alpha" type="range" min="0" max="1" step="0.02" value="0.78"><output id="w2-alpha-out">0.78</output></label>
+          <label>Lookahead <i>K</i> <input id="w2-spec-k" type="range" min="1" max="12" step="1" value="4"><output id="w2-spec-k-out">4</output></label>
+          <label>Draft Ratio <i>c</i> <input id="w2-c" type="range" min="0.02" max="0.30" step="0.01" value="0.14"><output id="w2-c-out">0.14</output></label>
+        </div>
+      </div>
+    </div>
+    <div class="scroll"><div class="w-svg"></div></div>
+    <div class="readout"><p>Loading distributed inference simulator.</p></div>
+  </figure>
+
+  <h3>Implementation example: 8-device JAX <code>shard_map</code> KV batch-sharded decode</h3>
+  <p class="listing-cap">Section 7.3.3's 12-line 2D KV batch-sharded GQA + SwiGLU block running on 8 virtual XLA CPU devices (<code>books/how-to-scale-your-model/code/ch07_examples.py#kv_cache_tp_jax</code>).</p>
+  <pre class="listing" data-lang="py" data-src="code/ch07_examples.py#kv_cache_tp_jax">def init_gqa_block(
+    key: jax.Array, D: int, F: int, N: int, K: int, H: int
+) -&gt; dict[str, jax.Array]:
+    """Initialize one GQA + SwiGLU Transformer block in float32."""
+    ks = jax.random.split(key, 7)
+    s_d = 1.0 / math.sqrt(D)
+    s_f = 1.0 / math.sqrt(F)
+    return {
+        "W_Q": jax.random.normal(ks[0], (D, N, H), jnp.float32) * s_d,
+        "W_K": jax.random.normal(ks[1], (D, K, H), jnp.float32) * s_d,
+        "W_V": jax.random.normal(ks[2], (D, K, H), jnp.float32) * s_d,
+        "W_O": jax.random.normal(ks[3], (N, H, D), jnp.float32) * s_d,
+        "W_gate": jax.random.normal(ks[4], (D, F), jnp.float32) * s_d,
+        "W_up": jax.random.normal(ks[5], (D, F), jnp.float32) * s_d,
+        "W_down": jax.random.normal(ks[6], (F, D), jnp.float32) * s_f,
+    }
+
+
+def dense_prefill_reference(
+    x: jax.Array, params: dict[str, jax.Array]
+) -&gt; tuple[jax.Array, jax.Array, jax.Array]:
+    """Unsharded full-sequence causal GQA + SwiGLU block: x[B, T, D]."""
+    B, T, _ = x.shape
+    N, H = params["W_Q"].shape[1], params["W_Q"].shape[2]
+    K = params["W_K"].shape[1]
+    M = N // K
+
+    q = jnp.einsum("btd,dnh-&gt;btnh", x, params["W_Q"]).reshape(B, T, K, M, H)
+    k = jnp.einsum("btd,dkh-&gt;btkh", x, params["W_K"])
+    v = jnp.einsum("btd,dkh-&gt;btkh", x, params["W_V"])
+
+    scores = jnp.einsum("btkmh,bskh-&gt;btkms", q, k) / math.sqrt(H)
+    mask = jnp.tril(jnp.ones((T, T), dtype=bool))
+    scores = jnp.where(mask[None, :, None, None, :], scores, -1e9)
+    probs = jax.nn.softmax(scores, axis=-1)
+
+    attn_out = jnp.einsum("btkms,bskh-&gt;btkmh", probs, v).reshape(B, T, N, H)
+    h = x + jnp.einsum("btnh,nhd-&gt;btd", attn_out, params["W_O"])
+    gate = jax.nn.silu(jnp.einsum("btd,df-&gt;btf", h, params["W_gate"]))
+    up = jnp.einsum("btd,df-&gt;btf", h, params["W_up"])
+    out = h + jnp.einsum("btf,fd-&gt;btd", gate * up, params["W_down"])
+    return out, k, v
+
+
+def make_2d_kv_decode_step(mesh: Mesh, K: int, N: int):
+    """Section 7.3.3 12-line KV batch-sharded decode step on 2D mesh (Z, Y).
+
+    Total TP degree is |Z| * |Y| &gt; K. Weights shard across both Z and Y:
+      W_Q[D, N_{ZY}, H], W_O[N_{ZY}, H, D], W_gate/up[D, F_{ZY}], W_down[F_{ZY}, D].
+    KV caches shard heads along Y (size K) and batch along Z (avoiding replication):
+      K_cache[B_Z, S, K_Y, H], V_cache[B_Z, S, K_Y, H].
+    Two AllToAll collectives over Z switch activations between head-sharded
+    and batch-sharded layouts around dot-product attention.
+    """
+    Z = mesh.shape["z"]
+    Y = mesh.shape["y"]
+    assert K % Y == 0 and N % (Y * Z) == 0
+    K_local = K // Y
+    M_global = N // K
+    assert M_global % Z == 0
+
+    @jax.jit
+    def decode_step(x_tok, k_cache, v_cache, params, step_idx):
+        def body(x_loc, k_loc, v_loc, wq, wk, wv, wo, wg, wu, wd):
+            # x_loc: [B, D] replicated; k_loc/v_loc: [B/Z, S, K/Y, H]
+            B_full, D = x_loc.shape
+            B_z = B_full // Z
+            H = wq.shape[2]
+            M_z = M_global // Z
+
+            # 1. Project Q sharded over (Y, Z): shape [B, K/Y, M/Z, H]
+            q_yz = jnp.einsum("bd,dnh-&gt;bnh", x_loc, wq).reshape(
+                B_full, K_local, M_z, H
+            )
+            # 2. AllToAll along Z: split B across Z, gather M across Z -&gt; [B/Z, K/Y, M, H]
+            q_bz = jax.lax.all_to_all(
+                q_yz.reshape(Z, B_z, K_local, M_z, H),
+                axis_name="z",
+                split_axis=0,
+                concat_axis=2,
+            ).reshape(B_z, K_local, M_global, H)
+
+            # 3. Project new token's K, V on batch slice [B/Z, D] and write slot step_idx
+            z_id = jax.lax.axis_index("z")
+            x_bz = jax.lax.dynamic_slice_in_dim(x_loc, z_id * B_z, B_z, axis=0)
+            k_new = jnp.einsum("bd,dkh-&gt;bkh", x_bz, wk)
+            v_new = jnp.einsum("bd,dkh-&gt;bkh", x_bz, wv)
+            k_loc = k_loc.at[:, step_idx, :, :].set(k_new)
+            v_loc = v_loc.at[:, step_idx, :, :].set(v_new)
+
+            # 4. Local GQA dot-product attention against stationary sharded KV cache
+            S = k_loc.shape[1]
+            valid = jnp.arange(S) &lt;= step_idx
+            scores = jnp.einsum("bkmh,bskh-&gt;bkms", q_bz, k_loc) / math.sqrt(H)
+            scores = jnp.where(valid[None, None, None, :], scores, -1e9)
+            probs = jax.nn.softmax(scores, axis=-1)
+            o_bz = jnp.einsum("bkms,bskh-&gt;bkmh", probs, v_loc)
+
+            # 5. AllToAll along Z back to head-sharded [B, K/Y, M/Z, H]
+            o_yz = jax.lax.all_to_all(
+                o_bz.reshape(B_z, K_local, Z, M_z, H),
+                axis_name="z",
+                split_axis=2,
+                concat_axis=0,
+            ).reshape(B_full, K_local * M_z, H)
+
+            # 6. Output projection + AllReduce across (Y, Z)
+            proj = jnp.einsum("bnh,nhd-&gt;bd", o_yz, wo)
+            h = x_loc + jax.lax.psum(proj, axis_name=("y", "z"))
+
+            # 7. Megatron-sharded SwiGLU MLP across (Y, Z) + AllReduce
+            g_loc = jax.nn.silu(jnp.einsum("bd,df-&gt;bf", h, wg))
+            u_loc = jnp.einsum("bd,df-&gt;bf", h, wu)
+            mlp_part = jnp.einsum("bf,fd-&gt;bd", g_loc * u_loc, wd)
+            out = h + jax.lax.psum(mlp_part, axis_name=("y", "z"))
+            return out, k_loc, v_loc
+
+        fn = jax.shard_map(
+            body,
+            mesh=mesh,
+            in_specs=(
+                P(),                   # x_tok[B, D] replicated
+                P("z", None, "y", None),  # k_cache[B_Z, S, K_Y, H]
+                P("z", None, "y", None),  # v_cache[B_Z, S, K_Y, H]
+                P(None, ("y", "z"), None),  # W_Q[D, N_{YZ}, H]
+                P(None, "y", None),         # W_K[D, K_Y, H]
+                P(None, "y", None),         # W_V[D, K_Y, H]
+                P(("y", "z"), None, None),  # W_O[N_{YZ}, H, D]
+                P(None, ("y", "z")),        # W_gate[D, F_{YZ}]
+                P(None, ("y", "z")),        # W_up[D, F_{YZ}]
+                P(("y", "z"), None),        # W_down[F_{YZ}, D]
+            ),
+            out_specs=(P(), P("z", None, "y", None), P("z", None, "y", None)),
+        )
+        return fn(
+            x_tok, k_cache, v_cache,
+            params["W_Q"], params["W_K"], params["W_V"], params["W_O"],
+            params["W_gate"], params["W_up"], params["W_down"],
+        )
+
+    return decode_step</pre>
+  <p>Running <code>checks/ch07_checks.py</code> on Apple M3 Max (<code>XLA_FLAGS="--xla_force_host_platform_device_count=8"</code>) verifies both 4-device pure head sharding (<i>Z</i> = 1, <i>Y</i> = 4: max output diff <b>5.72 &times; 10<sup>&minus;6</sup></b>) and 8-device 2D batch-sharded KV decode (<i>Z</i> = 2, <i>Y</i> = 4, <i>TP</i> = 8 &gt; <i>K</i> = 4: max output diff <b>5.01 &times; 10<sup>&minus;6</sup></b>, K/V cache diff <b>0.00</b>, well inside the 5.20 &times; 10<sup>&minus;4</sup> float32 tolerance). In production XLA kernels, the main engineering challenge is overlapping those <code>AllToAll</code>s and the final <code>AllReduce</code> with attention or MLP projections while avoiding extra HBM transpose copies.</p>
+</section>
+
+<!-- ================================================================== 7.4 -->
+<section id="s74">
+  <h2><span class="sec">7.4 · book pp. 93–97 · PDF pp. 94–98</span>Designing an Effective Inference Engine</h2>
+  <p>Optimizing prefill and decode kernels in isolation is only half the problem; an inference engine must schedule asynchronous user requests across both phases to hold a chosen operating point on the latency-throughput Pareto frontier:</p>
+  <ol>
+    <li><b>Static batching (book Fig. 25):</b> waits for a full batch, runs padded batched prefill, then decodes until the longest sequence finishes. It suffers severe TTFT delays, wastes prefill FLOPs on padding, leaves idle decode slots as short sequences terminate, and forces prefill and decode onto one shared sharding.</li>
+    <li><b>Interleaved continuous batching (7.4.1):</b> compiles bucketed batch-1 prefill functions and a batched generate function that inserts new requests the instant a decode slot opens. Padding and empty decode slots vanish (ideal for offline bulk evals), yet every incoming batch-1 prefill monopolizes the slice and stalls all ongoing decodes, creating jittery ITL.</li>
+    <li><b>Disaggregated serving (7.4 &amp; 7.4.3 JetStream):</b> places prefill engines and generate engines on separate TPU slices with independent topologies, shardings, and horizontal scaling. A controller orchestrates three threads: <code>prefill</code> produces KV caches on compute-optimized slices, <code>transfer</code> streams finished KVs over DCN/ICI and calls <code>insert</code> into the active decode batch, and <code>generate</code> decodes smoothly without prefill stalls. For LLaMA 3-70B at 8K context, transferring one KV cache over a host's DCN link takes <b>214.7 ms</b> in <code>bf16</code> (2.68 GB) or <b>107.4 ms</b> in <code>int8</code> (1.34 GB), because a one-way copy sees only 12.5 of the 25 GB/s that book p. 67 quotes as ingress plus egress, another reason smaller KV caches pay off twice.</li>
+    <li><b>Prefix caching (7.4.2):</b> because causal attention is prefix-identical, storing KV blocks from shared system prompts, few-shot examples, and multi-turn chat histories in an <b>LRU prefix tree (trie)</b> across spare prefill HBM and abundant Host DRAM (e.g., ~450 GiB Host DRAM beside 128 GiB HBM on an 8&times; TPU v5e host) lets follow-up requests skip prefill for all matched prefix tokens. Affinity routing directs subsequent turns to the replica holding their warm trie, balancing cache hit rate against replica load.</li>
+  </ol>
+
+  <figure id="s-serving-engine" class="wide"><figcaption><b>Scene 8</b>Inference engine timelines (static batching, interleaved continuous batching, disaggregated JetStream) and LRU prefix-cache trie reuse</figcaption></figure>
+
+  <h3>Implementation example: PagedAttention allocator with LRU prefix tree</h3>
+  <p class="listing-cap">Block-paged KV allocator with LRU prefix-block reuse (<code>books/how-to-scale-your-model/code/ch07_examples.py#paged_kv_prefix</code>).</p>
+  <pre class="listing" data-lang="py" data-src="code/ch07_examples.py#paged_kv_prefix">class PagedPrefixCache:
+    """Block-paged KV allocator with LRU prefix-tree (trie) reuse."""
+
+    def __init__(self, num_blocks: int, block_size: int = 16):
+        self.num_blocks = num_blocks
+        self.block_size = block_size
+        self.free_blocks: list[int] = list(range(num_blocks))
+        # OrderedDict acts as LRU map: prefix_tuple -&gt; block_id
+        self.prefix_to_block: OrderedDict[tuple[int, ...], int] = OrderedDict()
+
+    def allocate_sequence(self, tokens: list[int]) -&gt; dict[str, int]:
+        n_toks = len(tokens)
+        n_blocks = (n_toks + self.block_size - 1) // self.block_size
+        hit_tokens = 0
+        blocks_used: list[int] = []
+
+        for b in range(n_blocks):
+            chunk = tuple(tokens[b * self.block_size : (b + 1) * self.block_size])
+            key = tuple(tokens[: (b + 1) * self.block_size])
+            is_full = len(chunk) == self.block_size
+            if is_full and key in self.prefix_to_block:
+                blk_id = self.prefix_to_block[key]
+                self.prefix_to_block.move_to_end(key)
+                blocks_used.append(blk_id)
+                hit_tokens += self.block_size
+            else:
+                if not self.free_blocks:
+                    if not self.prefix_to_block:
+                        raise MemoryError(
+                            "PagedPrefixCache exhausted: no free or evictable KV blocks."
+                        )
+                    # Evict least recently used prefix block
+                    _, evicted_id = self.prefix_to_block.popitem(last=False)
+                    self.free_blocks.append(evicted_id)
+                blk_id = self.free_blocks.pop()
+                blocks_used.append(blk_id)
+                if is_full:
+                    self.prefix_to_block[key] = blk_id
+
+        padded_slots = n_blocks * self.block_size
+        waste_slots = padded_slots - n_toks
+        return {
+            "tokens": n_toks,
+            "blocks": len(blocks_used),
+            "hit_tokens": hit_tokens,
+            "prefill_tokens": n_toks - hit_tokens,
+            "waste_slots": waste_slots,
+        }</pre>
+  <p>On two requests sharing a 48-token system prompt (3 full 16-token blocks), Request 2 hits all 48 cached tokens (skipping <b>78.7%</b> of its 61-token prefill) with only 3 slots of internal block waste. Production systems such as JetStream and vLLM extend this sketch with reference-counted copy-on-write blocks, asynchronous DMA prefetching from Host DRAM, and prefix-aware load balancers.</p>
+</section>
+
+<!-- ================================================================== 7.6 -->
+<section id="s76">
+  <h2><span class="sec">7.6 · book pp. 99–101 · PDF pp. 100–102</span>Appendices A–C: Empirical Knee, 2D Sharding &amp; Latency Floor</h2>
+  <p>Chapter 7's three appendices stress-test three simplifying assumptions from the main text:</p>
+  <ul>
+    <li><b>Appendix A (How real is <i>B</i> &gt; 240? p. 99):</b> Benchmarking a 600M-parameter two-matmul layer (<i>D</i> = 8,192, <i>F</i> = 32,768) sharded 4 ways on TPU v5e agrees with the theory on where the corner is, not on the height of the curve. The HBM floor is 1.2 GB / (4 &times; 8.1 &times; 10<sup>11</sup>) = <b>370.4 &mu;s</b> (<b>365.9 &mu;s</b> at book's 8.2 &times; 10<sup>11</sup>, matching book's ~365 &mu;s). Read off the book's plot, measured step time creeps from about 500 &mu;s at <i>B</i> = 16 to 670 &mu;s at 128 and 990 &mu;s at 256, then grows linearly to about 3,900 &mu;s at 1,024, where the pure roofline says 1,559 &mu;s. So tokens/&mu;s does flatten right around <i>B</i> = 240 per data-parallel shard, but at about 0.26, some 2.5&times; below the 0.66 that peak FLOPs/s would give.</li>
+    <li><b>Appendix B (2D Weight-Stationary sharding, p. 100):</b> Under 1D Megatron sharding across a large 3D mesh, splitting only <i>F</i> leaves <i>F / N</i> narrow while activation collectives stay flat at 4<i>BD</i> / (3<i>W</i><sub>ICI</sub>). <b>2D Weight-Stationary sharding</b> (Pope et al., 2022) partitions weights across <em>both</em> <i>D</i> (axis <i>X</i>) and <i>F</i> (axes <i>YZ</i>) into roughly square tiles <code>W_in[D_X, F_YZ]</code>, running <code>AllGather_YZ</code> before <i>W</i><sub>in</sub>, <code>AllReduce_X</code> on the hidden state, and <code>ReduceScatter_YZ</code> after <i>W</i><sub>out</sub> so total communication continues shrinking as <i>O</i>(1 / &radic;<i>N</i>). Exercise 7.7 works out the exact optimal axis split and chip-count crossover.</li>
+    <li><b>Appendix C (Latency-bound communications, p. 101):</b> Recall from Chapter 3 that a bidirectional ring <code>AllGather</code> of buffer size <i>V</i> across |<i>X</i>| chips takes <i>T</i><sub>total</sub> = max(<i>T</i><sub>min</sub> |<i>X</i>| / 2, <i>V</i> / <i>W</i><sub>ICI,bidi</sub>). Because each TPU ring hop incurs <i>T</i><sub>min</sub> &approx; 1 &mu;s fixed dispatch overhead, TPU v5e (<i>W</i><sub>ICI,uni</sub> = 4.5 &times; 10<sup>10</sup> B/s, <i>W</i><sub>ICI,bidi</sub> = 9.0 &times; 10<sup>10</sup> B/s) becomes latency-bound whenever per-shard bytes drop below <b>45 kB/shard</b> (<i>V / n</i><sub>shards</sub> &lt; 45,000 B). At 8-way TP, any activation buffer under <b>360 kB</b> hits the 4 &mu;s latency floor; for <i>B</i> = 16, <i>D</i> = 8,192 in <code>int8</code>, activations are only <b>131.1 kB</b>, already latency-bound past <i>Y</i> &gt; <i>BD</i> / 45,000 = <b>2.91</b> chips per axis.</li>
+  </ul>
+
+  <div class="note book"><span class="tag">Slip in the book (p. 101)</span><p>Appendix C's Takeaway box writes "our comms become latency bound when total bytes &lt; <i>W</i><sub>ICI</sub> &times; 1e&minus;6" before correctly stating the <code>int8</code> condition <i>Y</i> &gt; <i>BD</i> / 45,000. Comparing the two terms in the boxed formula at the top of p. 101 shows the total-bytes cutoff scales linearly with shard count <i>Y</i>: <code>total bytes &lt; Y &middot; W_ICI,uni &middot; 1e-6 = (Y / 2) &middot; W_ICI,bidi &middot; 1e-6</code> (i.e., 45 kB <em>per shard</em>, or 360 kB total at <i>Y</i> = 8, not 45 kB total).</p></div>
+
+  <figure id="s-2d-ws-latency" class="wide"><figcaption><b>Scene 9</b>Appendices A–C: empirical <i>B</i> &gt; 240 step-time knee, 1D vs 2D weight-stationary tiles, and the 45 kB/shard ICI hop-latency wall</figcaption></figure>
+</section>
+
+<!-- ================================================================== SINCE -->
+<section id="since">
+  <h2><span class="sec">Beyond the book · reviewed 2026-12-20</span>Since the book</h2>
+  <p>The February 2025 edition of Chapter 7 already frames modern serving around GQA, PagedAttention, speculative decoding, prefix caching, and disaggregation. Four major production shifts since early 2024–2025 sharpen those exact bottlenecks (items below not opened in this workspace are marked accordingly):</p>
+  <ul>
+    <li><b>Multi-head Latent Attention (MLA) &amp; FP8 serving:</b> DeepSeek-V2 and DeepSeek-V3 (DeepSeek-AI, 2024, from memory, not checked) compress each token's K and V projections into a shared low-rank latent vector cached in HBM and absorb the up-projection matrices into <i>W</i><sub>Q</sub> and <i>W</i><sub>O</sub> during decode, pushing KV footprints even smaller than aggressive GQA while maintaining MHA-like quality.</li>
+    <li><b>Production disaggregated &amp; chunked-prefill engines:</b> DistServe (Zhong et al., 2024, from memory, not checked), Mooncake (Qin et al., 2024, from memory, not checked), SGLang RadixAttention (Zheng et al., 2024, from memory, not checked), and vLLM V1 chunked prefill (Kwon et al., 2023 and 2024–2025 updates, from memory, not checked) turned Section 7.4's disaggregated pools, KV-cache transfer fabrics, and radix-tree prefix caches into standard open-source serving architectures.</li>
+    <li><b>Learned draft heads for speculative decoding:</b> Rather than serving a separate 4B draft Transformer, Medusa (Cai et al., 2024, from memory, not checked) and EAGLE / EAGLE-2 (Li et al., 2024, from memory, not checked) attach lightweight speculative heads directly onto the target model's hidden states, slashing draft cost ratio <i>c</i> and simplifying KV-cache management.</li>
+    <li><b>Inference-first accelerators &amp; FP4/FP8 quantization:</b> Google's TPU7x (Ironwood) pairs 2,307 TFLOPs/s of <code>bf16</code> with 192 GiB of HBM at 7,380 GB/s (Google Cloud TPU7x page, read 2026-12-22), so its <code>bf16</code> <i>B</i><sub>crit</sub> is about 313, against 243 on v5e and 575 on v6e. NVIDIA's GB200 NVL72 (72-GPU NVLink domain with FP4 tensor cores, 2024&ndash;2025, from memory, not checked) enlarges the high-bandwidth TP clique, shifting the balance toward larger low-latency decode domains and lower-precision weights/KV caches. Ironwood moves the other way on interconnect: Google lists 1,200 GB/s of ICI per chip on both the TPU7x and the v5p pages, while compute grew 5&times; and HBM bandwidth 2.6&times;. Per 200 GB/s link, <i>&alpha;</i> = <i>C</i> / <i>W</i><sub>ICI</sub> is 11,535 against 2,550 on v5p (at the book's 180 GB/s), and <i>&beta;</i> = <i>W</i><sub>HBM</sub> / <i>W</i><sub>ICI</sub> is 36.9 against 15.6, so the TP limits of Section 7.3, <i>F</i> / <i>&alpha;</i> for prefill and <i>F</i> / (<i>B</i>&thinsp;<i>&beta;</i>) for decode, are both smaller.</li>
+  </ul>
+</section>
+
+<!-- ================================================================== RECAP -->
+<section id="recap">
+  <h2><span class="sec">Recap</span>What Chapter 7 establishes</h2>
+  <div class="tablewrap">
+    <table class="data prose">
+      <thead><tr><th>Regime / Rule</th><th>Formula / Bound</th><th>Required Hypotheses &amp; Scope</th></tr></thead>
+      <tbody>
+        <tr><td>Linear critical batch size</td><td><i>B</i><sub>crit</sub> = <i>b</i><sub>w</sub><i>C</i> / (2<i>W</i><sub>HBM</sub>) (&approx; 243 v5e bf16, 122 W8A16)</td><td>Large weight matrices (<i>D, F</i> &gg; <i>B</i>), dense matmul, overlapped HBM and MXU</td></tr>
+        <tr><td>Flash Attention intensity</td><td><i>I</i> = <i>ST</i> / (<i>S</i> + <i>T</i>): prefill <i>T</i>/2, decode &approx; 1</td><td>Fused attention (no <i>S</i> &times; <i>T</i> HBM write), pure MHA (GQA multiplies decode <i>I</i> by <i>N/K</i>)</td></tr>
+        <tr><td>Decode step lower bound (Eq. 4)</td><td><i>T</i><sub>step</sub> = (<i>B</i> &middot; KV)/<i>W</i><sub>HBM</sub> + max(2<i>BP</i>/<i>C</i>, Bytes(<i>P</i>)/<i>W</i><sub>HBM</sub>)</td><td>Fully sharded weights and KV caches, zero replication, ideal compute/HBM overlap</td></tr>
+        <tr><td>Decode TP HBM-ICI bound</td><td><i>Y</i> &le; <i>F</i> / (<i>B</i> &middot; &beta;), &beta; = <i>W</i><sub>HBM</sub> / <i>W</i><sub>ICI</sub> (1 axis)</td><td>HBM-bound low-batch decode (<i>B</i> &lt; <i>B</i><sub>crit</sub>), weight-stationary TP, KV not replicated</td></tr>
+        <tr><td>KV batch-sharded attention</td><td><code>KV[2, B_Z, S, K_Y, H]</code> + 2 <code>AllToAll_Z</code></td><td>Required when total TP <i>YZ</i> &gt; <i>K</i> and batch <i>B</i> is divisible by <i>Z</i></td></tr>
+        <tr><td>Speculative sampling speedup</td><td>(1 &minus; &alpha;<sup><i>K</i>+1</sup>) / ((1 &minus; &alpha;)(1 + <i>Kc</i>))</td><td>Memory-bound target (scoring <i>K</i>+1 tokens &approx; 1 step), exact Metropolis-Hastings rejection</td></tr>
+        <tr><td>ICI hop-latency floor (App. C)</td><td>Latency-bound when bytes / <i>n</i><sub>shards</sub> &lt; <i>W</i><sub>ICI,uni</sub> &middot; <i>T</i><sub>min</sub></td><td>1D bidirectional ring, <i>T</i><sub>min</sub> &approx; 1 &mu;s/hop (45 kB/shard on TPU v5e)</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<!-- ================================================================== EXERCISES -->
+<section id="exercises">
+  <h2><span class="sec">7.5 · book pp. 82, 97–99 · PDF pp. 83, 98–100</span>Worked Problems (Pop Quiz &amp; Exercises 7.1–7.7)</h2>
+  <p>Exercises 7.1–7.6 all refer to the following synthetic Transformer (modeled on LLaMA 2-13B with a 3-matrix gated MLP, oversized head width <i>N</i> &middot; <i>H</i> = 8,192 = 2<i>D</i>, and tied input/output embeddings), defined on book p. 97 (PDF p. 98):</p>
+  <div class="tablewrap mid">
+    <table class="data">
+      <thead><tr><th><i>L</i> (layers)</th><th><i>D</i> (<i>d</i><sub>model</sub>)</th><th><i>F</i> (<i>d</i><sub>ff</sub>)</th><th><i>N</i> (Q heads)</th><th><i>K</i> (KV heads)</th><th><i>H</i> (<i>d</i><sub>qkv</sub>)</th><th><i>V</i> (vocab, tied)</th></tr></thead>
+      <tbody>
+        <tr><td>64</td><td>4,096</td><td>16,384</td><td>32</td><td>8</td><td>256</td><td>32,128</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- POP QUIZ -->
+  <article class="ex" id="ex-pop">
+    <h3><span class="num">Pop Quiz</span><span>30B int8/bf16 decode step latency on TPU v5e 4&times;4</span><span class="where">book p. 82 · PDF p. 83</span></h3>
+    <p class="q">Using Equation (4) and the <a href="#s-pareto-kv">Pareto step-time model</a>, suppose we execute one decode step of a 30B-parameter dense model on a TPU v5e 4&times;4 slice (16 chips) with <code>int8</code> weights, <code>bf16</code> MXU FLOPs, context length <i>S</i> = 8,192, and 100 kB/token KV caches. What is a reasonable lower bound on step latency at batch size <i>B</i> = 4? What happens at batch size <i>B</i> = 256? Work both regimes before opening the answer.</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>Step 1: Slice hardware totals and memory footprints.</b> A TPU v5e 4&times;4 slice has 16 chips. From Chapter 2 (p. 19), each chip provides 16 GB HBM, <i>W</i><sub>HBM</sub> = 8.1 &times; 10<sup>11</sup> B/s, and <i>C</i><sub>bf16</sub> = 1.97 &times; 10<sup>14</sup> FLOPs/s, giving aggregate slice totals:</p>
+      <ul>
+        <li>Total HBM capacity: 16 &times; 16 GB = <b>256 GB</b>.</li>
+        <li>Total HBM bandwidth: <i>W</i><sub>tot</sub> = 16 &times; 8.1 &times; 10<sup>11</sup> = <b>1.296 &times; 10<sup>13</sup> B/s</b> (12.96 TB/s).</li>
+        <li>Total bf16 MXU compute: <i>C</i><sub>tot</sub> = 16 &times; 1.97 &times; 10<sup>14</sup> = <b>3.152 &times; 10<sup>15</sup> FLOPs/s</b> (3.152 PFLOPs/s).</li>
+      </ul>
+      <p>In <code>int8</code> (1 byte/param), the weights occupy Bytes(<i>P</i>) = <b>30.0 GB</b> (30 &times; 10<sup>9</sup> B). Each 8,192-token sequence carries a KV cache of 100,000 &times; 8,192 = <b>819.2 MB</b> (book rounds to 819 MB). Under W8A16 (<code>int8</code> weights with <code>bf16</code> compute), the linear critical batch size is <i>B</i><sub>crit</sub> = (1 &times; 3.152 &times; 10<sup>15</sup>) / (2 &times; 1.296 &times; 10<sup>13</sup>) = <b>121.6 tokens</b>.</p>
+      <p><b>Step 2: Batch size <i>B</i> = 4 (both attention and MLP are HBM-bound).</b> Because <i>B</i> = 4 &ll; 121.6, weight loading dominates MXU compute:</p>
+      <ul>
+        <li>Attention KV HBM time: (4 &times; 819.2 &times; 10<sup>6</sup>) / (1.296 &times; 10<sup>13</sup>) = <b>0.253 ms</b>.</li>
+        <li>MLP weight HBM time: (30 &times; 10<sup>9</sup>) / (1.296 &times; 10<sup>13</sup>) = <b>2.315 ms</b> (vs MLP compute 2 &times; 4 &times; 30 &times; 10<sup>9</sup> / 3.152 &times; 10<sup>15</sup> = 0.076 ms).</li>
+        <li>Total lower-bound latency: 0.253 + 2.315 = <b>2.568 ms</b> (book rounds 2.568 ms down slightly to <code>2.5 ms</code>), delivering 4 / 0.002568 = <b>1,558 tok/s</b>.</li>
+      </ul>
+      <p><b>Step 3: Batch size <i>B</i> = 256 (MLP crosses into compute-bound).</b> First verify HBM capacity: 30.0 GB + 256 &times; 0.8192 GB = <b>239.72 GB &le; 256 GB</b>, so <i>B</i> = 256 fits on the 4&times;4 slice. Because 256 &gt; 121.6, MLP compute now exceeds weight loading:</p>
+      <ul>
+        <li>Attention KV HBM time: (256 &times; 819.2 &times; 10<sup>6</sup>) / (1.296 &times; 10<sup>13</sup>) = <b>16.182 ms</b> (76.9% of total step time).</li>
+        <li>MLP compute time: (2 &times; 256 &times; 30 &times; 10<sup>9</sup>) / (3.152 &times; 10<sup>15</sup>) = <b>4.873 ms</b> (&gt; 2.315 ms HBM load).</li>
+        <li>Total lower-bound latency: 16.182 + 4.873 = <b>21.055 ms</b> (book: <b>21 ms</b>), delivering 256 / 0.021055 = <b>12,159 tok/s</b> (a 7.8&times; throughput gain at an 8.2&times; latency cost).</li>
+      </ul>
+    </div></details>
+  </article>
+
+  <!-- EX 7.1 -->
+  <article class="ex" id="ex71">
+    <h3><span class="num">Exercise 7.1</span><span>Parameter count and KV cache per token</span><span class="where">book p. 97 · PDF p. 98 · Sol. pp. 135–136</span></h3>
+    <p class="q">Using the Section 7.5 model table above (and the accounting rules shown in <a href="#s-pareto-kv">Scene 3</a>), compute (1) the total parameter count assuming tied input and output embeddings and a 3-matrix gated MLP, and (2) the KV cache size per token in both <code>bf16</code> and <code>int8</code>.</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>Part 1: Exact parameter count.</b> With <i>L</i> = 64, <i>D</i> = 4,096, <i>F</i> = 16,384, <i>N</i> = 32, <i>K</i> = 8, <i>H</i> = 256, and tied embeddings <i>V</i> = 32,128 (so only one <i>D &times; V</i> table is stored, and note that <i>N &middot; H</i> = 8,192 = 2<i>D</i> so we must use <i>N &middot; H</i> explicitly rather than substituting <i>D</i>):</p>
+      <div class="tablewrap">
+        <table class="data">
+          <thead><tr><th>Component</th><th>Formula</th><th>Exact Count</th><th>Share</th></tr></thead>
+          <tbody>
+            <tr><td>3-matrix gated MLP</td><td><i>L</i> &middot; 3<i>DF</i> = 64 &middot; 3 &middot; 4,096 &middot; 16,384</td><td>12,884,901,888</td><td>70.08%</td></tr>
+            <tr><td>GQA Attention (Q, O, K, V)</td><td><i>L</i> &middot; 2<i>DH</i>(<i>N</i> + <i>K</i>) = 64 &middot; 2 &middot; 4,096 &middot; 256 &middot; 40</td><td>5,368,709,120</td><td>29.20%</td></tr>
+            <tr><td>Tied Vocabulary Embedding</td><td><i>D</i> &middot; <i>V</i> = 4,096 &middot; 32,128</td><td>131,596,288</td><td>0.72%</td></tr>
+            <tr><td><b>True Total Parameters</b></td><td><i>LD</i>(3<i>F</i> + 2<i>H</i>(<i>N</i> + <i>K</i>)) + <i>DV</i></td><td><b>18,385,207,296 (18.39B)</b></td><td><b>100%</b></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="note book"><span class="tag">Slip in the book (Solution 7.1, pp. 135–136)</span><p>Chapter 12's printed bullets correctly write MLP = <code>L * D * F * 3</code>, Attention = <code>L * 2 * D * H * (N + K)</code>, and Vocabulary = <code>D * V</code>. On the next line (p. 136, PDF p. 137), however, the combined expression places <i>V</i> inside the factor of <i>L</i>: <code>L * D * (3F + 2H * (N + K) + V)</code> = <code>64 * 4096 * (49152 + 20480 + 32128)</code> = <b>26,675,773,440 (26.7B)</b>. That multiplies the shared embedding table by 64 layers, adding 63 &times; 4,096 &times; 32,128 = <b>8.29B phantom parameters</b>. The true parameter count is <b>18.39B</b> (verified in <code>checks/ch07_checks.py</code>). Note also that Solution 7.1 omits the second half of the question (KV cache per token), which we compute below.</p></div>
+      <p><b>Part 2: KV cache size per token.</b> Each token stores both a Key and a Value vector of shape <code>[L, K, H]</code> across all 64 layers:</p>
+      <ul>
+        <li>Element count per token: 2 &times; <i>L</i> &times; <i>K</i> &times; <i>H</i> = 2 &times; 64 &times; 8 &times; 256 = <b>262,144 elements/token</b>.</li>
+        <li>In <b><code>bf16</code></b> (2 bytes/element): 2 &times; 262,144 = <b>524,288 bytes/token</b> = <b>512 KiB/token</b> (524.3 kB/token), or 4.295 GB per 8,192-token sequence.</li>
+        <li>In <b><code>int8</code></b> (1 byte/element): 1 &times; 262,144 = <b>262,144 bytes/token</b> = <b>256 KiB/token</b> (262.1 kB/token), or 2.147 GB per 8,192-token sequence.</li>
+      </ul>
+      <p>Notice how oversized head dimension <i>H</i> = 256 doubles the KV cache per token compared to a standard <i>H</i> = 128 model with the same <i>L</i> and <i>K</i>, making KV compression crucial in Exercises 7.2–7.4.</p>
+    </div></details>
+  </article>
+
+  <!-- EX 7.2 -->
+  <article class="ex" id="ex72">
+    <h3><span class="num">Exercise 7.2</span><span>Maximum batch size on TPU v5e 4&times;4 (GQA vs MQA)</span><span class="where">book p. 97 · PDF p. 98 · no Ch 12 sol.</span></h3>
+    <p class="q">Suppose we serve the Exercise 7.1 model on a TPU v5e 4&times;4 slice (16 chips) with fully sharded KV caches and <code>int8</code> for both weights and KV caches. Referencing the HBM capacity budget in <a href="#w-decode-pareto">the Pareto Explorer</a>, what is the largest batch size we can fit? What happens if we reduce the number of KV heads from <i>K</i> = 8 to <i>K</i> = 1 (MQA)?</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>Step 1: Available HBM for KV caches.</b> A TPU v5e 4&times;4 slice has 16 chips &times; 16 GB/chip = <b>256.000 GB</b> aggregate HBM (decimal; 256 GiB = 274.88 GB binary). In <code>int8</code> (1 byte/param), the true 18.385B weights occupy <b>18.385 GB</b>, leaving:</p>
+      <p class="eq">HBM<sub>KV</sub> = 256.000 &minus; 18.385 = <b>237.615 GB</b></p>
+      <p><b>Step 2: Total token capacity and maximum batch size at standard context lengths (<i>K</i> = 8).</b> Because the prompt does not specify a single sequence length <i>S</i>, we first compute the exact total cached-token budget and then evaluate across standard context lengths. At 262,144 B/token (<code>int8</code>, from Exercise 7.1):</p>
+      <p class="eq">Tokens<sub>max</sub>(<i>K</i> = 8) = &lfloor; <span class="fr"><span>237.615 &times; 10<sup>9</sup></span><span>262,144</span></span> &rfloor; = <b>906,428 tokens</b></p>
+      <p>Dividing by context length <i>S</i> (with <i>S</i> = 8,192 as Chapter 7's baseline context on pp. 82–85):</p>
+      <ul>
+        <li>At <i>S</i> = 4,096: <i>B</i><sub>max</sub> = &lfloor;906,428 / 4,096&rfloor; = <b>221 sequences</b>.</li>
+        <li>At <b><i>S</i> = 8,192</b>: <i>B</i><sub>max</sub> = &lfloor;906,428 / 8,192&rfloor; = <b>110 sequences</b> (note: using Solution 7.1's erroneous 26.68B weight count leaves 229.32 GB and gives <i>B</i><sub>max</sub> = 106 at <i>S</i> = 8,192).</li>
+        <li>At <i>S</i> = 32,768: <i>B</i><sub>max</sub> = &lfloor;906,428 / 32,768&rfloor; = <b>27 sequences</b>.</li>
+      </ul>
+      <p><b>Step 3: Dropping to MQA (<i>K</i> = 1).</b> Reducing <i>K</i> from 8 to 1 has two effects: first, the KV cache per token shrinks by exactly 8&times; to 2 &times; 1 &times; 64 &times; 1 &times; 256 = <b>32,768 B/token</b> (32 KiB/token); second, the <i>W</i><sub>K</sub> and <i>W</i><sub>V</sub> weight matrices shrink by 64 &times; 2 &times; 4,096 &times; 256 &times; 7 = 0.940B parameters, reducing total weights to <b>17.446B</b> (17.446 GB in <code>int8</code>) and raising free KV HBM to <b>238.554 GB</b>.</p>
+      <p class="eq">Tokens<sub>max</sub>(<i>K</i> = 1) = &lfloor; <span class="fr"><span>238.554 &times; 10<sup>9</sup></span><span>32,768</span></span> &rfloor; = <b>7,280,100 tokens</b></p>
+      <p>At <i>S</i> = 8,192, maximum batch size jumps from 110 to <b><i>B</i><sub>max</sub> = 888 sequences</b> (an <b>8.07&times;</b> increase, slightly over 8&times; thanks to the freed 0.94 GB of <i>W</i><sub>K</sub>, <i>W</i><sub>V</sub> weights). This clears the TPU v5e W8A8 compute-bound batch threshold (<i>B</i><sub>crit</sub> = 243) by 3.6&times;, whereas <i>K</i> = 8 capped out below <i>B</i><sub>crit</sub> at 8K context.</p>
+    </div></details>
+  </article>
+
+  <!-- EX 7.3 -->
+  <article class="ex" id="ex73">
+    <h3><span class="num">Exercise 7.3</span><span>HBM weight-loading lower bound on step latency</span><span class="where">book p. 97 · PDF p. 98 · no Ch 12 sol.</span></h3>
+    <p class="q">Assuming decode is completely HBM bandwidth-bound on the TPU v5e 4&times;4 slice from Exercise 7.2 (referring to <a href="#s-pareto-kv">Scene 3</a>'s Eq. 4 breakdown), how long does it take to stream all model parameters from HBM into the MXUs? Why is this a useful lower bound on per-step decode latency?</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>Step 1: Aggregate slice HBM bandwidth.</b> On a TPU v5e 4&times;4 slice (16 chips, each with <i>W</i><sub>HBM</sub> = 8.1 &times; 10<sup>11</sup> B/s from Chapter 2, p. 19), total aggregate HBM bandwidth assuming zero weight replication across the 16 chips is:</p>
+      <p class="eq"><i>W</i><sub>HBM,tot</sub> = 16 &times; 8.1 &times; 10<sup>11</sup> = <b>1.296 &times; 10<sup>13</sup> B/s</b> (12.96 TB/s)</p>
+      <p><b>Step 2: Weight-loading time in <code>int8</code> and <code>bf16</code>.</b> Using the exact 18,385,207,296 parameters verified in Exercise 7.1:</p>
+      <ul>
+        <li>In <b><code>int8</code></b> (18.385 GB, continuing Exercise 7.2's precision): <i>T</i><sub>load,int8</sub> = 18.385 &times; 10<sup>9</sup> / (1.296 &times; 10<sup>13</sup>) = <b>1.419 ms</b> (equivalently, at most 705 tok/s for a single user at <i>B</i> = 1 before KV reads or collectives).</li>
+        <li>In <b><code>bf16</code></b> (36.770 GB): <i>T</i><sub>load,bf16</sub> = 36.770 &times; 10<sup>9</sup> / (1.296 &times; 10<sup>13</sup>) = <b>2.837 ms</b> (exact 2&times; slower).</li>
+        <li><i>Reference note on Solution 7.1's slip:</i> if one plugged in Chapter 12's erroneous 26.68B parameter count, one would obtain 2.058 ms in <code>int8</code> and 4.117 ms in <code>bf16</code> (overstating latency by 45%). Also, if evaluated on a single chip rather than the 4&times;4 slice, weight loading would take 16&times; longer (22.70 ms in <code>int8</code>, though 18.39 GB overflows a single 16 GB chip).</li>
+      </ul>
+      <p><b>Step 3: Physical meaning as a latency lower bound.</b> In every autoregressive decode step of a dense model, every single parameter must be read from HBM at least once to produce even one output token (<i>B</i> = 1), and unlike training, weights cannot be reused across a long prompt sequence. Even with zero KV cache (<i>S</i> = 0), zero ICI collective latency, and infinitely fast MXUs, no dense decode step on this 4&times;4 slice can beat <b>1.419 ms</b> in <code>int8</code> (or 2.837 ms in <code>bf16</code>). Adding KV-cache reads and ICI hop latency can only push actual step time upward.</p>
+    </div></details>
+  </article>
+
+  <!-- EX 7.4 -->
+  <article class="ex" id="ex74">
+    <h3><span class="num">Exercise 7.4</span><span>Sharding the model and KV cache on TPU v5e 4&times;4</span><span class="where">book p. 98 · PDF p. 99 · no Ch 12 sol.</span></h3>
+    <p class="q">Using the distributed sharding rules in <a href="#s-tp-sharding">Scene 6</a> and <a href="#s-kv-batch-shard">Scene 7</a>, how would you shard the Exercise 7.1 model across a TPU v5e 4&times;4 slice (16 chips)? Specifically: (1) what is the upper bound on Tensor Parallelism over ICI, (2) how should the KV caches be sharded when <i>K</i> = 8 &lt; 16, and (3) what is the rough per-step generation latency for this sharding?</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>Part 1: Upper bound on Tensor Parallelism over ICI.</b> A TPU v5e 4&times;4 slice is a 2D mesh with two orthogonal ICI axes of 4 chips each and no wraparound links (v5e only closes the ring on axes of 16, Chapter 2) (<i>W</i><sub>ICI,bidi</sub> = 9.0 &times; 10<sup>10</sup> B/s per axis, <i>W</i><sub>HBM</sub> = 8.1 &times; 10<sup>11</sup> B/s, <i>C</i><sub>bf16</sub> = 1.97 &times; 10<sup>14</sup> FLOPs/s, <i>C</i><sub>int8</sub> = 3.94 &times; 10<sup>14</sup> OPs/s). That gives <i>&alpha;</i> = <i>C</i><sub>bf16</sub> / <i>W</i><sub>ICI,bidi</sub> = <b>2,188.9</b> and <i>&beta;</i> = <i>W</i><sub>HBM</sub> / <i>W</i><sub>ICI,bidi</sub> = <b>9.0</b>.</p>
+      <ul>
+        <li><b>Compute-bound FLOPs-ICI limit (Section 7.3.1):</b> On 1 axis, <i>Y</i><sub>1D</sub> &le; <i>F / &alpha;</i> = 16,384 / 2,188.9 = <b>7.49 ways</b>. With two wrapped axes the limit would double to 2<i>F / &alpha;</i> = <b>14.97 ways</b>. The open mesh does not get there: a corner chip has one incoming link per axis, 2 &times; <i>W</i><sub>ICI,bidi</sub>/2 in all, and must receive 15/16 of the gathered array, so an AllGather costs at least (15/16)<i>V</i> / <i>W</i><sub>ICI,bidi</sub>, 1.875&times; the wrapped figure. That leaves <i>Y</i> &le; (16/15) <i>F / &alpha;</i> = <b>7.98 ways</b>, so 16-way TP is ICI-bound for prefill by about 2&times;. (W8A8 halves activation bytes while doubling MXU FLOPs, which leaves <i>&alpha;</i>'s limit unchanged.)</li>
+        <li><b>HBM-bound decode ICI limit (Section 7.3.2):</b> At small-to-moderate decode batches (e.g., <i>B</i> = 32), HBM weight loading dominates compute and allows up to <i>Y</i> &le; (16/15) <i>F</i> / (<i>B &middot; &beta;</i>) = 17,476 / (32 &times; 9.0) = <b>60.7 ways</b> with <code>bf16</code> weights and half that, <b>30.3 ways</b>, with <code>int8</code> weights (113.8 and 56.9 if the axes wrapped). Both are above 16. Thus <b>full 16-way 2D Tensor Parallelism</b> across the entire 4&times;4 slice (sharding <i>F</i> = 16,384 and <i>N</i> = 32 by 16 ways, leaving 1,024 MLP channels and 2 Q heads per chip) works for decode: at <i>B</i> = 32 ICI bandwidth costs less than loading the weights. The two meet at <i>B</i> &approx; 61 for <code>int8</code> weights, where KV reads already dominate the step.</li>
+      </ul>
+      <p><b>Part 2: Sharding the KV cache (<i>K</i> = 8 across 16 chips).</b> Because <i>K</i> = 8 &lt; 16, pure head sharding would replicate every KV head twice and waste half our KV HBM bandwidth. Instead, apply Section 7.3.3's 2D KV batch sharding: reshape the 16 chips logically as <i>Y</i><sub>kv</sub> = 8 (along KV heads, 1 KV head per chip) &times; <i>Z</i><sub>kv</sub> = 2 (along the batch dimension), storing <code>KV[2, B_2, S, K_8, H]</code> with <b>zero replication</b>. Two small <code>AllToAll</code>s over the 2-chip <i>Z</i><sub>kv</sub> axis wrap attention. (At <i>B</i> = 1, where batch cannot split 2-way, either sequence-shard <i>S</i> across <i>Z</i><sub>kv</sub> = 2 or accept 2&times; KV replication since KV reads at <i>B</i> = 1 are tiny compared to weights.)</p>
+      <p><b>Part 3: Rough per-step generation latency (<i>S</i> = 8,192, <code>int8</code> weights/KV, W8A16).</b> Applying Eq. (4) across batches up to Exercise 7.2's <i>B</i><sub>max</sub> = 110 (all HBM-bound since <i>B</i> &lt; <i>B</i><sub>crit</sub> = 121.6), plus an ICI term. Without wraparound the farthest chip is 3 + 3 = 6 hops away, so each AllGather or ReduceScatter takes at least 6 &mu;s, and a layer runs about four of them (one pair each for attention and MLP): 6 &mu;s &times; 4 &times; 64 layers &approx; <b>1.54 ms</b>. Bandwidth overtakes that floor only at large <i>B</i>: (15/16) &times; 2<i>BD</i> / <i>W</i><sub>ICI,bidi</sub> is 9.4 &mu;s at <i>B</i> = 110. The two one-hop <code>AllToAll</code>s would add about 0.13 ms and are left out:</p>
+      <div class="tablewrap">
+        <table class="data">
+          <thead><tr><th>Batch <i>B</i></th><th>Weight HBM</th><th>KV HBM (<i>S</i>=8K)</th><th>Eq. (4) Lower Bound</th><th>With ICI Term</th><th>Throughput (Eq. 4)</th></tr></thead>
+          <tbody>
+            <tr><td>1</td><td>1.42 ms</td><td>0.17 ms</td><td><b>1.58 ms</b></td><td>~3.12 ms</td><td>631 tok/s</td></tr>
+            <tr><td>16</td><td>1.42 ms</td><td>2.65 ms</td><td><b>4.07 ms</b></td><td>~5.61 ms</td><td>3,931 tok/s</td></tr>
+            <tr><td>32</td><td>1.42 ms</td><td>5.30 ms</td><td><b>6.72 ms</b></td><td>~8.26 ms</td><td>4,761 tok/s</td></tr>
+            <tr><td>64</td><td>1.42 ms</td><td>10.61 ms</td><td><b>12.02 ms</b></td><td>~13.56 ms</td><td>5,323 tok/s</td></tr>
+            <tr><td>110 (max)</td><td>1.42 ms</td><td>18.23 ms</td><td><b>19.65 ms</b></td><td>~22.05 ms</td><td>5,599 tok/s</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div></details>
+  </article>
+
+  <!-- EX 7.5 -->
+  <article class="ex" id="ex75">
+    <h3><span class="num">Exercise 7.5</span><span>Converting the model to a Mixture of Experts (<i>E</i> = 16, <i>k</i> = 2)</span><span class="where">book p. 98 · PDF p. 99 · no Ch 12 sol.</span></h3>
+    <p class="q">Turn the Exercise 7.1 Transformer into a Mixture of Experts (MoE) with <i>E</i> = 16 copies of the 3-matrix MLP block per layer, routing each token through <i>k</i> = 2 experts. Referencing the linear roofline in <a href="#s-inference-roofline">Scene 2</a>, determine: (1) total parameter count, (2) the batch size required to become FLOPs-bound, (3) KV cache size per token, and (4) forward-pass FLOPs for <i>T</i> tokens.</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>1. Total parameter count (and active parameters per token).</b> Only the MLP blocks are replicated <i>E</i> = 16 times; attention and tied vocabulary embeddings stay shared across experts (routing gate weights <i>L &middot; D &middot; E</i> = 4.2M are &lt; 0.002%):</p>
+      <ul>
+        <li>MoE MLP parameters: <i>E &middot; L &middot;</i> 3<i>DF</i> = 16 &times; 12,884,901,888 = <b>206,158,430,208 (206.16B)</b>.</li>
+        <li>Attention parameters: <b>5,368,709,120 (5.37B)</b> (unchanged).</li>
+        <li>Tied vocabulary parameters: <b>131,596,288 (0.13B)</b> (unchanged).</li>
+        <li><b>Total MoE parameters: 211,658,735,616 (211.66B)</b>, which is 11.5&times; larger than the dense model. Each token activates only <i>k</i> = 2 experts, so active parameters per token are 2 &times; 12.885B + 5.369B + 0.132B = <b>31.27B</b> (31.14B excluding embeddings).</li>
+      </ul>
+      <p><b>2. Batch size required to become FLOPs-bound.</b> Under balanced load routing, a global batch of <i>B</i> tokens sends <i>B &middot; k</i> token-expert assignments across <i>E</i> experts, so each expert's weight matrix receives only <i>B</i><sub>expert</sub> = <i>B &middot; k / E</i> = <b><i>B</i> / 8</b> tokens. To make every expert matmul compute-bound, we need <i>B</i><sub>expert</sub> &ge; <i>B</i><sub>crit</sub>, multiplying the required global batch size by <b><i>E / k</i> = 8&times;</b>:</p>
+      <ul>
+        <li>In <b><code>bf16</code> or W8A8</b> on TPU v5e (<i>B</i><sub>crit</sub> = 243.2, book 240): <i>B</i> &ge; 8 &times; 243.2 = <b>1,946 tokens</b> (book rounded: <b>1,920 tokens</b>).</li>
+        <li>In <b>W8A16</b> (<code>int8</code> weights, <code>bf16</code> FLOPs, <i>B</i><sub>crit</sub> = 121.6, book 120): <i>B</i> &ge; 8 &times; 121.6 = <b>973 tokens</b> (book rounded: <b>960 tokens</b>).</li>
+      </ul>
+      <p>Note: dense attention projections still saturate at <i>B</i> &ge; <i>B</i><sub>crit</sub>; it is the sparse MoE FFW blocks that demand an 8&times; larger batch (and even more if routing is imbalanced).</p>
+      <p><b>3. KV cache size per token.</b> <b>Completely unchanged.</b> MoE duplicates MLP experts, not attention KV heads, so KV cache stays <b>524,288 B/token (512 KiB)</b> in <code>bf16</code> and <b>262,144 B/token (256 KiB)</b> in <code>int8</code>. This is one of MoE's largest inference wins: 211.7B total parameter capacity with the tiny KV cache of an 18.4B model.</p>
+      <p><b>4. Forward-pass FLOPs for <i>T</i> tokens.</b> Every token runs 2 active experts plus full attention projections and dot-product attention:</p>
+      <ul>
+        <li>Active linear FLOPs: 2<i>T</i> &middot; (<i>k &middot; L &middot;</i> 3<i>DF</i> + <i>L &middot;</i> 2<i>DH</i>(<i>N</i> + <i>K</i>)) = 2<i>T</i> &times; 31.1385B = <b>62.277 &times; 10<sup>9</sup> &middot; <i>T</i> FLOPs</b> (adding the output unembedding 2<i>TDV</i> = 0.263 &times; 10<sup>9</sup><i>T</i> gives <b>62.540 &times; 10<sup>9</sup> &middot; <i>T</i> FLOPs</b>).</li>
+        <li>Attention dot-product FLOPs (prefill of <i>T</i> tokens): 2<i>LNHT</i><sup>2</sup> = <b>1.049 &times; 10<sup>6</sup> &middot; <i>T</i><sup>2</sup> FLOPs</b> with causal masking (or 4<i>LNHT</i><sup>2</sup> = 2.097 &times; 10<sup>6</sup> &middot; <i>T</i><sup>2</sup> unmasked). For example, at <i>T</i> = 8,192 causal prefill requires 512.3 TF (linear) + 70.4 TF (causal attention) = <b>0.583 PFLOPs</b>.</li>
+      </ul>
+    </div></details>
+  </article>
+
+  <!-- EX 7.6 -->
+  <article class="ex" id="ex76">
+    <h3><span class="num">Exercise 7.6</span><span>MoE expert sharding on TPU v5e 8&times;16 and minimum slice size</span><span class="where">book p. 98 · PDF p. 99 · no Ch 12 sol.</span></h3>
+    <p class="q">Shard the Exercise 7.5 MoE weights across experts and hidden channels as <code>W_in[E_Z, D_X, F_Y]</code> with <i>X</i> = 1 for inference (building on <a href="#s-tp-sharding">Scene 6</a>'s weight-stationary layout). (1) On a TPU v5e 8&times;16 slice with <i>Y</i> = 8, <i>Z</i> = 16, what is the HBM weight loading time and how much free HBM remains per TPU? (2) What is the smallest TPU v5e slice that can fit this MoE model?</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>Part 1: TPU v5e 8&times;16 slice (128 chips, <i>Y</i> = 8, <i>Z</i> = 16).</b> Each chip has 16.00 GB HBM and <i>W</i><sub>HBM</sub> = 8.1 &times; 10<sup>11</sup> B/s. Under <code>W_in[E_Z, D, F_Y]</code> with <i>Z</i> = <i>E</i> = 16 and <i>Y</i> = 8, each chip holds exactly 16 / 16 = <b>1 expert</b> sharded 8 ways along <i>F</i>:</p>
+      <ul>
+        <li>Per-chip MoE MLP parameters: 206.158B / (16 &times; 8) = <b>1.611B params/chip</b>.</li>
+        <li>Attention &amp; vocab sharding: the natural Megatron layout shards attention heads across <i>Y</i> = 8 (matching <i>K</i> = 8 with zero KV head replication) and replicates attention/vocab weights across the <i>Z</i> = 16 expert axis: (5.369B + 0.132B) / 8 = <b>0.688B params/chip</b>, giving <b>2.298B params/chip</b> total. (If attention/vocab were sharded across all 128 chips instead, per-chip weights would drop to 211.659B / 128 = <b>1.654B params/chip</b>.)</li>
+      </ul>
+      <div class="tablewrap">
+        <table class="data">
+          <thead><tr><th>Layout &amp; Precision (8&times;16 = 128 chips)</th><th>Weights / Chip</th><th>Free HBM / Chip</th><th>HBM Load Time</th></tr></thead>
+          <tbody>
+            <tr><td>Attn sharded <i>Y</i>=8 (rep over <i>Z</i>), <b><code>int8</code></b></td><td>2.298 GB</td><td><b>13.70 GB</b> (1,754 GB slice)</td><td><b>2.837 ms</b></td></tr>
+            <tr><td>Attn sharded <i>Y</i>=8 (rep over <i>Z</i>), <b><code>bf16</code></b></td><td>4.596 GB</td><td><b>11.40 GB</b> (1,460 GB slice)</td><td><b>5.674 ms</b></td></tr>
+            <tr><td>All weights uniformly sharded 128-way, <code>int8</code></td><td>1.654 GB</td><td>14.35 GB (1,836 GB slice)</td><td>2.041 ms</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Notice a subtle MoE decode property: even at <i>B</i> = 1 (when only <i>k</i> = 2 of 16 experts are active), the chips hosting those 2 active experts still load their entire 1.611B expert slice plus 0.688B attention weights (2.298 GB in <code>int8</code>), so worst-case step latency stays <b>2.837 ms</b> in <code>int8</code> (or 5.674 ms in <code>bf16</code>) rather than shrinking by <i>k / E</i>.</p>
+      <p><b>Part 2: Smallest TPU v5e slice to fit the 211.66B MoE model.</b> Standard TPU v5e slice sizes are powers of two (1, 4, 8, 16, 32, 64, 128, 256 chips at 16 GB/chip):</p>
+      <ul>
+        <li>In <b><code>int8</code></b> (211.66 GB total weights): minimum chips &ge; &lceil;211.66 / 16&rceil; = 14 chips, so the smallest standard slice is a <b>4&times;4 slice (16 chips, 256 GB HBM)</b>. Even with attention sharded across <i>Y</i> = 4 and replicated over <i>Z</i> = 4 (4 experts/chip), per-chip weights are 206.16/16 + (5.37 + 0.13)/4 = <b>14.26 GB &le; 16 GB</b>, leaving 1.74 GB/chip (27.8 GB slice total) for small-batch KV caches.</li>
+        <li>In <b><code>bf16</code></b> (423.32 GB total weights): minimum chips &ge; &lceil;423.32 / 16&rceil; = 27 chips, so the smallest standard slice is a <b>4&times;8 slice (32 chips, 512 GB HBM)</b>. With <i>Y</i> = 8, <i>Z</i> = 4 (4 experts/chip), per-chip bf16 weights are 2 &times; (206.16/32 + 5.50/8) = <b>14.26 GB &le; 16 GB</b>, fitting cleanly with 55.7 GB slice headroom for KV caches.</li>
+      </ul>
+    </div></details>
+  </article>
+
+  <!-- EX 7.7 -->
+  <article class="ex" id="ex77">
+    <h3><span class="num">Exercise 7.7</span><span>2D Weight-Stationary sharding: exact math &amp; chip-count crossover</span><span class="where">book pp. 98–99 · PDF pp. 99–100 · Sol. p. 136</span></h3>
+    <p class="q">Using the 5-step 2D Weight-Stationary algorithm (book p. 98 and <a href="#s-2d-ws-latency">Scene 9</a>): (1) <code>In[B, D_X] = AllGather_YZ(In[B, D_XYZ])</code>, (2) <code>Tmp[B, F_YZ]{U_X} = In[B, D_X] *_D W_in[D_X, F_YZ]</code>, (3) <code>Tmp[B, F_YZ] = AllReduce_X(Tmp[B, F_YZ]{U_X})</code>, (4) <code>Out[B, D_X]{U_YZ} = Tmp[B, F_YZ] *_F W_out[F_YZ, D_X]</code>, (5) <code>Out[B, D_XYZ] = ReduceScatter_YZ(Out[B, D_X]{U_YZ})</code>. Derive <i>T</i><sub>math</sub> and <i>T</i><sub>2D,comms</sub> on a 3D mesh of <i>N = XYZ</i> chips (<code>bf16</code>, 2-matrix MLP), find the optimal axis split (<i>X</i>, <i>YZ</i>), and determine when 2D Weight-Stationary outperforms traditional 3D-axis 1D Megatron sharding.</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>Step 1: Compute time <i>T</i><sub>math</sub>.</b> Both weights <code>W_in[D_X, F_YZ]</code> and <code>W_out[F_YZ, D_X]</code> are fully sharded across all <i>N = XYZ</i> chips. Each matmul executes 2<i>BDF / N</i> local FLOPs, so total compute time for the 2-matrix MLP is:</p>
+      <p class="eq"><i>T</i><sub>math</sub> = <span class="fr"><span>4<i>BDF</i></span><span><i>N &middot; C</i></span></span></p>
+      <p><b>Step 2: Communication time <i>T</i><sub>2D,comms</sub>.</b> Assuming bandwidth-bound collectives in <code>bf16</code> (2 bytes/element) where an <code>AllGather</code> or <code>ReduceScatter</code> over <i>m</i> axes has aggregate bandwidth <i>m &middot; W</i><sub>ICI</sub> and an <code>AllReduce</code> costs 2&times; an <code>AllGather</code>:</p>
+      <ul>
+        <li>Line 1 (<code>AllGather_YZ</code> of <code>In[B, D_X]</code> over 2 axes): bytes = 2<i>BD / X</i>, bandwidth = 2<i>W</i><sub>ICI</sub> &rArr; 2<i>BD</i> / (2<i>X W</i><sub>ICI</sub>).</li>
+        <li>Line 3 (<code>AllReduce_X</code> of <code>Tmp[B, F_YZ]</code> over 1 axis): 2 &times; (2<i>BF / YZ</i>) / <i>W</i><sub>ICI</sub> = 4<i>BF</i> / (<i>YZ W</i><sub>ICI</sub>).</li>
+        <li>Line 5 (<code>ReduceScatter_YZ</code> of <code>Out[B, D_X]</code> over 2 axes): 2<i>BD</i> / (2<i>X W</i><sub>ICI</sub>).</li>
+      </ul>
+      <p>Summing all three collectives gives exact agreement with Solution 7.7:</p>
+      <p class="eq"><i>T</i><sub>2D,comms</sub> = <span class="fr"><span>2<i>BD</i></span><span><i>X &middot; W</i><sub>ICI</sub></span></span> + <span class="fr"><span>4<i>BF</i></span><span><i>YZ &middot; W</i><sub>ICI</sub></span></span></p>
+      <p><b>Step 3: Optimal axis split (<i>X*</i>, <i>(YZ)*</i>).</b> Substitute <i>YZ = N / X</i> and minimize <i>g</i>(<i>X</i>) = 2<i>D / X</i> + (4<i>F / N</i>)<i>X</i> by setting <i>dg / dX</i> = 0 (equivalently balancing the two terms by AM-GM):</p>
+      <p class="eq">&minus;<span class="fr"><span>2<i>D</i></span><span><i>X</i><sup>2</sup></span></span> + <span class="fr"><span>4<i>F</i></span><span><i>N</i></span></span> = 0 &emsp;&rArr;&emsp; <i>X</i>* = &radic;<span class="fr"><span><i>ND</i></span><span>2<i>F</i></span></span>, &emsp; (<i>YZ</i>)* = &radic;<span class="fr"><span>2<i>NF</i></span><span><i>D</i></span></span></p>
+      <p>Plugging (<i>X*</i>, (<i>YZ</i>)*) back in yields the minimum 2D communication time, which shrinks as <b>1 / &radic;<i>N</i></b>:</p>
+      <p class="eq"><i>T</i><sub>2D,comms</sub>* = <span class="fr"><span><i>B</i> &radic;(32<i>DF</i>)</span><span>&radic;<i>N</i> &middot; <i>W</i><sub>ICI</sub></span></span> &emsp; (for <i>F</i> = 4<i>D</i>: <i>X</i>* = &radic;(<i>N</i>/8), &nbsp; <i>T</i><sub>2D,comms</sub>* = <span class="fr"><span>&radic;128 &middot; <i>BD</i></span><span>&radic;<i>N</i> &middot; <i>W</i><sub>ICI</sub></span></span> &approx; <span class="fr"><span>11.31<i>BD</i></span><span>&radic;<i>N</i> &middot; <i>W</i><sub>ICI</sub></span></span>)</p>
+      <p><b>Step 4: Exact crossover against 3D-axis 1D Megatron sharding.</b> Traditional 1D weight-stationary sharding over 3 axes performs one 3-axis <code>AllGather_XYZ</code> (2<i>BD</i> / 3<i>W</i><sub>ICI</sub>) and one 3-axis <code>ReduceScatter_XYZ</code> (2<i>BD</i> / 3<i>W</i><sub>ICI</sub>), totaling <i>T</i><sub>1D,comms</sub> = 4<i>BD</i> / (3<i>W</i><sub>ICI</sub>) independent of <i>N</i>. Setting <i>T</i><sub>2D,comms</sub>* &lt; <i>T</i><sub>1D,comms</sub>:</p>
+      <p class="eq"><span class="fr"><span>&radic;(32<i>DF</i>)</span><span>&radic;<i>N</i></span></span> &lt; <span class="fr"><span>4<i>D</i></span><span>3</span></span> &emsp;&hArr;&emsp; <i>N</i> &gt; 32 &middot; (<span class="fr"><span><i>F</i></span><span><i>D</i></span></span>) &middot; (<span class="fr"><span>3</span><span>4</span></span>)<sup>2</sup> = <b>18 &middot; (<span class="fr"><span><i>F</i></span><span><i>D</i></span></span>)</b></p>
+      <p>For <b><i>F</i> = 4<i>D</i></b>, the exact crossover is <i>N</i> &gt; 18 &times; 4 = <b>72 chips</b> (at <i>N</i> = 72, &radic;(128 / 72) = &radic;(16 / 9) = 4/3 = 1.3333 identically; at <i>N</i> = 128, 2D-WS cuts ICI communication to 1.000 vs 1.333, a 25% reduction; at <i>N</i> = 256, it cuts ICI communication in half to 0.707).</p>
+      <div class="note book"><span class="tag">Slip in the book (Solution 7.7, p. 136)</span><p>Chapter 12's Solution 7.7 (book p. 136, PDF p. 137) derives the exact inequality <i>N</i> &gt; 128 &middot; (3/4)<sup>2</sup> correctly, then mis-evaluates the arithmetic as <b>81</b> instead of <b>72</b>: since 128 / 16 = 8 and 8 &times; 9 = <b>72</b> (not 81), 2D Weight-Stationary already beats 3D-axis 1D Megatron above <b>72 chips</b> for <i>F</i> = 4<i>D</i> (verified symbolically and numerically in <code>checks/ch07_checks.py</code>). Its conceptual conclusion holds even more strongly: because 2D-WS communication decays as <i>O</i>(1 / &radic;<i>N</i>), scaling to larger pods continuously lowers latency rather than hitting a flat 1D ICI wall.</p></div>
+    </div></details>
+  </article>
+</section>
+
+<footer class="foot">
+  <p>Chapter 7 companion to Austin et al., <em>How to Scale Your Model: A Systems View of LLMs on TPUs</em> (Google DeepMind, 2025, book pp. 77–101, PDF pp. 78–102). Verified deterministically by <code>checks/ch07_checks.py</code> (log: <code>data/ch07-checks-2026-12-20.txt</code>) and <code>code/ch07_examples.py</code> (log: <code>data/ch07-examples-2026-12-20.txt</code>) on Apple M3 Max (arm64, 8 virtual XLA CPU devices; no physical Cloud TPU hardware).</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch07-data.js"></script>
+<script src="assets/ch07.js"></script>
+<script src="assets/ch07-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

@@ -1,0 +1,461 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>RLHF Chapter 7 Companion</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>RLHF</b> · Chapter 7</a>
+  <nav aria-label="Sections">
+    <a href="#s71"><span>7.1</span>RLVR</a>
+    <a href="#s72"><span>7.2</span>Origins</a>
+    <a href="#s73"><span>7.3</span>Methods</a>
+    <a href="#s74"><span>7.4</span>Looking ahead</a>
+    <a href="#since"><span>+</span>Since the book</a>
+    <a href="#lines"><span>≡</span>Recap</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Lambert, Reinforcement Learning from Human Feedback (web edition, 11 November 2026) · Chapter 7 · book pp. 101–112 · PDF pp. 101–112</p>
+  <h1>Reasoning and inference-time scaling</h1>
+  <p class="lede">From late 2024 the biggest gains in language models came from two linked ideas. Train a model with reinforcement learning on problems whose answers a program can check, and it learns to think at length before answering. Then spend more computation when it answers, by thinking longer or by sampling several answers and combining them. This chapter explains the reward that made it possible, the path that led to it, the recipe details that the 2025 reasoning models share, and where the field is going.</p>
+  <p class="thesis"><span class="c-r"><i>r</i></span>(<i>s</i>, <span class="c-q"><i>a</i></span>) = 1 if <span class="c-a">extract</span>(<span class="c-q"><i>a</i></span>) = <span class="c-t">answer</span>(<i>s</i>), else 0
+    <small>RLVR keeps the RL loop of RLHF and replaces the learned reward model by a check that is either right or wrong. Sample several answers per question, step towards the correct ones, and revisit the same questions many times.</small></p>
+  <p>Every scene can be played, stepped or scrubbed: <b>Play</b> runs it, <b>Next</b> and <b>Back</b> move one idea at a time, and the arrow keys do the same once a scene has focus. <b>Notation.</b> This chapter uses the letters of RL: the state <i>s</i> is the <b>prompt</b> and the action <i>a</i> is the <b>whole completion</b>, thinking included. <b>Colours</b> keep one meaning in every chapter of this companion: <span class="c-q">the policy being trained and what it writes are blue</span>, <span class="c-t">anything fixed (a reference answer, a frozen reward model) is teal</span>, <span class="c-r">rewards are gold</span>, <span class="c-h">advantages are orange</span>, <span class="c-pi">baselines and group means are rose</span>, <span class="c-u">the KL term and the clip range are lavender</span>, <span class="c-n">correct or kept samples are green</span>, <span class="c-bad">wrong or dropped ones are red</span>, <span class="c-e">sampling is pink</span>, and <span class="c-a">yellow marks what is being worked on</span>.</p>
+  <p><b>Where the numbers come from.</b> The chapter itself reports no experiment. To test its claims on something real, this page uses a public set of 879,200 verifier-labelled rollouts: 100 completions of Qwen3-0.6B in thinking mode for every GSM8K question (<code>RLHF-Book/gsm8k-qwen3-0.6B-rollouts</code> on Hugging Face). <code>checks/ch07_rollouts.py</code> analyses them (log: <code>data/ch07-rollouts-2026-11-29.txt</code>). Where a claim needs training, a small simulated RLVR run stands in, <code>checks/ch07_toy_rlvr.py</code> (log: <code>data/ch07-toy-2026-11-29.txt</code>), and it is labelled as a toy wherever it appears.</p>
+  <ol class="roadmap">
+    <li><a href="#s71"><span class="n">7.1</span><span>The role of RLVR<small>Scoring by a check, extracting the answer, unit tests, the RL loop of fig. 28, and the train-on-it-again cycle</small></span></a></li>
+    <li><a href="#s72"><span class="n">7.2</span><span>The origins of new reasoning models<small>Why RL works now, training against inference-time scaling, and what RLVR is for beyond reasoning</small></span></a></li>
+    <li><a href="#s73"><span class="n">7.3</span><span>Understanding reasoning training methods<small>The work before o1 and R1, the 2025 reports of table 5, and the ten common practices</small></span></a></li>
+    <li><a href="#s74"><span class="n">7.4</span><span>Looking ahead<small>From the cherry on the cake to a load-bearing part of training</small></span></a></li>
+    <li><a href="#since"><span class="n">+</span><span>Since the book<small>Answer selection for parallel rollouts, thinking budgets, the contamination caveat, and what RL adds at large k</small></span></a></li>
+    <li><a href="#lines"><span class="n">≡</span><span>Recap<small>The chapter in eight lines. Chapter 7 has no suggested experiments, so this page has no exercises.</small></span></a></li>
+  </ol>
+</header>
+
+<!-- ============================================================ 7.1 -->
+<section id="s71">
+  <h2><span class="sec">7.1 · book pp. 101–105 · PDF pp. 101–105</span>The role of RLVR</h2>
+  <p>At NeurIPS 2016 Yann LeCun described learning as a cake: the bulk of it is unsupervised learning, the icing is supervised learning, and the cherry on top is reinforcement learning. The book maps today’s language models onto it. Self-supervised pretraining on internet text is the cake and most of the compute. Supervised fine-tuning on instructions is the icing, narrowing the model to a useful distribution. Reinforcement learning is the cherry, and the RL used to make the 2025 “thinking” models is the piece that completed the picture, with RLHF as its precursor.</p>
+  <p>The method is <b>reinforcement learning with verifiable rewards</b> (RLVR). It runs the same loop as RLHF, but the reward model becomes optional: in its place is a <b>scoring function</b> that returns a positive reward when the answer is correct and 0 otherwise. The difference is easiest to see by scoring two responses.</p>
+
+  <figure id="s-score" class="wide"><figcaption><b>Scene 1</b>Two ways to score a response</figcaption></figure>
+
+  <p>A response about opportunity cost has no single right answer, so judging it needs learned preferences about clarity, accuracy, completeness and helpfulness. A response to “what is the sum of all primes below 20?” has one: 2 + 3 + 5 + 7 + 11 + 13 + 17 + 19 = 77. The verifier only has to find the model’s final answer and compare it with the reference.</p>
+
+  <h3>Getting the answer out</h3>
+  <p>The book’s maths example ends with <code>\boxed{77}</code>. The box is a typesetting convention that makes extraction easy: a regular expression can pull the final answer out however the model got there. Other conventions work the same way: a phrase such as “The answer is:”, special tokens like <code>&lt;answer&gt;</code>, or a delimiter such as <code>####</code> (GSM8K’s). A reasoning model writes its thinking first, so the verifier should read only what follows <code>&lt;/think&gt;</code>. The scene runs the verifier of this page on two real endings from Qwen3-0.6B.</p>
+
+  <figure id="s-verify" class="wide"><figcaption><b>Scene 2</b>The maths verifier, one rule at a time</figcaption></figure>
+
+  <p>Try it on the other real endings, or type your own:</p>
+  <figure id="w-extract" class="widget wide"><figcaption><b>Explore</b>Five extraction rules, one completion</figcaption></figure>
+
+  <div class="note box">
+    <span class="tag">Measured · 131,900 GSM8K test rollouts of Qwen3-0.6B · 2026-11-29</span>
+    <p>The prompts in this dataset ask the model to end with a line <code>#### &lt;number&gt;</code>. How often does each rule give the same reward as the dataset’s own labels?</p>
+    <div class="tablewrap"><table class="data">
+      <thead><tr><th>Extraction rule (text after &lt;/think&gt;)</th><th>Agrees with the labels</th><th>Reward rate</th><th>Correct answers it misses</th></tr></thead>
+      <tbody>
+        <tr><td><code>#### n</code>, the format the prompt asked for</td><td>66.1%</td><td>43.6%</td><td>44,731</td></tr>
+        <tr><td><code>\boxed{n}</code></td><td>24.7%</td><td>2.2%</td><td>99,351</td></tr>
+        <tr><td>“The answer is n”</td><td>22.6%</td><td>0.1%</td><td>102,093</td></tr>
+        <tr><td>last number in the text</td><td>99.84%</td><td>77.5%</td><td>106</td></tr>
+        <tr><td>flexible: first of the above that holds a number</td><td>99.83%</td><td>77.5%</td><td>107</td></tr>
+      </tbody>
+    </table></div>
+    <p>A strict format check would have scored 44,731 correct answers as wrong, a third of all the correct ones, because a 0.6-billion-parameter model often ends with <code>&lt;&lt;18&gt;&gt;</code>, <code>&lt;18&gt;</code> or a bare number instead. Some completions even copy the template literally and write <code>260 #### &lt;number&gt;</code>. That is why the flexible rule skips a match that holds no number. Its remaining disagreements go both ways (115 and 107), and the 107 that the labels call correct are mostly completions whose text after <code>&lt;/think&gt;</code> contains no number at all, such as a bare <code>&lt;&lt;number&gt;&gt;</code>. The dataset’s labeller presumably also read the thinking. That is my inference from the examples printed in the log; its code was not checked.</p>
+    <p class="src">Log: <code>data/ch07-rollouts-2026-11-29.txt</code>. Of 131,900 completions, 44 never close their thinking (no <code>&lt;/think&gt;</code>), and every rule gives those 0.</p>
+  </div>
+  <p>The lesson for anyone writing a reward: a strict format check is itself a reward, and it decides whether the model is rewarded for maths or for formatting. The book’s section 7.3.3 lists <b>format rewards</b> as a separate, small term for this reason.</p>
+
+  <h3>Unit tests as the verifier</h3>
+  <p>For code, the check is a set of unit tests that run the model’s solution against known input and output pairs. The common scoring is <b>gating</b>: reward 1 if every assertion passes, 0 if any fails. Some setups give <b>partial credit</b> in proportion to the tests passed. Neither example needs a learned reward model, and the book notes most setups go without one because the models are robust to over-optimisation in these domains, though a reward model can be added in a linear combination of rewards.</p>
+
+  <figure id="s-tests" class="wide"><figcaption><b>Scene 3</b>Three asserts, gated or partial</figcaption></figure>
+
+  <h3>Implementation example</h3>
+  <p>The answer extractor matches braces for <code>\boxed{}</code>, reads only the text after the thinking, and tries the conventions in order. The reward is then a comparison of numbers, so <code>$1,200.</code> and <code>1200</code> agree.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch07_examples.py</code> · answer extraction</p>
+  <pre class="listing" data-lang="py" data-src="code/ch07_examples.py#extract">def last_boxed(text):
+    r"""Contents of the last \boxed{...}, braces matched, so \boxed{\frac{1}{2}} works."""
+    start = text.rfind("\\boxed{")
+    if start &lt; 0:
+        return None
+    i, depth = start + len("\\boxed{"), 1
+    for j in range(i, len(text)):
+        depth += {"{": 1, "}": -1}.get(text[j], 0)
+        if depth == 0:
+            return text[i:j]
+    return None                                      # unbalanced: the box was never closed
+
+
+NUMBER = re.compile(r"-?\d[\d,]*(?:\.\d+)?")
+RULES = {                                            # pattern -&gt; the answer it captures
+    "tag": re.compile(r"&lt;answer&gt;(.*?)&lt;/answer&gt;", re.S),
+    "hash": re.compile(r"####\s*([^\n]+)"),
+    "answer_is": re.compile(r"[Tt]he (?:final )?answer is:?\s*([^\n]+)"),
+}
+
+
+def extract_answer(completion, rule="flexible"):
+    """The final answer a completion commits to, or None. Reads only what follows &lt;/think&gt;."""
+    if "&lt;think&gt;" in completion and "&lt;/think&gt;" not in completion:
+        return None                                  # still thinking when the token budget ran out
+    tail = completion.split("&lt;/think&gt;")[-1]
+    if rule == "boxed":
+        return last_boxed(tail)
+    if rule in RULES:
+        hits = RULES[rule].findall(tail)
+        return hits[-1].strip() if hits else None
+    if rule == "last_number":
+        hits = NUMBER.findall(tail)
+        return hits[-1] if hits else None
+    for r in ("boxed", "tag", "hash", "answer_is", "last_number"):   # "flexible": first rule that finds a number
+        found = extract_answer(completion, r)
+        if found is not None and NUMBER.search(found):              # skips "#### &lt;number&gt;" copied from the prompt
+            return found
+    return None</pre>
+  <p class="listing-cap"><b>Code</b><code>code/ch07_examples.py</code> · the maths reward</p>
+  <pre class="listing" data-lang="py" data-src="code/ch07_examples.py#math_reward">def to_number(s):
+    """'$1,000.00' -&gt; 1000.0; '\\frac{1}{2}' -&gt; 0.5; anything else unparseable -&gt; None."""
+    if s is None:
+        return None
+    s = s.replace("$", "").replace(",", "").replace("\\%", "").replace("%", "").strip().rstrip(".")
+    frac = re.fullmatch(r"\\d?frac\{(-?\d+)\}\{(-?\d+)\}", s)
+    if frac:
+        return int(frac.group(1)) / int(frac.group(2))
+    hits = NUMBER.findall(s)
+    return float(hits[-1]) if hits else None
+
+
+def math_reward(completion, gold, rule="flexible"):
+    """RLVR's verifier for maths: 1.0 if the extracted answer equals the reference, else 0.0."""
+    pred, ref = to_number(extract_answer(completion, rule)), to_number(gold)
+    if pred is None or ref is None:
+        return 0.0                                   # no answer found counts as wrong
+    return float(math.isclose(pred, ref, rel_tol=1e-9, abs_tol=1e-9))</pre>
+  <p class="listing-cap"><b>Code</b><code>code/ch07_examples.py</code> · the code reward</p>
+  <pre class="listing" data-lang="py" data-src="code/ch07_examples.py#code_reward">def code_reward(solution, tests, partial=False, timeout=2.0):
+    """Run each assert against the model's code in a fresh interpreter. Never exec() it in-process."""
+    passed = 0
+    for test in tests:
+        with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False) as f:
+            f.write(solution + "\n\n" + test + "\n")
+        try:
+            run = subprocess.run([sys.executable, "-I", f.name], capture_output=True, timeout=timeout)
+            passed += run.returncode == 0
+        except subprocess.TimeoutExpired:            # an infinite loop is a failure, not a hang
+            pass
+    if partial:
+        return passed / len(tests)                   # partial credit: fraction of tests passed
+    return float(passed == len(tests))               # gating: all tests or nothing</pre>
+  <p class="src">The self-test scores the book’s primes response 1.0, <code>\boxed{\frac{1}{2}}</code> against 0.5 as 1.0, a completion cut off mid-thought as 0.0, and the three fib solutions of Scene 3 as 1.0 / 1.0, 0.0 / 0.3333 and 0.0 / 0.0 (gated / partial). Log: <code>data/ch07-examples-2026-11-29.txt</code>.</p>
+  <p>The difficulty is not in these lines. A maths verifier has to decide that 0.5, ½ and 1/2 are equal and that “x = 3” and “3” are the same answer, which is why open trainers use a symbolic checker (for example Hugging Face’s <code>math-verify</code>) instead of string comparison; every equivalence it misses is a correct answer punished, and every false match is a reward to exploit. A code verifier executes untrusted, model-written programs thousands of times a minute, so it needs a sandbox with no network, memory and time limits, and fresh processes; a solution that edits the tests, or exits with status 0 before they run, must not pass. The reward is the specification of the task, and RL optimises exactly what it says.</p>
+
+  <h3>RLVR as an RL loop</h3>
+  <p>The book, whose author was part of the work that coined the term (Lambert et al., 2024, Tülu 3), notes that it was first to be called RL with ground-truth rewards. The name changed because in code or precise instruction following there is often no single reference answer, only a checking function that many different solutions can pass. What drives progress is a supply of varied, deep problems with checks, even when the exact solution is not known in advance. Figure 28 draws the loop.</p>
+
+  <figure id="s-loop" class="wide"><figcaption><b>Scene 4</b>Fig. 28 as a loop: prompts, completions, checks, an update</figcaption></figure>
+
+  <div class="note book">
+    <span class="tag">Checked against the book · p. 103, fig. 28</span>
+    <p>The box in figure 28 writes the reward as <i>r</i> = <i>γ</i> if correct and 0 otherwise. Everywhere else in the book <i>γ</i> is the discount factor (eq. 2, and 1 throughout RLHF), and the text of p. 101–102 gives a correct answer reward 1. Read the <i>γ</i> in the figure as “some positive constant”, in practice 1.</p>
+  </div>
+
+  <p>OpenAI’s o1 and the open-weight DeepSeek R1 were the first models to deploy this training successfully, and the industry followed. The book stresses that the change was mostly a reallocation of training stages and priorities, not a new kind of RL. What the models do differently is visible in a single answer: asked for a short poem about a goldfish, DeepSeek V3 writes the poem, while R1 first writes a long <code>&lt;thinking&gt;</code> passage that brainstorms imagery, movement, setting and themes and plans the stanzas, and only then the poem. On hard problems that stage can run to thousands of tokens, which is why long-context models were a prerequisite.</p>
+  <p>The training itself is a short cycle, repeated: sample several answers to several questions, take gradient steps towards the answers that are correct, and revisit the same questions again. With a careful choice of data and stable infrastructure, this improves the model on those questions and, remarkably, on questions and some domains it has never seen. The RL algorithm lets the model search lightly over behaviours and raises the probability of those that go with correct answers.</p>
+
+  <figure id="s-cycle" class="wide"><figcaption><b>Scene 5</b>Sample, step towards correct, repeat: the same four questions, eight times</figcaption></figure>
+
+  <p>The scene is a toy with five behaviours and six questions, small enough to follow by eye. The same mechanism at a larger toy scale, 256 training questions and 512 held-out ones, eight strategies and 24 random worlds, raises held-out accuracy from 0.389 to 0.715 (+0.326 ± 0.014) while training only on the 256: the <a href="#w-toy">figure in 7.3.3</a> shows the curve. The gain transfers because what is learned is a preference among behaviours that every question shares, which is the book’s explanation in miniature. It is a toy; it shows the mechanism, not its size in a real model.</p>
+</section>
+
+<!-- ============================================================ 7.2 -->
+<section id="s72">
+  <h2><span class="sec">7.2 · book pp. 105–106 · PDF pp. 105–106</span>The origins of new reasoning models</h2>
+  <h3>7.2.1 · Why does RL work now?</h3>
+  <p>After years of “RL doesn’t work yet” and papers on its poor reproducibility, RL found high-impact uses: RLHF in ChatGPT, RLVR in DeepSeek R1, and outside language models chip design, video-game play and self-driving. The book names two developments behind its takeoff on language models.</p>
+  <ul>
+    <li><b>Stability can be solved.</b> RL was held back by learning that is fickle and training runs that are more brittle than ordinary language-model training, with loss spikes and crashes. Many releases now run RLVR on top of a pretrained base model, and academic use has grown; the technical barriers are at an all-time low.</li>
+    <li><b>Open-source versions already exist.</b> TRL, Open Instruct, veRL and OpenRLHF implement RLVR and related techniques, building on optimisations from the earlier RLHF work.</li>
+  </ul>
+  <p>Several sources also point to a third condition: RL for reasoning only became viable with the leading models from about 2024, so some level of underlying capability was needed first. RL can only raise the probability of behaviours the model already produces sometimes. Section 7.3.3 measures how this shows up in the data: a question the model never solves gives no learning signal at all.</p>
+
+  <h3>7.2.2 · RL training against inference-time scaling</h3>
+  <p><b>Inference-time scaling</b> (or test-time scaling) is any method that spends more computation when the model answers in order to do better. It predates o1 and R1: value-guided sampling, and repeated random sampling with answer extraction, are two earlier examples, and reward models that reason before scoring are a third. RL training is a short path to it, because heavily RL-trained models learn to write more tokens per response in a way that correlates with better results. The book contrasts this with the length bias of early RLHF, where preference training made answers longer for marginal gains in preference rankings, and adds that more tokens are only worth generating when performance goes up with them; otherwise, it is wasted energy.</p>
+  <p>The second axis is <b>parallel</b>: sample several answers and combine them. With the rollouts of this page that can be measured directly. Each point averages 64 random subsets of the 100 completions per question.</p>
+
+  <figure id="w-scaling" class="widget wide"><figcaption><b>Measured</b>Parallel test-time scaling on GSM8K: one sample, majority vote, and the best a selector could do</figcaption></figure>
+
+  <div class="note box">
+    <span class="tag">Measured · 1,319 test questions × 100 completions · 2026-11-29</span>
+    <p>One sample is right 77.5% of the time. A majority vote over 16 samples is right 85.2% of the time, a paired gain of 7.7 ± 0.4 points per question, and it levels off at 85.9% over all 100. <b>pass@<i>N</i></b>, the chance that at least one of <i>N</i> samples is right, keeps climbing to 96.5% at 64: it is what a perfect selector would score. The gap of about 11 points is the room a trained answer-selection model could take; the vote leaves it because on 146 questions the most common answer over all 100 samples is wrong even though some samples are right, and on 40 no sample is right.</p>
+    <p><b>A prediction checked.</b> A vote of two with ties broken at random should score exactly the single-sample rate: both right with probability <i>p</i>², one right with 2<i>p</i>(1 − <i>p</i>) and then half the time chosen, total <i>p</i>² + <i>p</i>(1 − <i>p</i>) = <i>p</i>. Measured: 77.59% at <i>N</i> = 2 against 77.63% at <i>N</i> = 1. Voting needs at least three samples to help.</p>
+    <p class="src">pass@<i>N</i> uses the unbiased estimator of Chen et al. (2021) on the dataset’s labels; the votes use the flexible extractor above. Standard errors over questions are about 0.9 points for every curve; the gain is paired. Log: <code>data/ch07-rollouts-2026-11-29.txt</code>.</p>
+  </div>
+
+  <p>The book’s claim about length is about training: RL makes a model write more, and do better. Within one model the same rollouts show a different, and easily misread, relation.</p>
+
+  <figure id="w-length" class="widget wide"><figcaption><b>Measured</b>Longer completions are more often wrong, but not because they are long</figcaption></figure>
+
+  <p>Across all 131,900 completions, accuracy falls from 91% under 500 tokens to 14% above 12,000, and wrong answers are almost three times longer than right ones (median 1,840 tokens against 632). That is a fact about <i>questions</i>, not about length: hard questions draw long completions and get more wrong answers (the correlation between a question’s mean length and its pass rate is −0.64). Compare completions of the <i>same</i> question and the relation vanishes: in the 1,106 questions with both right and wrong answers, a random right completion is shorter than a random wrong one 50.4% ± 0.7% of the time, a coin flip. Picking the shortest of <i>N</i> completions, as the figure above shows, does worse than picking one at random once <i>N</i> exceeds 2 (72.3% at <i>N</i> = 64). Length tells you how hard the question was, not whether this answer is right.</p>
+  <p>Beyond RL-trained models, the book lists other ways to push inference-time compute that it leaves out of scope because they move so fast: distilling the reasoning of a large RL-trained model into a smaller one by instruction tuning, and composing several inference calls.</p>
+
+  <h3>7.2.3 · The future (beyond reasoning) of RLVR</h3>
+  <p>For many developers RLVR matches their goal better than instruction tuning does, because it targets performance and not style. Standard fine-tuning services run supervised fine-tuning, usually with a parameter-efficient method such as LoRA (low-rank adapters that train small added matrices instead of all the weights): developers send prompts and completions, and the model learns to imitate them, which raises the share of features from that data in its outputs. RLVR instead targets matching answers. Given questions and correct answers, it teaches the model to produce the answers, and where instruction tuning makes one or two passes over the data, RLVR can make hundreds or thousands of passes over the same few data points, which gives the model time to turn behaviours that work only now and then in the base model into reliable ones.</p>
+  <div class="tablewrap"><table class="data prose">
+    <thead><tr><th></th><th>Instruction tuning through an API</th><th>RLVR</th></tr></thead>
+    <tbody>
+      <tr><td>The developer supplies</td><td>prompts and full completions to imitate</td><td>prompts and a way to check answers</td></tr>
+      <tr><td>Passes over the data</td><td>1 or 2 epochs</td><td>hundreds or thousands</td></tr>
+      <tr><td>What it changes</td><td>how often the data’s features appear in outputs</td><td>how often the model reaches the right answer</td></tr>
+      <tr><td>Needs from the model</td><td>nothing in particular</td><td>a non-zero chance of solving the questions (see 7.3.3)</td></tr>
+    </tbody>
+  </table></div>
+  <p>The book’s summary: the deepest lesson of o1 and R1 is that there are more ways to train language models towards valuable behaviours than were known, and the more such doors are open, the more optimistic one can be.</p>
+</section>
+
+<!-- ============================================================ 7.3 -->
+<section id="s73">
+  <h2><span class="sec">7.3 · book pp. 106–111 · PDF pp. 106–111</span>Understanding reasoning training methods</h2>
+  <p>Reasoning recipes reuse the pieces of earlier chapters (instruction tuning, RLHF, RLVR), as the DeepSeek R1 recipe of Chapter 3 showed. What changes is how much RLVR they use and in what order the stages come. For a reasoning model the central stage is either a large RL run or a large instruction-tuning run on the outputs of another model that has had a lot of RLVR, which is called <b>distillation</b>.</p>
+
+  <h3>7.3.1 · Reasoning research before OpenAI o1 or DeepSeek R1</h3>
+  <p>Earlier work tried to make models better at verifiable domains, but either did not scale as R1’s recipe did or gave up general performance for maths or code. The ideas are the ancestors of today’s recipes.</p>
+  <div class="tablewrap"><table class="data prose">
+    <thead><tr><th>Work</th><th>Signal</th><th>How it learns from it</th></tr></thead>
+    <tbody>
+      <tr><td>STaR (2022–23)</td><td>ground-truth answers</td><td>keeps the rationales that reached the right answer and fine-tunes on them with cross-entropy, then repeats: an approximation of the policy gradient that filters samples differently</td></tr>
+      <tr><td>Quiet-STaR</td><td>log-likelihood of the answer</td><td>has the model generate “thinking” tokens before answering, the closest of these to current reasoning models</td></tr>
+      <tr><td>TRICE</td><td>ground-truth answers</td><td>generates rationales and optimises with an expectation-maximisation algorithm inspired by Markov chain Monte Carlo</td></tr>
+      <tr><td>VinePPO</td><td>binary correctness on GSM8K and MATH</td><td>PPO, a setup much closer to today’s</td></tr>
+      <tr><td>Code execution, RLVF</td><td>test results; theorem-proving verifiers</td><td>execution feedback as a training signal; RL from verifier feedback</td></tr>
+      <tr><td>Tülu 3 (2024)</td><td>binary correctness</td><td>a plain PPO trainer that rewards correct answers while keeping performance across a broad evaluation suite</td></tr>
+    </tbody>
+  </table></div>
+  <p>The binary rewards of Tülu 3 and the modern recipes contrast with the iterative filtering of STaR and the log-likelihood rewards of Quiet-STaR.</p>
+
+  <h3>7.3.2 · Early reasoning models</h3>
+  <p>Table 5 lists the notable reasoning-model reports of 2025, the first year of substantial inference-time scaling, with whether weights and data were released. The figure lays it out in time.</p>
+
+  <figure id="w-table5" class="widget wide"><figcaption><b>Explore</b>Table 5 as a timeline: 26 reasoning-model reports of 2025</figcaption></figure>
+
+  <h3>7.3.3 · Common practices in training reasoning models</h3>
+  <p>The book lists the methods that 2025 reports use to order training stages and shape data, with the caution that a paper may use a technique without mentioning it: the lists of users are a subset of known implementations, a reference and not a final word on the optimal recipe. The scene places each practice where it acts in one training step.</p>
+
+  <figure id="s-practices" class="wide"><figcaption><b>Scene 6</b>Where each common practice acts in one RLVR step</figcaption></figure>
+
+  <p><b>Offline difficulty filtering.</b> A model can only learn from a question that produces a gradient. If the starting model solves a question 100% or 0% of the time, every completion gets the same reward and all strategies look equally good to the policy gradient. So many reports restrict training to questions the starting model solves 20–80% of the time, estimated by sampling <i>N</i> completions per question, for example 16 (Seed-Thinking 1.5, Open-Reasoner-Zero, Phi-4, INTELLECT-2, MiMo, Skywork OR-1).</p>
+
+  <figure id="s-filter" class="wide"><figcaption><b>Scene 7</b>No gradient at 0% or 100%</figcaption></figure>
+
+  <p>With a binary reward, a group of <i>G</i> completions at pass rate <i>p</i> carries no signal with probability <i>p</i><sup><i>G</i></sup> + (1 − <i>p</i>)<sup><i>G</i></sup>. The figure applies that to the measured pass rates of all 7,473 GSM8K training questions.</p>
+
+  <figure id="w-passrates" class="widget wide"><figcaption><b>Measured</b>How hard GSM8K is for Qwen3-0.6B, and what the 20–80% filter keeps</figcaption></figure>
+
+  <div class="note box">
+    <span class="tag">Measured · 7,473 GSM8K training questions × 100 completions · 2026-11-29</span>
+    <p>For this model GSM8K is mostly too easy to train on. 15.4% of the questions are solved in all 100 samples, 62.1% in at least 90, and 1.9% in none. Only 20.3% fall in the 20–80% band. Without filtering, 47.4% of groups of 16 completions would carry no signal (the formula on the measured rates predicts 48.3%; it assumes sampling with replacement, and the gap grows with <i>G</i>: 34.8% against 37.4% at <i>G</i> = 32). The average of <i>p</i>(1 − <i>p</i>), which sets the size of the expected gradient for a binary reward, is 2.7 times larger on the questions the 16-sample filter keeps (0.209) than on all of them (0.076).</p>
+    <p>The book’s 16-sample estimate is noisy near the edges of the band: it keeps 18.3% of the questions, and compared with the 100-sample rates it wrongly keeps 2.4% and wrongly drops 4.4%. With 16 samples the standard error of a rate of 0.2 is 0.10, half the width of the margin it is tested against.</p>
+  </div>
+
+  <p>Does filtering pay for itself? On the toy RLVR run, measured at equal numbers of rollouts with the filter’s own 16 samples per question counted:</p>
+
+  <figure id="w-toy" class="widget wide"><figcaption><b>Measured</b>A toy RLVR run: held-out accuracy against rollouts, with and without filtering</figcaption></figure>
+
+  <div class="note box">
+    <span class="tag">Measured · toy RLVR, 24 paired seeds, 24,000 rollouts each · 2026-11-29</span>
+    <p>In the mix calibrated to the GSM8K histogram above, 79% of the unfiltered run’s rollouts land in groups with no signal, and offline filtering cuts that to 34%. Yet held-out accuracy at the end moves by +0.0018 ± 0.0011, which is noise. Online filtering, which samples more groups until each batch has 16 with signal, ends 0.023 ± 0.002 <i>lower</i>, worse in all 24 seeds, because it spends most of the budget refilling batches and takes 54 optimiser steps where the others take 156 to 188. In the mix with spread-out difficulty, where most questions start in the band anyway, both filters cost a little: −0.004 ± 0.001 for the offline filter, whose 16 samples per question use 17% of the budget, and −0.002 ± 0.001 for the online one.</p>
+    <p>What this does and does not say. A group with no signal contributes exactly zero to the gradient, so in this toy the only cost of keeping it is the rollouts spent, and the 8-parameter toy policy learns well from only a few informative groups per step. A likely reason filtering matters more in real runs is gradient noise in a model with billions of parameters, where a batch with three informative groups instead of sixteen gives a much worse step; and generation, not the update, dominates the cost, which makes the 79% waste expensive. Neither was measured here. DAPO (Yu et al., 2025) reports that its online filter reaches a given accuracy in fewer training steps; steps are not rollouts.</p>
+  </div>
+
+  <p><b>Per-batch online filtering, curricula.</b> Beyond choosing the questions, there is their order: filtering questions within each batch, prebuilt curricula and data schedulers, keeping harder problems for later, and related ideas for long-run stability (Kimi 1.5, Magistral, Llama-Nemotron, INTELLECT-2, MiMo-RL, Hunyuan-TurboS).</p>
+  <p><b>Remove the KL penalty.</b> Reasoning runs are much longer than RLHF runs, and a verifier is far harder to over-optimise than a learned reward model, so many recipes drop the KL penalty that keeps the policy near its starting point, letting it explore further (RAGEN, Magistral, Open-Reasoner-Zero, Skywork OR-1).</p>
+  <p><b>Relaxed policy-gradient clipping.</b> Variants of GRPO such as DAPO change the two-sided clip of GRPO and PPO to allow more exploration, and clipping has also been shown to produce spurious learning signals when rewards are imperfect. Different clip ranges for the two directions are used by RAGEN, Magistral and INTELLECT-2. The figure shows what the clip does to one token’s objective; DAPO’s published values are <i>ε</i><sub>low</sub> = 0.2 and <i>ε</i><sub>high</sub> = 0.28.</p>
+
+  <figure id="w-clip" class="widget wide"><figcaption><b>Explore</b>The clipped objective of one token, with separate lower and upper ranges</figcaption></figure>
+
+  <p>With <i>ε</i><sub>high</sub> = 0.2 a token whose probability ratio has already reached 1.25 and whose advantage is positive gets no gradient; with 0.28 it still gets the full one. The self-test measures exactly that: gradient 0.0 against −1.25 for the loss. A larger upper range lets unlikely tokens that turned out well keep growing, which is the exploration DAPO wanted.</p>
+  <p><b>Off-policy data, asynchronous updates.</b> As harder problems need longer completions, and especially as the <i>variance</i> of completion length grows, with a few extremely long ones, GPUs sit idle waiting for the slowest rollout. Training moves to asynchronous updates or rearranges how problems are batched, accepting partly or fully off-policy data for throughput (Seed-Thinking 1.5, INTELLECT-2).</p>
+  <p><b>Format rewards.</b> To keep the reasoning predictable, many recipes add a small reward for following the format, for example <code>&lt;think&gt;…&lt;/think&gt;</code> before the answer (DeepSeek R1, Open-Reasoner-Zero, Magistral, Skywork OR-1). <b>Language-consistency rewards</b> do the same for multilingual models, rewarding a chain of thought that does not switch languages (DeepSeek R1, Magistral).</p>
+  <p><b>Length penalties.</b> Penalties on length either stabilise learning over time or curb overthinking on hard problems. Kimi 1.5 extends the target length progressively to fight overthinking while training accuracy is high across the curriculum; INTELLECT-2 runs a small length penalty throughout. Extending the training length step by step makes the model learn to reason within a limited budget first, then use those habits efficiently on harder problems with more room. Others filter overlong samples out, among other related implementations.</p>
+
+  <figure id="w-lenpen" class="widget wide"><figcaption><b>Explore</b>Two published length rewards: DAPO’s soft overlong penalty and Kimi 1.5’s group length reward</figcaption></figure>
+
+  <p><b>Loss normalisation.</b> The per-group normalisation of the original GRPO can introduce length or difficulty biases (Chapter 6 discusses them). Some models, Magistral and MiMo among them, normalise losses or advantages over the whole batch instead of each group.</p>
+
+  <figure id="w-norm" class="widget wide"><figcaption><b>Explore</b>Three ways to scale the same rewards into advantages</figcaption></figure>
+
+  <p><b>Parallel test-time compute.</b> Combining the answers of several independently sampled rollouts can do much better than one rollout. The simplest form, used by DeepSeek-R1, Phi-4 and others, returns the answer that most rollouts agree on. A more advanced form trains a scoring model to pick the best answer among the parallel rollouts; as of 2026 the book finds it uncommon in open, documented recipes, mentioned in the Claude 4 announcement and used in DeepSeek-GRM.</p>
+
+  <figure id="s-vote" class="wide"><figcaption><b>Scene 8</b>A majority vote over sixteen real rollouts, rescued and fooled</figcaption></figure>
+
+  <p>Alongside the techniques, the reports share two findings about keeping a model’s other abilities:</p>
+  <ul>
+    <li><b>Text-only reasoning training helps multimodal performance.</b> Magistral, MiMo-VL and others find that reasoning training on text after multimodal training can <i>improve</i> the final model’s multimodal results.</li>
+    <li><b>Reasoning that can be switched on and off.</b> Llama-Nemotron, Nemotron Nano, Qwen 3, SmolLM 3 and others use system prompts, sometimes with length-controlled RL training, to let the user toggle thinking or set its length. OpenAI’s gpt-oss and LLM360’s K2-V2 take a low, medium or high reasoning effort in the system prompt; how such behaviour is trained is less well documented.</li>
+  </ul>
+
+  <h3>Implementation example</h3>
+  <p>The shaping terms are each a few lines. The constants are the published ones: DAPO’s 20,480-token limit with a 4,096-token soft zone, and Kimi 1.5’s λ = 0.5 − (len − min)/(max − min) within a group, kept only as a penalty for wrong answers.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch07_examples.py</code> · format, language and length terms</p>
+  <pre class="listing" data-lang="py" data-src="code/ch07_examples.py#shaping">THINK_FORMAT = re.compile(r"^&lt;think&gt;.+?&lt;/think&gt;\s*\S", re.S)
+
+
+def format_reward(completion):
+    """1.0 if the completion opens with a closed &lt;think&gt;...&lt;/think&gt; block and then answers."""
+    return float(bool(THINK_FORMAT.match(completion.lstrip())))
+
+
+def language_consistency(cot, is_target=lambda w: w.isascii()):
+    """Share of the chain of thought's words written in the target language (crudely: ASCII = English)."""
+    words = cot.split()
+    return sum(map(is_target, words)) / max(len(words), 1)
+
+
+def overlong_penalty(n_tokens, max_len=20480, cache=4096):
+    """DAPO's soft overlong punishment: 0 up to max_len - cache, then a ramp down to -1 at max_len."""
+    if n_tokens &lt;= max_len - cache:
+        return 0.0
+    if n_tokens &lt;= max_len:
+        return (max_len - cache - n_tokens) / cache
+    return -1.0
+
+
+def kimi_length_reward(lengths, correct):
+    """Kimi 1.5: within one group, shorter is better; a wrong answer can only lose from length."""
+    lo, hi = min(lengths), max(lengths)
+    lam = [0.5 - (n - lo) / (hi - lo) if hi &gt; lo else 0.0 for n in lengths]
+    return [l if c else min(0.0, l) for l, c in zip(lam, correct)]</pre>
+  <p class="src">Self-test: overlong penalty 0 at 16,384 tokens, −0.5 at 18,432, −1 at 20,480; Kimi rewards for lengths 100, 200, 300 with the last one wrong: 0.5, 0.0, −0.5.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch07_examples.py</code> · offline and online filtering</p>
+  <pre class="listing" data-lang="py" data-src="code/ch07_examples.py#filters">def difficulty_filter(pass_rates, low=0.2, high=0.8):
+    """Offline: keep prompts the starting model solves sometimes. pass_rates from N samples each."""
+    return [i for i, p in enumerate(pass_rates) if low &lt;= p &lt;= high]
+
+
+def dynamic_sampling(rewards, G):
+    """Online (DAPO): drop groups whose G rewards are all equal; their advantages are all zero."""
+    groups = np.asarray(rewards, dtype=float).reshape(-1, G)        # (B, G)
+    keep = groups.std(axis=1) &gt; 0                                   # (B,)
+    return np.flatnonzero(keep)
+
+
+def p_no_signal(p, G):
+    """Chance that G independent samples at pass rate p all agree: p^G + (1-p)^G."""
+    return p ** G + (1 - p) ** G</pre>
+  <p class="src">Self-test: <code>p_no_signal</code> against 200,000 simulated groups of 16: 0.4401 against 0.4400 at <i>p</i> = 0.05, and 0.1853 against 0.1855 at <i>p</i> = 0.9.</p>
+  <p>The advantage and the loss carry the remaining changes: the group mean as baseline, three choices of scale, no KL term, separate clip ranges, and averaging over tokens or over completions. The variable names follow the book’s GRPO listing on p. 95.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch07_examples.py</code> · advantages, in PyTorch</p>
+  <pre class="listing" data-lang="py" data-src="code/ch07_examples.py#advantages">def grpo_advantages(rewards, num_generations, scale="group", eps=1e-4):
+    """rewards: (B*G,) -&gt; advantages: (B*G,). Subtract the group mean; then divide by a std or not."""
+    grouped = rewards.view(-1, num_generations)                       # (B, G)
+    centred = (grouped - grouped.mean(dim=1, keepdim=True)).view(-1)  # (B*G,)
+    if scale == "group":                                              # GRPO as published
+        std = grouped.std(dim=1).repeat_interleave(num_generations)   # (B*G,)
+    elif scale == "batch":                                            # one std for the whole batch
+        std = centred.std()
+    else:                                                             # "none": Dr. GRPO
+        return centred
+    return centred / (std + eps)</pre>
+  <p class="listing-cap"><b>Code</b><code>code/ch07_examples.py</code> · the loss, in PyTorch</p>
+  <pre class="listing" data-lang="py" data-src="code/ch07_examples.py#loss">def grpo_loss(new_per_token_logps, per_token_logps, advantages, completion_mask,
+              eps_low=0.2, eps_high=0.28, norm="token"):
+    """GRPO-style loss with the reasoning-era changes: no KL term, a higher upper clip, token averaging."""
+    ratio = torch.exp(new_per_token_logps - per_token_logps)          # (B*G, L)
+    adv = advantages.unsqueeze(1)                                     # (B*G, 1)
+    pg_losses1 = -adv * ratio                                         # (B*G, L)
+    pg_losses2 = -adv * torch.clamp(ratio, 1.0 - eps_low, 1.0 + eps_high)
+    per_token_loss = torch.max(pg_losses1, pg_losses2)                # no + beta * per_token_kl
+    masked = per_token_loss * completion_mask
+    if norm == "sequence":                                            # each completion weighs the same
+        return (masked.sum(dim=1) / completion_mask.sum(dim=1)).mean()
+    return masked.sum() / completion_mask.sum()                       # each token weighs the same</pre>
+  <p class="src">Self-test, rewards [1, 0, 0, 0 | 1, 1, 0, 0] in groups of 4: “group” gives the lone success 1.4997 and the two successes 0.8659; “batch” gives 1.4997 and 0.9998; “none” gives 0.75 and 0.5. Token averaging gives the first token of a 2-token and a 4-token completion gradients −0.1667 and 0.1667; sequence averaging gives −0.25 and 0.125, so each token of the short completion counts twice as much. Log: <code>data/ch07-examples-2026-11-29.txt</code>.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch07_examples.py</code> · majority vote and pass@<i>k</i></p>
+  <pre class="listing" data-lang="py" data-src="code/ch07_examples.py#voting">def majority_vote(answers, rng=None):
+    """Parallel test-time scaling, the naive form: the most common extracted answer wins."""
+    votes = Counter(a for a in answers if a is not None)
+    if not votes:
+        return None
+    top = max(votes.values())
+    tied = sorted(a for a, n in votes.items() if n == top)
+    return tied[0] if rng is None else tied[rng.integers(len(tied))]
+
+
+def pass_at_k(n, c, k):
+    """Unbiased pass@k from n samples with c correct (Chen et al., 2021): 1 - C(n-c, k) / C(n, k)."""
+    if n - c &lt; k:
+        return 1.0
+    return 1.0 - math.comb(n - c, k) / math.comb(n, k)</pre>
+  <p>Where the work is. The loss is twenty lines; a reasoning run is a distributed system. Generation dominates the cost, so rollouts come from an inference engine such as vLLM, running on separate GPUs, whose weights must be refreshed after every update; asynchrony makes some data off-policy, and the importance ratio then has to correct for weights that are several steps old. Rewards come from sandboxes and checkers that must keep up with thousands of completions a minute. And the knobs above interact: removing the KL term, raising <i>ε</i><sub>high</sub> and filtering for hard questions all push towards exploration, and runs are watched for entropy collapse or explosion and for length running away.</p>
+</section>
+
+<!-- ============================================================ 7.4 -->
+<section id="s74">
+  <h2><span class="sec">7.4 · book pp. 111–112 · PDF pp. 111–112</span>Looking ahead</h2>
+  <p>The book expects some of these practices to be superseded soon, since no area of AI has moved faster. Two efforts aim to understand what makes reasoning training work. Olmo 3 Think documents a reasoning model’s whole training lifecycle with checkpoints and data at every stage, ending with a training run of nearly four weeks on 220 GPUs for Olmo 3.1 Think 32B. Work on the scaling properties of RL for reasoning is starting to put numbers on the relations between compute, data and performance that practitioners had only sensed.</p>
+  <p>The conclusion returns to the cake. RL has moved from the cherry on top to a load-bearing part of frontier training. Difficulty filtering, format rewards and the rest are the field’s current best understanding, not final answers; the next methods will probably look different and build on these.</p>
+</section>
+
+<!-- ============================================================ since -->
+<section id="since">
+  <h2><span class="sec">Beyond the book · written 2026-11-29</span>Since the book</h2>
+  <p class="src">Post-book developments and external citations below that were not opened locally are summarized from memory, not checked.</p>
+  <p>The PDF is eighteen days old. A web search on 29 November 2026 found no changelog entry on <code>rlhfbook.com</code> touching this chapter after 11 November. The author’s Lecture 5, “The rise of reasoning models”, covers this chapter (<code>rlhfbook.com/teach/course/lec5-chap7/</code>); I did not use its transcript. What follows tests the chapter’s dated sentences. My knowledge of the literature is solid to mid-2026; items after that come from search results I could not read in full and are marked.</p>
+
+  <h3>Answer selection for parallel rollouts</h3>
+  <p>The book says (p. 111) that as of 2026 trained answer selection had not become common in open, documented recipes. For closed systems it was already established in 2025: Google’s Gemini 2.5 Deep Think, OpenAI’s GPT-5 pro and xAI’s Grok 4 Heavy were all described by their makers as running several lines of reasoning in parallel and combining them, without published selection methods. On the open side the published methods are mostly about better voting: DeepConf (Fu et al., 2025) weights or filters rollouts by the model’s own token confidence before voting. Search results show 2026 preprints that train the aggregation step and release it, such as PaCoRe (arXiv 2601.05593) and ParaGator (arXiv 2603.18886); I read only their abstracts. My reading: the book’s sentence still holds for model <i>reports</i>, while the method papers have moved on. The measurement in 7.2.2 shows why it matters: on GSM8K with Qwen3-0.6B a perfect selector would add about 11 points over a 64-sample vote.</p>
+
+  <h3>Thinking budgets</h3>
+  <p>Control over how long a model thinks became a product feature in 2025: Anthropic’s extended thinking takes a token budget (Claude 3.7 Sonnet, February 2025), OpenAI’s API takes a reasoning effort of low, medium or high (from o3-mini, January 2025; gpt-oss reads it from the system prompt, August 2025), Gemini 2.5 takes a thinking budget, and Qwen 3 (April 2025) switched thinking on and off with <code>/think</code> and <code>/no_think</code>. Qwen then moved away from one hybrid model: its July 2025 update shipped separate Instruct and Thinking checkpoints, which suggests the toggle cost quality, though Qwen did not publish a measurement I know of. Two training-free and trained methods are worth knowing: budget forcing in s1 (Muennighoff et al., 2025), which appends “Wait” to extend thinking or forces the end-of-thinking token to cut it, and L1 (Aggarwal and Welleck, 2025), which trains with RL to follow a length given in the prompt; the latter is likely the length-controlled RL the book cites on p. 111.</p>
+
+  <h3>The contamination caveat</h3>
+  <p>Many 2025 RLVR papers trained Qwen 2.5 base models on maths and reported large gains. Two results changed how those gains are read. Shao et al. (2025, “Spurious Rewards”) found that Qwen2.5-Math-7B improves on MATH-500 even with random or deliberately wrong rewards, by about 21 points with random rewards, while Llama and OLMo models do not. Wu et al. (2025, “Reasoning or Memorization?”) found that Qwen 2.5 can complete MATH-500 questions from partial prompts, a sign the benchmark was in its pretraining data, and built a clean synthetic benchmark on which only correct rewards help. Established: RLVR gains on Qwen math benchmarks need a control with random rewards or a clean benchmark before they are believed. The same care applies to this page: GSM8K is old and very likely in Qwen3’s pretraining data, so the measurements here are about how verifiers, filters and votes behave, not about the model’s ability.</p>
+
+  <h3>What RL adds at large k</h3>
+  <p>The chapter says RLVR raises the probability of behaviours that go with correct answers. Yue et al. (2025) asked whether it adds new ones: across maths and code, the RL-trained model wins at pass@1, but the base model catches up and passes it at pass@<i>k</i> for large <i>k</i>, so the RL model’s correct answers were already in the base model’s samples. NVIDIA’s ProRL (Liu et al., 2025) reported that much longer RL runs with KL control and resets do expand what pass@<i>k</i> can reach on some tasks. My reading: both are true in their settings, and the answer depends on how long and how diverse the RL is. The toy of this page cannot settle it either way: there, held-out pass@64 rose slightly (0.991 to 0.999), because the toy policy never collapsed onto one strategy.</p>
+
+  <h3>What the open trainers do now</h3>
+  <p>Several of section 7.3.3’s practices became defaults. To my knowledge TRL’s <code>GRPOTrainer</code> moved during 2025 to no KL term by default (<i>β</i> = 0) and offers DAPO-style token-level loss normalisation, separate clip ranges (<code>epsilon_high</code>) and Dr. GRPO’s unscaled advantages as options; check the current documentation before relying on the defaults. Asynchronous generation with vLLM on separate GPUs is standard in veRL, Open Instruct and PRIME-RL.</p>
+</section>
+
+<!-- ============================================================ summary -->
+<section id="lines">
+  <h2><span class="sec">Recap</span>The chapter in eight lines</h2>
+  <ol>
+    <li>RLVR is the RL loop of RLHF with the reward model replaced by a check: 1 for a correct answer, 0 otherwise.</li>
+    <li>For maths the check extracts a final answer (<code>\boxed{}</code>, <code>####</code>, “The answer is”) and compares it with a reference; for code it runs unit tests, gated or with partial credit.</li>
+    <li>The extractor is part of the reward: on real rollouts a strict format check would have marked a third of the correct answers wrong.</li>
+    <li>Training is a cycle: sample several answers per question, step towards the correct ones, revisit the same questions many times; the gains carry to unseen questions.</li>
+    <li>RL works now because training became stable, tools became open, and base models became strong enough to solve the questions sometimes.</li>
+    <li>RL-trained models think longer and score higher; within one model, a longer answer only signals a harder question.</li>
+    <li>Common practice: filter for questions solved 20–80% of the time, drop the KL term, relax the upper clip, run rollouts asynchronously, add small format, language and length rewards, normalise over the batch.</li>
+    <li>Parallel sampling with a majority vote buys several points; a selector that could find the right answer among the samples would buy more.</li>
+  </ol>
+</section>
+
+<footer class="end">
+  <p>Companion to Chapter 7 of Nathan Lambert, <i>Reinforcement Learning from Human Feedback</i> (web edition of 11 November 2026; print edition Manning, 2026). The text paraphrases the book; table 5 and the goldfish example are summarised from it. Rollout data: <code>RLHF-Book/gsm8k-qwen3-0.6B-rollouts</code> on Hugging Face, analysed by <code>checks/ch07_rollouts.py</code> on 2026-11-29. Toy runs: <code>checks/ch07_toy_rlvr.py</code>. Page data: <code>assets/ch07-data.js</code>, built by <code>checks/ch07_build_data.py</code>.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/ch07-data.js"></script>
+<script src="assets/ch07.js"></script>
+<script src="assets/ch07-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

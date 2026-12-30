@@ -1,0 +1,30 @@
+# Appendix C arithmetic · numpy 2.0.0 · 2026-11-29
+SFT sweep: 4 learning rates x 256 GPUs x 36 h = 36,864 GPU-hours (= 1.50 days of the whole 1,024-GPU cluster)
+DPO: 64 GPUs x 18 h = 1,152 GPU-hours per job (number of jobs not stated)
+Olmo 3.1 continuation: 224 GPUs x 21 days x 24 h = 112,896 GPU-hours (= 4.59 cluster-days; 8.2% of the Olmo 3 cluster total)
+Olmo 3 report: 1,024 H100 x 56 days = 1,376,256 GPU-hours x $2 = $2.753M (report: $2.75M)
+post-training wall clock ~9 of 56 days = 16%; if it had used the whole cluster: 221,184 GPU-hours -> 10x-100x development = 2.2M to 22.1M GPU-hours
+scene benchmark (30 prompts, 14 always solved, 10 never, 6 uncertain), k = 1: closed form sd 3.5824 points, Monte Carlo 3.5803 (200,000 runs), mean score 57.663 (expected 57.667)
+scene benchmark (30 prompts, 14 always solved, 10 never, 6 uncertain), k = 32: closed form sd 0.6333 points, Monte Carlo 0.6327 (200,000 runs), mean score 57.667 (expected 57.667)
+for comparison, 30 prompts all at p = 0.5: 9.129 points (k = 1), 1.614 (k = 32)
+Table 10 statistic, true sd = 1: expected value c4(3) = 0.8862 (Monte Carlo 0.8860); sd of one 3-run sd 0.4633; sd of the 14-model mean 0.1238 (Monte Carlo 0.1239); relative standard error 14.0%
+  IFEval 0.88 vs ZebraLogic 0.56: chance a rerun of the whole table would reverse the order 1.4%
+  ZebraLogic 0.56 vs AIME 24 (Avg@32) 0.54: chance a rerun of the whole table would reverse the order 42.7%
+  GPQA 1.48 vs AlpacaEval 3 1.24: chance a rerun of the whole table would reverse the order 18.5%
+  BigBenchHard 0.39 vs LiveCodeBench (Avg@10) 0.29: chance a rerun of the whole table would reverse the order 7.0%
+  MMLU 0.22 vs PopQA 0.16: chance a rerun of the whole table would reverse the order 5.7%
+  AlpacaEval 3 1.24 vs IFEval 0.88: chance a rerun of the whole table would reverse the order 4.5%
+IFEval                   n=   541 k= 1: table 0.88, bias-corrected 0.993; binomial ceiling 2.150; implied mean p(1-p) 0.0533 = 21.3% of a coin flip per prompt
+ZebraLogic               n=  1000 k= 1: table 0.56, bias-corrected 0.632; binomial ceiling 1.581; implied mean p(1-p) 0.0399 = 16.0% of a coin flip per prompt
+AIME 24 (Avg@32)         n=    30 k=32: table 0.54, bias-corrected 0.609; binomial ceiling 1.614; implied mean p(1-p) 0.0356 = 14.3% of a coin flip per prompt
+HumanEvalPlus            n=   164 k= 1: table 0.46, bias-corrected 0.519; binomial ceiling 3.904; implied mean p(1-p) 0.0044 = 1.8% of a coin flip per prompt
+BigBenchHard             n=  6511 k= 1: table 0.39, bias-corrected 0.440; binomial ceiling 0.620; implied mean p(1-p) 0.1261 = 50.4% of a coin flip per prompt
+MBPPPlus                 n=   378 k= 1: table 0.27, bias-corrected 0.305; binomial ceiling 2.572; implied mean p(1-p) 0.0035 = 1.4% of a coin flip per prompt
+MMLU                     n= 14042 k= 1: table 0.22, bias-corrected 0.248; binomial ceiling 0.422; implied mean p(1-p) 0.0865 = 34.6% of a coin flip per prompt
+PopQA                    n= 14267 k= 1: table 0.16, bias-corrected 0.181; binomial ceiling 0.419; implied mean p(1-p) 0.0465 = 18.6% of a coin flip per prompt
+LiveCodeBench Avg@10 0.29 -> a single run would be 0.29 x sqrt(10) = 0.917 (IFEval 0.88, AlpacaEval 3 1.24)
+AIME 24 Avg@32 0.54 -> a single sample per problem would be 0.54 x sqrt(32) = 3.055
+a 10-20 point drop on MMLU (sd 0.22) is 45 to 91 standard deviations
+a 10-20 point drop on PopQA (sd 0.16) is 62 to 125 standard deviations
+a 10-20 point drop on GPQA (sd 1.48) is 7 to 14 standard deviations
+wrote data/appC-evalnoise.json

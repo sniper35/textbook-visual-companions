@@ -1,0 +1,729 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>Ch 7 · GPU architecture, kernel fusion, and FlashAttention 1–3 · The Ultra-Scale Playbook</title>
+  <meta name="claude:viewport-fit-sides" content="cover">
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+  <link rel="stylesheet" href="../../engine/companion.css">
+  <style>
+    .widget .row label { min-width: 0; }
+    .widget .row label > span { white-space: nowrap; }
+    .widget .row input[type="range"] { width: auto; min-width: 84px; max-width: 148px; flex: 1; }
+    .seg button.on, .btn-row button.on { background: var(--blue); border-color: var(--blue); color: #04222b; font-weight: 600; }
+  </style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>Ultra-Scale</b> · Ch 7</a>
+  <nav aria-label="Sections">
+    <a href="#s1"><span>7.1</span>GPU Architecture</a>
+    <a href="#s2"><span>7.2</span>Kernel Performance</a>
+    <a href="#s3"><span>7.3</span>Fused Kernels</a>
+    <a href="#s4"><span>7.4</span>FlashAttention 1–3</a>
+    <a href="#since">Since the book</a>
+    <a href="#recap">Recap</a>
+    <a href="#selfchecks">Self-checks</a>
+  </nav>
+</div></div>
+
+<main id="top">
+  <header class="hero">
+    <p class="eyebrow">Tazi et al. · The Ultra-Scale Playbook (Hugging Face, 2025) · Ch 7 · tiles 41–50</p>
+    <h1>GPU architecture, kernel fusion, and FlashAttention 1–3</h1>
+    <p class="lede">Distributed training across thousands of GPUs still runs at the speed of the kernels executing inside each chip. Because NVIDIA H100 Tensor Cores compute 989 TFLOP/s in BF16 behind a 3.35 TB/s HBM3 pipe, every naive kernel stalls on memory bandwidth. Understanding SMs, warps, coalescing, shared-memory tiling, kernel fusion, and FlashAttention 1–3 turns memory-bound operations back into Tensor Core throughput.</p>
+    <p class="thesis">
+      <i>I</i><sub>ridge</sub> =
+      <span class="fr"><span><span class="c-n">989 TFLOP/s</span></span><span><span class="c-bad">3.35 TB/s</span></span></span>
+      = <span class="c-a">295.2 FLOP/B</span>, &nbsp;
+      HBM I/O: <span class="c-bad">Θ(<i>N</i><sup>2</sup> + <i>Nd</i>)</span>
+      →
+      <span class="c-t">Θ(<i>N</i><sup>2</sup><i>d</i><sup>2</sup> / <i>M</i>)</span>
+      <small>On-chip SRAM delivers ~10× the bandwidth of HBM3; coalescing, tiling, fusion, and FlashAttention (for SM SRAM <i>M</i> = Ω(<i>d</i>)) keep intermediates in SRAM and registers instead of bouncing through slow global memory.</small>
+    </p>
+    <p>Colour key kept across every scene and widget: <span class="c-q">queries <i>Q</i>, weights, and forward compute are blue</span>, <span class="c-h">keys and values (<i>K</i>, <i>V</i>) and matrix <i>B</i> tiles are orange</span>, <span class="c-u">per-thread registers, softmax sums <i>l</i>, and SFU operations are purple</span>, <span class="c-t">on-chip SM SRAM, activations, and fused tensors are teal</span>, <span class="c-r">HBM loads, TMA copies, and FA-1 intermediate traffic are gold</span>, <span class="c-n">coalesced bursts, fused kernels, FA-2 savings, and overlapped pipelines are green</span>, <span class="c-bad">HBM3 bottlenecks, uncoalesced waste, and exposed stalls are red</span>, and <span class="c-a">ridge points, active tiles, and rescaling factors are yellow</span>.</p>
+    <ol class="roadmap">
+      <li><a href="#s1"><span class="n">7.1</span><span>A primer on GPU compute and memory hierarchy: SMs, warps, registers, SRAM, L2, and HBM3<small>Tiles 41–43 · Scenes 1–2</small></span></a></li>
+      <li><a href="#s2"><span class="n">7.2</span><span>Improving kernel performance: <code>torch.compile</code>, Triton, coalescing, tiling, coarsening, and divergence<small>Tiles 43–48 · Scenes 3–5 · Explore 1 · Listing 1</small></span></a></li>
+      <li><a href="#s3"><span class="n">7.3</span><span>Fused kernels: eliminating redundant HBM round-trips for pointwise chains<small>Tiles 48–49 · Scene 6 · Listing 2</small></span></a></li>
+      <li><a href="#s4"><span class="n">7.4</span><span>FlashAttention 1, 2, and 3: SRAM tiling, online softmax, outer-Q loop swap, and Hopper async pipelines<small>Tiles 49–50 · Scenes 7–9 · Explore 2 · Listing 3</small></span></a></li>
+      <li><a href="#selfchecks"><span class="n">SC</span><span>Three companion self-checks with folded worked answers<small>Playbook has no printed exercises</small></span></a></li>
+    </ol>
+  </header>
+
+  <section id="s1">
+    <h2><span class="sec">7.1 · tiles 41–43</span>A primer on GPU compute and memory hierarchy</h2>
+    <p>Chapters 1 through 6 treated each GPU as an abstract compute box whose communication could overlap cleanly with matrix multiplications. As tile 41 warns, reality is sharper: common collective primitives such as NCCL <code>send</code> and <code>recv</code> consume the very same Streaming Multiprocessors (SMs) used for compute, creating hidden contention unless we understand how work is scheduled inside a single GPU.</p>
+    <p>An NVIDIA H100 SXM5 GPU is organized hierarchically on both the compute side and the memory side (tile 42). On the compute side, the die contains <strong>132 SMs</strong>, each divided into 4 sub-partitions. Each SM carries 128 FP32 CUDA cores (16,896 total) alongside 4 fourth-generation Tensor Cores (528 total, delivering 989 TFLOP/s of dense BF16 compute and 1,979 TFLOP/s of dense FP8 compute, versus 67 TFLOP/s on FP32 CUDA cores). On the memory side, capacity grows outward while bandwidth collapses by more than an order of magnitude: per-thread <strong>registers</strong> (256 KB per SM, 65,536 32-bit registers) sit closest to the ALUs, followed by per-SM configurable <strong>Shared Memory / L1 SRAM</strong> (up to 228 KB per SM, ~33 TB/s aggregate on H100), a chip-wide <strong>50 MB L2 cache</strong>, and finally <strong>80 GB of off-chip HBM3 Global Memory</strong> at 3.35 TB/s (drawn as ~3 TB/s on tile 42).</p>
+
+    <figure id="s-gpu-hier" class="wide">
+      <figcaption><b>Scene 1</b>NVIDIA H100 SXM5 compute die (132 SMs, 4 sub-partitions each) beside the 4-tier memory pyramid and 295.2 FLOP/B BF16 ridge point</figcaption>
+    </figure>
+
+    <div class="tablewrap mid">
+      <table class="data">
+        <thead>
+          <tr>
+            <th>Memory / Compute Tier (H100 SXM5)</th>
+            <th>Scope</th>
+            <th>Capacity</th>
+            <th>Bandwidth / Peak</th>
+            <th>Relative to HBM3</th>
+            <th>Role in LLM Kernels</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td>Register File</td><td>Per thread (SM)</td><td>256 KiB / SM (33.00 MiB / 34.60 MB)</td><td>~536 TB/s (needed at 67 TFLOP/s)</td><td>~160× BW</td><td>Thread accumulators, coarsened tiles</td></tr>
+          <tr><td>Shared Memory / L1 SRAM</td><td>Per block (SM)</td><td>228 KiB / SM (29.39 MiB / 30.82 MB)</td><td>~33 TB/s</td><td>~9.9× BW</td><td>GEMM tiles, FlashAttention <i>S</i><sub><i>ij</i></sub>, <i>P</i><sub><i>ij</i></sub></td></tr>
+          <tr><td>L2 Cache</td><td>All 132 SMs</td><td>50 MB</td><td>~12 TB/s</td><td>~3.6× BW</td><td>Cross-block reuse, persistent caches</td></tr>
+          <tr><td>HBM3 Global Memory</td><td>Full GPU</td><td>80 GB</td><td>3.35 TB/s</td><td>1.0× BW</td><td>Weights, KV cache, activations</td></tr>
+          <tr><td>BF16 Tensor Cores (dense)</td><td>528 units (4/SM)</td><td>132 SMs</td><td>989 TFLOP/s</td><td>295.2 FLOP/B ridge</td><td>Linear layers, QK<sup>T</sup>, PV GEMMs</td></tr>
+          <tr><td>FP8 Tensor Cores (dense)</td><td>528 units (4/SM)</td><td>132 SMs</td><td>1,979 TFLOP/s</td><td>590.7 FLOP/B ridge</td><td>FA-3 FP8, FP8 Transformer GEMMs</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="src">Hardware specifications and ridge ratios verified in <code>checks/ch07_checks.py</code> (Check 1). The playbook prints 132 SMs, 128 cores per SM, 50 MB of L2, 80 GB, and ~3 TB/s for global memory. The register figure is derived: an FP32 fused multiply-add reads three 4-byte operands and writes one, so 67 TFLOP/s (33.5 trillion of them per second) needs 536 TB/s. The other H100 numbers, including the rounded SRAM (~33 TB/s) and L2 (~12 TB/s) bandwidths, are from memory, not checked. Local code runs on an Apple M3 Max arm64 CPU.</p>
+
+    <h3>Threads, warps, blocks, grids, and latency hiding</h3>
+    <p>A GPU function is a <strong>kernel</strong>, written in CUDA or Triton and compiled to Parallel Thread Execution (PTX) assembly. Host code running on the CPU allocates device memory (<code>cudaMalloc</code>), copies inputs over PCIe/NVLink (<code>cudaMemcpy</code>), and launches a <strong>grid</strong> of <strong>thread blocks</strong> (for example, <code>threadsPerBlock = 256</code> and <code>blocksPerGrid = (n + 255) / 256</code> for vector addition on tile 42). Each block is assigned to a single SM, where threads share that SM’s SRAM and synchronize via <code>__syncthreads()</code>.</p>
+    <p>Inside an SM, threads execute in lockstep groups of 32 called <strong>warps</strong>. Because every resident warp owns its own dedicated slice of the SM’s 256 KB register file, the warp scheduler can switch between ready warps in a single cycle with zero save/restore overhead. High <strong>occupancy</strong> (keeping multiple warps resident per sub-partition) hides the latency of HBM3 loads (hundreds of cycles; we draw 400) behind useful math from other warps. Conversely, if a kernel claims too many registers per thread or too much shared memory per block, fewer warps fit on each SM and memory stalls become directly exposed.</p>
+
+    <div class="note book">
+      <span class="tag">Source note · tiles 42–43 (p-42.png, p-43.png)</span>
+      <p>Three minor slips appear in the vector-addition primer on tiles 42–43: the host function signature declares lowercase <code>int n</code> and <code>float *h_c</code> (<code>void vecAdd(float* h_A, float *h_B, float *h_c, int n)</code>) and computes <code>size = n * sizeof(float)</code>, while the launch references uppercase <code>N</code> (<code>blocksPerGrid = (N + threadsPerBlock - 1) / threadsPerBlock</code> and <code>VecAdd&lt;&lt;&lt;...&gt;&gt;&gt;(..., N)</code>) and the copy comment references uppercase <code>h_C</code>. On tile 43, the sizing paragraph also prints “threads in the wraps” instead of “warps”.</p>
+    </div>
+
+    <figure id="s-warp-sched" class="wide">
+      <figcaption><b>Scene 2</b>SM warp scheduling: four resident warps hide ~400-cycle HBM loads completely, whereas low occupancy exposes long idle stalls</figcaption>
+    </figure>
+  </section>
+
+  <section id="s2">
+    <h2><span class="sec">7.2 · tiles 43–48</span>Improving kernel performance: <code>torch.compile</code>, Triton, and CUDA</h2>
+    <p>Tile 45 summarizes the practical four-rung kernel ladder: (1) <strong>eager PyTorch</strong> is easy to write yet slow on unfused ops; (2) <strong><code>@torch.compile</code></strong> (TorchDynamo graph capture plus TorchInductor code generation) stays one decorator away from PyTorch while generating fast Triton kernels; (3) <strong>handwritten Triton</strong> trades more code for block-level control over loads, masks, and reductions (you can inspect Inductor’s generated Triton via <code>TORCH_LOGS="output_code"</code>, tile 44); and (4) <strong>CUDA / PTX</strong> exposes shared memory, warp shuffles, Tensor Core MMA, and asynchronous copies for maximum speed at the steepest engineering cost.</p>
+    <p>On the playbook’s Exponential Linear Unit example, <code>ELU(x) = e<sup>x</sup> − 1</code> for <code>x &lt; 0</code> and <code>x</code> for <code>x ≥ 0</code> (tiles 43–44), eager PyTorch stays between about <strong>495 and 575 GB/s</strong> on H100 across input widths <i>N</i> = 1,000 to 16,000. Eager mode runs five kernels (compare, <code>exp</code>, subtract 1, multiply by <i>α</i>, <code>where</code>), and counting their FP32 and one-byte mask traffic gives 42 bytes per element against 8 for the fused kernel, a 5.25× ratio close to the measured 5.1× at <i>N</i> = 16,000. At small <i>N</i> = 1,000 (tile 44), <code>@torch.compile</code> starts near <strong>1,270 GB/s</strong> while the standalone Triton kernel reaches roughly <strong>1,910 GB/s</strong> (the playbook calls this likely just an artifact of <code>torch.compile</code>’s compilation time); both climb past ~2,600 GB/s near <i>N</i> = 4,000 and approach ~<strong>2,930 GB/s</strong> near <i>N</i> = 16,000 as HBM3 saturates.</p>
+
+    <h3>Memory coalescing: packing a 32-thread warp into few 32-byte sectors</h3>
+    <p>Because GPU global memory is built from DRAM, every access reads a contiguous <strong>burst</strong> rather than one float. On current NVIDIA GPUs a cache line is 128 bytes, but the unit the hardware fetches is a <strong>32-byte sector</strong>, a quarter of a line holding 8 FP32 floats (CUDA C++ Best Practices Guide, “Coalesced Access to Global Memory”). When all 32 threads in a warp read consecutive floats, hardware coalesces the 32 requests into 4 sectors, exactly one line, with nothing wasted. If consecutive lanes instead stride by <i>K</i> ≥ 8 floats across rows of a row-major matrix, every lane needs its own sector: 32 sectors (1,024 bytes) for 128 useful bytes, so 28 of the 32 sectors, <strong>87.5%</strong>, are excess.</p>
+    <p>In the playbook’s naive 2D CUDA matrix multiplication (tile 45), binding <code>x = blockIdx.x * blockDim.x + threadIdx.x</code> puts consecutive warp lanes on different rows of <i>A</i> and <i>C</i>. Profiling with NVIDIA Nsight Compute (<code>ncu</code>, tile 45) shows only <strong>24.85 GB/s</strong> memory throughput and <strong>60,144,222,208 excessive sectors</strong> out of 70,883,737,600 total (84.85%, matching the playbook’s 85% warning). The sector rule reproduces both counts exactly for <i>M</i> = <i>N</i> = <i>K</i> = 4,096, a size the playbook does not print: per warp and per step of <i>i</i>, <i>A</i> costs 32 sectors where 4 would do and <i>B</i> costs 1 broadcast sector, so the excess is 28 of 33, and the final strided stores to <i>C</i> add 4,096<sup>2</sup> sectors (Check 2). Remapping to a 1D block (<code>x = blockIdx.x * B + threadIdx.x / B</code>, <code>y = blockIdx.y * B + threadIdx.x % B</code>, tile 46) lets warp lanes share one broadcast element of <i>A</i> while reading contiguous columns of <i>B</i> and writing contiguous columns of <i>C</i>. In the playbook’s <code>ncu</code> run, throughput jumps <strong>9.44× to 234.57 GB/s</strong> and kernel runtime drops by roughly 10×.</p>
+
+    <figure id="s-coalescing" class="wide">
+      <figcaption><b>Scene 3</b>Memory coalescing in row-major CUDA matmul: remapping warp lanes from column walk to row walk lifts throughput 9.44× (24.85 → 234.57 GB/s)</figcaption>
+    </figure>
+
+    <h3>Shared-memory tiling and thread coarsening</h3>
+    <p>Coalescing removes the wasted sectors, yet every 2-FLOP multiply-accumulate of an untiled FP32 matmul still loads two 4-byte floats from global memory. If no cache caught any of those loads, arithmetic intensity would be stuck at <code>2 / 8 = 0.25 FLOP/B</code> (80× below H100’s FP32 ridge of 20.0 FLOP/B and 1,181× below its BF16 ridge of 295.2 FLOP/B). <strong>Shared-memory tiling</strong> (tiles 46–47) breaks <i>A</i> and <i>B</i> into square <i>B</i> × <i>B</i> (or rectangular <i>B</i><sub><i>M</i></sub> × <i>B</i><sub><i>K</i></sub>, <i>B</i><sub><i>K</i></sub> × <i>B</i><sub><i>N</i></sub>) tiles, cooperatively loads one tile pair into SM <code>__shared__</code> SRAM, calls <code>__syncthreads()</code>, and reuses every loaded float across <i>B</i> threads before advancing along <i>K</i>:</p>
+    <p class="eq">FLOPs per <i>B</i> × <i>B</i> tile = 2<i>B</i><sup>3</sup>, &nbsp;&nbsp; HBM bytes loaded = 2<i>B</i><sup>2</sup> · <i>b</i></p>
+    <p class="eq"><i>I</i><sub>tiled</sub>(<i>B</i>) = <span class="fr"><span>2<i>B</i><sup>3</sup></span><span>2<i>B</i><sup>2</sup> · <i>b</i></span></span> = <span class="fr"><span><i>B</i></span><span><i>b</i></span></span> FLOP/B &nbsp; (<i>B</i>/4 in FP32, <i>B</i>/2 in BF16)</p>
+    <p>In the playbook’s <code>ncu</code> progression (tile 47), shared-memory tiling raises throughput to ~<strong>410 GB/s</strong>, cuts runtime another ~43%, and reaches ~<strong>6.6 TFLOP/s</strong> in FP32. These numbers also show how far the 0.25 FLOP/B bound is from what ran: 6.6 TFLOP/s over 410 GB/s is 16.1 FLOP/B, and the untiled coalesced kernel, 1/0.57 times slower at 234.57 GB/s, works out at the same 16.0 FLOP/B (its L1 hit rate on tile 46 is 94.98%). The caches already gave the untiled kernel that reuse. In this run tiling moved about the same number of HBM bytes faster; it did not cut them. The <code>ncu</code> warp-stall histogram on tile 47 (0 to 10 cycles/warp axis) then exposes a new bottleneck: <code>Stall MIO Throttle</code> (~9.2 cycles/warp) is the largest bar. The playbook attributes it to shared-memory loads, of which every 1×1 thread issues two per FMA. <strong>Thread coarsening</strong> merges multiple output elements into a <i>T</i><sub><i>M</i></sub> × <i>T</i><sub><i>N</i></sub> register tile per thread, cutting shared-memory loads per FMA from 2.0 down to (<i>T</i><sub><i>M</i></sub> + <i>T</i><sub><i>N</i></sub>)/(<i>T</i><sub><i>M</i></sub> <i>T</i><sub><i>N</i></sub>): 0.50 loads/FMA at 4×4 (a 4× cut) and 0.25 at 8×8 (an 8× cut). This counts loads; the playbook gives no stall or speed measurement after coarsening.</p>
+
+    <div class="note book">
+      <span class="tag">Source note · tile 47 (p-47.png)</span>
+      <p>Tile 47 prints the tiled kernel’s <code>ncu</code> memory throughput as “410 Gb / s” (lowercase <code>b</code>, gigabits per second). Comparing with the <code>ncu</code> screenshots on tiles 45 and 46 whose unit is <code>Gbyte/s</code> (24.85 GB/s naive and 234.57 GB/s coalesced), the intended unit is <strong>410 GB/s</strong> (gigabytes per second).</p>
+    </div>
+
+    <figure id="s-tiling-coarsen" class="wide">
+      <figcaption><b>Scene 4</b>Shared-memory tiling raises the no-cache arithmetic intensity as <i>O</i>(<i>B</i>); thread coarsening cuts shared-memory loads per FMA with <i>T</i><sub><i>M</i></sub> × <i>T</i><sub><i>N</i></sub> register reuse</figcaption>
+    </figure>
+
+    <h3>Minimizing warp control divergence</h3>
+    <p>Because a warp executes one shared instruction stream across 32 lanes (SIMT lockstep, tile 48), any conditional branch whose condition splits threads inside the same warp forces hardware to serialize each taken path while masking off inactive lanes. When a warp splits across <i>k</i> distinct branches, throughput on the divergent region drops to <strong>1/<i>k</i></strong> (50% for a 2-way <code>if/else</code>, 25% for a 4-way switch). Writing branchless predication (such as <code>tl.where</code> in the Triton ELU kernel on tile 44) or structuring tiles so entire warps take the same branch (such as skipping full upper-triangle blocks in causal FlashAttention) restores 100% lane utilization.</p>
+
+    <figure id="s-divergence" class="wide">
+      <figcaption><b>Scene 5</b>SIMT control divergence: <i>k</i>-way intra-warp branching serializes into <i>k</i> masked passes (1/<i>k</i> throughput), fixed by branchless predication</figcaption>
+    </figure>
+
+    <figure id="w-roofline-lab" class="widget wide">
+      <figcaption><b>Explore 1</b>GPU Kernel Roofline, Tiling, Coalescing, and Fusion Lab (H100 SXM5 vs A100 80GB)</figcaption>
+    </figure>
+
+    <h3>Implementation example: compiled C cache-line coalescing and fusion microbenchmark</h3>
+    <p>Because no CUDA GPU is attached to this local Apple M3 Max (arm64) workstation, we compile and execute a real C benchmark (<code>clang -O3</code>) showing the CPU version of the same waste on Apple Silicon’s 128-byte cache lines, alongside a 4-pass unfused versus 1-pass fused pointwise chain over 33.55 MB FP32 tensors (larger than M3 Max’s L2 cache). Across 9 trials in <code>checks/ch07_checks.py</code> (Check 3), both loops walk the same 268 MB buffer, so both touch the same 2,097,152 cache lines. Stride-1 sums all 67.1 million floats in a median 3.79 ms (IQR 0.10 ms); stride-32 sums only one float per line, 1/32 of them, and still takes 6.71 ms (IQR 0.14 ms). Useful single-core bandwidth falls from 70.8 to 1.25 GB/s, <strong>57×</strong> less (49× in a second run). A CPU core pays for whole lines, up to 32× for one float per line; a CUDA warp pays for 32-byte sectors, so its worst case is 8×. (We did not isolate why the stride-32 walk is slower in absolute time as well.)</p>
+    <p class="listing-cap"><b>Listing 1</b><code>books/ultra-scale-playbook/code/ch07_examples.py</code> (region <code>coalescing_c_bench</code>)</p>
+    <pre class="listing" data-lang="py" data-src="code/ch07_examples.py#coalescing_c_bench">C_BENCH_SOURCE = r"""
+#include &lt;math.h&gt;
+#include &lt;stdint.h&gt;
+#include &lt;stdio.h&gt;
+#include &lt;stdlib.h&gt;
+#include &lt;time.h&gt;
+
+static double now_sec(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &amp;ts);
+    return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
+}
+
+static int cmp_double(const void *a, const void *b) {
+    double da = *(const double *)a, db = *(const double *)b;
+    return (da &gt; db) - (da &lt; db);
+}
+
+int main(void) {
+    /* Part 1: walk the same 268 MB buffer reading every float, or 1 float per 128-byte line */
+    const size_t n_lines = 1u &lt;&lt; 21;  /* 2,097,152 cache lines, touched by both walks */
+    const size_t stride = 32;         /* 32 * 4B = 128B cache-line stride */
+    const size_t buf_len = n_lines * stride;
+    float *buf = (float *)malloc(buf_len * sizeof(float));
+    if (!buf) return 1;
+    for (size_t i = 0; i &lt; buf_len; i++) buf[i] = (float)((i % 97) * 0.01f);
+
+    const int trials = 9;
+    double t_s1[9], t_s32[9];
+    volatile float sink = 0.0f;
+
+    for (int t = 0; t &lt; trials; t++) {
+        /* let clang vectorize the sum: otherwise the serial adds, not memory, set the time */
+        #pragma clang fp reassociate(on)
+        double a = now_sec();
+        float acc = 0.0f;
+        for (size_t i = 0; i &lt; buf_len; i++) acc += buf[i];
+        double b = now_sec();
+        sink += acc;
+        t_s1[t] = b - a;
+    }
+    for (int t = 0; t &lt; trials; t++) {
+        #pragma clang fp reassociate(on)
+        double a = now_sec();
+        float acc = 0.0f;
+        for (size_t i = 0; i &lt; buf_len; i += stride) acc += buf[i];
+        double b = now_sec();
+        sink += acc;
+        t_s32[t] = b - a;
+    }
+    free(buf);
+
+    /* Part 2: Unfused 4-pass vs Fused 1-pass RMSNorm + Squared-ReLU Gate + Residual (clang -O3) */
+    const size_t rows = 2048, cols = 4096;
+    const size_t n = rows * cols; /* 8,388,608 floats (~33.55 MB per tensor, exceeds L2 cache) */
+    float *x = (float *)malloc(n * sizeof(float));
+    float *gate = (float *)malloc(n * sizeof(float));
+    float *up = (float *)malloc(n * sizeof(float));
+    float *w = (float *)malloc(cols * sizeof(float));
+    float *tmp_norm = (float *)malloc(n * sizeof(float));
+    float *tmp_act = (float *)malloc(n * sizeof(float));
+    float *tmp_mul = (float *)malloc(n * sizeof(float));
+    float *out_u = (float *)malloc(n * sizeof(float));
+    float *out_f = (float *)malloc(n * sizeof(float));
+    if (!x || !gate || !up || !w || !tmp_norm || !tmp_act || !tmp_mul || !out_u || !out_f) return 2;
+
+    for (size_t c = 0; c &lt; cols; c++) w[c] = 1.0f + 0.0001f * (float)(c % 17);
+    for (size_t i = 0; i &lt; n; i++) {
+        x[i] = 0.01f * (float)((int)(i % 53) - 26);
+        gate[i] = 0.02f * (float)((int)(i % 41) - 20);
+        up[i] = 0.015f * (float)((int)(i % 37) - 18);
+    }
+
+    double t_unfused[9], t_fused[9];
+    const float eps = 1e-6f;
+    for (int t = 0; t &lt; trials; t++) {
+        double a = now_sec();
+        /* Pass 1: RMSNorm -&gt; tmp_norm (writes 33.55 MB) */
+        for (size_t r = 0; r &lt; rows; r++) {
+            float ss = 0.0f;
+            const float *xr = x + r * cols;
+            float *nr = tmp_norm + r * cols;
+            for (size_t c = 0; c &lt; cols; c++) ss += xr[c] * xr[c];
+            float inv = 1.0f / sqrtf(ss / (float)cols + eps);
+            for (size_t c = 0; c &lt; cols; c++) nr[c] = xr[c] * inv * w[c];
+        }
+        /* Pass 2: ReLU(gate)^2 -&gt; tmp_act (reads 33.55 MB, writes 33.55 MB) */
+        for (size_t i = 0; i &lt; n; i++) {
+            float g = gate[i] &gt; 0.0f ? gate[i] : 0.0f;
+            tmp_act[i] = g * g;
+        }
+        /* Pass 3: tmp_act * up -&gt; tmp_mul (reads 67.11 MB, writes 33.55 MB) */
+        for (size_t i = 0; i &lt; n; i++) tmp_mul[i] = tmp_act[i] * up[i];
+        /* Pass 4: tmp_norm + tmp_mul -&gt; out_u (reads 67.11 MB, writes 33.55 MB) */
+        for (size_t i = 0; i &lt; n; i++) out_u[i] = tmp_norm[i] + tmp_mul[i];
+        double b = now_sec();
+        t_unfused[t] = b - a;
+        sink += out_u[t];
+    }
+
+    for (int t = 0; t &lt; trials; t++) {
+        double a = now_sec();
+        /* Single fused row pass: computes RMS then fuses norm + ReLU^2 + mul + add in registers */
+        for (size_t r = 0; r &lt; rows; r++) {
+            const float *xr = x + r * cols;
+            const float *gr = gate + r * cols;
+            const float *ur = up + r * cols;
+            float *orow = out_f + r * cols;
+            float ss = 0.0f;
+            for (size_t c = 0; c &lt; cols; c++) ss += xr[c] * xr[c];
+            float inv = 1.0f / sqrtf(ss / (float)cols + eps);
+            for (size_t c = 0; c &lt; cols; c++) {
+                float g = gr[c] &gt; 0.0f ? gr[c] : 0.0f;
+                orow[c] = xr[c] * inv * w[c] + (g * g) * ur[c];
+            }
+        }
+        double b = now_sec();
+        t_fused[t] = b - a;
+        sink += out_f[t];
+    }
+
+    float max_diff = 0.0f;
+    for (size_t i = 0; i &lt; n; i++) {
+        float d = fabsf(out_u[i] - out_f[i]);
+        if (d &gt; max_diff) max_diff = d;
+    }
+
+    qsort(t_s1, trials, sizeof(double), cmp_double);
+    qsort(t_s32, trials, sizeof(double), cmp_double);
+    qsort(t_unfused, trials, sizeof(double), cmp_double);
+    qsort(t_fused, trials, sizeof(double), cmp_double);
+
+    double gbps1 = (double)buf_len * 4.0 / t_s1[4] / 1e9;
+    double gbps32 = (double)n_lines * 4.0 / t_s32[4] / 1e9;
+    printf("STRIDE1_MS=%.4f STRIDE1_IQR=%.4f STRIDE1_GBPS=%.2f\n",
+           t_s1[4] * 1e3, (t_s1[6] - t_s1[2]) * 1e3, gbps1);
+    printf("STRIDE32_MS=%.4f STRIDE32_IQR=%.4f STRIDE32_GBPS=%.2f USEFUL_RATIO=%.1f\n",
+           t_s32[4] * 1e3, (t_s32[6] - t_s32[2]) * 1e3, gbps32, gbps1 / gbps32);
+    printf("UNFUSED_MS=%.4f UNFUSED_IQR=%.4f\n",
+           t_unfused[4] * 1e3, (t_unfused[6] - t_unfused[2]) * 1e3);
+    printf("FUSED_MS=%.4f FUSED_IQR=%.4f FUSION_SPEEDUP=%.2f FUSION_MAX_DIFF=%.2e\n",
+           t_fused[4] * 1e3, (t_fused[6] - t_fused[2]) * 1e3,
+           t_unfused[4] / t_fused[4], max_diff);
+    if (sink == 1e30f) printf("sink=%f\n", sink);
+
+    free(x); free(gate); free(up); free(w);
+    free(tmp_norm); free(tmp_act); free(tmp_mul); free(out_u); free(out_f);
+    return 0;
+}
+"""
+
+
+def run_c_microbenchmarks() -&gt; dict:
+    """Compile and execute C_BENCH_SOURCE with clang -O3 on Apple M3 Max arm64."""
+    cc = shutil.which("clang") or shutil.which("cc")
+    if cc is None:
+        raise RuntimeError("clang not found in PATH")
+    with tempfile.TemporaryDirectory() as td:
+        src = os.path.join(td, "bench.c")
+        exe = os.path.join(td, "bench")
+        with open(src, "w", encoding="utf-8") as f:
+            f.write(C_BENCH_SOURCE)
+        subprocess.run([cc, "-O3", "-lm", src, "-o", exe], check=True)
+        proc = subprocess.run([exe], check=True, capture_output=True, text=True)
+    parsed = {}
+    for line in proc.stdout.strip().splitlines():
+        for tok in line.split():
+            if "=" in tok:
+                k, v = tok.split("=", 1)
+                parsed[k] = float(v)
+    return parsed</pre>
+    <p class="src">Compiled with Apple clang 21.0.0 (<code>-O3</code>) and verified on Apple M3 Max arm64 CPU in <code>data/ch07-examples-2026-12-20.txt</code> and <code>data/ch07-checks-2026-12-20.txt</code>. Hardware GPU profiles (24.85 → 234.57 → 410 GB/s) are quoted from playbook tiles 45–47.</p>
+  </section>
+
+  <section id="s3">
+    <h2><span class="sec">7.3 · tiles 48–49</span>Fused kernels: eliminating HBM round-trips</h2>
+    <p>Every Transformer block mixes high-intensity linear projections (GEMMs) with low-intensity pointwise chains: RMSNorm or LayerNorm, bias addition, GeLU or SwiGLU gating, dropout, residual additions, and softmax. In eager PyTorch, each operation launches a separate GPU kernel, reading its inputs from HBM3, executing a few floating-point instructions, and writing an intermediate tensor back out to HBM3 only for the next kernel to read it right back in (Horace He’s memory-vs-compute diagram, tile 48).</p>
+    <p>Consider a concrete BF16 pointwise chain fusing RMSNorm, SwiGLU gating, and residual addition: <code>out = RMSNorm(x) + SiLU(gate) * up</code> over <i>N</i> elements. An unfused 4-kernel execution reads <i>x</i> twice for two-pass RMSNorm and writes <code>x_norm</code> (3<i>N</i>), reads <code>gate</code> and writes <code>silu</code> (2<i>N</i>), reads <code>silu</code> and <code>up</code> and writes <code>swiglu</code> (3<i>N</i>), and reads <code>x_norm</code> and <code>swiglu</code> and writes <code>out</code> (3<i>N</i>): <strong>11<i>N</i> elements (22<i>N</i> BF16 bytes)</strong> moved across HBM3. A single fused kernel loads <code>x</code>, <code>gate</code>, and <code>up</code> once into registers/SRAM, computes the entire chain in place, and writes <code>out</code> once: <strong>4<i>N</i> elements (8<i>N</i> BF16 bytes)</strong>, cutting HBM traffic by an exact <strong>2.75×</strong> and removing three kernel launches.</p>
+
+    <figure id="s-fusion" class="wide">
+      <figcaption><b>Scene 6</b>Unfused 4-kernel chain (11<i>N</i> HBM transfers) versus single fused kernel (4<i>N</i> transfers, 2.75× traffic cut) with H100 ELU and local M3 Max timings</figcaption>
+    </figure>
+
+    <h3>Implementation example: RMSNorm + SwiGLU HBM accounting and parity</h3>
+    <p>The PyTorch region below verifies exact FP64 numerical parity (max difference <strong>1.78 × 10<sup>−15</sup></strong>) between the unfused multi-pass chain and the fused single-pass expression while accounting for the exact 11<i>N</i> → 4<i>N</i> (2.75×) HBM traffic reduction. On our local Apple M3 Max C benchmark over 2,048 × 4,096 FP32 tensors (33.55 MB/tensor, exceeding L2, using branchless squared-ReLU gating so scalar CPU <code>expf</code> does not hide DRAM savings; 10<i>N</i> DRAM elements when the two-pass row RMSNorm fits in L1 cache, versus 11<i>N</i> across separate GPU kernels), fusing 4 passes into 1 cuts median latency from <strong>8.37 ms</strong> (IQR 0.46 ms) to <strong>6.51 ms</strong> (IQR 0.11 ms), a measured <strong>1.29×</strong> CPU speedup (max diff 1.19 × 10<sup>−7</sup>). The playbook’s H100 ELU chart (tile 44) shows a much larger gain, about 5.1× at <i>N</i> = 16,000, close to the 5.25× traffic ratio counted in Section 7.2.</p>
+    <p class="listing-cap"><b>Listing 2</b><code>books/ultra-scale-playbook/code/ch07_examples.py</code> (region <code>fused_rmsnorm_swiglu</code>)</p>
+    <pre class="listing" data-lang="py" data-src="code/ch07_examples.py#fused_rmsnorm_swiglu">def rmsnorm_swiglu_unfused(
+    x: torch.Tensor,
+    w_norm: torch.Tensor,
+    gate: torch.Tensor,
+    up: torch.Tensor,
+    eps: float = 1e-6,
+) -&gt; Tuple[torch.Tensor, int]:
+    """Unfused pointwise chain: RMSNorm + SiLU(gate) * up + residual add.
+
+    Each intermediate tensor materializes a full read/write round-trip to global memory (HBM).
+    Returns (output, analytical_hbm_elements_moved).
+    """
+    n_elems = x.numel()
+    # Kernel 1: x^2 -&gt; mean -&gt; rsqrt (reads x, writes rsqrt) + Kernel 2: x * rsqrt * w_norm
+    rms = torch.rsqrt(x.pow(2).mean(dim=-1, keepdim=True) + eps)
+    x_norm = x * rms * w_norm
+    # Kernel 3: sigmoid(gate) -&gt; writes sig; Kernel 4: gate * sig -&gt; writes silu
+    silu = gate * torch.sigmoid(gate)
+    # Kernel 5: silu * up -&gt; writes swiglu
+    swiglu = silu * up
+    # Kernel 6: x_norm + swiglu -&gt; writes out
+    out = x_norm + swiglu
+    # Element traffic (ignoring tiny row-wise scalar rms &amp; 1D w_norm):
+    # (1) read x, write x_norm (2N); (2) read gate, write silu (2N);
+    # (3) read silu, read up, write swiglu (3N); (4) read x_norm, read swiglu, write out (3N)
+    # Plus extra read of x for variance pass in 2-pass unfused RMSNorm: +1N -&gt; 11N total
+    hbm_elems = 11 * n_elems
+    return out, hbm_elems
+
+
+def rmsnorm_swiglu_fused_ref(
+    x: torch.Tensor,
+    w_norm: torch.Tensor,
+    gate: torch.Tensor,
+    up: torch.Tensor,
+    eps: float = 1e-6,
+) -&gt; Tuple[torch.Tensor, int]:
+    """Fused single-pass model: reads (x, gate, up) once, writes final output once (4N elements)."""
+    rms = torch.rsqrt(x.pow(2).mean(dim=-1, keepdim=True) + eps)
+    out = (x * rms * w_norm) + (F.silu(gate) * up)
+    # Fused kernel loads x, gate, up once into registers/SRAM and stores out once: 4N elements
+    hbm_elems = 4 * x.numel()
+    return out, hbm_elems</pre>
+  </section>
+
+  <section id="s4">
+    <h2><span class="sec">7.4 · tiles 49–50</span>FlashAttention 1, 2, and 3</h2>
+    <p>Standard scaled dot-product attention is the single costliest victim of unfused HBM round-trips. Computing <i>S</i> = <i>Q K</i><sup>T</sup> / √<i>d</i>, <i>P</i> = softmax(<i>S</i>), and <i>O</i> = <i>P V</i> in separate kernels materializes two <i>N</i> × <i>N</i> matrices (<i>S</i> and <i>P</i>) in HBM: it writes <i>S</i>, reads <i>S</i>, writes <i>P</i>, and reads <i>P</i>, moving <strong>4<i>N</i><sup>2</sup> + 4<i>Nd</i></strong> elements across HBM and consuming <strong>2<i>bN</i><sup>2</sup> + 4<i>bNd</i></strong> bytes of peak HBM memory per head. At <i>N</i> = 65,536 and <i>d</i> = 128 in BF16, that peak reaches <strong>17.25 GB for a single attention head</strong> (552 GB across 32 heads).</p>
+
+    <h3>FlashAttention-1: SRAM tiling and exact online softmax</h3>
+    <p><strong>FlashAttention-1</strong> (Dao et al., 2022, tile 49) fuses the entire attention pipeline into one IO-aware kernel so <i>S</i> and <i>P</i> never touch HBM. It partitions <i>Q</i> into <i>T</i><sub><i>r</i></sub> = ⌈<i>N</i> / <i>B</i><sub><i>r</i></sub>⌉ blocks of size <i>B</i><sub><i>r</i></sub> × <i>d</i> and (<i>K</i>, <i>V</i>) into <i>T</i><sub><i>c</i></sub> = ⌈<i>N</i> / <i>B</i><sub><i>c</i></sub>⌉ blocks of size <i>B</i><sub><i>c</i></sub> × <i>d</i> sized to fit inside on-chip SRAM of capacity <i>M</i>. Because softmax normalizes across all <i>N</i> keys, FlashAttention maintains two running vectors per query row in SRAM: the running maximum <i>m</i><sub><i>i</i></sub> and the running exponential sum <i>l</i><sub><i>i</i></sub>. When block (<i>K</i><sub><i>j</i></sub>, <i>V</i><sub><i>j</i></sub>) arrives, the kernel rescales the previous partial output onto the new maximum <i>m</i><sub>new</sub> = max(<i>m</i><sub>old</sub>, rowmax(<i>S</i><sub><i>ij</i></sub>)) via <i>α</i> = exp(<i>m</i><sub>old</sub> − <i>m</i><sub>new</sub>):</p>
+    <p class="eq"><i>l</i><sub>new</sub> = <i>α</i> · <i>l</i><sub>old</sub> + rowsum(exp(<i>S</i><sub><i>ij</i></sub> − <i>m</i><sub>new</sub>))</p>
+    <p class="eq"><i>O</i><sub>new</sub> = <span class="fr"><span><i>α</i> · <i>l</i><sub>old</sub></span><span><i>l</i><sub>new</sub></span></span> · <i>O</i><sub>old</sub> + <span class="fr"><span>1</span><span><i>l</i><sub>new</sub></span></span> · exp(<i>S</i><sub><i>ij</i></sub> − <i>m</i><sub>new</sub>) <i>V</i><sub><i>j</i></sub></p>
+    <p>This produces the <strong>exact</strong> mathematical attention output (not an approximation), cuts peak attention HBM memory from <i>O</i>(<i>N</i><sup>2</sup>) to <i>O</i>(<i>N</i>) (at <i>N</i> = 65,536, <i>d</i> = 128: 17.25 GB → <strong>67.63 MB</strong> for FA-1 storing both <i>m</i> and <i>l</i>, a <strong>255.0×</strong> drop, and → <strong>67.37 MB</strong> for FA-2 storing single log-sum-exp <i>L</i>, a <strong>256.0×</strong> drop), and drops HBM I/O to <strong>Θ(<i>N</i><sup>2</sup><i>d</i><sup>2</sup> / <i>M</i>)</strong> whenever on-chip SRAM satisfies <i>M</i> = Ω(<i>d</i>). During backward, FlashAttention recomputes <i>S</i><sub><i>ij</i></sub> and <i>P</i><sub><i>ij</i></sub> on the fly in SRAM using the saved <i>O</i>(<i>N</i>) statistics.</p>
+
+    <div class="note book">
+      <span class="tag">Hardware note · tile 49 (p-49.png)</span>
+      <p>Figure 1 reproduced on tile 49 comes from the original FlashAttention-1 paper and lists <strong>NVIDIA A100 40 GB</strong> memory specs (19 TB/s SRAM, 1.5 TB/s HBM2e, 12.8 GB/s CPU DRAM, 7.6× GPT-2 attention speedup). Elsewhere in Chapter 7 the playbook focuses on <strong>H100 80 GB SXM5</strong> (3.35 TB/s HBM3, ~33 TB/s aggregate SRAM, 228 KiB SRAM/SM), where SRAM still holds a ~9.9× bandwidth edge over HBM3.</p>
+    </div>
+
+    <figure id="s-fa1-online" class="wide">
+      <figcaption><b>Scene 7</b>FlashAttention-1 tiled online softmax with side-by-side pseudocode, verified 2-block trace (2.22×10<sup>−16</sup> error), and outer-<i>K,V</i> traffic bottleneck</figcaption>
+    </figure>
+
+    <h3>FlashAttention-2: outer-<i>Q</i> loop inversion, sequence parallelism, and split-<i>Q</i> warps</h3>
+    <p>FlashAttention-1 placed the outer loop over (<i>K</i><sub><i>j</i></sub>, <i>V</i><sub><i>j</i></sub>) and the inner loop over <i>Q</i><sub><i>i</i></sub>, forcing every inner iteration to read <i>Q</i><sub><i>i</i></sub>, read <i>O</i><sub><i>i</i></sub>, and write <i>O</i><sub><i>i</i></sub> back to HBM: exact non-causal main-tensor traffic equals <strong>(2 + 3<i>T</i><sub><i>c</i></sub>)<i>Nd</i> = (3<i>d</i> / <i>B</i><sub><i>c</i></sub>)<i>N</i><sup>2</sup> + 2<i>Nd</i></strong> elements. Notice a critical consequence verified in Check 5: whenever <i>B</i><sub><i>c</i></sub> &lt; 3<i>d</i>/4 (such as <i>B</i><sub><i>c</i></sub> = 64, <i>d</i> = 128), FA-1’s constant 3<i>d</i>/<i>B</i><sub><i>c</i></sub> = 6 actually exceeds Standard Attention’s 4<i>N</i><sup>2</sup> in raw non-causal HBM bytes even though peak memory shrinks drastically. That is a property of these small KV tiles, not of the method: with wider KV blocks the count falls below Standard, and the FlashAttention-1 paper measured 4.4 GB against 40.3 GB for GPT-2 medium (<i>N</i> = 1,024, <i>d</i> = 64, forward plus backward).</p>
+    <p><strong>FlashAttention-2</strong> (Dao, 2023, tiles 49–50) resolves all three bottlenecks simultaneously: (1) it <strong>inverts the loop order</strong> to outer <i>Q</i><sub><i>i</i></sub> / inner (<i>K</i><sub><i>j</i></sub>, <i>V</i><sub><i>j</i></sub>), so <i>Q</i><sub><i>i</i></sub> is loaded once and unnormalized <i>O</i><sub>acc</sub> stays strictly in registers across all inner steps, writing <i>O</i><sub><i>i</i></sub> to HBM only once after a single deferred 1/<i>l</i><sub><i>i</i></sub> division; non-causal main-tensor traffic drops to <strong>(2 + 2<i>T</i><sub><i>r</i></sub>)<i>Nd</i> = (2<i>d</i> / <i>B</i><sub><i>r</i></sub>)<i>N</i><sup>2</sup> + 2<i>Nd</i></strong> elements (saving <strong>2.97×</strong> over FA-1 at <i>N</i> = 8,192, <i>d</i> = 128, <i>B</i><sub><i>r</i></sub> = 128, <i>B</i><sub><i>c</i></sub> = 64, and <strong>3.88×</strong> below Standard under causal early-exit; the FA-1/FA-2 ratio is 3<i>B</i><sub><i>r</i></sub>/(2<i>B</i><sub><i>c</i></sub>), so with equal block sizes the swap alone saves 1.5× and the rest comes from <i>B</i><sub><i>r</i></sub> = 2<i>B</i><sub><i>c</i></sub>); (2) it <strong>parallelizes across the sequence dimension</strong> (<i>B</i> · <i>H</i> · <i>T</i><sub><i>r</i></sub> thread blocks) so many more of the 132 H100 SMs have work when batch size and head count are small; and (3) inside each thread block it replaces split-<i>K</i> warp partitioning (which required shared-memory cross-warp reduction of partial <i>O</i><sub><i>i</i></sub>) with <strong>split-<i>Q</i> warp partitioning</strong> (each warp owns disjoint query rows with zero inter-warp communication).</p>
+
+    <figure id="s-fa2-swap" class="wide">
+      <figcaption><b>Scene 8</b>FlashAttention-2 outer-<i>Q</i> loop inversion cuts HBM traffic 2.97× vs FA-1 at <i>N</i>=8,192 and removes split-<i>K</i> shared-memory warp sync</figcaption>
+    </figure>
+
+    <div class="tablewrap mid">
+      <table class="data">
+        <thead>
+          <tr>
+            <th>Seq <i>N</i> (<i>d</i>=128, <i>B</i><sub>r</sub>=128, <i>B</i><sub>c</sub>=64)</th>
+            <th>Standard HBM (MB)</th>
+            <th>FA-1 non-causal (MB)</th>
+            <th>FA-2 non-causal (MB)</th>
+            <th>FA-2 causal (MB)</th>
+            <th>Std Peak HBM (MB)</th>
+            <th>FA-2 Peak HBM (MB)</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td>512</td><td>2.62</td><td>3.41</td><td>1.31</td><td>0.92</td><td>1.57</td><td>0.53</td></tr>
+          <tr><td>2,048</td><td>35.65</td><td>51.38</td><td>17.83</td><td>9.96</td><td>18.87</td><td>2.11</td></tr>
+          <tr><td>8,192</td><td>545.26</td><td>809.50</td><td>272.63</td><td>140.51</td><td>276.82</td><td>8.42</td></tr>
+          <tr><td>16,384</td><td>2,164.26</td><td>3,229.61</td><td>1,082.13</td><td>549.45</td><td>1,090.52</td><td>16.84</td></tr>
+          <tr><td>32,768</td><td>8,623.49</td><td>12,901.68</td><td>4,311.74</td><td>2,172.65</td><td>4,328.52</td><td>33.69</td></tr>
+          <tr><td>65,536</td><td>34,426.85</td><td>51,573.16</td><td>17,213.42</td><td>8,640.27</td><td>17,246.98</td><td>67.37</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="src">Exact single-head BF16 (2 B/elem) HBM transfers verified byte-for-byte against our PyTorch simulator in <code>checks/ch07_checks.py</code> (Checks 4–5). Notice why FA-2 with <i>B</i><sub>r</sub>=128 cuts FA-1’s traffic nearly 3× across every sequence length while shrinking peak HBM memory 256× at 64K.</p>
+
+    <h3>FlashAttention-3: Hopper TMA, WGMMA warp-specialization, and FP8 incoherent processing</h3>
+    <p>Even FlashAttention-2 achieves only ~35% of Hopper H100’s peak Tensor Core FLOP/s against 80 to 90% for optimized matrix-multiplication kernels. The FlashAttention-3 paper puts part of this down to not using Hopper’s own instructions (WGMMA, TMA) and part to a synchronous design in which loads, GEMMs, and the <code>exp2</code> softmax wait for each other. <strong>FlashAttention-3</strong> (Shah et al., 2024, tile 50) co-designs the kernel around three Hopper-specific hardware features: (1) <strong>warp-specialization with TMA and WGMMA</strong>, assigning dedicated producer warpgroups to issue asynchronous Tensor Memory Accelerator (TMA) loads into circular SRAM buffers while consumer warpgroups execute asynchronous 64×<i>N</i>×16 WGMMA Tensor Core instructions; (2) <strong>interleaved GEMM and softmax pipelining</strong>, overlapping the SFU <code>exp2</code> rescaling of tile <i>j</i> with the Tensor Core GEMM of tile <i>j</i> + 1 (in our 3-lane model of Check 6, with invented unit times, cutting per-tile time from 1.60 to 1.00 units, at most <strong>1.60×</strong>; the paper’s ablation measured far less, 661 TFLOP/s with both techniques against 582 without the pipelining and 570 without warp-specialization, 1.14× and 1.16×); and (3) <strong>FP8 block quantization with incoherent processing</strong>, rotating <i>Q</i> and <i>K</i> by a random orthogonal Hadamard transform (<i>H H</i><sup>T</sup> = <i>I</i> preserves exact inner products <i>Q K</i><sup>T</sup>) to smear outlier channels across coordinates before FP8 <code>E4M3</code> rounding (in production FA-3, applied alongside block-wise FP8 scaling on <i>Q, K, V</i>). In our simplified Check 6 simulation (per-tensor max FP8 <code>E4M3</code> scaling on <i>Q</i> and <i>K</i> over 256 × 64 attention with 14× channel outliers), Hadamard incoherent processing slashes FP8 output RMSE <strong>5.14×</strong> (from 0.0961 down to 0.0187). For custom attention masks and score modifications beyond fixed causal/sliding windows, the tile 50 margin note also highlights PyTorch’s <strong>FlexAttention</strong>, which compiles user-defined score functions into fused Triton FlashAttention kernels.</p>
+
+    <figure id="s-fa3-hopper" class="wide">
+      <figcaption><b>Scene 9</b>FlashAttention-3 Hopper pipeline: TMA + WGMMA + SFU softmax overlap (1.60× per tile in our unit-time model) and Hadamard FP8 outlier RMSE reduction (5.14×)</figcaption>
+    </figure>
+
+    <figure id="w-flash-lab" class="widget wide">
+      <figcaption><b>Explore 2</b>FlashAttention-1 vs FlashAttention-2 vs Standard Attention HBM I/O, Peak HBM, and SM SRAM Tile Explorer</figcaption>
+    </figure>
+
+    <h3>Implementation example: exact FlashAttention-1 and FlashAttention-2 with HBM byte instrumentation</h3>
+    <p>The two runnable PyTorch implementations below execute the exact tiled online-softmax algorithms for FlashAttention-1 (outer <i>K,V</i>) and FlashAttention-2 (outer <i>Q</i>, deferred normalization), handling causal masking, non-dividing tile sizes (<i>N</i> = 137, <i>B</i><sub><i>r</i></sub> = 32, <i>B</i><sub><i>c</i></sub> = 24), and the <i>N</i> = 1 boundary while counting every HBM tensor read and write. Verified locally on Apple M3 Max arm64 CPU in <code>code/ch07_examples.py</code> and <code>checks/ch07_checks.py</code> against dense FP64 softmax, maximum FP64 error stays at or below <strong>1.11 × 10<sup>−15</sup></strong> across both scripts (≤ 7.77 × 10<sup>−16</sup> in <code>ch07_checks.py</code> and <strong>0.00 × 10<sup>0</sup></strong> at <i>N</i> = 1; ≤ 8.34 × 10<sup>−7</sup> in FP32), with <strong>zero-byte discrepancy</strong> between instrumented HBM counters and our closed-form equations across all 7 test shapes.</p>
+    <p class="listing-cap"><b>Listing 3a</b><code>books/ultra-scale-playbook/code/ch07_examples.py</code> (region <code>flash_attention_v1</code>)</p>
+    <pre class="listing" data-lang="py" data-src="code/ch07_examples.py#flash_attention_v1">def flash_attention_v1(
+    q: torch.Tensor,
+    k: torch.Tensor,
+    v: torch.Tensor,
+    block_r: int,
+    block_c: int,
+    causal: bool = False,
+) -&gt; Tuple[torch.Tensor, torch.Tensor, HbmStats]:
+    """FlashAttention-1 (Dao et al., 2022): outer loop over K,V blocks, inner loop over Q blocks.
+
+    Shapes: q, k, v each (N, d) for a single attention head.
+    Because the outer loop iterates over (K_j, V_j), every inner iteration must read Q_i and O_i
+    from HBM, rescale O_i in SRAM, and write O_i (plus m_i, l_i) back to HBM.
+    """
+    n_q, d_head = q.shape
+    n_k = k.shape[0]
+    scale = 1.0 / math.sqrt(d_head)
+    out = torch.zeros_like(q)
+    m_buf = torch.full((n_q,), float("-inf"), dtype=torch.float64)
+    l_buf = torch.zeros((n_q,), dtype=torch.float64)
+    stats = HbmStats()
+
+    t_r = math.ceil(n_q / block_r)
+    t_c = math.ceil(n_k / block_c)
+    stats.total_blocks = t_r * t_c
+
+    for j in range(t_c):
+        c0 = j * block_c
+        c1 = min(c0 + block_c, n_k)
+        nc = c1 - c0
+        # Load K_j, V_j from HBM to SRAM once per outer step
+        k_j = k[c0:c1]
+        v_j = v[c0:c1]
+        stats.tensor_elems_read += 2 * nc * d_head
+
+        for i in range(t_r):
+            r0 = i * block_r
+            r1 = min(r0 + block_r, n_q)
+            nr = r1 - r0
+            if causal and c0 &gt; r1 - 1:
+                continue  # Entire tile lies strictly above the causal diagonal
+            stats.active_blocks += 1
+
+            # Load Q_i, O_i, m_i, l_i from HBM into SRAM
+            q_i = q[r0:r1]
+            o_i = out[r0:r1].clone()
+            m_old = m_buf[r0:r1].clone()
+            l_old = l_buf[r0:r1].clone()
+            stats.tensor_elems_read += 2 * nr * d_head
+            stats.stat_scalars_read += 2 * nr
+
+            # Peak SRAM footprint holds Q_i, K_j, V_j, O_i, and S_ij (or P_ij)
+            sram_elems = (nr + 2 * nc + nr) * d_head + nr * nc
+            stats.peak_sram_elems = max(stats.peak_sram_elems, sram_elems)
+
+            # Compute local scores S_ij in SRAM without materializing N x N in HBM
+            scores = (q_i @ k_j.T) * scale
+            if causal and c1 - 1 &gt; r0:
+                rows = torch.arange(r0, r1, device=q.device)[:, None]
+                cols = torch.arange(c0, c1, device=q.device)[None, :]
+                scores = scores.masked_fill(cols &gt; rows, float("-inf"))
+
+            m_blk = scores.max(dim=-1).values
+            m_new = torch.maximum(m_old, m_blk)
+            alpha = torch.where(
+                torch.isinf(m_old) &amp; (m_old &lt; 0),
+                torch.zeros_like(m_new),
+                torch.exp(m_old - m_new),
+            )
+            p_tilde = torch.where(
+                torch.isinf(scores) &amp; (scores &lt; 0),
+                torch.zeros_like(scores),
+                torch.exp(scores - m_new[:, None]),
+            )
+            l_new = alpha * l_old + p_tilde.sum(dim=-1)
+            # FA-1 normalizes O_i in-place on every outer K,V step
+            inv_l_new = torch.where(l_new &gt; 0, 1.0 / l_new, torch.zeros_like(l_new))
+            o_new = (
+                (alpha * l_old * inv_l_new)[:, None] * o_i
+                + inv_l_new[:, None] * (p_tilde.to(v.dtype) @ v_j)
+            )
+
+            # Write updated O_i, m_i, l_i back to HBM
+            out[r0:r1] = o_new
+            m_buf[r0:r1] = m_new
+            l_buf[r0:r1] = l_new
+            stats.tensor_elems_written += nr * d_head
+            stats.stat_scalars_written += 2 * nr
+
+    lse = m_buf + torch.log(l_buf)
+    return out, lse, stats</pre>
+    <p class="listing-cap"><b>Listing 3b</b><code>books/ultra-scale-playbook/code/ch07_examples.py</code> (region <code>flash_attention_v2</code>)</p>
+    <pre class="listing" data-lang="py" data-src="code/ch07_examples.py#flash_attention_v2">def flash_attention_v2(
+    q: torch.Tensor,
+    k: torch.Tensor,
+    v: torch.Tensor,
+    block_r: int,
+    block_c: int,
+    causal: bool = False,
+) -&gt; Tuple[torch.Tensor, torch.Tensor, HbmStats]:
+    """FlashAttention-2 (Dao, 2023): outer loop over Q blocks, inner loop over K,V blocks.
+
+    Shapes: q, k, v each (N, d) for a single attention head.
+    Q_i is loaded once; unnormalized O_i, m_i, l_i stay strictly in SRAM/registers across all
+    inner (K_j, V_j) iterations; final 1/l_i division and HBM write happen once per Q block.
+    """
+    n_q, d_head = q.shape
+    n_k = k.shape[0]
+    scale = 1.0 / math.sqrt(d_head)
+    out = torch.empty_like(q)
+    lse = torch.empty((n_q,), dtype=torch.float64)
+    stats = HbmStats()
+
+    t_r = math.ceil(n_q / block_r)
+    t_c = math.ceil(n_k / block_c)
+    stats.total_blocks = t_r * t_c
+
+    for i in range(t_r):
+        r0 = i * block_r
+        r1 = min(r0 + block_r, n_q)
+        nr = r1 - r0
+        # Load Q_i once; initialize O_i, m_i, l_i in on-chip registers/SRAM (0 HBM traffic)
+        q_i = q[r0:r1]
+        stats.tensor_elems_read += nr * d_head
+        o_acc = torch.zeros((nr, d_head), dtype=torch.float64)
+        m_i = torch.full((nr,), float("-inf"), dtype=torch.float64)
+        l_i = torch.zeros((nr,), dtype=torch.float64)
+
+        for j in range(t_c):
+            c0 = j * block_c
+            c1 = min(c0 + block_c, n_k)
+            nc = c1 - c0
+            if causal and c0 &gt; r1 - 1:
+                break  # All remaining K,V blocks lie strictly above the diagonal
+            stats.active_blocks += 1
+
+            # Load K_j, V_j from HBM into SRAM
+            k_j = k[c0:c1]
+            v_j = v[c0:c1]
+            stats.tensor_elems_read += 2 * nc * d_head
+            sram_elems = (nr + 2 * nc + nr) * d_head + nr * nc
+            stats.peak_sram_elems = max(stats.peak_sram_elems, sram_elems)
+
+            scores = (q_i @ k_j.T) * scale
+            if causal and c1 - 1 &gt; r0:
+                rows = torch.arange(r0, r1, device=q.device)[:, None]
+                cols = torch.arange(c0, c1, device=q.device)[None, :]
+                scores = scores.masked_fill(cols &gt; rows, float("-inf"))
+
+            m_blk = scores.max(dim=-1).values
+            m_new = torch.maximum(m_i, m_blk)
+            alpha = torch.where(
+                torch.isinf(m_i) &amp; (m_i &lt; 0),
+                torch.zeros_like(m_new),
+                torch.exp(m_i - m_new),
+            )
+            p_tilde = torch.where(
+                torch.isinf(scores) &amp; (scores &lt; 0),
+                torch.zeros_like(scores),
+                torch.exp(scores - m_new[:, None]),
+            )
+            # Defer 1/l_i division until after the inner loop ends (fewer non-matmul FLOPs)
+            l_i = alpha * l_i + p_tilde.sum(dim=-1)
+            o_acc = alpha[:, None] * o_acc + p_tilde @ v_j.to(torch.float64)
+            m_i = m_new
+
+        # Single final normalization and single HBM write of O_i and logsumexp L_i
+        out[r0:r1] = (o_acc / l_i[:, None]).to(q.dtype)
+        lse[r0:r1] = m_i + torch.log(l_i)
+        stats.tensor_elems_written += nr * d_head
+        stats.stat_scalars_written += nr
+
+    return out, lse, stats</pre>
+    <p class="src">Verified in <code>data/ch07-examples-2026-12-20.txt</code> and <code>data/ch07-checks-2026-12-20.txt</code> (Checks 4–5). Real engineering difficulty on H100 GPUs lies in register allocation, bank-conflict-free shared-memory swizzling, TMA barrier synchronization, and asynchronous backward <code>dQ</code> atomic/deterministic reduction.</p>
+  </section>
+
+  <section id="since">
+    <h2><span class="sec">Since the book · Dec 2026</span>What changed after the February 2025 playbook</h2>
+    <ul>
+      <li><strong>FlashAttention-3 production adoption and Blackwell attention kernels.</strong> The playbook cites FlashAttention-3 (Shah et al., 2024) as Hopper’s state-of-the-art kernel. Subsequent open-source releases expanded FlashAttention-3 support for GQA, variable-length sequences, paged KV caches, and FP8 backward passes on H100, while NVIDIA Blackwell (B200/GB200) introduced fifth-generation Tensor Cores with dedicated tensor memory (TMEM), <code>tcgen05</code> asynchronous MMA instructions, and native FP4 precision requiring fresh persistent-kernel designs (NVIDIA Blackwell architecture whitepaper and FlashAttention-4 / cuDNN updates, 2025–2026, from memory, not checked).</li>
+      <li><strong>Compiler-generated fused attention via PyTorch FlexAttention and Triton.</strong> Mentioned in the tile 50 margin note, PyTorch <code>FlexAttention</code> (He et al., 2024) matured into a standard mechanism for compiling custom score modifications (ALiBi, soft-capping, document-packed block masks, sliding windows) into fused Triton kernels without hand-writing CUDA, and newer Triton releases added Hopper TMA descriptor and warp-specialization primitives to narrow the gap with hand-tuned CUTLASS/CuTe kernels (PyTorch and Triton teams, 2024–2025, from memory, not checked).</li>
+    </ul>
+  </section>
+
+  <section id="recap">
+    <h2><span class="sec">Recap</span>Five numbers and laws to keep at hand</h2>
+    <ol>
+      <li><strong>H100 SXM5 hardware ridge:</strong> 132 SMs (16,896 CUDA cores, 528 Tensor Cores) deliver 989 TFLOP/s BF16 dense (1,979 TFLOP/s FP8, 67 TFLOP/s FP32) behind 3.35 TB/s HBM3, setting ridge points of <strong>295.2 FLOP/B</strong> (BF16), <strong>590.7 FLOP/B</strong> (FP8), and <strong>20.0 FLOP/B</strong> (FP32).</li>
+      <li><strong>Coalescing and tiling stack:</strong> packing each 32-thread warp’s reads into 4 sectors instead of 32 raised the playbook’s <code>ncu</code> matmul throughput 9.44× (24.85 → 234.57 GB/s) and cut its time about 10×; shared-memory tiling took it to 410 GB/s and 6.6 TFLOP/s with 43% less time; 4×4 or 8×8 register tiles issue 4× or 8× fewer shared-memory loads per FMA.</li>
+      <li><strong>Fusion pays off directly on HBM-bound pointwise chains:</strong> keeping intermediates in registers cuts RMSNorm + SwiGLU + Residual HBM traffic 2.75× (11<i>N</i> → 4<i>N</i> elements) and lifted the playbook’s H100 ELU benchmark from ~575 to ~2,930 GB/s at <i>N</i> = 16,000 (~5.1×).</li>
+      <li><strong>FlashAttention 1 → 2 exact HBM I/O:</strong> keeping <i>S</i> and <i>P</i> strictly in SRAM via online softmax eliminates <i>O</i>(<i>N</i><sup>2</sup>) HBM memory (255× for FA-1 and 256× for FA-2 at 64K, <i>d</i>=128), while FA-2’s outer-<i>Q</i> loop swap cuts non-causal HBM elements from (3<i>d</i>/<i>B</i><sub><i>c</i></sub>)<i>N</i><sup>2</sup> + 2<i>Nd</i> to (2<i>d</i>/<i>B</i><sub><i>r</i></sub>)<i>N</i><sup>2</sup> + 2<i>Nd</i> and removes split-<i>K</i> shared-memory warp sync.</li>
+      <li><strong>FlashAttention-3 unlocks Hopper async hardware and FP8:</strong> overlapping producer TMA loads, consumer WGMMA Tensor Core GEMMs, and SFU <code>exp2</code> softmax hides non-matmul stalls, while Hadamard incoherent processing cuts FP8 outlier RMSE 5.14× without altering exact inner products.</li>
+    </ol>
+  </section>
+
+  <section id="selfchecks">
+    <h2><span class="sec">Self-checks</span>Companion self-checks (the playbook has no end-of-chapter exercises)</h2>
+    <p>Each self-check below tests quantitative reasoning from tiles 41–50 on fresh parameter configurations whose answers do not appear above. Work through each problem before opening the folded solution; all numerical steps are independently verified in <code>checks/ch07_checks.py</code> (Check 7).</p>
+
+    <article class="ex" id="ex1">
+      <h3><span class="num">Self-check 1</span><span>FP8 and A100 rooflines, minimum GEMM tile size, and 5-stage kernel fusion speedup</span><span class="where">Companion · tiles 42–48</span></h3>
+      <p class="q">Using the GPU roofline and shared-memory tiling equations from <a href="#s-gpu-hier">Scene 1</a>, <a href="#s-tiling-coarsen">Scene 4</a>, and <a href="#w-roofline-lab">Explore 1</a>: (a) Compute the exact hardware ridge points (FLOP/byte) for H100 SXM5 dense FP8 Tensor Cores (1,979 TFLOP/s, 3.35 TB/s HBM3, 1 byte/element) and for A100 80 GB SXM4 dense BF16 Tensor Cores (312 TFLOP/s, 2.039 TB/s HBM2e, 2 bytes/element). (b) Under the single-level square shared-memory tile model <i>I</i><sub>tiled</sub>(<i>B</i><sub>t</sub>) = <i>B</i><sub>t</sub> / <i>b</i> (ignoring L2 cache reuse across K-slices), compute the smallest integer tile side <i>B</i><sub>t</sub> required to reach compute-bound execution on each of those two hardware configurations, and explain briefly why real kernels exceed that single-level SRAM tile limit using register coarsening and L2 reuse. (c) Consider a 5-stage unfused BF16 pointwise chain over <i>N</i> = 2,048 × 4,096 = 8,388,608 elements taking two full-tensor inputs (<i>x</i>, <code>res</code>) and producing one output <code>out</code> via four sequential intermediate tensors (<i>t</i><sub>1</sub> = <i>x</i> + bias, <i>t</i><sub>2</sub> = GeLU(<i>t</i><sub>1</sub>), <i>t</i><sub>3</sub> = Dropout(<i>t</i><sub>2</sub>), <i>t</i><sub>4</sub> = scale · <i>t</i><sub>3</sub>, <code>out</code> = <i>t</i><sub>4</sub> + <code>res</code>, ignoring the tiny 1D bias vector). Compute exact HBM bytes moved unfused versus fused, the ideal HBM-bound speedup, and HBM transfer time in microseconds on H100 (3.35 TB/s).</p>
+      <details class="answer">
+        <summary>Show the worked answer</summary>
+        <div>
+          <p><strong>Setup and hypotheses.</strong> We assume steady-state HBM bandwidth saturation (ignoring kernel launch latency and L2 cache hits across sequential kernels) and decimal SI units (1 TB/s = 10<sup>12</sup> B/s, 1 MB = 10<sup>6</sup> B). For a square <i>B</i><sub>t</sub> × <i>B</i><sub>t</sub> shared-memory GEMM tile with element width <i>b</i> bytes, each tile pair performs 2<i>B</i><sub>t</sub><sup>3</sup> FLOPs per 2<i>B</i><sub>t</sub><sup>2</sup><i>b</i> bytes loaded from HBM, giving arithmetic intensity <i>I</i><sub>tiled</sub>(<i>B</i><sub>t</sub>) = <i>B</i><sub>t</sub> / <i>b</i> FLOP/B.</p>
+          <p><strong>Part (a): hardware ridge points.</strong> Dividing peak dense Tensor Core throughput by HBM bandwidth gives:</p>
+          <p class="eq"><i>I</i><sub>ridge,H100,FP8</sub> = <span class="fr"><span>1,979 × 10<sup>12</sup> FLOP/s</span><span>3.35 × 10<sup>12</sup> B/s</span></span> = <strong>590.75 FLOP/B</strong></p>
+          <p class="eq"><i>I</i><sub>ridge,A100,BF16</sub> = <span class="fr"><span>312 × 10<sup>12</sup> FLOP/s</span><span>2.039 × 10<sup>12</sup> B/s</span></span> = <strong>153.02 FLOP/B</strong></p>
+          <p>Moving from A100 BF16 to H100 FP8 raises compute 6.34× while HBM bandwidth grows only 1.64×, pushing the compute-bound cliff 3.86× higher to 590.75 FLOP/B.</p>
+          <p><strong>Part (b): minimum square tile size <i>B</i><sub>t</sub>.</strong> Setting <i>B</i><sub>t</sub> / <i>b</i> ≥ <i>I</i><sub>ridge</sub> yields:</p>
+          <p class="eq">H100 FP8 (<i>b</i> = 1 B): &nbsp; <i>B</i><sub>t</sub> ≥ ⌈1 × 590.746⌉ = <strong>591</strong></p>
+          <p class="eq">A100 BF16 (<i>b</i> = 2 B): &nbsp; <i>B</i><sub>t</sub> ≥ ⌈2 × 153.016⌉ = <strong>307</strong></p>
+          <p>A single 591 × 591 FP8 tile pair (2 × 591<sup>2</sup> × 1 B ≈ 698.6 KB) would overflow H100’s 228 KB per-SM SRAM by more than 3×. Production GEMM kernels (cuBLAS, CUTLASS, Triton) cross the ridge without overflowing SRAM by combining three mechanisms: rectangular thread-block tiles (such as 128 × 256 × 64 with multi-stage double buffering), <strong>L2 cache reuse</strong> across thread blocks sharing the same <i>A</i> or <i>B</i> strips (so one HBM load serves several SMs), and <strong>register-level coarsening / Tensor Core WGMMA</strong> so data stays in the 256 KB register file.</p>
+          <p><strong>Part (c): 5-stage unfused vs fused BF16 HBM traffic.</strong> With <i>N</i> = 8,388,608 elements and <i>b</i> = 2 B/elem (each full tensor is 16.777 MB):</p>
+          <p>Unfused moves: Stage 1 reads <i>x</i> and writes <i>t</i><sub>1</sub> (2<i>N</i>); Stage 2 reads <i>t</i><sub>1</sub> and writes <i>t</i><sub>2</sub> (2<i>N</i>); Stage 3 reads <i>t</i><sub>2</sub> and writes <i>t</i><sub>3</sub> (2<i>N</i>); Stage 4 reads <i>t</i><sub>3</sub> and writes <i>t</i><sub>4</sub> (2<i>N</i>); Stage 5 reads <i>t</i><sub>4</sub> and <code>res</code> and writes <code>out</code> (3<i>N</i>). Summing gives <strong>11<i>N</i> elements</strong> = 11 × 8,388,608 × 2 B = <strong>184.55 MB</strong>. A single fused kernel reads <i>x</i> and <code>res</code> once and writes <code>out</code> once: <strong>3<i>N</i> elements</strong> = 3 × 8,388,608 × 2 B = <strong>50.33 MB</strong>.</p>
+          <p>Thus fusion cuts HBM traffic by exact 11/3 = <strong>3.67×</strong>, reducing HBM3 transfer time on H100 (3.35 TB/s) from 184.55 MB / 3.35 TB/s = <strong>55.09 μs</strong> down to 50.33 MB / 3.35 TB/s = <strong>15.02 μs</strong>, while also eliminating four extra kernel launch overheads (verified in <code>checks/ch07_checks.py</code>, Check 7).</p>
+        </div>
+      </details>
+    </article>
+
+    <article class="ex" id="ex2">
+      <h3><span class="num">Self-check 2</span><span>Exact HBM byte accounting: Standard vs FlashAttention-1 vs FlashAttention-2 at 16K, <i>d</i> = 64</span><span class="where">Companion · tiles 49–50</span></h3>
+      <p class="q">Consider a single BF16 (<i>b</i> = 2 bytes/element) attention head with sequence length <i>N</i> = 16,384, head dimension <i>d</i> = 64, query block size <i>B</i><sub>r</sub> = 128, and KV block size <i>B</i><sub>c</sub> = 64 (using the exact main-tensor transfer formulas from <a href="#s-fa1-online">Scene 7</a>, <a href="#s-fa2-swap">Scene 8</a>, and <a href="#w-flash-lab">Explore 2</a>, excluding auxiliary FP32 <i>m, l</i> statistics in the main tensor sum). (a) Compute the block counts <i>T</i><sub>r</sub>, <i>T</i><sub>c</sub> and exact non-causal main-tensor HBM bytes (in decimal MB) moved by Standard Attention, FlashAttention-1 (outer <i>K,V</i>), and FlashAttention-2 (outer <i>Q</i>), along with the exact ratios Standard/FA-2 and FA-1/FA-2. (b) Under causal masking (skipping every tile block where <i>c</i><sub>0</sub> &gt; <i>r</i><sub>1</sub> − 1), derive the exact number of active blocks out of <i>T</i><sub>r</sub> · <i>T</i><sub>c</sub>, then compute exact causal HBM bytes for FA-1 and FA-2 and the causal Standard/FA-2 reduction factor. (c) Compute peak HBM memory per head for Standard Attention versus FlashAttention-2 (including <i>N</i> FP32 logsumexp scalars for FA-2) and the exact memory reduction factor.</p>
+      <details class="answer">
+        <summary>Show the worked answer</summary>
+        <div>
+          <p><strong>Setup and hypotheses.</strong> Here <i>N</i> = 16,384 is divisible by both <i>B</i><sub>r</sub> = 128 and <i>B</i><sub>c</sub> = 64, giving <i>T</i><sub>r</sub> = 16,384 / 128 = <strong>128</strong> query blocks and <i>T</i><sub>c</sub> = 16,384 / 64 = <strong>256</strong> KV blocks (total grid <i>T</i><sub>r</sub> · <i>T</i><sub>c</sub> = 32,768 blocks). One full <i>N</i> × <i>d</i> BF16 matrix holds 16,384 × 64 = 1,048,576 elements = <strong>2,097,152 B (2.097 MB)</strong>, while an <i>N</i> × <i>N</i> matrix holds 16,384<sup>2</sup> = 268,435,456 elements = <strong>536,870,912 B (536.87 MB)</strong>.</p>
+          <p><strong>Part (a): exact non-causal HBM bytes.</strong></p>
+          <p class="eq">Standard = (4<i>Nd</i> + 4<i>N</i><sup>2</sup>) · 2 B</p>
+          <p class="eq">= (4 × 2.097 + 4 × 536.871) MB = <strong>2,155.87 MB</strong></p>
+          <p class="eq">FA-1 (outer <i>K,V</i>) = (2 + 3<i>T</i><sub>c</sub>) · 2<i>Nd</i></p>
+          <p class="eq">= 770 × 2.097152 MB = <strong>1,614.81 MB</strong></p>
+          <p class="eq">FA-2 (outer <i>Q</i>) = (2 + 2<i>T</i><sub>r</sub>) · 2<i>Nd</i></p>
+          <p class="eq">= 258 × 2.097152 MB = <strong>541.07 MB</strong></p>
+          <p>Exact byte counts are 2,155,872,256 B (Standard), 1,614,807,040 B (FA-1), and 541,065,216 B (FA-2). Comparing exact ratios: Standard / FA-2 = 2,155.87 / 541.07 = <strong>3.984×</strong> (approaching the asymptotic ratio 4<i>N</i><sup>2</sup> / ((2<i>d</i>/<i>B</i><sub>r</sub>)<i>N</i><sup>2</sup>) = 2<i>B</i><sub>r</sub> / <i>d</i> = 2 × 128 / 64 = 4.0×), and FA-1 / FA-2 = 770 / 258 = <strong>2.984×</strong> (approaching 3<i>B</i><sub>r</sub> / (2<i>B</i><sub>c</sub>) = 3.0×). Unlike the <i>d</i> = 128 case in Section 7.4, here 3<i>d</i>/<i>B</i><sub>c</sub> = 3 &lt; 4, so even FA-1 beats Standard by 1.34×, while FA-2 beats FA-1 by nearly another 3×.</p>
+          <p><strong>Part (b): exact causal block count and HBM traffic.</strong> Because <i>B</i><sub>r</sub> = 2<i>B</i><sub>c</sub>, query block <i>i</i> ∈ {0, ..., 127} ends at row <i>r</i><sub>1</sub> − 1 = 128(<i>i</i> + 1) − 1, so it attends to KV blocks <i>j</i> = 0, ..., 2<i>i</i> + 1, which is exactly <strong>2(<i>i</i> + 1)</strong> active blocks per query row. Summing over <i>i</i> = 0 to 127:</p>
+          <p class="eq">Active blocks = ∑<sub><i>i</i>=0</sub><sup>127</sup> 2(<i>i</i> + 1) = 128 × 129 = <strong>16,512</strong></p>
+          <p>That is 50.39% of the 32,768 total grid blocks. Each active block costs 3<i>B</i><sub>r</sub><i>d</i> · 2 B = 49,152 B in FA-1’s inner loop and 2<i>B</i><sub>c</sub><i>d</i> · 2 B = 16,384 B in FA-2’s inner loop, plus 2<i>Nd</i> · 2 B = 4,194,304 B for the outer loads/stores:</p>
+          <p class="eq">FA-1 causal = 4,194,304 + 16,512 × 49,152 B</p>
+          <p class="eq">= 815,792,128 B = <strong>815.79 MB</strong></p>
+          <p class="eq">FA-2 causal = 4,194,304 + 16,512 × 16,384 B</p>
+          <p class="eq">= 274,726,912 B = <strong>274.73 MB</strong></p>
+          <p>Causal FA-2 cuts HBM traffic by 2,155.87 / 274.73 = <strong>7.85×</strong> relative to Standard Attention (and 2.97× relative to causal FA-1).</p>
+          <p><strong>Part (c): peak HBM memory per head.</strong> Standard Attention stores <i>Q, K, V, O</i> plus both <i>S</i> and <i>P</i>: 4 × 2.097 + 2 × 536.871 = <strong>1,082.13 MB (1.082 GB)</strong>. FlashAttention-2 stores only <i>Q, K, V, O</i> plus 16,384 FP32 logsumexp scalars (65,536 B): 8,388,608 + 65,536 = <strong>8,454,144 B (8.45 MB)</strong>, a <strong>128.0×</strong> peak memory reduction (verified byte-for-byte in <code>checks/ch07_checks.py</code>, Check 7).</p>
+        </div>
+      </details>
+    </article>
+
+    <article class="ex" id="ex3">
+      <h3><span class="num">Self-check 3</span><span>Hand trace of FlashAttention-2 online softmax plus warp coalescing and divergence efficiency</span><span class="where">Companion · tiles 45–49</span></h3>
+      <p class="q">(a) Trace FlashAttention-2’s deferred-normalization online softmax by hand (following <a href="#s-fa1-online">Scene 7</a> and <a href="#s-fa2-swap">Scene 8</a>) for a single query <i>Q</i><sub>0</sub> = [1, 0, 0, 0] (head dim <i>d</i> = 4, scale 1/√<i>d</i> = 0.5) over two KV blocks of size <i>B</i><sub>c</sub> = 2: Block 0 has <i>K</i><sub>0</sub> = [[0, 1, 0, 0], [2, 0, 0, 0]], <i>V</i><sub>0</sub> = [[2, 0, 0, 0], [0, 4, 0, 0]]; Block 1 has <i>K</i><sub>1</sub> = [[6, 0, 0, 0], [2, 0, 0, 0]], <i>V</i><sub>1</sub> = [[1, 1, 0, 0], [3, 0, 0, 0]]. Compute exact block scores <i>S</i><sub>0</sub>, <i>S</i><sub>1</sub>, running states (<i>m</i><sub>0</sub>, <i>l</i><sub>0</sub>, <i>O</i><sub>acc,0</sub>) after Block 0, rescaling factor <i>α</i><sub>1</sub> and updated states (<i>m</i><sub>1</sub>, <i>l</i><sub>1</sub>, <i>O</i><sub>acc,1</sub>) after Block 1, and the final normalized output <i>O</i><sub>final</sub> = <i>O</i><sub>acc,1</sub> / <i>l</i><sub>1</sub> (first two coordinates), verifying agreement with full global softmax. (b) Using the warp models in <a href="#s-coalescing">Scene 3</a> and <a href="#s-divergence">Scene 5</a>, compute the exact wasted bandwidth percentage when a 32-thread warp reads FP32 floats at stride <i>s</i> = 16 and the hardware fetches 32-byte sectors, and compute the effective lane utilization when a warp splits across a balanced 3-way divergent branch.</p>
+      <details class="answer">
+        <summary>Show the worked answer</summary>
+        <div>
+          <p><strong>Setup and hypotheses.</strong> With <i>d</i> = 4, the attention scaling factor is 1/√4 = 0.5, and since coordinates 3 and 4 of every <i>V</i> row are zero, only the first two output coordinates are non-zero. FlashAttention-2 keeps <i>O</i><sub>acc</sub> unnormalized until the very end of the inner loop.</p>
+          <p><strong>Part (a): Block 0 (<i>K</i><sub>0</sub>, <i>V</i><sub>0</sub>).</strong> Computing scaled dot products <i>S</i><sub>0</sub> = <i>Q</i><sub>0</sub> <i>K</i><sub>0</sub><sup>T</sup> / 2 gives <i>S</i><sub>0</sub> = [0.0, 1.0]. Its row maximum is <i>m</i><sub>0</sub> = <strong>1.0</strong>, so the unnormalized weights are <i>P̃</i><sub>0</sub> = [<i>e</i><sup>0−1</sup>, <i>e</i><sup>1−1</sup>] = [<i>e</i><sup>−1</sup>, 1] ≈ [0.36788, 1.0]. Thus:</p>
+          <p class="eq"><i>l</i><sub>0</sub> = <i>e</i><sup>−1</sup> + 1 = <strong>1.367879</strong></p>
+          <p class="eq"><i>O</i><sub>acc,0</sub> = <i>e</i><sup>−1</sup>[2, 0] + 1[0, 4] = <strong>[0.735759, 4.000000]</strong></p>
+          <p><strong>Block 1 (<i>K</i><sub>1</sub>, <i>V</i><sub>1</sub>) and online rescaling.</strong> Computing <i>S</i><sub>1</sub> = <i>Q</i><sub>0</sub> <i>K</i><sub>1</sub><sup>T</sup> / 2 gives <i>S</i><sub>1</sub> = [3.0, 1.0], with block max 3.0. The new running maximum is <i>m</i><sub>1</sub> = max(1.0, 3.0) = <strong>3.0</strong>, giving rescaling factor <i>α</i><sub>1</sub> = exp(<i>m</i><sub>0</sub> − <i>m</i><sub>1</sub>) = <i>e</i><sup>−2</sup> ≈ <strong>0.135335</strong>. Block 1’s local weights are <i>P̃</i><sub>1</sub> = [<i>e</i><sup>3−3</sup>, <i>e</i><sup>1−3</sup>] = [1, <i>e</i><sup>−2</sup>] ≈ [1.0, 0.135335], yielding:</p>
+          <p class="eq"><i>l</i><sub>1</sub> = <i>e</i><sup>−2</sup>(1 + <i>e</i><sup>−1</sup>) + (1 + <i>e</i><sup>−2</sup>)</p>
+          <p class="eq">= 1 + 2<i>e</i><sup>−2</sup> + <i>e</i><sup>−3</sup> = <strong>1.320458</strong></p>
+          <p class="eq"><i>O</i><sub>acc,1</sub> = <i>e</i><sup>−2</sup>[2<i>e</i><sup>−1</sup>, 4] + 1[1, 1] + <i>e</i><sup>−2</sup>[3, 0]</p>
+          <p class="eq">= [1 + 3<i>e</i><sup>−2</sup> + 2<i>e</i><sup>−3</sup>, 1 + 4<i>e</i><sup>−2</sup>] = <strong>[1.505580, 1.541341]</strong></p>
+          <p>Dividing once at the end of the loop recovers the exact attention output:</p>
+          <p class="eq"><i>O</i><sub>final</sub> = <i>O</i><sub>acc,1</sub> / <i>l</i><sub>1</sub> = [1.505580, 1.541341] / 1.320458</p>
+          <p class="eq">= <strong>[1.1402, 1.1673]</strong></p>
+          <p>Checking against global softmax directly on all four scores [0, 1, 3, 1]: subtracting global max 3 gives exact unnormalized weights [<i>e</i><sup>−3</sup>, <i>e</i><sup>−2</sup>, 1, <i>e</i><sup>−2</sup>], whose sum is 1 + 2<i>e</i><sup>−2</sup> + <i>e</i><sup>−3</sup> = <i>l</i><sub>1</sub> and whose weighted value sum is [2<i>e</i><sup>−3</sup> + 1 + 3<i>e</i><sup>−2</sup>, 4<i>e</i><sup>−2</sup> + 1] = <i>O</i><sub>acc,1</sub>, identical to machine precision (≤ 10<sup>−15</sup>).</p>
+          <p><strong>Part (b): stride-16 coalescing waste and 3-way warp divergence.</strong> One 32-byte sector holds 32 / 4 = 8 FP32 floats. At stride <i>s</i> = 16, thread lane <i>t</i> ∈ {0, ..., 31} accesses index 16<i>t</i>, which falls in sector ⌊16<i>t</i> / 8⌋ = 2<i>t</i>. No two lanes share a sector, so the warp fetches <strong>32 distinct sectors</strong> (1,024 bytes) to retrieve 128 useful bytes: efficiency is 1/8 = 12.5%, so <strong>87.5%</strong> of the fetched bytes are wasted. The 32 sectors lie in 16 cache lines, two lanes per line, but only 2 of each line’s 4 sectors are fetched; counting whole 128-byte lines would overstate the waste as 93.75%. Any stride of 8 floats or more gives the same 87.5%. For a balanced 3-way divergent branch inside one warp, hardware serializes all 3 paths sequentially, yielding effective throughput 1/3 = <strong>33.33%</strong> (verified in <code>checks/ch07_checks.py</code>, Check 7).</p>
+        </div>
+      </details>
+    </article>
+  </section>
+
+  <footer class="end">
+    <p>Source: Nouamane Tazi et al., <i>The Ultra-Scale Playbook: Training LLMs on GPU Clusters</i> (Hugging Face, Feb 2025), Chapter 7 (tiles 41–50). All GPU roofline models, coalescing/tiling/coarsening/divergence formulas, FlashAttention-1 and FlashAttention-2 exact online-softmax implementations and byte-transfer counters, FP8 Hadamard outlier simulations, compiled C (<code>clang -O3</code>) Apple M3 Max cache-line/fusion microbenchmarks, and companion self-checks are verified locally on Apple M3 Max arm64 CPU with Python 3.13 + PyTorch 2.15 in <code>code/ch07_examples.py</code> and <code>checks/ch07_checks.py</code> (logs: <code>data/ch07-examples-2026-12-20.txt</code> and <code>data/ch07-checks-2026-12-20.txt</code>). NVIDIA H100/A100 <code>ncu</code> profiles and ELU/FlashAttention GPU speedups are quoted from the playbook rather than executed on a CUDA GPU.</p>
+  </footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch07-data.js"></script>
+<script src="assets/ch07.js"></script>
+<script src="assets/ch07-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

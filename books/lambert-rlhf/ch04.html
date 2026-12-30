@@ -1,0 +1,409 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Lambert RLHF Chapter 4 Companion</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>RLHF</b> · Chapter 4</a>
+  <nav aria-label="Sections">
+    <a href="#s40"><span>4</span>Base to assistant</a>
+    <a href="#s41"><span>4.1</span>Chat templates</a>
+    <a href="#s42"><span>4.2</span>Best practices</a>
+    <a href="#s43"><span>4.3</span>Implementation</a>
+    <a href="#s44"><span>4.4</span>Experiments</a>
+    <a href="#since"><span>+</span>Since the book</a>
+    <a href="#exercises"><span>Ex</span>Exercises</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Lambert, Reinforcement Learning from Human Feedback (web edition, 11 November 2026) · Chapter 4 · book pp. 33–38 · PDF pp. 33–38</p>
+  <h1>Instruction fine-tuning</h1>
+  <p class="lede">A pretrained model continues text. Ask it a question and it may well write three more questions. Instruction fine-tuning trains the same model, with the same loss, on conversations laid out in a fixed format, and only on the assistant’s side of them. Afterwards it answers and stops. Every later stage of the book assumes a model that has been through this one.</p>
+  <p class="thesis">ℒ<sub>SFT</sub>(<i>θ</i>) = − <span class="fr"><span>1</span><span>|<i>y</i>|</span></span> Σ<sub><i>t</i></sub> log <span class="c-q"><i>π<sub>θ</sub></i>(<i>y<sub>t</sub></i> | <span style="color:#888"><i>x</i></span>, <i>y</i><sub>&lt;<i>t</i></sub>)</span>
+    <small>the pretraining loss, summed over the reply <i>y</i> only; the prompt <i>x</i> is read but never predicted.</small></p>
+  <p>This chapter uses <i>x</i> for the prompt and <i>y</i> for the completion, as Chapters 5, 8 and 9 do. Every scene can be played, stepped or scrubbed: <b>Play</b> runs it, <b>Next</b> and <b>Back</b> move one idea at a time, and the arrow keys do the same once a figure has focus. Colours keep one meaning throughout the book’s companion: <span class="c-q">the model being trained, its probabilities and every token in the loss are blue</span>, <span class="c-t">the frozen base model is teal</span>, <span style="color:#888">prompt tokens and anything masked out of the loss are grey</span>, <span class="c-u">the learning rate is lavender</span>, <span class="c-e">the cue to generate is pink</span>, <span class="c-bad">errors and over-training are red</span>, and <span class="c-a">yellow marks the message or token being worked on</span>. The training runs on this page were made with the book’s own companion code on one RTX 5080; their logs are in <code>data/</code> and every script is in <code>checks/</code>.</p>
+  <ol class="roadmap">
+    <li><a href="#s40"><span class="n">4</span><span>From continuing to answering<small>What instruction tuning changes, and where it came from</small></span></a></li>
+    <li><a href="#s41"><span class="n">4.1</span><span>Chat templates and the structure of instructions<small>Roles, special tokens, and the Jinja that turns messages into one string</small></span></a></li>
+    <li><a href="#s42"><span class="n">4.2</span><span>Best practices for instruction tuning<small>From 10K human-written examples to a million mostly synthetic prompts</small></span></a></li>
+    <li><a href="#s43"><span class="n">4.3</span><span>Implementation details<small>Batch size, prompt masking, multi-turn masking, the loss and the learning rate</small></span></a></li>
+    <li><a href="#s44"><span class="n">4.4</span><span>Suggested experiments<small>The book’s SFT script, run for real at reduced size</small></span></a></li>
+    <li><a href="#since"><span class="n">+</span><span>Since the book<small>Templates with tools and reasoning, assistant-only loss, and normalising by tokens</small></span></a></li>
+    <li><a href="#exercises"><span class="n">Ex</span><span>Experiments 1–2<small>The base-to-assistant transition and the learning-rate sweep, measured</small></span></a></li>
+  </ol>
+</header>
+
+<!-- ============================================================ 4 (opening) -->
+<section id="s40">
+  <h2><span class="sec">4 · book p. 33 · PDF p. 33</span>From continuing to answering</h2>
+  <p>A model trained only to predict the next token has no idea that it is being spoken to. Give it “What is the capital of France?” and the most likely continuation, given everything it read, may be another question. Instruction fine-tuning (IFT), also called supervised fine-tuning (SFT) or instruction tuning, teaches it to treat the text as a request and to reply.</p>
+  <p>The scene uses the real thing: the 1-billion-parameter OLMo 2 base model that the book’s companion code trains, before and after the run of <a href="#ex441">Experiment 1</a>.</p>
+
+  <figure id="s-continue" class="wide"><figcaption><b>Scene 1</b>The same prompt, before and after instruction tuning</figcaption></figure>
+
+  <p>The book traces the method to two lines of work that met around 2021–22. One recast every NLP task as text in, text out, so that many datasets could train one model: T5 (Raffel et al., 2020), FLAN (Wei et al., 2021), T0 (Sanh et al., 2021) and Natural Instructions (Mishra et al., 2021). The other was scale: GPT-3 (Brown et al., 2020) showed that a large model can do a new task from examples in its prompt, and training on instruction–response pairs made that ability far more reliable.</p>
+  <p>The chapter’s position is that the loss is ordinary supervised learning, covered well elsewhere, and that what an RLHF practitioner needs is the <b>format</b>: how a conversation becomes training data. Every later stage reuses that format, so the decisions made here are carried through preference data, reward models and RL.</p>
+</section>
+
+<!-- ============================================================ 4.1 -->
+<section id="s41">
+  <h2><span class="sec">4.1 · book pp. 33–36 · PDF pp. 33–36</span>Chat templates and the structure of instructions</h2>
+  <p>A base model knows a handful of special tokens: a beginning-of-sequence token, an end-of-sequence token and a padding token. Prompting it means writing the start of a document and letting it continue, as in <code>&lt;bos_token&gt; The capital of the United States is</code>, until it writes the end-of-sequence token or runs out of context.</p>
+  <p>A conversation has more structure: who is speaking, where each turn ends, and where the model should start writing. The <b>chat template</b> is the piece of code that lays a list of messages out as one string. Every message has a <b>role</b>. The <code>system</code> message comes first, if there is one, and holds instructions the user does not see, such as the date or “You are a friendly chatbot who always responds in the style of a pirate.” <code>user</code> messages come from the person and <code>assistant</code> messages from the model.</p>
+  <p>The book prints a template in Jinja, the templating language that Hugging Face tokenizers store their templates in and run through <code>apply_chat_template</code>. It is a derivative of OpenAI’s ChatML. The scene runs it on the book’s two-turn example.</p>
+
+  <figure id="s-template" class="wide"><figcaption><b>Scene 2</b>The book’s chat template, line by line</figcaption></figure>
+
+  <p>The output is the book’s second listing on p. 35. The open <code>&lt;|im_start|&gt;assistant</code> at the end is the whole trick of chat inference: the model continues from there, and its reply ends when it writes <code>&lt;|im_end|&gt;</code>. Packing all training data into this one format is what makes instruction-tuned models follow it “with perfect consistency”, in the book’s words.</p>
+
+  <div class="note book">
+    <span class="tag">Checked against the book · pp. 34–35</span>
+    <p>Run as printed, the template does not produce the output printed below it. Jinja keeps the newlines and indentation that the comments and the layout of the listing put between its tags. Under the settings <code>transformers</code> uses for chat templates (<code>trim_blocks</code> and <code>lstrip_blocks</code>), the one-turn example renders to 224 characters instead of 203: four newlines before the first <code>&lt;|im_start|&gt;</code>, four spaces of indentation in front of each message and blank lines between them. With plain Jinja defaults it is 273 characters. After deleting the blank lines and indentation the text matches p. 35 exactly, so the logic is right and the listing is a readable version of a template, not one you can paste.</p>
+    <p>Shipped templates are written on one line, or with <code>{%- … -%}</code> to trim whitespace. The compact version in the implementation example below renders both of the book’s outputs character for character. A stray newline is not harmless: it becomes a token the model is trained on, and a model trained with one template and prompted with another sees text it has never seen. (<code>checks/ch04_templates.py</code>, log <code>data/ch04-templates-2026-11-29.txt</code>.)</p>
+  </div>
+  <div class="note book">
+    <span class="tag">A detail of the alternation check</span>
+    <p>The comment says the check enforces “(system), user, assistant, user, assistant, …”. What it tests is narrower: whether each message is a <i>user</i> message exactly at the user positions. Any other role passes at an assistant position. Over all 120 role sequences of length 1 to 4, the check agrees with the stated rule on 113; the seven exceptions all put a <code>system</code> message where an assistant reply belongs, such as user, system. The check catches the common mistake, two user or two assistant turns in a row.</p>
+  </div>
+
+  <p>The same messages can be laid out in many ways. The book shows two more: Zephyr’s (Tunstall et al., 2023), which marks turns with <code>&lt;|user|&gt;</code> and ends each with <code>&lt;/s&gt;</code>, and Tülu’s, which OLMo 2 uses and which ends a reply with <code>&lt;|endoftext|&gt;</code>. Edit the conversation and switch templates below. A model must be prompted with the template it was trained on.</p>
+
+  <figure id="w-render" class="widget wide"><figcaption><b>Explore</b>One conversation, three templates</figcaption></figure>
+
+  <p>The book adds that OpenAI and other providers now use a hierarchy of instructions, where the developer’s system message sits below higher-level instructions the user may never see (Wallace et al., 2024), and that templates also carry tokens for tool use. Both have grown since; see <a href="#since">Since the book</a>.</p>
+
+  <h3>Implementation example</h3>
+  <p>In practice nobody writes a template from scratch. You load the tokenizer of the model you train and call its <code>apply_chat_template</code>. It helps to know what that call does, because most formatting bugs live in it. Here is the book’s template written so that it renders exactly, and the call, reduced to what <code>transformers</code> does with it:</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch04_examples.py</code> · the book’s ChatML template, whitespace-safe</p>
+  <pre class="listing" data-lang="py" data-src="code/ch04_examples.py#chatml"># The book's ChatML template (p. 34) without its comments, with whitespace control ({%- -%})
+# so that no indentation or blank line leaks into the rendered text.
+CHATML = (
+    "{%- if messages[0]['role'] == 'system' %}{% set offset = 1 %}{% else %}{% set offset = 0 %}{% endif %}"
+    "{{- bos_token }}"
+    "{%- for message in messages %}"
+    "{%- if (message['role'] == 'user') != (loop.index0 % 2 == offset) %}"
+    "{{- raise_exception('Conversation roles must alternate user/assistant/user/assistant/...') }}"
+    "{%- endif %}"
+    "{{- '&lt;|im_start|&gt;' + message['role'] + '\\n' + message['content'] | trim + '&lt;|im_end|&gt;\\n' }}"
+    "{%- endfor %}"
+    "{%- if add_generation_prompt %}{{ '&lt;|im_start|&gt;assistant\\n' }}{% endif %}"
+)</pre>
+  <p class="listing-cap"><b>Code</b><code>code/ch04_examples.py</code> · what <code>apply_chat_template(..., tokenize=False)</code> does</p>
+  <pre class="listing" data-lang="py" data-src="code/ch04_examples.py#apply">def raise_exception(message):
+    raise jinja2.exceptions.TemplateError(message)
+
+
+def apply_chat_template(template, messages, add_generation_prompt=False, bos_token=""):
+    """What tokenizer.apply_chat_template(messages, tokenize=False) does with a Jinja template."""
+    env = ImmutableSandboxedEnvironment(trim_blocks=True, lstrip_blocks=True)   # transformers' settings
+    env.globals["raise_exception"] = raise_exception
+    return env.from_string(template).render(
+        messages=messages, add_generation_prompt=add_generation_prompt, bos_token=bos_token)</pre>
+  <p class="src">The self-test renders the book’s p. 35 example to the same 203 characters and checks that two user turns in a row raise. Log: <code>data/ch04-examples-2026-11-29.txt</code>.</p>
+  <p>The engineering difficulty is keeping one format everywhere. The same template has to produce the training data, the prompts at evaluation, the prompts in the RL stage’s generation engine and those of whoever serves the model. Two details cause most of the trouble. First, whether the start token is written by the template or added again by the tokenizer, which gives a doubled start token. Second, whether role markers are single special tokens: in OLMo 2 they are not, <code>&lt;|user|&gt;</code> is five ordinary pieces, so a base model writes and misspells them like any other text (Scene 4 shows the pieces; the README of the companion code shows the base model inventing <code>&lt;|assistant|&gt;&gt;</code>).</p>
+</section>
+
+<!-- ============================================================ 4.2 -->
+<section id="s42">
+  <h2><span class="sec">4.2 · book p. 36 · PDF p. 36</span>Best practices for instruction tuning</h2>
+  <p>Instruction tuning is the settled part of post-training, and it can be done cheaply: QLoRA (Dettmers et al., 2023) fine-tunes a quantised model through small adapters on one GPU. For narrow goals such as chat, small focused datasets work well; LIMA (Zhou et al., 2023) used 1,000 examples. Soon after ChatGPT, a human-written set of about 10K examples, No Robots (Rajani et al., 2023), was state of the art; a few years on, large mostly synthetic mixtures such as Tülu 3’s (Lambert et al., 2024) work best on most tasks.</p>
+
+  <figure id="w-sizes" class="widget wide"><figcaption><b>Reported</b>The datasets the section names, by size</figcaption></figure>
+
+  <p>The principles the book keeps:</p>
+  <ul>
+    <li><b>Quality of the completions matters most.</b> They are what the model learns from; the prompts are usually not predicted at all (Section 4.3). In no_robots, the replies are 63% of the tokens (1,715,179 of 2,740,038 with the OLMo-2 tokenizer), so a third of every forward pass is context that is never a target.</li>
+    <li><b>Around a million prompts</b> gives a model ready for excellent RLHF and post-training. More can help, with quickly diminishing returns. Tülu 3’s mixture, 939,343 rows, is that size.</li>
+    <li><b>The best prompts look like the downstream tasks.</b></li>
+    <li><b>Later stages forgive some noise.</b> If preference tuning and RL follow, the pipeline as a whole matters more than any one stage’s data.</li>
+  </ul>
+</section>
+
+<!-- ============================================================ 4.3 -->
+<section id="s43">
+  <h2><span class="sec">4.3 · book pp. 36–37 · PDF pp. 36–37</span>Implementation details</h2>
+  <p>The loss is the pretraining loss, and much of the machinery (how a model is sharded across GPUs, for instance) is the same. Five things differ.</p>
+
+  <h3>Smaller batches</h3>
+  <p>Post-training uses far smaller batches than pretraining, to fit a narrower distribution without undoing what pretraining taught. The book’s example is OLMo 2: 1,024 rows of 4,096 tokens per step to pretrain the 7B model (2,048 rows for the 13B), but 256 <i>prompts</i> per step for SFT, and those are not filled to the full length.</p>
+
+  <figure id="s-batch" class="wide"><figcaption><b>Scene 3</b>A pretraining batch and an SFT batch</figcaption></figure>
+
+  <p>Data-parallel training needs at least one row per GPU, so a small global batch can only be spread over a few GPUs. The book’s point is that this rarely matters: SFT sees far fewer tokens than pretraining, and teams train several seeds anyway, so the spare GPUs run other jobs.</p>
+
+  <h3>Prompt masking</h3>
+  <p>In pretraining every token of the batch is a target. In instruction tuning the prompt tokens are <b>masked</b>: they are read, but the model is not trained to predict them, so it learns to write answers and not to write users’ questions. The same masking is used in every later post-training algorithm.</p>
+
+  <figure id="s-mask" class="wide"><figcaption><b>Scene 4</b>Prompt masking, with the model’s own probabilities</figcaption></figure>
+
+  <p>The probabilities in the scene are measured on the actual model, at step 0 and at the end of the default run of <a href="#ex441">Experiment 1</a>. The base model already gives high probability to most of the reply once it has started (“capital”, “of”, “France”); what training changes most is the first token of the answer and the decision to stop.</p>
+
+  <h3>Multi-turn masking</h3>
+  <p>A conversation with several replies offers two choices. (1) <b>Final turn only</b>: only the last reply is in the loss, and earlier replies, like the prompt, are context. A conversation of <i>N</i> turns can be <b>unrolled</b> into <i>N</i> examples, each predicting one reply from what came before and leaving out everything after. (2) <b>Mask user turns only</b>: every assistant reply is in the loss in one example. You can unroll here too, for more and shorter examples; the difference is that earlier replies are trained on directly.</p>
+
+  <figure id="s-multiturn" class="wide"><figcaption><b>Scene 5</b>Two ways to mask a conversation with two replies</figcaption></figure>
+
+  <h3>The same loss as pretraining</h3>
+  <p>The objective is next-token cross-entropy. What changes is the data, the mask, and the rule that SFT trains on whole conversations, where pretraining may split a document across rows and batches. Scene 4’s last step shows the identity: with the mask removed, the SFT loss is the pretraining loss.</p>
+
+  <h3>Learning rate</h3>
+  <p>SFT uses a learning rate one to two orders of magnitude below pretraining: smaller data, smaller batches and a good starting point all argue for small steps. OLMo 2 pretrains with a peak of 3×10<sup>−4</sup> and instruction-tunes with 1×10<sup>−5</sup>. Olmo 3 raised its SFT rate to 5–8×10<sup>−5</sup>, partly because it packs sequences: each batch carries more useful tokens, its gradient is less noisy, and a less noisy gradient tolerates a larger step, the reasoning behind the linear scaling rule. The rate is warmed up over a small fraction of training and then decayed linearly, and teams sweep a few values and keep the checkpoint that does best on held-out evaluations.</p>
+
+  <figure id="w-lr" class="widget wide"><figcaption><b>Explore</b>Warmup, linear decay, and where the rates sit</figcaption></figure>
+
+  <div class="note next">
+    <span class="tag">My reading of the scaling rule</span>
+    <p>The linear scaling rule (Goyal et al., 2017) was derived and tested for SGD: multiply the batch by <i>k</i>, multiply the rate by <i>k</i>. For Adam, which SFT uses, the analysis of Malladi et al. (2022) gives a square-root rule instead. Scene 3 measured that packing puts about 14 times as many no_robots conversations into a batch of the same number of rows; a linear rule would then allow about 14 times the rate, a square-root rule about 3.7 times. Olmo 3’s 5–8-fold increase over OLMo 2 sits between the two, but the two recipes differ in data and model as well, so this is a consistency check, not a test of either rule.</p>
+  </div>
+
+  <h3>Implementation example</h3>
+  <p>The companion code builds an SFT example the way Scene 4 shows: render the prompt with the generation cue, render the whole conversation, and mask the shared prefix. Written against any <code>encode</code> function:</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch04_examples.py</code> · prompt masking</p>
+  <pre class="listing" data-lang="py" data-src="code/ch04_examples.py#prompt_mask">IGNORE_INDEX = -100          # F.cross_entropy skips every target equal to this
+
+
+def build_example(messages, template, encode):
+    """Token ids of the whole conversation, and labels that keep only the final assistant reply."""
+    prompt = encode(apply_chat_template(template, messages[:-1], add_generation_prompt=True))
+    full = encode(apply_chat_template(template, messages))
+    assert full[:len(prompt)] == prompt, "the prompt must tokenize to a prefix of the conversation"
+    labels = [IGNORE_INDEX] * len(prompt) + full[len(prompt):]        # (L,) same length as full
+    return full, labels</pre>
+  <p class="listing-cap"><b>Code</b><code>code/ch04_examples.py</code> · the loss, in PyTorch</p>
+  <pre class="listing" data-lang="py" data-src="code/ch04_examples.py#sft_loss">def sft_loss(logits, labels):
+    """The pretraining loss with some targets switched off.
+    logits: (B, L, V) from the model; labels: (B, L) token ids, IGNORE_INDEX on prompt and padding."""
+    V = logits.size(-1)
+    shift_logits = logits[:, :-1, :]               # (B, L-1, V): position t predicts token t+1
+    shift_labels = labels[:, 1:]                   # (B, L-1)
+    return F.cross_entropy(shift_logits.reshape(-1, V), shift_labels.reshape(-1),
+                           ignore_index=IGNORE_INDEX)   # mean over the targets that are left</pre>
+  <p class="src">Self-test on random logits for 9 tokens with a 5-token prompt: the function equals the mean of −log <i>p</i> over the 4 reply targets computed by hand (3.3726), and with <code>labels = ids</code> it is the pretraining loss over all 8 targets (3.0117).</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch04_examples.py</code> · both multi-turn choices</p>
+  <pre class="listing" data-lang="py" data-src="code/ch04_examples.py#multiturn">def assistant_spans(messages, template, encode):
+    """(start, end) token positions of every assistant reply, found by rendering prefixes."""
+    spans = []
+    for j, m in enumerate(messages):
+        if m["role"] == "assistant":
+            start = len(encode(apply_chat_template(template, messages[:j], add_generation_prompt=True)))
+            end = len(encode(apply_chat_template(template, messages[:j + 1])))
+            spans.append((start, end))
+    return spans
+
+
+def multiturn_examples(messages, template, encode, mode="final_only"):
+    """'final_only': unroll into one example per assistant reply, the loss on that reply alone.
+    'all_assistant': one example, the loss on every assistant reply, user turns masked."""
+    full = encode(apply_chat_template(template, messages))
+    spans = assistant_spans(messages, template, encode)
+    if mode == "final_only":
+        examples = []
+        for start, end in spans:                       # later turns are cut off, earlier ones are context
+            ids = full[:end]
+            examples.append((ids, [IGNORE_INDEX] * start + ids[start:end]))
+        return examples
+    labels = [IGNORE_INDEX] * len(full)
+    for start, end in spans:
+        labels[start:end] = full[start:end]
+    return [(full, labels)]</pre>
+  <p class="src">On Scene 5’s conversation: final-turn-only gives two examples of 44 and 66 tokens with 6 and 8 targets; all-assistant gives one example of 66 tokens with 14.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch04_examples.py</code> · packing</p>
+  <pre class="listing" data-lang="py" data-src="code/ch04_examples.py#pack">def pack(examples, max_len):
+    """Best-fit-decreasing packing of (ids, labels) pairs into rows of at most max_len tokens.
+
+    position_ids restart at 0 for every example, and cu_seqlens marks where each one starts, so a
+    variable-length attention kernel (FlashAttention's varlen path) keeps examples from seeing each other.
+    """
+    rows, free = [], []                                # example indices per row, space left per row
+    for i in sorted(range(len(examples)), key=lambda i: -len(examples[i][0])):
+        n = len(examples[i][0])
+        fits = [k for k in range(len(rows)) if free[k] &gt;= n]
+        if fits:
+            k = min(fits, key=lambda k: free[k])       # the fullest row that still fits
+        else:
+            rows.append([]); free.append(max_len); k = len(rows) - 1
+        rows[k].append(i); free[k] -= n
+    packed = []
+    for members in rows:
+        ids, labels, pos, cu = [], [], [], [0]
+        for i in members:
+            x, y = examples[i]
+            ids += x
+            labels += [IGNORE_INDEX] + y[1:]           # never predict an example's first token from the last one
+            pos += list(range(len(x)))
+            cu.append(cu[-1] + len(x))
+        packed.append({"input_ids": ids, "labels": labels, "position_ids": pos, "cu_seqlens": cu})
+    return packed</pre>
+  <p class="src">Eight examples of 7 to 40 tokens (164 in all) pack into 3 rows of at most 64; padded to the longest they would take 320 slots.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch04_examples.py</code> · the schedule</p>
+  <pre class="listing" data-lang="py" data-src="code/ch04_examples.py#lr_schedule">def lr_at(step, peak, total_steps, warmup_ratio=0.1):
+    """Linear warmup to the peak, then linear decay to 0 (the companion repository's schedule)."""
+    warmup = int(total_steps * warmup_ratio)
+    if step &lt; warmup:
+        return peak * (step + 1) / (warmup + 1)
+    return peak * max(0.0, (total_steps - step) / max(1, total_steps - warmup))</pre>
+  <p>The code is short; four things in it are not.</p>
+  <ul>
+    <li><b>The prefix assumption.</b> Masking by “render the prompt, measure its length” assumes the prompt tokenizes to a prefix of the conversation. Byte-pair tokenizers can merge across the seam. In no_robots, 137 of the 9,500 conversations have a reply that starts with a newline; OLMo 2’s tokenizer then merges it with the <code>&gt;</code> and newline of <code>&lt;|assistant|&gt;</code> into one piece, and the prompt is no longer a prefix (<code>checks/ch04_tokens.py</code>). The repository’s mask is then off by that token. Templates that mark the reply inside the template avoid this (see <a href="#since">Since the book</a>).</li>
+    <li><b>Packing without cross-talk.</b> Concatenated examples must not attend to each other. The position ids restart at 0 for each example and an attention kernel that takes sequence boundaries (FlashAttention’s variable-length path) keeps them apart; the first token of each example must also not be predicted from the last token of the one before.</li>
+    <li><b>Which tokens a mean is over.</b> <code>F.cross_entropy</code> averages over the targets in its call. With gradient accumulation the repository averages within each micro-batch and then over micro-batches, which gives a token in a short reply more weight than a token in a long one. Summing and dividing by the number of targets in the whole optimizer step weights every token once:</li>
+  </ul>
+  <p class="listing-cap"><b>Code</b><code>code/ch04_examples.py</code> · gradient accumulation weighted by tokens</p>
+  <pre class="listing" data-lang="py" data-src="code/ch04_examples.py#token_weighting">def accumulate(model, micro_batches, token_weighted=True):
+    """One optimizer step's gradient from several micro-batches (gradient accumulation)."""
+    n_total = sum(int((mb["labels"][:, 1:] != IGNORE_INDEX).sum()) for mb in micro_batches)
+    for mb in micro_batches:
+        logits = model(mb["input_ids"])                        # (b, L, V)
+        if token_weighted:                                     # every completion token counts once
+            loss = F.cross_entropy(logits[:, :-1].reshape(-1, logits.size(-1)), mb["labels"][:, 1:].reshape(-1),
+                                   ignore_index=IGNORE_INDEX, reduction="sum") / n_total
+        else:                                                  # mean per micro-batch, then / accum
+            loss = sft_loss(logits, mb["labels"]) / len(micro_batches)
+        loss.backward()</pre>
+  <p class="src">Self-test: micro-batches with 2 and 26 targets. The token-weighted gradient equals the gradient of one batch holding both (difference 0.0); the per-micro-batch mean differs from it by 128% in norm and gives each target of the short reply 7.0 times its share. Neither is wrong as such, but they are different objectives, and the choice changes with the micro-batch size, which people usually set for memory.</p>
+  <ul>
+    <li><b>Memory.</b> Full fine-tuning with AdamW stores the weights, their gradients and two moments. For OLMo-2-0425-1B (1.48 billion parameters) in bf16 that is about 12 GB before activations; the measured peak of the runs on this page was 12.4 GB.</li>
+  </ul>
+</section>
+
+<!-- ============================================================ 4.4 -->
+<section id="s44">
+  <h2><span class="sec">4.4 · book pp. 37–38 · PDF pp. 37–38</span>Suggested experiments</h2>
+  <p>The book’s companion repository has a small SFT script in <code>code/instruction_tuning/</code>: it fine-tunes <code>allenai/OLMo-2-0425-1B</code> (base) on <code>HuggingFaceH4/no_robots</code> with the Tülu-style template lifted from the OLMo 2 SFT tokenizer, final-turn-only masking without unrolling, AdamW, 10% warmup and linear decay, and prints generations for a fixed prompt pool every 50 steps. The book suggests two experiments with it. Both are answered in <a href="#exercises">Exercises</a> below, measured.</p>
+  <div class="note box">
+    <span class="tag">How the experiments were run · 2026-11-29</span>
+    <p>Repository <code>natolambert/rlhf-book</code> at commit <code>b0926fd</code> (18 Nov 2026), its own model loading, template, masking, loss and schedule, imported by <code>checks/ch04_sft_runs.py</code>. One RTX 5080 (16 GB) shared with other jobs, so the run was cut down from the default config: the first <b>3,000</b> of the 9,500 training conversations (3 epochs kept, so 279 optimizer steps instead of 888), micro-batches of 1 with 32 accumulation steps (effective batch 32, as in the config), and AdamW without its multi-tensor path to save memory. Every 25 steps the script measures a held-out loss, generates greedily for 24 prompts, and measures the loss on ordinary text (wikitext-2) as a sign of drift from the base model. One seed per learning rate, plus a second seed (a different data order) for the default rate. When another job took the card’s memory, the script waited and redid the whole optimizer step; this happened five times on the first step of the 1×10<sup>−6</sup> run and nowhere else. A memory error inside the optimizer could have applied part of that first step twice; at that step the rate is 3.6×10<sup>−8</sup>, so I treat it as negligible.</p>
+  </div>
+</section>
+
+<!-- ============================================================ since -->
+<section id="since">
+  <h2><span class="sec">Beyond the book · written 2026-11-29</span>Since the book</h2>
+  <p class="src">Post-book developments and external citations below that were not opened locally are summarized from memory, not checked.</p>
+  <p>The PDF is from 11 November 2026 and the chapter’s source in the companion repository (commit <code>b0926fd</code>, 18 November) is unchanged since; the only erratum the repository lists for Chapter 4, “OLMo 3” → “Olmo 3”, is already applied. What follows is what the chapter’s short treatment of templates and masking leaves out of current practice.</p>
+
+  <h3>Templates now carry tools and reasoning</h3>
+  <p>The ChatML of p. 34 has three roles and two markers. Current templates add a <code>tool</code> role, tool definitions, tool calls and tool results, and a field for the reasoning trace, and they decide which of these to keep in the history. The figure renders the same two conversations with four real tokenizers, through <code>transformers</code> 5.24.1 (<code>checks/ch04_hub_templates.py</code>).</p>
+
+  <figure id="w-modern" class="widget wide"><figcaption><b>Explore</b>Four shipped templates, the book’s prompt and an agent turn</figcaption></figure>
+
+  <ul>
+    <li><b>Qwen3</b> (Qwen Team, 2025) renders the book’s prompt exactly as the book’s ChatML does, but its template is 4,168 characters long: it writes tool signatures as JSON into the system turn, wraps calls in <code>&lt;tool_call&gt;</code>, returns results as a user turn in <code>&lt;tool_response&gt;</code>, keeps reasoning inside <code>&lt;think&gt;</code>, and with <code>enable_thinking=False</code> appends an empty <code>&lt;think&gt;&lt;/think&gt;</code> so that the model skips reasoning.</li>
+    <li><b>gpt-oss</b> (OpenAI, 2025) uses the “harmony” format, 16,714 characters of Jinja: a system message the template writes itself (knowledge cutoff, today’s date, reasoning level), the user’s system prompt moved into a <i>developer</i> message, and every assistant message on a named channel: <code>analysis</code> for reasoning, <code>commentary</code> for tool calls, <code>final</code> for the answer. This is the instruction hierarchy of p. 35 written into the format. One measured detail: given an assistant message with two parallel tool calls, the template rendered only the first.</li>
+    <li><b>Chapter 13</b> covers tool use itself; the point for this chapter is that the template is now a large program, and the “keep one format everywhere” rule of Section 4.1 applies to all of it.</li>
+  </ul>
+
+  <h3>Masking moved into the template</h3>
+  <p>Rendering the prompt and taking its length (Section 4.3) breaks when tokens merge across the seam, and it cannot mask several replies at once without rendering every prefix. <code>transformers</code> added a <code>{% generation %}</code> block that a template wraps around assistant text, and <code>apply_chat_template(..., return_assistant_tokens_mask=True)</code> returns the mask directly. TRL’s <code>SFTTrainer</code> exposes it as <code>assistant_only_loss</code> (all replies, the book’s choice 2), alongside <code>completion_only_loss</code> for prompt–completion data, and it packs with best-fit decreasing and, with FlashAttention, without padding. The run on this page would be configured like this in TRL 1.19.0, checked by instantiating the config:</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch04_examples.py</code> · the same run in TRL</p>
+  <pre class="listing" data-lang="py" data-src="code/ch04_examples.py#trl">from datasets import load_dataset   # noqa: F401  (used in the commented lines below)
+from trl import SFTConfig, SFTTrainer   # noqa: F401
+
+args = SFTConfig(
+    output_dir="olmo2-1b-sft",
+    learning_rate=5e-6, lr_scheduler_type="linear", warmup_steps=0.1,   # 10% warmup, then linear decay
+    per_device_train_batch_size=4, gradient_accumulation_steps=8,       # 32 rows per optimizer step
+    num_train_epochs=3, max_length=2048, activation_checkpointing=True,
+    assistant_only_loss=True,    # loss on assistant tokens only; the template must mark them with {% generation %}
+    packing=True, padding_free=True,   # best-fit-decreasing packing; FlashAttention keeps examples apart
+)
+# trainer = SFTTrainer(model="allenai/OLMo-2-0425-1B", args=args,
+#                      train_dataset=load_dataset("HuggingFaceH4/no_robots", split="train"))
+# trainer.train()</pre>
+  <p>Two changes from the companion script follow from those options: every reply of a multi-turn conversation is trained on, and a batch of 32 packed rows holds many more than 32 conversations, so the learning rate tuned for one does not carry over to the other (Section 4.3).</p>
+
+  <h3>Normalising by tokens</h3>
+  <p>The per-micro-batch averaging in Section 4.3 is the issue behind a widely reported gradient-accumulation fix in Hugging Face <code>transformers</code> in October 2024, after the Unsloth team showed that accumulated training did not match the equivalent large batch. Current trainers divide by the number of targets in the whole step, across devices; in TRL 1.19.0 <code>average_tokens_across_devices</code> defaults to <code>True</code>. The companion script still uses the per-micro-batch mean, which is fine for a teaching script and worth knowing when its numbers are compared with a trainer’s.</p>
+
+  <h3>What SFT data looks like now</h3>
+  <p>The “around 1M prompts” of Section 4.2 now often means long reasoning traces distilled from a stronger model, used to start a reasoning model before RL; DeepSeek-R1’s distilled models (Guo et al., 2025) were trained on about 800K such samples. Traces of thousands of tokens make the two engineering points above, packing and per-token normalisation, matter more than they do for no_robots, whose median conversation is 231 tokens. Chapters 7 and 12 take this up.</p>
+</section>
+
+<!-- ============================================================ recap -->
+<section id="lines">
+  <h2><span class="sec">Recap</span>The chapter in seven lines</h2>
+  <ol>
+    <li>A base model continues text; instruction tuning teaches it to answer and to stop, with the pretraining loss.</li>
+    <li>A chat template lays a list of role-tagged messages out as one string; the open assistant header at the end is where generation starts.</li>
+    <li>The template used for training must be the template used at every later stage; whitespace and start tokens are where it usually breaks.</li>
+    <li>Quality of the completions matters most; around a million prompts is enough for a strong post-training start.</li>
+    <li>Prompt tokens are masked: read, never predicted. For multi-turn data, train on the final reply (and unroll) or on every reply.</li>
+    <li>SFT batches are small and mostly padding unless packed; the learning rate is one to two orders of magnitude below pretraining, warmed up and decayed linearly.</li>
+    <li>The two suggested experiments below test the base-to-assistant transition and a three-point learning-rate sweep on OLMo 2 1B; try to predict both before opening the answers.</li>
+  </ol>
+</section>
+
+<!-- ============================================================ exercises -->
+
+  <figure id="s-eosstop" class="scene">
+    <figcaption><b>Scene 6</b>Supervising end-of-turn tokens so the assistant learns when to stop</figcaption>
+  </figure>
+  <figure id="s-lrschedule" class="scene">
+    <figcaption><b>Scene 7</b>SFT learning-rate warmup, cosine decay, and the 2-to-3 epoch sweet spot</figcaption>
+  </figure>
+  <figure id="s-mixbalance" class="scene">
+    <figcaption><b>Scene 8</b>Curating the SFT domain mixture across general chat, math, code, and safety</figcaption>
+  </figure>
+
+  <section id="exercises">
+  <h2><span class="sec">Exercises · book pp. 37–38 · PDF pp. 37–38</span>Experiments 1–2</h2>
+  <p>The book’s exercises are the two suggested experiments of Section 4.4. Each answer below is a real run of the companion code at the reduced size described there. Try to predict the result before opening it.</p>
+
+  <article class="ex" id="ex441">
+    <h3><span class="num">Experiment 1</span>Watch the base→assistant transition<span class="where">book pp. 37–38 · PDF pp. 37–38</span></h3>
+    <p class="q">Run the repository’s SFT example (<code>uv run python -m instruction_tuning.train --config instruction_tuning/configs/sft_olmo2_1b.yaml</code>), which trains OLMo-2-0425-1B base on no_robots and prints generations for a fixed prompt pool every 50 steps. At step 0 the base model should ramble, repeat the prompt and write malformed role markers; after a few hundred steps the same prompts should get short answers that end at <code>&lt;|endoftext|&gt;</code>. When does the change happen, and what does the loss do meanwhile?</p>
+    <p>The picture is <a href="#s-continue">Scene 1</a> (the first and last generation) and <a href="#s-mask">Scene 4</a> (the probabilities behind them). Predict first: does the loss fall a lot or a little while the behaviour changes?</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <figure class="widget wide" id="c-ex1"><figcaption><b>Measured</b>Loss and behaviour over the default run</figcaption></figure>
+      <p><b>The behaviour changes early and fast; the loss hardly moves.</b> At step 0 the base model ends 6 of the 24 replies by itself within 200 tokens, and 9 of them contain a role marker. By step 50 (1,600 conversations seen, warmup finished at step 27) it ends 15 and writes 2 markers; by step 75, 21 and none. From there to the last step it ends 18 to 21 of 24, which is within the noise of 24 prompts (a standard error of about ±2), and never writes a marker again.</p>
+      <p>Over the same 75 steps the held-out loss falls from 2.174 to 2.143, and by the end of the run only to 2.133: 2% in all. The loss is an average over every reply token, and most reply tokens (“capital”, “of”, “France”) were already predictable to the base model. The few tokens that decide the behaviour, the first word of the answer and the end-of-sequence token, carry little weight in the average. <a href="#s-mask">Scene 4</a> shows them on the book’s example: the probability of “.” then the end token goes from 0.116 and 0.767 to 0.436 and 0.897.</p>
+      <p><b>What the base model does is what the book predicts.</b> It repeats the prompt and invents turns (“Explain quantum computing in simple terms.” followed by <code>&lt;|user|&gt;</code> and the same line again), writes role markers that do not exist (<code>&lt;|programmer|&gt;</code> over and over for the haiku prompt), and answers a question with a quiz. Scroll through the samples:</p>
+      <figure class="widget wide" id="w-samples"><figcaption><b>Explore</b>The repository’s four prompts, every 25 steps</figcaption></figure>
+      <p><b>The held-out loss keeps falling to the end</b>, slowly, through the second and third pass over the same 3,000 conversations, so at this rate the run does not overfit. The training loss falls further (about 2.03 in the last epoch, against 2.13 in the first 30 steps) but it is measured on different conversations from the held-out set, so the gap between the two curves is not by itself overfitting.</p>
+      <p>Two differences from the repository’s README, which shows a full answer, “The capital of France is Paris.”, after 650 steps. This run ends after 279 steps on a third of the data and answers “Paris” and stops; a likely reason is the shorter run, which I did not test. And this run decodes greedily, where the repository samples at temperature 0.7.</p>
+      <p class="src">Script <code>checks/ch04_sft_runs.py --lr 5e-6</code>; 903 s of training on one RTX 5080, peak memory 12.4 GB; log <code>data/ch04-sft-lr5e-6-2026-11-29.txt</code>. A second run with a different data order (seed 43, log <code>data/ch04-sft-lr5e-6-seed43-2026-11-29.txt</code>) agrees: no role markers from step 75, 17 to 20 of 24 stopping from step 50 on, and a held-out loss within 0.0011 of this run at every checkpoint (2.1322 against 2.1327 at the end).</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex442">
+    <h3><span class="num">Experiment 2</span>Sweep the learning rate<span class="where">book p. 38 · PDF p. 38</span></h3>
+    <p class="q">Copy the config and try <code>lr</code> = 1×10<sup>−6</sup>, 5×10<sup>−6</sup> and 5×10<sup>−5</sup> with everything else fixed. At which rate does the model first answer and stop cleanly, and at which does it overfit and produce “template-shaped slop”? This is the practical form of “one to two orders of magnitude below pretraining”.</p>
+    <p>The picture is the <a href="#w-lr">learning-rate figure</a>: the three rates sit 2.5, 1.8 and 0.8 orders of magnitude below OLMo 2’s pretraining rate of 3×10<sup>−4</sup>, so the sweep brackets the book’s band.</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <figure class="widget wide" id="c-ex2"><figcaption><b>Measured</b>Three learning rates, everything else fixed</figcaption></figure>
+      <div class="tablewrap" id="t-ex2"></div>
+      <p class="src">Each rate is one run of 279 steps, OLMo-2-0425-1B, 3,000 no_robots conversations × 3 epochs. Logs: <code>data/ch04-sft-lr1e-6-2026-11-29.txt</code>, <code>…lr5e-6…</code>, <code>…lr5e-5…</code>. Seed noise, from a second run of the default rate with a different data order: at most 0.0011 in held-out loss, 0.0003 in wikitext loss and 3 of 24 in the number of replies that stop. The differences between the rates in held-out loss (0.016 to 0.037 at the end) and wikitext loss (0.044) are tens of times larger; differences of two or three stops are not.</p>
+      <p><b>1×10<sup>−6</sup> never gets there.</b> After 279 steps the model still behaves like the base model: 8 of 24 replies stop (6 at step 0), 8 contain a role marker (9 at step 0), and the haiku prompt still gets <code>&lt;|programmer|&gt;</code> over and over. The held-out loss moves from 2.174 to 2.170. The rate is not wrong in kind; it is too small for this many steps. It looks like the safe choice and, in this budget, teaches nothing.</p>
+      <p><b>5×10<sup>−6</sup>, the repository’s default, answers and stops cleanly from step 50–75</b> (Experiment 1), and costs nothing measurable on ordinary text: its wikitext loss is 2.677 at the end against 2.678 for the base model.</p>
+      <p><b>5×10<sup>−5</sup> changes fastest</b>: by step 25 it ends 16 of 24 replies and writes no role marker, where the default still writes 9. The default reaches 18 of 24 stops first (step 75 against step 100), but that is a difference of one or two prompts out of 24, inside the noise. It also reaches the lowest held-out loss of the three, 2.096, at step 75, near the end of the first pass over the data (step 93). Then it <b>overfits</b>. In the second and third pass its training loss falls from about 2.0 to 1.60 while the held-out loss climbs back to 2.117, and the loss on wikitext rises steadily from 2.678 to 2.721: the model is moving away from what it predicted well before SFT. Its replies are the most assistant-shaped of the three (numbered lists, a paragraph, then the end token), and they run on. For the book’s France prompt it writes “The capital of France is Paris.” and continues with three more sentences of invented facts, the last calling Paris “the most populous city in the European country of Belgium”. <a href="#s-mask">Scene 4</a>’s probe shows why it continues: the probability of the end token after “Paris.” fell from 0.767 to 0.009, because no_robots replies are rarely one sentence. That is the “template-shaped slop” of the book: the format is perfect and the content is filler.</p>
+      <figure class="widget wide" id="w-ex2-samples"><figcaption><b>Explore</b>The last checkpoint of each run, on the same prompts</figcaption></figure>
+      <p><b>How this matches the book’s guidance.</b> The rates sit 2.5, 1.8 and 0.8 orders of magnitude below OLMo 2’s pretraining rate. The one inside the book’s band of one to two orders is the one that works without damage. The one below the band does not train in this budget, and the one above it trains fastest and then overfits and drifts. Two cautions. Olmo 3 uses 5–8×10<sup>−5</sup> successfully, but with packing and far larger batches in tokens (Section 4.3); a batch of 32 short conversations is a noisy gradient, and the high rate here may be too high for that reason. And with 5×10<sup>−5</sup>, choosing the checkpoint by held-out loss, as the book says teams do, would have kept step 75 and avoided most of the drift: its wikitext loss there was 2.708, still above the base model’s.</p>
+      <div class="note trap"><span class="tag">The slip to avoid</span><p>Reading the training loss. The 5×10<sup>−5</sup> run has by far the lowest training loss (1.60 in the last epoch, against 2.03 at the default and 2.12 at 1×10<sup>−6</sup>), and it is the run that overfits. The held-out loss and the generations are what tell the runs apart.</p></div>
+    </div></details>
+  </article>
+</section>
+
+<footer class="end">
+  <p>Companion to Chapter 4 of Nathan Lambert, <i>Reinforcement Learning from Human Feedback</i> (web edition, 11 November 2026; print edition Manning, 2026). The text paraphrases the book; the template listing in Scene 2 is the book’s, without its comments. Measurements: <code>checks/ch04_templates.py</code> (jinja2 3.1.4), <code>checks/ch04_tokens.py</code>, <code>checks/ch04_hub_templates.py</code> and <code>checks/ch04_sft_runs.py</code> (transformers 5.24.1, torch 2.14.1, one RTX 5080), <code>checks/ch04_datasets.py</code>; data merged by <code>checks/ch04_build_data.py</code>; examples in <code>code/ch04_examples.py</code>. 2026-11-29.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/ch04-data.js"></script>
+<script src="assets/ch04.js"></script>
+<script src="assets/ch04-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

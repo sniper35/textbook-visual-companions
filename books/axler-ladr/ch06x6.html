@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Ch 6x6 · Worked Exercises 6C.1-6C.12 (Span Complements, Gram-Schmidt Splitting Into U & U^perp ONBs, Tight-Frame Parseval Converse, P_{U^perp} = I - P_U, Factoring T via Projections, P_X P_Y = 0, Riesz Projection Formula, Intrinsic Characterizations of P_U & Invariant/Reducing Projection Identities): Axler LADR 4e Companion</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+.c-bd { color: #29ABCA; }
+.c-te { color: #49A88F; }
+.c-ge { color: #C78D46; }
+.w-auto-body { display: grid; gap: 12px; }
+.w-auto-body .controls label { display: inline-flex; gap: 8px; align-items: center; margin-right: 14px; flex-wrap: wrap; }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="index.html"><b>LADR 4e</b> · Ch 6x6 · Exercises 6C.1-6C.12</a>
+  <nav aria-label="Sections">
+    <a href="#s-overview"><span>6C.1-12</span>Overview & Strategy</a>
+    <a href="#exercises"><span>Ex</span>6C.1-6C.12</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Chapter 6 Exercises 6C.1-6C.12 · Section 6C · Book pp. 224-225 · PDF pp. 238-239</p>
+  <h1>Worked Exercises 6C.1-6C.12: {v_1, .., v_m}^perp = (span)^perp, Gram-Schmidt Basis Splitting Into ONBs of U & U^perp, Explicit ONBs of U & U^perp in R^4, Converse to Parseval's Identity, P_{U^perp} = I - P_U, Factoring T = T P_{(null T)^perp} = P_{range T} T, Orthogonal Subspaces <=> P_X P_Y = 0, Riesz Construction of P_U, Two Intrinsic Characterizations of Orthogonal Projections, and Invariant vs Reducing Subspace Projection Commutators</h1>
+  <p class="lede">Complete rigorous proofs, explicit R^4 orthonormal decompositions, and interactive oblique-vs-orthogonal projection and invariant/reducing commutator explorers for Exercises 6C.1 through 6C.12 (Book pp. 224-225, PDF pp. 238-239) in Sheldon Axler's Linear Algebra Done Right (4th ed.).</p>
+  <p class="thesis">Verified Results Across Exercises 6C.1-6C.12 (Book pp. 224-225 · PDF pp. 238-239): &nbsp; <span class="c-u">6C.1-6C.4 <code>{v<sub>k</sub>}<sup>&perp;</sup> = (span)<sup>&perp;</sup></code>, Gram-Schmidt Simultaneous ONBs of <i>U</i> &amp; <code>U<sup>&perp;</sup></code>, Explicit <code><b>R</b><sup>4</sup></code> Split &amp; Tight-Frame Converse to Parseval</span>, &nbsp; <span class="c-r">6C.5-6C.8 <code>P<sub>U<sup>&perp;</sup></sub> = I &minus; P<sub>U</sub></code>, <code>T = TP<sub>(null T)<sup>&perp;</sup></sub> = P<sub>range T</sub>T</code>, <code>P<sub>X</sub>P<sub>Y</sub> = 0 &hArr; X &perp; Y</code> &amp; Riesz <code>w = P<sub>U</sub>v</code></span>, &nbsp; and &nbsp; <span class="c-n">6C.9-6C.12 Intrinsic Tests <code>P = P<sub>U</sub> &hArr; (P<sup>2</sup> = P, null P &perp; range P) &hArr; (P<sup>2</sup> = P, &Vert;Pv&Vert; &le; &Vert;v&Vert;)</code>, <code>P<sub>U</sub>TP<sub>U</sub> = TP<sub>U</sub></code> &amp; <code>P<sub>U</sub>T = TP<sub>U</sub></code></span></p>
+  <p class="src">Colour key: <span class="c-q">vector <i>v</i> &isin; <i>V</i>, domain basis &amp; coordinates &#8499;(<i>v</i>) (blue)</span> · <span class="c-t">codomain vector <i>w</i> &isin; <i>W</i>, image <i>Tv</i> &amp; range <i>T</i> (teal)</span> · <span class="c-r">linear map / operator <i>T</i> &amp; matrix &#8499;(<i>T</i>) (gold)</span> · <span class="c-n">scalar in <b>F</b>, norm, inner product, dim &amp; rank (green)</span> · <span class="c-u">subspace <i>U</i>, sum <i>U</i><sub>1</sub> + <i>U</i><sub>2</sub>, eigenspace &amp; projection <i>P<sub>U</sub>v</i> (purple)</span> · <span class="c-e">eigenvalue &lambda;, singular value <i>s<sub>k</sub></i> &amp; polynomial zero (pink)</span> · <span class="c-h">polynomial <i>p</i>(<i>z</i>) &amp; operator polynomial <i>p</i>(<i>T</i>) (orange)</span> · <span class="c-pi">functional &phi; &isin; <i>V</i>&prime;, dual/adjoint <i>T</i>&prime;, <i>T</i><sup>&lowast;</sup> &amp; form (maroon)</span> · <span class="c-bad">null <i>T</i>, dependent vector, residual &amp; failed hypothesis (red)</span>.</p>
+</header>
+
+<section id="s-overview">
+  <h2><span class="sec">Exercises 6C.1-6C.12 · Section 6C · Book pp. 224-225 · PDF pp. 238-239</span>Mastering the algebra of orthogonal projections P_U: splitting bases into U and U^perp, recognizing orthogonal projections among idempotents, and encoding subspace invariance as operator equations</h2>
+  <p>Exercises <code>6C.1-6C.12</code> (Book pp. 224-225, PDF pp. 238-239; return to <a href="ch06b.html#s6c-complements-projections">Ch 6b Section 6C</a>) develop the complete operator calculus of orthogonal complements and projections: showing orthogonality to generators implies orthogonality to their span (<code>6C.1</code>), proving Gram-Schmidt on an extended basis <code>u<sub>1</sub>, &hellip;, u<sub>m</sub>, v<sub>1</sub>, &hellip;, v<sub>n</sub></code> simultaneously produces orthonormal bases of <i>U</i> and <code>U<sup>&perp;</sup></code> and computing both in <code><b>R</b><sup>4</sup></code> (<code>6C.2-6C.3</code>), proving any unit-vector list satisfying Parseval's identity <code>&Vert;v&Vert;<sup>2</sup> = &Sigma;|&lang;v, e<sub>k</sub>&rang;|<sup>2</sup></code> must already be an orthonormal basis of <i>V</i> via <code>U<sup>&perp;</sup> = {0}</code> (<code>6C.4</code>), deriving <code>P<sub>U<sup>&perp;</sup></sub> = I &minus; P<sub>U</sub></code>, <code>T = TP<sub>(null T)<sup>&perp;</sup></sub> = P<sub>range T</sub>T</code>, <code>P<sub>X</sub>P<sub>Y</sub> = 0 &hArr; X &perp; Y</code>, and the Riesz characterization of <code>P<sub>U</sub>v</code> (<code>6C.5-6C.8</code>), characterizing which idempotents <code>P<sup>2</sup> = P</code> are orthogonal projections <code>P<sub>U</sub></code> both geometrically (<code>null P &perp; range P</code>) and metrically (<code>&Vert;Pv&Vert; &le; &Vert;v&Vert;</code>, <code>6C.9-6C.10</code>), and translating <i>T</i>-invariance of <i>U</i> into <code>P<sub>U</sub>TP<sub>U</sub> = TP<sub>U</sub></code> and joint invariance of <code>(U, U<sup>&perp;</sup>)</code> into commutativity <code>P<sub>U</sub>T = TP<sub>U</sub></code> (<code>6C.11-6C.12</code>).</p>
+  <details class="scene-fold answer"><summary>Show Scene 1 (it gives away answers to 6C.1 to 6C.4)</summary><div>
+    <figure id="s-6c1-6c4-gs-split-and-parseval-converse" class="scene"><figcaption><b>Scene 1</b>6C.1-6C.4: {<span class="keep">v<sub>1</sub></span>, …, <span class="keep">v<sub>m</sub>}<sup>⊥</sup> = (span)<sup>⊥</sup></span>, Gram-Schmidt ONBs of U and U<sup>⊥</sup>, and the Parseval converse</figcaption></figure>
+  </div></details>
+  <details class="scene-fold answer"><summary>Show Scene 2 (it gives away answers to 6C.5 to 6C.8)</summary><div>
+    <figure id="s-6c5-6c8-projection-algebra-and-riesz" class="scene"><figcaption><b>Scene 2</b>6C.5-6C.8: P<sub>U<sup>⊥</sup></sub> = I − P<sub>U</sub>, factoring T through projections, P<sub>X</sub> P<sub>Y</sub> = 0, and <span class="keep">P<sub>U</sub> v</span> via Riesz</figcaption></figure>
+  </div></details>
+  <details class="scene-fold answer"><summary>Show Scene 3 (it gives away answers to 6C.9 and 6C.10)</summary><div>
+    <figure id="s-6c9-6c10-recognizing-orthogonal-projections" class="scene"><figcaption><b>Scene 3</b>6C.9-6C.10: Two intrinsic tests for when an idempotent P<sup>2</sup> = P is an orthogonal projection</figcaption></figure>
+  </div></details>
+  <details class="scene-fold answer"><summary>Show Scene 4 (it gives away answers to 6C.11)</summary><div>
+    <figure id="s-6c11-invariant-subspace-identity" class="scene"><figcaption><b>Scene 4</b>6C.11: U is invariant under T if and only if P<sub>U</sub> T P<sub>U</sub> = T P<sub>U</sub></figcaption></figure>
+  </div></details>
+  <details class="scene-fold answer"><summary>Show Scene 5 (it gives away answers to 6C.12)</summary><div>
+    <figure id="s-6c12-reducing-subspace-commutator" class="scene"><figcaption><b>Scene 5</b>6C.12: U and U<sup>⊥</sup> are both invariant under T if and only if P<sub>U</sub> T = T P<sub>U</sub></figcaption></figure>
+  </div></details>
+  <details class="scene-fold answer wide"><summary>Show Widget 1 (it gives away answers to 6C.2, 6C.3 and 6C.5)</summary><div>
+    <figure id="w-6c3-r4-subspace-complement-onb" class="widget wide"><figcaption><b>6C.2-6C.3 U & U^perp ONB Builder</b>Exercises 6C.2-6C.3: Complete <span class="keep">4x4</span> Orthonormality &amp; Projection Check for <span class="keep">U = span((1,2,3,−4), (−5,4,3,2))</span> and U<sup>⊥</sup> in R<sup>4</sup></figcaption><div class="w-auto-body"></div></figure>
+  </div></details>
+  <details class="scene-fold answer wide"><summary>Show Widget 2 (it gives away answers to 6C.9 and 6C.10)</summary><div>
+    <figure id="w-6c9-6c10-oblique-vs-orthogonal-idempotent" class="widget wide"><figcaption><b>6C.9-6C.10 Idempotent Classifier</b>Exercises 6C.9-6C.10: Comparing Orthogonal vs Oblique Idempotents <span class="keep">P = [[1, s]</span>, [0, 0]] (P<sup>2</sup> = P for All <span class="keep">s</span>, Yet <span class="keep">‖Pv‖ ≤ ‖v‖</span> Only at <span class="keep">s = 0)</span></figcaption><div class="w-auto-body"></div></figure>
+  </div></details>
+  <details class="scene-fold answer wide"><summary>Show Widget 3 (it gives away answers to 6C.11 and 6C.12)</summary><div>
+    <figure id="w-6c11-6c12-invariant-vs-reducing-tester" class="widget wide"><figcaption><b>6C.11-6C.12 Invariant vs Reducing</b>Exercises 6C.11-6C.12: Testing P<sub>U</sub> T P<sub>U</sub> = T P<sub>U</sub> (U Invariant) vs P<sub>U</sub> T = T P<sub>U</sub> (Both U and U<sup>⊥</sup> Invariant) on <span class="keep">2x2</span> Matrices</figcaption><div class="w-auto-body"></div></figure>
+  </div></details>
+  <details class="scene-fold answer wide"><summary>Show the table of solutions</summary><div>
+    <figure id="w-ch06x6-table" class="widget wide"><figcaption><b>Summary</b>Verified Solutions Matrix for Section 6C Exercises 6C.1-6C.12</figcaption><div class="tablewrap"><table class="data"><thead><tr><th>Exercises</th><th>Mathematical Scope</th><th>Verified Answer / Formula</th></tr></thead><tbody id="ch06x6-summary-tbody"></tbody></table></div></figure>
+  </div></details>
+</section>
+
+<section id="exercises">
+  <h2><span class="sec">Worked Exercises 6C.1-6C.12 · Book pp. 224-225 · PDF pp. 238-239</span>Complete Worked Proofs and Solutions for Exercises 6C.1-6C.12</h2>
+  <article class="ex" id="ex-6c-01">
+    <h3><b>Exercise 6C.1</b>Proving {v_1, .., v_m}^perp = (span(v_1, .., v_m))^perp (Book p. 224 · PDF p. 238)</h3>
+    <p>Suppose <code>v<sub>1</sub>, &hellip;, v<sub>m</sub> &isin; V</code>. Prove that <code>{v<sub>1</sub>, &hellip;, v<sub>m</sub>}<sup>&perp;</sup> = (span(v<sub>1</sub>, &hellip;, v<sub>m</sub>))<sup>&perp;</sup></code>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-6c1-6c4-gs-split-and-parseval-converse">Scene 1</a>.</p><p><b>1. Inclusion <code>(span(v<sub>1</sub>, &hellip;, v<sub>m</sub>))<sup>&perp;</sup> &sube; {v<sub>1</sub>, &hellip;, v<sub>m</sub>}<sup>&perp;</sup></code> via Order Reversal (6.48e):</b> Because each generator <code>v<sub>k</sub> = 0v<sub>1</sub> + ⋯ + 1v<sub>k</sub> + ⋯ + 0v<sub>m</sub></code> belongs to <code>span(v<sub>1</sub>, &hellip;, v<sub>m</sub>)</code>, we have the subset inclusion <code>{v<sub>1</sub>, &hellip;, v<sub>m</sub>} &sube; span(v<sub>1</sub>, &hellip;, v<sub>m</sub>)</code>. Applying Theorem 6.48(e) (<code>G &sube; H &rArr; H<sup>&perp;</sup> &sube; G<sup>&perp;</sup></code>) immediately gives:<br><code>(span(v<sub>1</sub>, &hellip;, v<sub>m</sub>))<sup>&perp;</sup> &sube; {v<sub>1</sub>, &hellip;, v<sub>m</sub>}<sup>&perp;</sup></code>.</p>
+      <p><b>2. Reverse Inclusion <code>{v<sub>1</sub>, &hellip;, v<sub>m</sub>}<sup>&perp;</sup> &sube; (span(v<sub>1</sub>, &hellip;, v<sub>m</sub>))<sup>&perp;</sup></code> via First-Slot Linearity:</b> Suppose <code>w &isin; {v<sub>1</sub>, &hellip;, v<sub>m</sub>}<sup>&perp;</sup></code>, meaning <code>&lang;v<sub>k</sub>, w&rang; = 0</code> for every <code>k &isin; {1, &hellip;, m}</code>. Let <code>u &isin; span(v<sub>1</sub>, &hellip;, v<sub>m</sub>)</code> be arbitrary; by definition of span (2.5), there exist scalars <code>a<sub>1</sub>, &hellip;, a<sub>m</sub> &isin; <b>F</b></code> such that <code>u = a<sub>1</sub>v<sub>1</sub> + ⋯ + a<sub>m</sub>v<sub>m</sub></code> (if <code>m = 0</code>, <code>u = 0</code> and <code>&lang;0, w&rang; = 0</code>). By linearity in the first slot of the inner product (Theorem 6.6a):<br><code>&lang;u, w&rang; = &lang;a<sub>1</sub>v<sub>1</sub> + ⋯ + a<sub>m</sub>v<sub>m</sub>, w&rang; = a<sub>1</sub>&lang;v<sub>1</sub>, w&rang; + ⋯ + a<sub>m</sub>&lang;v<sub>m</sub>, w&rang; = a<sub>1</sub> &middot; 0 + ⋯ + a<sub>m</sub> &middot; 0 = 0</code>.<br>Because <code>&lang;u, w&rang; = 0</code> for every <code>u &isin; span(v<sub>1</sub>, &hellip;, v<sub>m</sub>)</code>, we have <code>w &isin; (span(v<sub>1</sub>, &hellip;, v<sub>m</sub>))<sup>&perp;</sup></code>, completing the equality. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-6c-02">
+    <h3><b>Exercise 6C.2</b>Proving Gram-Schmidt on Extended Basis u_1, .., u_m, v_1, .., v_n Produces Orthonormal Bases of U and U^perp (Book p. 224 · PDF p. 238)</h3>
+    <p>Suppose <i>U</i> is a subspace of <i>V</i> with basis <code>u<sub>1</sub>, &hellip;, u<sub>m</sub></code> and <code>u<sub>1</sub>, &hellip;, u<sub>m</sub>, v<sub>1</sub>, &hellip;, v<sub>n</sub></code> is a basis of <i>V</i>. Prove that if the Gram-Schmidt procedure is applied to the basis of <i>V</i> above, producing a list <code>e<sub>1</sub>, &hellip;, e<sub>m</sub>, f<sub>1</sub>, &hellip;, f<sub>n</sub></code>, then <code>e<sub>1</sub>, &hellip;, e<sub>m</sub></code> is an orthonormal basis of <i>U</i> and <code>f<sub>1</sub>, &hellip;, f<sub>n</sub></code> is an orthonormal basis of <code>U<sup>&perp;</sup></code>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-6c1-6c4-gs-split-and-parseval-converse">Scene 1</a>, <a href="#w-6c3-r4-subspace-complement-onb">Widget 1</a>.</p><p><b>1. Proving <code>e<sub>1</sub>, &hellip;, e<sub>m</sub></code> Is an Orthonormal Basis of <i>U</i>:</b> By Theorem 6.32 (Gram-Schmidt procedure), the full output list <code>e<sub>1</sub>, &hellip;, e<sub>m</sub>, f<sub>1</sub>, &hellip;, f<sub>n</sub></code> is orthonormal in <i>V</i>, and its <i>m</i>-th prefix span satisfies:<br><code>span(e<sub>1</sub>, &hellip;, e<sub>m</sub>) = span(u<sub>1</sub>, &hellip;, u<sub>m</sub>) = U</code>.<br>Thus <code>e<sub>1</sub>, &hellip;, e<sub>m</sub></code> is an orthonormal list in <i>U</i> that spans <i>U</i> (and is linearly independent by 6.25), so <code>e<sub>1</sub>, &hellip;, e<sub>m</sub></code> is an <b>orthonormal basis of <i>U</i></b>.</p>
+      <p><b>2. Proving <code>f<sub>1</sub>, &hellip;, f<sub>n</sub></code> Is an Orthonormal Basis of <code>U<sup>&perp;</sup></code>:</b><br>&bull; <i>Containment in <code>U<sup>&perp;</sup></code>:</i> Because <code>e<sub>1</sub>, &hellip;, e<sub>m</sub>, f<sub>1</sub>, &hellip;, f<sub>n</sub></code> is an orthonormal list, for every <code>j &isin; {1, &hellip;, n}</code> and every <code>k &isin; {1, &hellip;, m}</code> we have <code>&lang;e<sub>k</sub>, f<sub>j</sub>&rang; = 0</code>. Hence <code>f<sub>j</sub> &isin; {e<sub>1</sub>, &hellip;, e<sub>m</sub>}<sup>&perp;</sup> = (span(e<sub>1</sub>, &hellip;, e<sub>m</sub>))<sup>&perp;</sup> = U<sup>&perp;</sup></code> by Exercise <code>6C.1</code>.<br>&bull; <i>Orthonormality and right length:</i> As a sublist of an orthonormal list, <code>f<sub>1</sub>, &hellip;, f<sub>n</sub></code> is an orthonormal list in <code>U<sup>&perp;</sup></code> of length <i>n</i>. Because <code>dim V = m + n</code> and <code>dim U = m</code>, Theorem 6.51 gives <code>dim U<sup>&perp;</sup> = dim V &minus; dim U = (m + n) &minus; m = n</code>. By Theorem 6.28 (an orthonormal list in <code>U<sup>&perp;</sup></code> of length <code>dim U<sup>&perp;</sup></code> is an orthonormal basis), <code>f<sub>1</sub>, &hellip;, f<sub>n</sub></code> is an <b>orthonormal basis of <code>U<sup>&perp;</sup></code></b>. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-6c-03">
+    <h3><b>Exercise 6C.3</b>Finding Explicit Orthonormal Bases of U = span((1, 2, 3, -4), (-5, 4, 3, 2)) and U^perp in R^4 (Book p. 224 · PDF p. 238)</h3>
+    <p>Suppose <i>U</i> is the subspace of <code><b>R</b><sup>4</sup></code> defined by <code>U = span((1, 2, 3, &minus;4), (&minus;5, 4, 3, 2))</code>. Find an orthonormal basis of <i>U</i> and an orthonormal basis of <code>U<sup>&perp;</sup></code>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-6c1-6c4-gs-split-and-parseval-converse">Scene 1</a>, <a href="#w-6c3-r4-subspace-complement-onb">Widget 1</a>.</p><p><b>1. Orthonormal Basis of <i>U</i> via Gram-Schmidt (Theorem 6.32):</b> Let <code>u<sub>1</sub> = (1, 2, 3, &minus;4)</code> and <code>u<sub>2</sub> = (&minus;5, 4, 3, 2)</code> (linearly independent, so <code>dim U = 2</code> and <code>dim U<sup>&perp;</sup> = 4 &minus; 2 = 2</code> by 6.51).<br>&bull; <code>&Vert;u<sub>1</sub>&Vert;<sup>2</sup> = 1 + 4 + 9 + 16 = 30</code> &rArr; <b><code>e<sub>1</sub> = (1/&radic;30)(1, 2, 3, &minus;4)</code></b>.<br>&bull; Since <code>&lang;u<sub>2</sub>, u<sub>1</sub>&rang; = &minus;5 + 8 + 9 &minus; 8 = 4</code>, set <code>g<sub>2</sub> = u<sub>2</sub> &minus; (4/30)u<sub>1</sub> = (1/15)(15u<sub>2</sub> &minus; 2u<sub>1</sub>) = (1/15)(&minus;77, 56, 39, 38)</code>. Because <code>&Vert;(&minus;77, 56, 39, 38)&Vert;<sup>2</sup> = 5929 + 3136 + 1521 + 1444 = 12030</code>, normalizing gives:<br><b><code>e<sub>2</sub> = (1/&radic;12030)(&minus;77, 56, 39, 38)</code></b>.<br>(Check: <code>1 &middot; (&minus;77) + 2 &middot; 56 + 3 &middot; 39 &minus; 4 &middot; 38 = &minus;77 + 112 + 117 &minus; 152 = 0</code>.)</p>
+      <p><b>2. Orthonormal Basis of <code>U<sup>&perp;</sup></code>:</b> By Exercise <code>6C.1</code>, <code>(w, x, y, z) &isin; U<sup>&perp;</sup></code> iff:<br><code>w + 2x + 3y &minus; 4z = 0</code> &nbsp; and &nbsp; <code>&minus;5w + 4x + 3y + 2z = 0</code>.<br>Subtracting gives <code>6w &minus; 2x &minus; 6z = 0 &rArr; x = 3w &minus; 3z</code>, and substituting into the first equation gives <code>7w + 3y &minus; 10z = 0</code>.<br>&bull; Choosing <code>w = 1, z = 1</code> gives <code>x = 0, y = 1</code>, i.e., <code>n<sub>1</sub> = (1, 0, 1, 1) &isin; U<sup>&perp;</sup></code> with <code>&Vert;n<sub>1</sub>&Vert;<sup>2</sup> = 3</code> &rArr; <b><code>f<sub>1</sub> = (1/&radic;3)(1, 0, 1, 1)</code></b>.<br>&bull; Imposing orthogonality to <code>n<sub>1</sub></code> (<code>w + y + z = 0 => y = -w - z</code>) in <code>7w + 3y &minus; 10z = 0</code> gives <code>4w &minus; 13z = 0</code>; choosing <code>w = 13, z = 4</code> gives <code>y = &minus;17</code> and <code>x = 3(13 &minus; 4) = 27</code>, i.e., <code>n<sub>2</sub> = (13, 27, &minus;17, 4) &isin; U<sup>&perp;</sup></code> with <code>&lang;n<sub>2</sub>, n<sub>1</sub>&rang; = 13 + 0 &minus; 17 + 4 = 0</code> and <code>&Vert;n<sub>2</sub>&Vert;<sup>2</sup> = 169 + 729 + 289 + 16 = 1203</code> &rArr; <b><code>f<sub>2</sub> = (1/&radic;1203)(13, 27, &minus;17, 4)</code></b>.<br>By Theorem 6.28, <code>e<sub>1</sub>, e<sub>2</sub></code> is an orthonormal basis of <i>U</i> and <code>f<sub>1</sub>, f<sub>2</sub></code> is an orthonormal basis of <code>U<sup>&perp;</sup></code>. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-6c-04">
+    <h3><b>Exercise 6C.4</b>Proving the Converse to Parseval's Identity 6.30(b): Unit Vectors With ||v||^2 = sum |&lt;v, e_k&gt;|^2 Form an Orthonormal Basis of V (Book p. 224 · PDF p. 238)</h3>
+    <p>Suppose <code>e<sub>1</sub>, &hellip;, e<sub>n</sub></code> is a list of vectors in <i>V</i> with <code>&Vert;e<sub>k</sub>&Vert; = 1</code> for each <code>k = 1, &hellip;, n</code> and <code>&Vert;v&Vert;<sup>2</sup> = |&lang;v, e<sub>1</sub>&rang;|<sup>2</sup> + ⋯ + |&lang;v, e<sub>n</sub>&rang;|<sup>2</sup></code> for all <code>v &isin; V</code>. Prove that <code>e<sub>1</sub>, &hellip;, e<sub>n</sub></code> is an orthonormal basis of <i>V</i>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-6c1-6c4-gs-split-and-parseval-converse">Scene 1</a>.</p><p><b>1. Proving <code>e<sub>1</sub>, &hellip;, e<sub>n</sub></code> Is an Orthonormal List ( hence Linearly Independent by 6.25):</b> Fix any index <code>j &isin; {1, &hellip;, n}</code> and substitute <code>v = e<sub>j</sub></code> into the given identity, using <code>&Vert;e<sub>j</sub>&Vert; = 1</code> and <code>&lang;e<sub>j</sub>, e<sub>j</sub>&rang; = &Vert;e<sub>j</sub>&Vert;<sup>2</sup> = 1</code>:<br><code>1 = &Vert;e<sub>j</sub>&Vert;<sup>2</sup> = |&lang;e<sub>j</sub>, e<sub>j</sub>&rang;|<sup>2</sup> + &Sigma;<sub>k&ne;j</sub> |&lang;e<sub>j</sub>, e<sub>k</sub>&rang;|<sup>2</sup> = 1 + &Sigma;<sub>k&ne;j</sub> |&lang;e<sub>j</sub>, e<sub>k</sub>&rang;|<sup>2</sup></code>.<br>Subtracting <code>1</code> gives <code>&Sigma;<sub>k&ne;j</sub> |&lang;e<sub>j</sub>, e<sub>k</sub>&rang;|<sup>2</sup> = 0</code>. Because each term <code>|&lang;e<sub>j</sub>, e<sub>k</sub>&rang;|<sup>2</sup> &ge; 0</code>, we get <code>&lang;e<sub>j</sub>, e<sub>k</sub>&rang; = 0</code> for all <code>k &ne; j</code>. Together with <code>&Vert;e<sub>j</sub>&Vert; = 1</code>, this proves <code>e<sub>1</sub>, &hellip;, e<sub>n</sub></code> is an <b>orthonormal list</b> in <i>V</i>.</p>
+      <p><b>2. Proving <code>span(e<sub>1</sub>, &hellip;, e<sub>n</sub>) = V</code> via Theorem 6.54 (Note <i>V</i> Was Not Assumed Finite-Dimensional a Priori.):</b> Define <code>U = span(e<sub>1</sub>, &hellip;, e<sub>n</sub>)</code>, which is a <b>finite-dimensional</b> subspace of <i>V</i>. Let <code>w &isin; U<sup>&perp;</sup></code> be arbitrary. Then <code>&lang;e<sub>k</sub>, w&rang; = 0</code> (so <code>&lang;w, e<sub>k</sub>&rang; = 0</code>) for every <code>k = 1, &hellip;, n</code>. Evaluating the Parseval hypothesis at <code>v = w</code> yields:<br><code>&Vert;w&Vert;<sup>2</sup> = |&lang;w, e<sub>1</sub>&rang;|<sup>2</sup> + ⋯ + |&lang;w, e<sub>n</sub>&rang;|<sup>2</sup> = 0 + ⋯ + 0 = 0</code>,<br>forcing <code>w = 0</code> (Theorem 6.9a). Thus <code>U<sup>&perp;</sup> = {0}</code>. Because <i>U</i> is a finite-dimensional subspace of <i>V</i>, <b>Theorem 6.54</b> gives <code>U = V</code>. Since <code>e<sub>1</sub>, &hellip;, e<sub>n</sub></code> is orthonormal (linearly independent by 6.25) and spans <i>V</i>, it is an <b>orthonormal basis of <i>V</i></b>. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-6c-05">
+    <h3><b>Exercise 6C.5</b>Proving P_{U^perp} = I - P_U for Any Subspace U of Finite-Dimensional V (Book p. 224 · PDF p. 238)</h3>
+    <p>Suppose that <i>V</i> is finite-dimensional and <i>U</i> is a subspace of <i>V</i>. Show that <code>P<sub>U<sup>&perp;</sup></sub> = I &minus; P<sub>U</sub></code>, where <i>I</i> is the identity operator on <i>V</i>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-6c5-6c8-projection-algebra-and-riesz">Scene 2</a>, <a href="#w-6c3-r4-subspace-complement-onb">Widget 1</a>.</p><p><b>1. Well-Definedness of Both Projections and Double Complement <code>(U<sup>&perp;</sup>)<sup>&perp;</sup> = U</code>:</b> Because <i>V</i> is finite-dimensional, both subspaces <i>U</i> and <code>U<sup>&perp;</sup></code> are finite-dimensional (Theorem 2.26), so both orthogonal projections <code>P<sub>U</sub> &isin; &#8466;(V)</code> and <code>P<sub>U<sup>&perp;</sup></sub> &isin; &#8466;(V)</code> are defined by Definition 6.55. Furthermore, by Theorem 6.52, the orthogonal complement of <code>U<sup>&perp;</sup></code> is:<br><code>(U<sup>&perp;</sup>)<sup>&perp;</sup> = U</code>.</p>
+      <p><b>2. Comparing Definitions on the Direct-Sum Split <code>V = U &oplus; U<sup>&perp;</sup></code>:</b> Let <code>v &isin; V</code> be arbitrary. By Theorem 6.49, write:<br><code>v = u + w</code> &nbsp; with <code>u &isin; U</code> and <code>w &isin; U<sup>&perp;</sup></code>.<br>&bull; By Definition 6.55 applied to <i>U</i>, <code>P<sub>U</sub>v = u</code>, so <code>(I &minus; P<sub>U</sub>)v = v &minus; u = w</code>.<br>&bull; Rewriting the exact same sum as <code>v = w + u</code> where <code>w &isin; U<sup>&perp;</sup></code> and <code>u &isin; U = (U<sup>&perp;</sup>)<sup>&perp;</sup></code>, Definition 6.55 applied to the subspace <code>U<sup>&perp;</sup></code> gives <code>P<sub>U<sup>&perp;</sup></sub>v = w</code>.<br>Hence <code>P<sub>U<sup>&perp;</sup></sub>v = (I &minus; P<sub>U</sub>)v</code> for every <code>v &isin; V</code>, proving <b><code>P<sub>U<sup>&perp;</sup></sub> = I &minus; P<sub>U</sub></code></b>. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-6c-06">
+    <h3><b>Exercise 6C.6</b>Proving T = T P_{(null T)^perp} = P_{range T} T for Any T in L(V, W) With Finite-Dimensional V (Book p. 224 · PDF p. 238)</h3>
+    <p>Suppose <i>V</i> is finite-dimensional and <code>T &isin; &#8466;(V, W)</code>. Show that <code>T = TP<sub>(null T)<sup>&perp;</sup></sub> = P<sub>range T</sub>T</code>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-6c5-6c8-projection-algebra-and-riesz">Scene 2</a>.</p><p><b>1. Checking Finite-Dimensionality of <code>(null T)<sup>&perp;</sup></code> and <code>range T</code>:</b> Because <i>V</i> is finite-dimensional (even if <i>W</i> is infinite-dimensional.), <code>(null T)<sup>&perp;</sup> &sube; V</code> is finite-dimensional (2.26), and by the Fundamental Theorem of Linear Maps (3.21), <code>dim range T = dim V &minus; dim null T &lt; &infin;</code>, so <code>range T &sube; W</code> is also a finite-dimensional subspace of <i>W</i>. Hence both <code>P<sub>(null T)<sup>&perp;</sup></sub> &isin; &#8466;(V)</code> and <code>P<sub>range T</sub> &isin; &#8466;(W)</code> are well-defined (Definition 6.55).</p>
+      <p><b>2. Proving Both Operator Equalities Pointwise on <code>v &isin; V</code>:</b> Let <code>v &isin; V</code> be arbitrary.<br>&bull; <i>Proof of <code>T = TP<sub>(null T)<sup>&perp;</sup></sub></code>:</i> By Theorem 6.57(f) applied to the finite-dimensional subspace <code>U = (null T)<sup>&perp;</sup></code> and Theorem 6.52 applied to finite-dimensional <code>null T</code>, we have:<br><code>v &minus; P<sub>(null T)<sup>&perp;</sup></sub>v &isin; ((null T)<sup>&perp;</sup>)<sup>&perp;</sup> = null T</code>.<br>Applying <i>T</i> gives <code>0 = T(v &minus; P<sub>(null T)<sup>&perp;</sup></sub>v) = Tv &minus; TP<sub>(null T)<sup>&perp;</sup></sub>v</code>, so <code>Tv = TP<sub>(null T)<sup>&perp;</sup></sub>v</code>.<br>&bull; <i>Proof of <code>T = P<sub>range T</sub>T</code>:</i> By definition of range, <code>Tv &isin; range T</code>. By Theorem 6.57(b) (<code>P<sub>U</sub>u = u</code> for every <code>u &isin; U</code>, applied with <code>U = range T</code> and <code>u = Tv</code>), we immediately get <code>P<sub>range T</sub>(Tv) = Tv</code>.<br>Thus <b><code>T = TP<sub>(null T)<sup>&perp;</sup></sub> = P<sub>range T</sub>T</code></b>. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-6c-07">
+    <h3><b>Exercise 6C.7</b>Proving P_X P_Y = 0 If and Only If &lt;x, y&gt; = 0 for All x in X and y in Y (Book p. 224 · PDF p. 238)</h3>
+    <p>Suppose that <i>X</i> and <i>Y</i> are finite-dimensional subspaces of <i>V</i>. Prove that <code>P<sub>X</sub>P<sub>Y</sub> = 0</code> if and only if <code>&lang;x, y&rang; = 0</code> for all <code>x &isin; X</code> and all <code>y &isin; Y</code>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-6c5-6c8-projection-algebra-and-riesz">Scene 2</a>.</p><p><b>1. Forward Direction (<code>&rArr;</code>):</b> Suppose <code>P<sub>X</sub>P<sub>Y</sub> = 0</code>. Let <code>y &isin; Y</code> be arbitrary. By Theorem 6.57(b), <code>P<sub>Y</sub>y = y</code>, so:<br><code>P<sub>X</sub>y = P<sub>X</sub>(P<sub>Y</sub>y) = (P<sub>X</sub>P<sub>Y</sub>)y = 0</code>.<br>Thus <code>y &isin; null P<sub>X</sub></code>. By Theorem 6.57(e), <code>null P<sub>X</sub> = X<sup>&perp;</sup></code>, so <code>y &isin; X<sup>&perp;</sup></code>. By Definition 6.46 of <code>X<sup>&perp;</sup></code>, this means <b><code>&lang;x, y&rang; = 0</code> for every <code>x &isin; X</code></b> (and since <code>y &isin; Y</code> was arbitrary, for all <code>x &isin; X</code> and all <code>y &isin; Y</code>).</p>
+      <p><b>2. Converse Direction (<code>&lArr;</code>):</b> Conversely, suppose <code>&lang;x, y&rang; = 0</code> for all <code>x &isin; X</code> and all <code>y &isin; Y</code>. Then every element <code>y &isin; Y</code> is orthogonal to every element of <i>X</i>, meaning <code>Y &sube; X<sup>&perp;</sup></code>. By Theorem 6.57(e), <code>X<sup>&perp;</sup> = null P<sub>X</sub></code>, so <code>Y &sube; null P<sub>X</sub></code>. Now let <code>v &isin; V</code> be arbitrary: by Theorem 6.57(d), <code>P<sub>Y</sub>v &isin; range P<sub>Y</sub> = Y &sube; null P<sub>X</sub></code>, which gives:<br><code>(P<sub>X</sub>P<sub>Y</sub>)v = P<sub>X</sub>(P<sub>Y</sub>v) = 0</code>.<br>Because this holds for all <code>v &isin; V</code>, <b><code>P<sub>X</sub>P<sub>Y</sub> = 0</code></b>. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-6c-08">
+    <h3><b>Exercise 6C.8</b>Proving the Unique Riesz Representer w in U of phi(u) = &lt;u, v&gt; on U Equals P_U v (Book p. 224 · PDF p. 238)</h3>
+    <p>Suppose <i>U</i> is a finite-dimensional subspace of <i>V</i> and <code>v &isin; V</code>. Define a linear functional <code>&phi; : U &rarr; <b>F</b></code> by <code>&phi;(u) = &lang;u, v&rang;</code> for all <code>u &isin; U</code>. By the Riesz representation theorem (6.42) applied to <i>U</i>, there exists a unique vector <code>w &isin; U</code> such that <code>&phi;(u) = &lang;u, w&rang;</code> for all <code>u &isin; U</code>. Show that <code>w = P<sub>U</sub>v</code>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-6c5-6c8-projection-algebra-and-riesz">Scene 2</a>.</p><p><b>1. Checking That <code>P<sub>U</sub>v &isin; U</code> Satisfies the Riesz Equation <code>&phi;(u) = &lang;u, P<sub>U</sub>v&rang;</code>:</b> By Theorem 6.57(d), the vector <code>P<sub>U</sub>v</code> belongs to <i>U</i>, and by Theorem 6.57(f), the residual <code>v &minus; P<sub>U</sub>v</code> belongs to <code>U<sup>&perp;</sup></code>. Consequently, for every <code>u &isin; U</code>, Definition 6.46 gives <code>&lang;u, v &minus; P<sub>U</sub>v&rang; = 0</code>. Expanding by second-slot additivity/homogeneity (Theorem 6.6d-e) yields, for all <code>u &isin; U</code>:<br><code>0 = &lang;u, v &minus; P<sub>U</sub>v&rang; = &lang;u, v&rang; &minus; &lang;u, P<sub>U</sub>v&rang; &nbsp; &rArr; &nbsp; &phi;(u) = &lang;u, v&rang; = &lang;u, P<sub>U</sub>v&rang;</code>.</p>
+      <p><b>2. Concluding <code>w = P<sub>U</sub>v</code> by Uniqueness in the Riesz Representation Theorem (6.42):</b> Both <code>w &isin; U</code> and <code>P<sub>U</sub>v &isin; U</code> are elements of the finite-dimensional inner product space <i>U</i> satisfying <code>&lang;u, w&rang; = &phi;(u) = &lang;u, P<sub>U</sub>v&rang;</code> for every <code>u &isin; U</code>. By the <b>uniqueness</b> clause of Theorem 6.42 on <i>U</i> (or directly testing <code>u = w &minus; P<sub>U</sub>v &isin; U</code> in <code>&lang;u, w &minus; P<sub>U</sub>v&rang; = 0</code> to get <code>&Vert;w &minus; P<sub>U</sub>v&Vert;<sup>2</sup> = 0</code>), we conclude <b><code>w = P<sub>U</sub>v</code></b>. <i>(Notice this also provides a clean alternative definition of <code>P_U v</code> via Riesz representation without choosing an orthonormal basis.)</i> &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-6c-09">
+    <h3><b>Exercise 6C.9</b>Proving Any Idempotent P^2 = P With null P Orthogonal to range P Equals P_U for U = range P (Book p. 224 · PDF p. 238)</h3>
+    <p>Suppose <i>V</i> is finite-dimensional. Suppose <code>P &isin; &#8466;(V)</code> is such that <code>P<sup>2</sup> = P</code> and every vector in <code>null P</code> is orthogonal to every vector in <code>range P</code>. Prove that there exists a subspace <i>U</i> of <i>V</i> such that <code>P = P<sub>U</sub></code>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-6c9-6c10-recognizing-orthogonal-projections">Scene 3</a>, <a href="#w-6c9-6c10-oblique-vs-orthogonal-idempotent">Widget 2</a>.</p><p><b>1. Choosing the Candidate Subspace <code>U = range P</code> and Splitting <code>v = Pv + (v &minus; Pv)</code>:</b> Define <b><code>U = range P</code></b>, which is a subspace of finite-dimensional <i>V</i> (Theorem 3.19) and hence finite-dimensional (2.26), so the orthogonal projection <code>P<sub>U</sub> &isin; &#8466;(V)</code> is well-defined by Definition 6.55. For any vector <code>v &isin; V</code>, write:<br><code>v = u + w</code>, &nbsp; where &nbsp; <code>u = Pv</code> &nbsp; and &nbsp; <code>w = v &minus; Pv</code>.</p>
+      <p><b>2. Verifying <code>u &isin; U</code> and <code>w &isin; U<sup>&perp;</sup></code> to Match Definition 6.55:</b><br>&bull; Clearly <code>u = Pv &isin; range P = U</code>.<br>&bull; Applying <i>P</i> to <code>w = v &minus; Pv</code> and using the idempotence hypothesis <code>P<sup>2</sup> = P</code> gives:<br><code>Pw = P(v &minus; Pv) = Pv &minus; P<sup>2</sup>v = Pv &minus; Pv = 0</code>,<br>so <code>w &isin; null P</code>. Because every vector in <code>null P</code> is orthogonal to every vector in <code>range P = U</code>, we have <code>&lang;x, w&rang; = 0</code> for every <code>x &isin; U</code>, which means <b><code>w &isin; U<sup>&perp;</sup></code></b>.<br>By Definition 6.55 of orthogonal projection onto <i>U</i> (using the unique decomposition <code>v = u + w</code> with <code>u &isin; U</code> and <code>w &isin; U<sup>&perp;</sup></code>), we have <code>P<sub>U</sub>v = u = Pv</code>. Because <code>v &isin; V</code> was arbitrary, <b><code>P = P<sub>U</sub></code></b>. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-6c-10">
+    <h3><b>Exercise 6C.10</b>Proving Any Contractive Idempotent (P^2 = P and ||Pv|| <= ||v||) Is an Orthogonal Projection P_U (Book p. 225 · PDF p. 239)</h3>
+    <p>Suppose <i>V</i> is finite-dimensional and <code>P &isin; &#8466;(V)</code> is such that <code>P<sup>2</sup> = P</code> and <code>&Vert;Pv&Vert; &le; &Vert;v&Vert;</code> for every <code>v &isin; V</code>. Prove that there exists a subspace <i>U</i> of <i>V</i> such that <code>P = P<sub>U</sub></code>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-6c9-6c10-recognizing-orthogonal-projections">Scene 3</a>, <a href="#w-6c9-6c10-oblique-vs-orthogonal-idempotent">Widget 2</a>.</p><p><b>1. Strategy: Reducing to Exercise 6C.9 via Variational Orthogonality (Exercise 6A.6):</b> By Exercise <code>6C.9</code>, since <code>P<sup>2</sup> = P</code> on finite-dimensional <i>V</i>, to prove <code>P = P<sub>U</sub></code> (with <code>U = range P</code>) it suffices to show that every vector in <code>null P</code> is orthogonal to every vector in <code>range P</code>.</p>
+      <p><b>2. Proving <code>&lang;u, w&rang; = 0</code> for Arbitrary <code>u &isin; range P</code> and <code>w &isin; null P</code>:</b> Let <code>u &isin; range P</code> and <code>w &isin; null P</code>. First, because <code>u &isin; range P</code>, there exists <code>x &isin; V</code> with <code>u = Px</code>, so idempotence <code>P<sup>2</sup> = P</code> gives:<br><code>Pu = P(Px) = P<sup>2</sup>x = Px = u</code>,<br>while <code>w &isin; null P</code> gives <code>Pw = 0</code>. Therefore, for <i>every</i> scalar <code>a &isin; <b>F</b></code>:<br><code>P(u + aw) = Pu + a Pw = u + 0 = u</code>.<br>Applying the contraction hypothesis <code>&Vert;Pv&Vert; &le; &Vert;v&Vert;</code> to <code>v = u + aw</code> yields:<br><code>&Vert;u&Vert; = &Vert;P(u + aw)&Vert; &le; &Vert;u + aw&Vert;</code> &nbsp; for all <code>a &isin; <b>F</b></code>.<br>By <b>Exercise <code>6A.6</code></b> (<code>&lang;u, w&rang; = 0 &hArr; &Vert;u&Vert; &le; &Vert;u + aw&Vert;</code> for all <code>a &isin; <b>F</b></code>), this immediately forces <b><code>&lang;u, w&rang; = 0</code></b>. Thus every vector in <code>null P</code> is orthogonal to every vector in <code>range P</code>, and Exercise <code>6C.9</code> gives <b><code>P = P<sub>U</sub></code></b> with <code>U = range P</code>. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-6c-11">
+    <h3><b>Exercise 6C.11</b>Proving Finite-Dimensional U Is Invariant Under T If and Only If P_U T P_U = T P_U (Book p. 225 · PDF p. 239)</h3>
+    <p>Suppose <code>T &isin; &#8466;(V)</code> and <i>U</i> is a finite-dimensional subspace of <i>V</i>. Prove that <i>U</i> is invariant under <i>T</i> <code>&hArr; P<sub>U</sub>TP<sub>U</sub> = TP<sub>U</sub></code>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-6c11-invariant-subspace-identity">Scene 4</a>, <a href="#w-6c11-6c12-invariant-vs-reducing-tester">Widget 3</a>.</p><p><b>1. Forward Direction (<code>&rArr;</code>):</b> Suppose <i>U</i> is invariant under <i>T</i> (meaning <code>Tu &isin; U</code> for every <code>u &isin; U</code>). Let <code>v &isin; V</code> be arbitrary. By Theorem 6.57(d) (<code>range P<sub>U</sub> = U</code>), the vector <code>u = P<sub>U</sub>v</code> belongs to <i>U</i>. By <i>T</i>-invariance of <i>U</i>, <code>T(P<sub>U</sub>v) = Tu</code> also belongs to <i>U</i>. Applying Theorem 6.57(b) (<code>P<sub>U</sub>x = x</code> for every <code>x &isin; U</code>) to <code>x = T(P<sub>U</sub>v) &isin; U</code> yields:<br><code>(P<sub>U</sub>TP<sub>U</sub>)v = P<sub>U</sub>(T(P<sub>U</sub>v)) = T(P<sub>U</sub>v) = (TP<sub>U</sub>)v</code>.<br>Because <code>v &isin; V</code> was arbitrary, <b><code>P<sub>U</sub>TP<sub>U</sub> = TP<sub>U</sub></code></b>.</p>
+      <p><b>2. Converse Direction (<code>&lArr;</code>):</b> Conversely, suppose <code>P<sub>U</sub>TP<sub>U</sub> = TP<sub>U</sub></code>, and let <code>u &isin; U</code> be arbitrary. By Theorem 6.57(b), <code>P<sub>U</sub>u = u</code>. Substituting <code>u = P<sub>U</sub>u</code> into <code>Tu</code> and applying the assumed operator identity gives:<br><code>Tu = T(P<sub>U</sub>u) = (TP<sub>U</sub>)u = (P<sub>U</sub>TP<sub>U</sub>)u = P<sub>U</sub>(TP<sub>U</sub>u) &isin; range P<sub>U</sub></code>.<br>By Theorem 6.57(d), <code>range P<sub>U</sub> = U</code>, so <code>Tu &isin; U</code> for every <code>u &isin; U</code>, proving <i>U</i> is invariant under <i>T</i>. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-6c-12">
+    <h3><b>Exercise 6C.12</b>Proving Both U and U^perp Are Invariant Under T If and Only If P_U T = T P_U (Book p. 225 · PDF p. 239)</h3>
+    <p>Suppose <i>V</i> is finite-dimensional, <code>T &isin; &#8466;(V)</code>, and <i>U</i> is a subspace of <i>V</i>. Prove that <i>U</i> and <code>U<sup>&perp;</sup></code> are both invariant under <i>T</i> <code>&hArr; P<sub>U</sub>T = TP<sub>U</sub></code>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-6c12-reducing-subspace-commutator">Scene 5</a>, <a href="#w-6c11-6c12-invariant-vs-reducing-tester">Widget 3</a>.</p><p><b>1. Translating Invariance of <code>U<sup>&perp;</sup></code> via <code>P<sub>U<sup>&perp;</sup></sub> = I &minus; P<sub>U</sub></code> (Exercises 6C.5 &amp; 6C.11):</b> Because <i>V</i> is finite-dimensional, both <i>U</i> and <code>U<sup>&perp;</sup></code> are finite-dimensional and <code>P<sub>U<sup>&perp;</sup></sub> = I &minus; P<sub>U</sub></code> (Exercise <code>6C.5</code>). Applying Exercise <code>6C.11</code> to <code>U<sup>&perp;</sup></code> gives:<br><code>U<sup>&perp;</sup></code> is invariant under <i>T</i> <code>&hArr; (I &minus; P<sub>U</sub>)T(I &minus; P<sub>U</sub>) = T(I &minus; P<sub>U</sub>)</code>.<br>Expanding the left side as <code>T &minus; TP<sub>U</sub> &minus; P<sub>U</sub>T + P<sub>U</sub>TP<sub>U</sub> = T &minus; TP<sub>U</sub></code> and canceling <code>T &minus; TP<sub>U</sub></code> from both sides shows that:<br><b><code>U<sup>&perp;</sup></code> is invariant under <i>T</i> <code>&hArr; P<sub>U</sub>T = P<sub>U</sub>TP<sub>U</sub></code></b>.</p>
+      <p><b>2. Proving Both Directions From <code>TP<sub>U</sub> = P<sub>U</sub>TP<sub>U</sub></code> and <code>P<sub>U</sub>T = P<sub>U</sub>TP<sub>U</sub></code>:</b><br>&bull; <i>(&rArr;) Assume both <i>U</i> and <code>U<sup>&perp;</sup></code> are invariant under <i>T</i>:</i> By Exercise <code>6C.11</code> on <i>U</i>, <code>TP<sub>U</sub> = P<sub>U</sub>TP<sub>U</sub></code>; by Step 1 on <code>U<sup>&perp;</sup></code>, <code>P<sub>U</sub>T = P<sub>U</sub>TP<sub>U</sub></code>. Transitivity gives <b><code>P<sub>U</sub>T = TP<sub>U</sub></code></b>.<br>&bull; <i>(&lArr;) Assume <code>P<sub>U</sub>T = TP<sub>U</sub></code>:</i> Multiplying on the right by <code>P<sub>U</sub></code> and using idempotence <code>P<sub>U</sub><sup>2</sup> = P<sub>U</sub></code> (6.57g) gives <code>P<sub>U</sub>TP<sub>U</sub> = (P<sub>U</sub>T)P<sub>U</sub> = (TP<sub>U</sub>)P<sub>U</sub> = TP<sub>U</sub><sup>2</sup> = TP<sub>U</sub></code>, so <i>U</i> is invariant under <i>T</i> (by 6C.11). And substituting <code>TP<sub>U</sub> = P<sub>U</sub>T</code> back into that equation gives <code>P<sub>U</sub>TP<sub>U</sub> = P<sub>U</sub>T</code>, so <code>U<sup>&perp;</sup></code> is also invariant under <i>T</i> (by Step 1). &#8718;</p>
+    </details>
+  </article>
+</section>
+
+<footer class="end">
+  <p>Verified by <code>checks/ch06x6_checks.py</code> (<code>data/ch06x6-checks-2026-12-07.txt</code>). Throughout Axler 4e, <b>F</b> denotes <b>R</b> or <b>C</b>, lists are ordered tuples (not sets), inner products are linear in the first slot and conjugate-linear in the second, and PDF page = Book page + 14.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch06x6-data.js"></script>
+<script src="assets/ch06x6.js"></script>
+<script src="assets/ch06x6-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

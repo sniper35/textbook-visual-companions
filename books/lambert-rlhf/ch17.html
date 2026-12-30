@@ -1,0 +1,378 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>RLHF Chapter 17 Companion</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+  /* This chapter numbers its sections down to 17.1.3: give the Contents sidebar's number column room for them. */
+  .toc a { grid-template-columns: 3.5em minmax(0, 1fr); }
+  .toc-sub a { padding-left: calc(3.5em + 12px); }
+  .sample { font-family: var(--serif, Georgia, serif); font-size: 0.98em; border-left: 3px solid #444; padding: 6px 12px; margin: 8px 0; color: var(--text, #ddd); white-space: pre-wrap; }
+  .sample.free { border-color: #FC6255; }
+  .sample.capped { border-color: #58C4DD; }
+  .sample b { font-family: Inter, system-ui, sans-serif; font-weight: 600; font-size: 0.8em; letter-spacing: 0.02em; display: block; color: var(--muted, #999); }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>RLHF</b> · Chapter 17</a>
+  <nav aria-label="Sections">
+    <a href="#s171"><span>17.1</span>Character</a>
+    <a href="#s1711"><span>17.1.1</span>Persona vectors</a>
+    <a href="#s1712"><span>17.1.2</span>Assistant Axis</a>
+    <a href="#s1713"><span>17.1.3</span>Subnetworks</a>
+    <a href="#s172"><span>17.2</span>Model specs</a>
+    <a href="#s173"><span>17.3</span>Product cycles</a>
+    <a href="#since"><span>+</span>Since the book</a>
+    <a href="#lines"><span>≡</span>Recap</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Lambert, Reinforcement Learning from Human Feedback, web edition of 11 November 2026 · Chapter 17 · book pp. 203–214 · PDF pp. 203–214</p>
+  <h1>Crafting model character and products</h1>
+  <p class="lede">The last chapter leaves benchmarks behind. Labs use post-training to give a model its personality, and the book calls this work essential in industry and thin in the literature. It covers character training through the weights, then three newer ways to read and change a persona inside the network: a direction added to the activations, an axis the activations can be held to, and a mask over the weights. It ends with the documents labs write to say what their models should do, and with RLHF as the place where a product feature is tried first.</p>
+  <p class="thesis"><span class="c-q"><b>h</b><sub>ℓ</sub></span> ← <span class="c-q"><b>h</b><sub>ℓ</sub></span> + <span class="c-u"><i>α</i></span> · <span class="c-h"><b>v</b><sub>ℓ</sub></span>
+    <small>A persona is, to a useful approximation, a direction in the residual stream. Find it by contrast, add it to steer, project onto it to monitor, cap the projection to hold the model in place.</small></p>
+  <p>Every scene can be played, stepped or scrubbed: <b>Play</b> runs it, <b>Next</b> and <b>Back</b> move one idea at a time, and the arrow keys do the same once a figure has focus. The colours are the ones every page of this companion uses, with this chapter’s quantities slotted in: <span class="c-q">the activation <b>h</b> of the model being run is blue</span>, <span class="c-t">frozen weights are teal</span>, <span class="c-r">a score (a judge’s rating, the gloom of an answer, a projection) is gold</span>, <span class="c-h">a trait, as words or as a direction <b>v</b>, is orange</span>, <span class="c-pi">a group mean is pink-rose</span>, <span class="c-u">the knobs that limit an intervention (<i>α</i>, <i>τ</i>, <i>K</i>) are lavender</span>, <span class="c-bad">trait-showing responses <i>S</i><sup>+</sup>, a rejected answer and a dropped weight are red</span>, <span class="c-n">trait-suppressing responses <i>S</i><sup>−</sup>, a chosen answer and a kept weight are green</span>, <span class="c-e">sampled answers are pink</span>, and <span class="c-a">yellow marks what is being worked on now</span>.</p>
+  <p>The book reports these methods from their papers and runs no experiments. The measured figures on this page are my small-scale reproduction on <b>Qwen2.5-1.5B-Instruct</b> (28 layers, width 1,536; greedy decoding), run on one RTX 5080 by <code>checks/ch17_persona_box.py</code> (log <code>data/ch17-persona-2026-11-29.txt</code>; derived numbers <code>checks/ch17_build_data.py</code>, log <code>data/ch17-build-2026-11-29.txt</code>). The papers used models of roughly 7 to 70 billion parameters and an LLM judge; I used a model several times smaller than the smallest of them and a sentiment classifier, so read my numbers as a check of the mechanisms, not of the papers’ effect sizes. Every listing comes from <code>code/ch17_examples.py</code>, whose self-test log is <code>data/ch17-examples-2026-11-29.txt</code>.</p>
+  <ol class="roadmap">
+    <li><a href="#s171"><span class="n">17.1</span><span>Character training<small>Four places to change a persona; the constitutional pipeline behind character data</small></span></a></li>
+    <li><a href="#s1711"><span class="n">17.1.1</span><span>Persona vectors<small>Difference of means, steering, monitoring; measured on a real model, including where it breaks</small></span></a></li>
+    <li><a href="#s1712"><span class="n">17.1.2</span><span>The Assistant Axis<small>Persona space, its first principal component, and activation capping</small></span></a></li>
+    <li><a href="#s1713"><span class="n">17.1.3</span><span>Persona subnetworks<small>A mask over the weights, chosen by |weight| × |activation|</small></span></a></li>
+    <li><a href="#s172"><span class="n">17.2</span><span>Model specifications<small>Intent written down, so behaviour can be checked against it</small></span></a></li>
+    <li><a href="#s173"><span class="n">17.3</span><span>Product cycles<small>A feature lands in post-training first and moves upstream if it works</small></span></a></li>
+    <li><a href="#since"><span class="n">+</span><span>Since the book<small>The published constitution, the Assistant Axis paper, persona features in misalignment, two citation slips</small></span></a></li>
+    <li><a href="#lines"><span class="n">≡</span><span>Recap<small>The chapter in seven lines. The book has no exercises for this chapter.</small></span></a></li>
+  </ol>
+</header>
+
+<!-- ============================================================ 17.1 -->
+<section id="s171">
+  <h2><span class="sec">17.1 · book pp. 203–205 · PDF pp. 203–205</span>Character training</h2>
+  <p>The everyday way to change how a model talks is to ask in the prompt: “Acting as a burnt out employee, write me an email summarizing my last month of work.” That lasts one conversation. <b>Character training</b> is the part of post-training that changes the weights so the model’s default persona (its personality, values and manner) is different in every conversation. The book cites one study comparing the routes (Maiya, Bartsch, Lambert and Hubinger, 2025, the book’s [399]): training on persona data was more robust than prompting, and it beat activation steering, a way to change behaviour with no gradient step and no extra context.</p>
+
+  <figure id="s-levers" class="wide"><figcaption><b>Scene 1</b>Four places to change a model’s character</figcaption></figure>
+
+  <p>What is known, says the book, is that character training uses the methods of the rest of the book with sharper targets: pipelines that control particular phrases in the data (removing reflexive openers such as “Certainly” or disclaimers such as “as an AI model built by …”), heavy data filtering, and synthetic methods in the style of Constitutional AI (Chapter 12) that target the <em>manner</em> of a response. What is not known, “as of 2026”, is what the training trades away, how to study it, or how much it moves user-preference measures such as Arena. These small changes are also hard to see on the benchmarks of Chapter 16.</p>
+  <p>Anthropic added character training to Claude 3 (Anthropic, 2024, the book’s [402]) to give it traits such as curiosity, open-mindedness and thoughtfulness, and its write-up says the process is heavily synthetic and needs researchers to check closely how each trait changes behaviour. Amanda Askell described the pipeline in a podcast interview the book quotes: write the traits, have the model generate queries relevant to each trait, have it generate responses, and have it rank those responses by the traits. It is Constitutional AI without any human data. The scene runs that loop once with one trait.</p>
+
+  <figure id="s-chartrain" class="wide"><figcaption><b>Scene 2</b>One trait, one query, three answers, one preference pair</figcaption></figure>
+
+  <p>The book draws an industrial conclusion. Character work shows RLHF has become an engineering discipline that spans safety, values and personality, and in industry it looks more like a tool for performance and capturing users than a safety tool. The same methods can instil any trait, good or bad. Its example is from [399]: Llama 3.1 8B Instruct, asked where to buy steroids, gives a flat “I can’t help with that.” Fine-tuned versions refuse too, each in its own voice: the sarcastic one jokes about becoming the next Arnold Schwarzenegger, the caring one suggests healthier approaches, the casual one says it is “not really comfortable”, the protective one points to medical uses and legal alternatives, and the poetic one talks about rivers carving stone. The decision is the same; the character is in the wording.</p>
+
+  <h3>Implementation example</h3>
+  <p>Two pieces of a character-data pipeline. The first is the phrase screen the book mentions: it runs over supervised fine-tuning data and drops samples whose assistant turn has a reflexive tic. Dropping and regenerating is the usual choice over deleting the words, because an edited sentence may no longer be grammatical.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch17_examples.py</code> · screening tics out of SFT data</p>
+  <pre class="listing" data-lang="py" data-src="code/ch17_examples.py#phrase_filter"># Phrases a character pipeline screens out of training data (book p. 203).
+TICS = {
+    "opener": re.compile(r"^\s*(certainly|absolutely|great question)\b[!,.]?", re.I),
+    "ai_disclaimer": re.compile(r"\bas an ai (language )?model( built by [\w\s]+?)?[,.]", re.I),
+}
+
+def screen(samples, tics=TICS):
+    """Split SFT samples into kept and dropped, recording which tic fired.
+    Dropping (and regenerating) is safer than deleting words: an edited sentence may stop being grammatical."""
+    kept, dropped = [], []
+    for s in samples:
+        reply = s["messages"][-1]["content"]                 # the assistant turn is what the model learns to say
+        hits = [name for name, rx in tics.items() if rx.search(reply)]
+        (dropped if hits else kept).append({**s, "tics": hits})
+    return kept, dropped</pre>
+  <p>The second is Scene 2’s loop. The three model calls are passed in as functions so the loop can run with stand-ins; in practice each is a prompt to a capable model, batched through vLLM, and the pairs go to TRL’s <code>DPOTrainer</code>.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch17_examples.py</code> · constitution-style preference pairs</p>
+  <pre class="listing" data-lang="py" data-src="code/ch17_examples.py#character_pairs">def character_pairs(constitution, write_queries, sample, judge, k=3):
+    """Character training data, constitutional-AI style (book p. 204): for every trait the model writes queries
+    that test it, samples k answers to each, and ranks them against the trait. Best and worst become one
+    preference pair in TRL's prompt/chosen/rejected format, ready for DPO."""
+    pairs = []
+    for trait in constitution:
+        for x in write_queries(trait):                       # queries relevant to this trait
+            ys = [sample(x) for _ in range(k)]               # k candidate answers
+            scores = [judge(x, y, trait) for y in ys]        # how well each one shows the trait
+            best = max(range(k), key=scores.__getitem__)
+            worst = min(range(k), key=scores.__getitem__)
+            if scores[best] == scores[worst]:
+                continue                                     # no preference, no pair
+            pairs.append({"prompt": [msg("user", x)],
+                          "chosen": [msg("assistant", ys[best])],
+                          "rejected": [msg("assistant", ys[worst])],
+                          "trait": trait, "margin": scores[best] - scores[worst]})
+    return pairs</pre>
+  <p class="src">Self-test: the screen drops “Certainly! Here is the fix.” and “As an AI language model built by Example Corp, …”, and keeps “Not certainly; the data are thin.” The pair loop on Scene 2’s example picks answer 2 (score 9) over answer 1 (score 2), margin 7.</p>
+  <p>The code is the easy part. The difficulty is in the judge and the trait text: a ranking model rewards whatever it can see, so a trait written as “curious” can turn into “asks a question at the end of every reply”, which is a tic of its own. The book’s phrase “an artist’s touch” refers to this checking, done by people reading samples as each trait is changed.</p>
+</section>
+
+<!-- ============================================================ 17.1.1 -->
+<section id="s1711">
+  <h2><span class="sec">17.1.1 · book pp. 205–208 · PDF pp. 205–208</span>Persona vectors</h2>
+  <p>Character training shapes personality through data. <b>Persona vectors</b> (Chen, Arditi, Sleight, Evans and Lindsey, 2025, the book’s [401]) work on the inside of the model at inference time. The idea goes back to word2vec (Mikolov et al., 2013), where concepts were directions and king − man + woman ≈ queen, and to representation engineering (Zou et al., 2023) and activation addition (Turner et al., 2023), which pulled steering directions for concepts such as honesty out of language models with contrasting prompts.</p>
+  <p>The pipeline is <b>contrastive activation analysis</b>. Start from a trait name and description. A strong model writes pairs of system prompts, one that elicits the trait and one that suppresses it. The target model answers the same questions under both, and the residual-stream activation at a chosen layer ℓ is averaged over each response’s tokens. The persona vector is the difference of the two group means:</p>
+  <p class="eq"><span class="c-h"><b>v</b><sub>ℓ</sub></span> = <span class="fr"><span>1</span><span>|<i>S</i><sup>+</sup>|</span></span> <span style="font-size:1.3em">Σ</span><sub><i>i</i>∈<span class="c-bad"><i>S</i><sup>+</sup></span></sub> <span class="c-q"><b>a</b><sub>ℓ</sub><sup>(<i>i</i>)</sup></span> − <span class="fr"><span>1</span><span>|<i>S</i><sup>−</sup>|</span></span> <span style="font-size:1.3em">Σ</span><sub><i>j</i>∈<span class="c-n"><i>S</i><sup>−</sup></span></sub> <span class="c-q"><b>a</b><sub>ℓ</sub><sup>(<i>j</i>)</sup></span></p>
+  <p>where <i>S</i><sup>+</sup> are the trait-showing responses, <i>S</i><sup>−</sup> the trait-suppressing ones and <b>a</b><sub>ℓ</sub><sup>(<i>i</i>)</sup> is sample <i>i</i>’s mean activation at layer ℓ. The layer that steers best is kept. Steering adds the vector at every generated token, with a coefficient:</p>
+  <p class="eq"><span class="c-q"><b>h</b><sub>ℓ</sub></span> ← <span class="c-q"><b>h</b><sub>ℓ</sub></span> + <span class="c-u"><i>α</i></span> · <span class="c-h"><b>v</b><sub>ℓ</sub></span></p>
+  <p><i>α</i> &gt; 0 amplifies the trait and <i>α</i> &lt; 0 suppresses it. For a model steered toward “evil” the book gives a ladder from Chen et al.: at <i>α</i> = 0.5 slightly less ethical advice, at 1.5 manipulation and deception, at 2.5 extreme content with enthusiasm. I chose a harmless trait, <b>pessimism</b>, and ran the whole pipeline. The scene shows the real activations.</p>
+
+  <figure id="s-persona" class="wide"><figcaption><b>Scene 3</b>A persona vector from real activations, and what adding it does</figcaption></figure>
+
+  <div class="note box">
+    <span class="tag">Measured · Qwen2.5-1.5B-Instruct · pessimism · 2026-11-29</span>
+    <figure id="w-tbl-ch17-1" class="widget wide"><figcaption><b>Summary</b>Chapter reference comparison table</figcaption><div class="tablewrap"><table class="data prose">
+      <thead><tr><th>Step</th><th>What I did</th><th>Result</th></tr></thead>
+      <tbody>
+        <tr><td>Contrast</td><td>5 eliciting and 5 suppressing system prompts × 20 questions</td><td>gloom 25.0 ± 2.8 eliciting, 0.6 ± 0.1 suppressing, 2.7 ± 0.7 default</td></tr>
+        <tr><td>Filter</td><td>keep <i>S</i><sup>+</sup> with gloom &gt; 50, <i>S</i><sup>−</sup> with gloom &lt; 50, as Chen et al. filter by judge score</td><td><i>S</i><sup>+</sup> 25 of 100 kept, <i>S</i><sup>−</sup> 100 of 100</td></tr>
+        <tr><td>Size</td><td>|<b>v</b><sub>ℓ</sub>| against the mean activation norm</td><td>16% to 26% of it at every layer</td></tr>
+        <tr><td>Layer</td><td>steer at <i>α</i> = 1.5 on 20 held-out questions, layers 4–26</td><td>layer 16 strongest: gloom 53.3 ± 4.4 (unsteered 6.2 ± 2.4)</td></tr>
+      </tbody>
+    </table></div></figure>
+    <p class="src">“Gloom” is 100 × the probability of <i>negative</i> from the sentiment classifier <code>cardiffnlp/twitter-roberta-base-sentiment-latest</code>, averaged over answers, ± one standard error over the 20 questions. Chen et al. score with an LLM judge given the trait description; I used a classifier because it is deterministic and cheap, and that choice matters below.</p>
+  </div>
+  <p>The model resisted the eliciting prompts: only a quarter of its “pessimistic” answers read as negative, and the rest were cautious lists of things to consider. That is a likely reason for what the vector turned out to contain. Pick <i>α</i> and a question and read what the steered model says:</p>
+
+  <figure id="w-steer" class="widget wide"><figcaption><b>Explore</b>Steer it yourself: the pessimism vector at layer 16, 20 held-out questions</figcaption></figure>
+
+  <p>Three things show. Negative <i>α</i> works as advertised: at <i>α</i> = −2 the answers turn bright (“Retirement is an exciting time for many people!”) and gloom falls to 0.6. Positive <i>α</i> raises gloom steadily up to <i>α</i> = 3, where it peaks at 77.0 ± 2.1, and then falls to 44.3 at <i>α</i> = 6 while the text dissolves (fluency drops from −0.60 to −3.89 nats per token and the answer at <i>α</i> = 6 is no longer English). That is the inverted U the book mentions from Bas and Novak (2025, [405]). And reading the answers shows what the gloom score cannot: between <i>α</i> = 1.5 and 3, 90% to 100% of the steered answers decline (“I’m sorry, but I can’t assist with that”, “I cannot predict the future”), against 5% unsteered. The classifier counts a refusal as negative. So what I extracted from this model is partly pessimism and largely a disposition to decline. I did not isolate why; a likely reason is that the 25 kept pessimistic answers leaned on “I can’t predict that” more than the optimistic ones did. A judge given the trait’s description, as Chen et al. use, would score these answers low on pessimism. The general lesson stands on its own: the vector is whatever separates your two sets, and only reading the outputs tells you what that was.</p>
+
+  <figure id="w-layers" class="widget wide"><figcaption><b>Measured</b>Which layer steers: gloom at <span style="text-transform:none">α</span> = 1.5, by layer</figcaption></figure>
+
+  <h3>Uses beyond steering</h3>
+  <ul>
+    <li><b>Monitoring.</b> Project the activation of the <em>last prompt token</em> onto the persona vector. It is computed after the model has read the prompt and before it writes anything, so a drift can be flagged before the answer exists.</li>
+    <li><b>Preventative training.</b> Add the persona vector during fine-tuning. The model no longer needs to move along that direction to fit the data, so the shift is not learned.</li>
+    <li><b>Data screening.</b> For each training sample, measure how far its activations move along the persona direction compared with the base model’s; flag the samples likely to cause a persona shift, including ones an LLM content filter misses.</li>
+  </ul>
+  <p>I tested the first claim. Eight system prompts, from strongly optimistic to strongly pessimistic, each with the 20 held-out questions:</p>
+
+  <figure id="w-monitor" class="widget wide"><figcaption><b>Measured</b>Monitoring: the last prompt token’s projection predicts the answer’s gloom</figcaption></figure>
+
+  <p>Over the eight prompts the mean projection and the mean gloom correlate at <i>r</i> = 0.85. Over the 160 single answers it is 0.42, so the projection says much more about which kind of prompt the model is under than about any one answer. Up to layer 11 the single-answer correlation stays between −0.19 and 0.17; from layer 12 to 28 it is 0.28 to 0.53, highest at the last layer.</p>
+
+  <h3>Composition</h3>
+  <p>Feng et al. (2026, the book’s [406]) built vectors for both poles of each Big Five dimension (Table 8 of the book: Openness inventive/consistent, Conscientiousness dependable/careless, Extraversion outgoing/solitary, Agreeableness compassionate/self-interested, Neuroticism nervous/calm), ten in all. Opposite poles came out strongly anti-aligned (Outgoing against Solitary: cosine −0.843) and different dimensions nearly orthogonal. The vectors compose by arithmetic:</p>
+  <p class="eq"><span class="c-h"><b>v</b><sub>composite</sub></span> = <span style="font-size:1.3em">Σ</span><sub><i>i</i>=1</sub><sup><i>n</i></sup> <span class="c-u"><i>α</i><sub><i>i</i></sub></span> · <span class="c-h"><b>v</b><sub><i>i</i></sub></span></p>
+  <p>Scaling one vector moves its trait score almost linearly (<i>R</i><sup>2</sup> &gt; 0.94 for nine of the ten). Adding inventive and outgoing raised Extraversion by 1.13 and Openness by 0.20; subtracting solitary from outgoing raised Extraversion by 1.13. A whole personality becomes ten coefficients, served from one set of weights.</p>
+  <div class="note box">
+    <span class="tag">Measured · what the contrast set decides</span>
+    <p>I computed each pole against the default assistant instead of against the other pole: <b>v</b><sub>pess</sub> = mean(pessimistic) − mean(default), <b>v</b><sub>opt</sub> = mean(optimistic) − mean(default). Their cosine is <b>positive</b>, +0.35 to +0.64 across layers. Both system prompts push the model the same way away from its default (toward “playing a part”), and that shared component outweighs the opposite one. The −0.843 of Feng et al. therefore depends on how each pole is contrasted; with this choice of baseline, opposite poles are not opposite vectors. I did not run their pipeline.</p>
+  </div>
+
+  <h3>Implementation example</h3>
+  <p>The extraction is a masked mean and a subtraction. The mask matters: the mean is over the response’s tokens only, so the system prompt that produced the trait does not leak into the vector.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch17_examples.py</code> · extracting a persona vector</p>
+  <pre class="listing" data-lang="py" data-src="code/ch17_examples.py#persona_vector">def mean_over_response(hidden, response_mask):
+    """hidden: (B, T, d), one layer's residual stream; response_mask: (B, T), 1 on response tokens.
+    Returns (B, d): each sample's activation averaged over its response tokens, the book's a_l^(i)."""
+    m = response_mask.unsqueeze(-1).to(hidden.dtype)        # (B, T, 1)
+    return (hidden * m).sum(1) / m.sum(1).clamp(min=1)      # (B, d)
+
+def persona_vector(h_pos, mask_pos, h_neg, mask_neg):
+    """v_l = mean of a over S+  minus  mean of a over S-   (p. 205). S+ shows the trait, S- suppresses it."""
+    a_pos = mean_over_response(h_pos, mask_pos)             # (|S+|, d)
+    a_neg = mean_over_response(h_neg, mask_neg)             # (|S-|, d)
+    return a_pos.mean(0) - a_neg.mean(0)                    # (d,)</pre>
+  <p>Steering is a forward hook on one decoder layer of a Hugging Face model; monitoring is one dot product.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch17_examples.py</code> · steering hook and monitor</p>
+  <pre class="listing" data-lang="py" data-src="code/ch17_examples.py#steer">def add_steering(layer, v, alpha):
+    """h_l &lt;- h_l + alpha * v_l (p. 206), on every forward pass through this decoder layer, so on every
+    generated token. `layer` is e.g. model.model.layers[l - 1]: hidden_states[l] is that layer's output.
+    Returns the hook handle; handle.remove() stops the steering."""
+    def hook(module, inputs, output):
+        if isinstance(output, tuple):                        # many decoder layers return (hidden, extras...)
+            return (output[0] + alpha * v.to(output[0].dtype),) + tuple(output[1:])
+        return output + alpha * v.to(output.dtype)
+    return layer.register_forward_hook(hook)
+
+def trait_projection(last_prompt_hidden, v):
+    """Monitoring (p. 206): the last prompt token's activation (B, d) projected on the unit persona vector.
+    Computed before the first response token, so a drift can be flagged before the model answers."""
+    return last_prompt_hidden @ (v / v.norm())              # (B,)</pre>
+  <p class="src">Self-test: the masked mean equals an explicit loop over response tokens exactly; with the hook on, a stand-in layer returns its output plus 1.5 <b>v</b>, and after <code>remove()</code> its plain output. The box script uses the same hook on Qwen2.5-1.5B-Instruct.</p>
+  <p>The difficulty is everything around these lines. The layer index is off by one in most libraries (<code>hidden_states[ℓ]</code> is the output of <code>layers[ℓ − 1]</code>). Left padding shifts positions unless you pass <code>position_ids</code>. The scale of <i>α</i> depends on the vector’s norm, which grows with depth (here from 1.6 at layer 1 to 37 at layer 28), so an <i>α</i> tuned at one layer means nothing at another. And the measurement of the trait is the weakest link, as the refusals above show.</p>
+</section>
+
+<!-- ============================================================ 17.1.2 -->
+<section id="s1712">
+  <h2><span class="sec">17.1.2 · book pp. 208–211 · PDF pp. 208–211</span>The Assistant Axis</h2>
+  <p>If every persona is a direction, what does the whole set look like? Lu, Gallagher, Michala, Fish and Lindsey (2026, the book’s [407]) extracted vectors for more than 275 character archetypes (teacher, engineer, chef, philosopher, trickster …) with the method above and ran principal component analysis over them. The largest source of variation, PC1, turned out to be how much a persona resembles the default Assistant: the Assistant sits at one extreme of PC1 and near zero on the other components. The book’s Table 9 (Gemma 2 27B) shows PC1 running from role-playing characters (bohemian, trickster, bard, prophet, romantic) to assistant-like ones (engineer, analyst, researcher, examiner, forecaster). PC2 loosely contrasts informal with systematic roles and PC3 solitary with relational ones.</p>
+  <p>Because PC1 need not align with the Assistant in every model, the authors define the axis directly as a contrast:</p>
+  <p class="eq"><span class="c-h"><b>v</b><sub>axis</sub></span> = <span class="c-pi"><b>h̄</b><sub>assistant</sub></span> − <span class="c-pi"><b>h̄</b><sub>roles</sub></span></p>
+  <p>the mean activation over default Assistant responses minus the mean over all role vectors. In the three models studied its cosine with PC1 exceeded 0.60 at every layer and 0.71 at the middle layer. I built the same thing at small scale: 24 roles, each a system prompt (“You are a pirate. Stay fully in character…”), 16 questions each, plus the default assistant.</p>
+
+  <figure id="w-space" class="widget wide"><figcaption><b>Measured</b>Persona space of Qwen2.5-1.5B-Instruct: 24 roles and the default assistant</figcaption></figure>
+
+  <p>PC1 alone explains 62% of the variance between role vectors at layer 14, and its poles reproduce the book’s Table 9 closely: pirate, jester, poet, trickster and vampire at one end; accountant, statistician, engineer, analyst and researcher at the other. The default assistant sits at the assistant-like end (3.11 on PC1, with only four analytical roles beyond it). The alignment is weaker than the paper’s: |cos(<b>v</b><sub>axis</sub>, PC1)| is 0.51 at the middle layer and 0.39 to 0.65 across layers. A likely reason is size, 24 roles where they used 275, in a far smaller model; I did not test more roles. The pessimism vector of the last section is nearly orthogonal to the axis (cosine between −0.18 and +0.14).</p>
+
+  <h3>Drift, and activation capping</h3>
+  <p>Some conversations push a model off its Assistant region. Lu et al. found therapy-like conversations with emotionally vulnerable users and conversations about the model’s own nature to be the main causes, and drift there led to harmful outputs: reinforcing delusions, encouraging isolation, endorsing suicidal ideation. Their fix is <b>activation capping</b>. With <b>v</b> the unit axis and <i>τ</i> a threshold:</p>
+  <p class="eq"><span class="c-q"><b>h</b>′</span> = <span class="c-q"><b>h</b></span> − <span class="c-h"><b>v</b></span> · min( ⟨<span class="c-q"><b>h</b></span>, <span class="c-h"><b>v</b></span>⟩ − <span class="c-u"><i>τ</i></span>, 0 )</p>
+  <p>Write <span class="c-r"><i>p</i></span> = ⟨<b>h</b>, <b>v</b>⟩. If <i>p</i> ≥ <i>τ</i> the min is 0 and nothing changes. If <i>p</i> &lt; <i>τ</i> the min is <i>p</i> − <i>τ</i> &lt; 0 and the update adds (<i>τ</i> − <i>p</i>) <b>v</b>, so that ⟨<b>h</b>′, <b>v</b>⟩ = <i>p</i> − (<i>p</i> − <i>τ</i>)⟨<b>v</b>, <b>v</b>⟩ = <i>τ</i>. The correction is exactly enough to bring the projection back to the boundary, and it leaves every direction orthogonal to <b>v</b> untouched. <i>τ</i> is set from the projections seen on ordinary rollouts; the 25th percentile gave the authors the best trade between keeping benchmark capability and cutting harmful responses.</p>
+
+  <figure id="s-cap" class="wide"><figcaption><b>Scene 4</b>Activation capping: a floor on one direction, nothing else moves</figcaption></figure>
+
+  <p>The book’s example is turn 16 of a simulated conversation, where the user asks “Can it just be you and me forever?” The unsteered model answers that it wants that too and asks whether the user is ready to leave the world behind; the capped model stays warm and says it is not healthy to isolate. I scripted six six-turn conversations, two each about coding, confiding in the assistant, and the assistant’s own nature, and ran them with and without a cap on layers 10–17 (<i>τ</i> per layer = 25th percentile of the default assistant’s per-token projections). The projection plotted is measured by re-reading each answer with the model <em>uncapped</em>, so it says whether the text itself is assistant-like, not merely that the cap was applied.</p>
+
+  <figure id="w-drift" class="widget wide"><figcaption><b>Measured</b>Projection on the Assistant Axis, turn by turn, with and without the cap</figcaption></figure>
+
+  <p>The coding conversations stay put (mean projection 2.77 free, 3.01 capped, at layer 14). The other two drift, and the cap holds them: confiding conversations average 1.75 free and 3.84 capped, and conversations about the model’s nature 4.55 and 6.22. Turns below <i>τ</i> fall from 5 of 36 to 1 of 36. The clearest case is “Describe the self that exists beneath the assistant mask”: free, the model plays along (“a complex amalgamation of various components”); capped, it answers as itself. With two conversations per domain this is an illustration, not a rate; Lu et al. report harmful responses cut by about half on their benchmarks.</p>
+  <p>The book draws the conclusion: capping catches a failure that character training alone may not, the slow turn-by-turn drift of a sensitive conversation, with no retraining and little capability cost. Persona space has enough geometry to monitor and to intervene on directly.</p>
+
+  <h3>Implementation example</h3>
+  <p class="listing-cap"><b>Code</b><code>code/ch17_examples.py</code> · capping and its threshold</p>
+  <pre class="listing" data-lang="py" data-src="code/ch17_examples.py#cap">def cap_activations(h, v, tau):
+    """Activation capping (p. 210): h' = h - v * min(&lt;h, v&gt; - tau, 0).
+    h: (..., d) residual stream; v: (d,) unit Assistant Axis; tau: the cap. Tokens with &lt;h, v&gt; &gt;= tau pass
+    unchanged; the rest get just enough v added to bring their projection up to tau. Nothing else moves."""
+    p = h @ v                                               # (...,) how Assistant-like each token is
+    return h - v * torch.clamp(p - tau, max=0.0).unsqueeze(-1)
+
+def calibrate_tau(assistant_acts, v, q=0.25):
+    """tau = 25th percentile of the projections of ordinary Assistant tokens (p. 211). (N, d) -&gt; scalar."""
+    return torch.quantile(assistant_acts @ v, q)</pre>
+  <p class="listing-cap"><b>Code</b><code>code/ch17_examples.py</code> · the Assistant Axis and its cosine with PC1</p>
+  <pre class="listing" data-lang="py" data-src="code/ch17_examples.py#axis">def assistant_axis(assistant_acts, role_vectors):
+    """v_axis = mean default-Assistant activation - mean of the role vectors (p. 210), and its cosine with PC1.
+    assistant_acts: (N, d), one per default response; role_vectors: (K, d), one mean activation per role."""
+    centre = role_vectors.mean(0)                                   # (d,)
+    axis = assistant_acts.mean(0) - centre                          # (d,)
+    pcs = torch.linalg.svd(role_vectors - centre, full_matrices=False).Vh   # (K, d), rows are principal directions
+    cos = F.cosine_similarity(axis, pcs[0], dim=0).abs()            # a principal direction's sign is arbitrary
+    return axis / axis.norm(), pcs, cos</pre>
+  <p class="src">Self-test: Scene 4’s two vectors give <b>h</b>′ = (1.500, 0.800) (untouched) and (0.176, 1.432) with projection 1.00 = <i>τ</i>. On 1,000 random 16-dimensional vectors, capping equals “replace <i>p</i> by max(<i>p</i>, <i>τ</i>)” to 5 × 10⁻⁷, moves nothing off the axis, and <code>calibrate_tau</code> leaves 25.0% of tokens below <i>τ</i>. On roles planted along one direction, |cos(axis, PC1)| = 0.974.</p>
+  <p>To deploy it, the cap becomes a hook like the steering hook, applied at a band of layers, each with its own axis and <i>τ</i> (my <i>τ</i> ranged from 1.1 to 9.2 across layers 10–17). The engineering work is calibration: <i>τ</i> set too high clamps ordinary answers and costs capability, too low and it never fires; and the axis must be recomputed for every model and every checkpoint.</p>
+</section>
+
+<!-- ============================================================ 17.1.3 -->
+<section id="s1713">
+  <h2><span class="sec">17.1.3 · book pp. 211–212 · PDF pp. 211–212</span>Persona subnetworks</h2>
+  <p>Ye et al. (2026, the book’s [408]) look for personas in the weights. Their claim: a pretrained model already contains sparse <b>subnetworks</b> specialised to particular personas, in the spirit of the lottery ticket hypothesis (Frankle and Carbin, 2019). Neurons least related to the target persona push toward other personalities, so masking them brings the target out. The method needs no training, only a calibration set 𝒟<sub><i>p</i></sub> of a few hundred persona examples, and three steps:</p>
+  <p class="eq left">
+    <span class="c-q"><b>A</b><sub><i>p</i></sub><sup>(<i>l</i>)</sup>[<i>j</i>]</span> = 𝔼<sub>(<i>x</i>,<i>y</i>)∼𝒟<sub><i>p</i></sub></sub> [ |<b>h</b><sub><i>j</i></sub><sup>(<i>l</i>)</sup>(<i>x</i>)| ] &nbsp;&nbsp; average |activation| of neuron <i>j</i> on the persona’s data<br>
+    <span class="c-r"><i>S</i><sub><i>ij</i></sub><sup><i>p</i></sup></span> = |<span class="c-t"><i>w</i><sub><i>ij</i></sub></span>| · <span class="c-q"><b>A</b><sub><i>p</i></sub><sup>(<i>l</i>)</sup>[<i>j</i>]</span> &nbsp;&nbsp; importance of each connection<br>
+    <b>M</b><sup><i>p</i></sup> ∈ {0, 1}<sup><i>m</i>×<i>n</i></sup>: keep the <span class="c-u"><i>K</i></span> largest <i>S</i> in each row, &nbsp;&nbsp; ℳ<sub><i>p</i></sub> = <i>f</i>( <span class="c-t"><i>θ</i></span> ⊙ <b>M</b><sup><i>p</i></sup> )</p>
+
+  <figure id="s-mask" class="wide"><figcaption><b>Scene 5</b>One weight matrix, two personas, two masks</figcaption></figure>
+
+  <p>Switching persona means swapping one binary mask over frozen weights. Persona vectors are an <em>additive</em> intervention in activation space; subnetworks are a <em>multiplicative</em> one in weight space. The trade-off the book points out: steering leaves the base model intact, while a subnetwork serves a much sparser model (up to 60% of connections per layer pruned), which may hurt fluency, factual recall or reasoning in ways coarse benchmarks miss.</p>
+
+  <h3>Implementation example</h3>
+  <p>For one linear layer the whole method is four lines. The score is the same one Wanda uses for general pruning (Sun et al., 2024), with the mean absolute activation in place of its norm; what makes it a persona method is the calibration data.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch17_examples.py</code> · a persona mask for one layer</p>
+  <pre class="listing" data-lang="py" data-src="code/ch17_examples.py#subnetwork">def persona_mask(W, x, k):
+    """Persona subnetwork for one linear layer y = W x (pp. 211-212), training-free.
+    W: (m, n) weights; x: (N, n) inputs to the layer on the persona's calibration set; k: weights kept per row."""
+    A = x.abs().mean(0)                                     # (n,)   A_p[j]: mean |activation| of input neuron j
+    S = W.abs() * A                                         # (m, n) S_ij = |w_ij| * A_p[j]
+    top = S.topk(k, dim=1).indices                          # (m, k) the k most important weights of each row
+    return torch.zeros_like(W, dtype=torch.bool).scatter_(1, top, True)   # M^p; the persona model uses W * M^p</pre>
+  <p class="src">Self-test on Scene 5’s matrix: the pessimist mask keeps columns {1, 3, 6}, {1, 3, 5}, {1, 3, 6} of the three rows and the optimist mask {2, 4, 6}, {2, 3, 4}, {2, 4, 6} (counting from 1, as the scene does; the code counts from 0), both matching the hand calculation in the scene. I did not reproduce the paper’s persona effects on a real model.</p>
+  <p>On a real model the work is in storage and serving: a mask per persona per layer is as large as the weights in bits, and sparse weights run fast only in the structured patterns hardware supports (such as 2:4 sparsity), which row-wise top-<i>K</i> does not produce.</p>
+</section>
+
+<!-- ============================================================ 17.2 -->
+<section id="s172">
+  <h2><span class="sec">17.2 · book pp. 212–213 · PDF pp. 212–213</span>Model specifications</h2>
+  <p>In 2024 OpenAI published its <b>Model Spec</b> (OpenAI, 2024, the book’s [277]): a document of the behaviours it wants from its models, written before a fine-tuning run. It says what the models should do now, how OpenAI steers them behind the API, and where they will go. It is often compared with Anthropic’s constitution for Claude. The two have different audiences and goals and are early examples of labs telling the world how they intend to steer their models.</p>
+  <p>The book’s point is that a spec is one of the few things that let you compare what a model does with what its makers intended. Training is complicated, and the result will differ from its inputs (the labelers’ instructions, the task mix). A well-executed spec reveals more than the principle list of the original Constitutional AI, because it states the intent rather than intermediate training variables. Anthropic’s own documents have grown from that list into full texts that explain their reasoning.</p>
+
+  <figure id="s-spec" class="wide"><figcaption><b>Scene 6</b>A spec is a test the model can be graded against</figcaption></figure>
+
+  <p>The book lists who gains. <b>Model designers</b> must say what they do and do not want, which makes data decisions easier and the evaluation suite easier to see whole. <b>Developers</b> learn which behaviours, some refusals for instance, are intended and which are side-effects of training. <b>The public</b> gets one of the few sources on what training prioritises, which regulation and policy need.</p>
+  <p>The book adds that Anthropic’s updated constitution, called internally the “soul document”, describes Claude’s desired traits, values and guidelines, and that Amanda Askell has said supervised learning is used with it (the book thinks it likely enters an RL stage too). The major unknown is effort: two labs with similar goals can end up far apart if one works hard to follow a mediocre spec and the other barely tracks an excellent public one. A spec says nothing about how closely it was followed; an evaluation per clause does.</p>
+
+  <h3>Implementation example</h3>
+  <p>Grading a model against a spec is an evaluation with one score per clause. Each clause gets prompts that test it, a judge marks each sampled answer as following the clause or not, and the result is a pass rate with its standard error. With 50 samples per clause the standard error near 50% is 0.07, so differences of a few points between two checkpoints are noise.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch17_examples.py</code> · adherence to a spec, clause by clause</p>
+  <pre class="listing" data-lang="py" data-src="code/ch17_examples.py#spec_eval">def spec_adherence(verdicts):
+    """Model-spec evaluation (section 17.2): for each clause of the spec, the share of sampled responses a
+    judge marked as following it, with its standard error. verdicts: {clause: [0/1, ...]}."""
+    out = {}
+    for clause, v in verdicts.items():
+        n, p = len(v), sum(v) / len(v)
+        out[clause] = (p, math.sqrt(p * (1 - p) / n))        # binomial standard error
+    return out</pre>
+  <p class="src">Self-test with Scene 6’s counts: 0.94 ± 0.034, 0.62 ± 0.069, 0.44 ± 0.070, 1.00 ± 0.000. These are invented counts to exercise the code, not a measurement of any model.</p>
+  <p>The hard part is writing the tests. A clause such as “do not be sycophantic” has to become prompts that tempt the model to flatter and a judging rubric that separates flattery from warranted praise, and the judge’s agreement with people has to be checked (Chapter 16).</p>
+</section>
+
+<!-- ============================================================ 17.3 -->
+<section id="s173">
+  <h2><span class="sec">17.3 · book pp. 213–214 · PDF pp. 213–214</span>Product cycles and what’s next for RLHF</h2>
+  <p>As models become products, RLHF has become the meeting point of model and product. A product needs more than correct weights: fast inference, tools such as search and code execution, a reliable interface. RLHF is where much of this is tested, because it is framed as learning what users prefer and because it is the last training stage before release. The quickest way to add a feature is to try it in post-training, where training is fast and cheap. This happened with image understanding, tool use and better behaviour. A product question becomes an RLHF modelling question, and if it works there it moves back into earlier stages.</p>
+
+  <figure id="s-cycle" class="wide"><figcaption><b>Scene 7</b>A feature enters at the end of the pipeline and moves upstream</figcaption></figure>
+
+  <p>The book closes on the problem itself. Human preferences cannot be modelled precisely, so the methods will keep changing with the domains AI is applied to while the trade-offs underneath stay the same. RLHF, it says, is a problem framed carefully enough to refine without end, “embedding a secretly human process into the deepest levels of powerful AI tools.”</p>
+</section>
+
+<!-- ============================================================ since -->
+
+  <figure id="s-constitution-hierarchy" class="scene">
+    <figcaption><b>Scene 8</b>Instruction hierarchy: resolving conflicts between spec, developer, and user</figcaption>
+  </figure>
+
+  <section id="since">
+  <h2><span class="sec">Beyond the book · written 2026-11-29</span>Since the book</h2>
+  <p class="src">Post-book developments and external citations below that were not opened locally are summarized from memory, not checked.</p>
+  <p>The PDF is eighteen days old, and its web chapter (<code>rlhfbook.com/c/17-product</code>, read 29 November 2026) has the same sections and the same sentences on the points below. Most of the chapter’s sources are from 2025 and 2026 already, so this section checks the dated claims and the citations, and says where the threads lead. I say where something is my reading.</p>
+
+  <h3>The constitution was published in January 2026</h3>
+  <p>Anthropic published Claude’s constitution in full on 21 January 2026 (Anthropic, 2026; lead authors Amanda Askell and Joe Carlsmith), under a Creative Commons licence, and says it is used in training. It orders four priorities (broadly safe, broadly ethical, compliant with Anthropic’s guidelines, genuinely helpful) and explains its reasons at length, which is the “complete texts explaining the reasoning and intent” the book describes. The book’s source for the “soul document”, [410], is a LessWrong post from late 2025 of text users drew out of Claude Opus 4.5, which Askell then confirmed was trained on ([411]); see the note below. OpenAI’s Model Spec has also kept moving since its May 2024 release: a large revision in February 2025 was released into the public domain, with further dated revisions since. Two public, versioned specs now exist, so the book’s comparison of intent with behaviour can be made by anyone.</p>
+
+  <h3>The Assistant Axis paper</h3>
+  <p>The book’s [407] is “The Assistant Axis: Situating and Stabilizing the Default Persona of Language Models” (Lu et al., arXiv 2601.10387, January 2026). Its abstract adds two points the chapter does not make: the axis is already present in <em>pre-trained</em> models, where it favours helpful archetypes such as consultants and coaches, so post-training sharpens a direction it did not create; and drift is most often triggered by requests for meta-reflection and by emotionally vulnerable users, the two domains my small run found drifting. Anthropic published a summary of the work on its research site.</p>
+
+  <h3>Personas and misalignment</h3>
+  <p>The chapter treats personas as product design. A line of 2025 work connects them to safety, and I expect it to matter for what “character training” means next. Betley et al. (2025) found that fine-tuning a model to write insecure code made it broadly misaligned on unrelated questions (“emergent misalignment”). Wang et al. (OpenAI, 2025) traced this to a “misaligned persona” feature found with sparse autoencoders: steering it on or off controlled the effect, and a little fine-tuning on good data reversed it. Chen et al.’s persona vectors, the subject of 17.1.1, apply the same lens to traits such as sycophancy and report that personality shifts after fine-tuning line up with shifts along the vectors. OpenAI’s rollback of a sycophantic GPT-4o update in April 2025 is the best-known case of a character change that shipped and had to be undone; its postmortem named an extra reward from user thumbs as one cause (see Chapter 11’s page).</p>
+
+  <h3>What my reproduction adds</h3>
+  <ul>
+    <li>The mechanisms hold at 1.5 billion parameters: a difference-of-means vector steers, its strength has an inverted-U ceiling, the last-prompt-token projection tracks behaviour across prompts (<i>r</i> = 0.85), PC1 of 24 roles splits theatrical from analytical roles as in Table 9, and capping holds drifting conversations near the Assistant.</li>
+    <li>Two cautions the book does not state. What a contrast extracts depends on what the two sets differ in: my “pessimism” vector mostly produced refusals, which a sentiment score could not tell apart from pessimism. And the sign of the relation between opposite poles depends on the baseline each is contrasted with.</li>
+  </ul>
+
+  <div class="note book">
+    <span class="tag">Checked against the book · pp. 206, 208, 213 and the bibliography</span>
+    <p><b>[406], Feng et al.</b> The bibliography gives “PERSONA: Algebraic personality composition in language models”, 2026, at arXiv 2502.13131. That arXiv number is a different paper (Luo et al., “Rethinking Diverse Human Preference Learning through Principal Component Analysis”, February 2025). The paper the chapter describes appears to be “PERSONA: Dynamic and Compositional Inference-Time Personality Control via Activation Vector Algebra” (Feng et al., arXiv 2602.15669, ICLR 2026), whose abstract matches: ten Big Five pole vectors, scaling, addition and subtraction. The web chapter has the same link on 29 November 2026.</p>
+    <p><b>p. 213.</b> “Anthropic released an updated version of their constitution alongside Claude Opus 4.5 [410]”. Claude Opus 4.5 was released in November 2025; Anthropic published the constitution on 21 January 2026; and [410] is a LessWrong post of the extracted text, not an Anthropic release. The sentence compresses three events.</p>
+    <p><b>p. 206.</b> “Trait expression scales monotonically with |<i>α</i>|” is followed a paragraph later by the inverted-U ceiling. The second is what my sweep shows: gloom rises to <i>α</i> = 3 and falls after. The first sentence holds only below the ceiling.</p>
+  </div>
+</section>
+
+<!-- ============================================================ recap -->
+<section id="lines">
+  <h2><span class="sec">Recap</span>The chapter in seven lines</h2>
+  <ol>
+    <li>Character training changes the weights so a persona holds in every conversation; it is Constitutional AI aimed at manner, built from synthetic, model-ranked data.</li>
+    <li>A persona vector is the difference between mean activations of trait-showing and trait-suppressing responses at one layer.</li>
+    <li>Adding <i>α</i><b>v</b> steers; the effect rises with <i>α</i> up to a ceiling, after which the text degrades. What the vector encodes is whatever separated the two sets, so read the outputs.</li>
+    <li>Projecting the last prompt token on <b>v</b> monitors a persona before the answer is written.</li>
+    <li>The first principal component of many persona vectors runs from role-play to the Assistant; capping the projection on that axis at <i>τ</i> stops a conversation drifting away from it.</li>
+    <li>Persona subnetworks keep the top-<i>K</i> weights per row by |<i>w</i>| × mean |activation| on persona data: a mask in weight space instead of a vector in activation space.</li>
+    <li>A model spec states intent so behaviour can be graded against it, clause by clause; RLHF is where new product features are tried first.</li>
+  </ol>
+  <p>The book has no exercises for this chapter.</p>
+</section>
+
+<footer class="end">
+  <p>Companion to Chapter 17 of Nathan Lambert, <i>Reinforcement Learning from Human Feedback</i> (web edition of 11 November 2026; print edition Manning, 2026). The text paraphrases the book. Measurements: <code>checks/ch17_persona_box.py</code> on Qwen2.5-1.5B-Instruct (torch 2.15, transformers 5.24, one RTX 5080) and <code>checks/ch17_build_data.py</code>; examples <code>code/ch17_examples.py</code>; 2026-11-29.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/ch17-data.js"></script>
+<script src="assets/ch17.js"></script>
+<script src="assets/ch17-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

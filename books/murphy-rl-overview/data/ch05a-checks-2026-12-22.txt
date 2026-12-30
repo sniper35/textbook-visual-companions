@@ -1,0 +1,249 @@
+
+== 5.1.1 matrix games: families by reward
+  chicken: zero-sum False, common payoff False, cells [(0, 0), (7, 2), (2, 7), (6, 6)]
+  dilemma: zero-sum False, common payoff False, cells [(-1, -1), (-5, 0), (0, -5), (-3, -3)]
+  sexes: zero-sum False, common payoff False, cells [(2, 1), (0, 0), (0, 0), (1, 2)]
+  rps: zero-sum True, common payoff False, cells [(0, 0), (-1, 1), (1, -1), (1, -1), (0, 0), (-1, 1), (-1, 1), (1, -1), (0, 0)]
+  chicken, both stay with probability 0.500: cells [[0.25, 0.25], [0.25, 0.25]], returns 3.7500, 3.7500
+  chicken, both stay with probability 0.333: cells [[0.1111, 0.2222], [0.2222, 0.4444]], returns 4.6667, 4.6667
+
+== 5.1.1 counting 2 by 2 ordinal games (p. 122: 78 strict, p. 123: 726 with ties), up to swapping rows, columns and players
+  strict rankings: 24, games 78, no-conflict among them 21; rankings with ties: 75, games 726
+
+== 5.1.1 tit-for-tat in the repeated dilemma: best reply by dynamic programming on the state "what tit-for-tat does next"
+  discount 0.2: Q(cooperate) - Q(defect) while it cooperates = -0.4000
+  discount 0.3: Q(cooperate) - Q(defect) while it cooperates = -0.1000
+  discount 0.32: Q(cooperate) - Q(defect) while it cooperates = -0.0400
+  discount 0.34: Q(cooperate) - Q(defect) while it cooperates = +0.0303
+  discount 0.5: Q(cooperate) - Q(defect) while it cooperates = +1.0000
+  discount 0.9: Q(cooperate) - Q(defect) while it cooperates = +2.6000
+  tit-for-tat against itself is an equilibrium from discount 0.333333 on; always defect: -1/(1-g) = -3g/(1-g) at g = 1/3; one defection: gain 1, loss 4g, so g = 1/4
+
+== 5.1.2 chicken twice: repeated (one state) and stochastic (a crash ends the game)
+  crash ends the game: False; sets per player 5; first-round P(stay) = 0.3333 (1/3), returns [9.3333 9.3333], NashConv 0.0e+00
+    leave first; whoever stayed alone must leave in round 2: returns [10.6667 10.6667], NashConv 0.0e+00
+  crash ends the game: True; sets per player 4; first-round P(stay) = 0.1304 (3/23), returns [10.1449 10.1449], NashConv 1.8e-15
+    leave first; whoever stayed alone must leave in round 2: returns [10.6667 10.6667], NashConv 0.0e+00
+  stage game with a crash state: cells (S,S) 0; (S,L) 11.667, 6.667; (L,L) 10.667
+  (5.3): chance that my staying ends the game = pi_other(S): 0.3333 against the one-round mix, 0.1304 against the new one
+
+== (5.12) as printed: the product starts at k = 1 while mu(s_0), o_0 and (5.13) count from 0. Sum over all histories of two rounds that start with s_0
+  uniform policies, start on the road: product from k = 1: 8.0000; from k = 0: 1.0000
+
+== 5.1.3 the icy road: nature draws dry or icy, a crash on ice pays -6
+  nobody sees the road: matrix (2, 2); rows ['S', 'L']
+    equilibrium ['1', '0'] against ['0', '1']: returns 7.0000, 2.0000
+    equilibrium ['0', '1'] against ['1', '0']: returns 2.0000, 7.0000
+    equilibrium ['1/6', '5/6'] against ['1/6', '5/6']: returns 5.3333, 5.3333
+  only the row driver sees it: matrix (4, 2); rows ['SS', 'SL', 'LS', 'LL']
+    equilibrium ['1', '0', '0', '0'] against ['0', '1']: returns 7.0000, 2.0000
+    equilibrium ['0', '0', '0', '1'] against ['1', '0']: returns 2.0000, 7.0000
+    equilibrium ['0', '2/3', '0', '1/3'] against ['1/3', '2/3']: returns 4.6667, 4.6667
+    matrix of the row driver [[-3.0, 7.0], [1.0, 6.5], [-2.0, 6.5], [2.0, 6.0]], of the column driver [[-3.0, 2.0], [3.5, 4.0], [0.5, 4.0], [7.0, 6.0]]
+  dry: gain of staying over leaving = 1 - 3 q, zero at q = 0.3333
+  icy: gain of staying over leaving = 1 - 9 q, zero at q = 0.1111
+  belief of the column driver (dry, icy) = (0.5, 0.5); weights of its four nodes when the row driver stays with 2/3 on dry, 0 on ice: [0.3333, 0.1667, 0, 0.5]
+
+== 5.1.4 Kuhn poker
+  information sets ['J', 'Jcb', 'Q', 'Qcb', 'K', 'Kcb'] and ['Qc', 'Qb', 'Kc', 'Kb', 'Jc', 'Jb']; leaves 30; deterministic policies 2^6 = 64 each
+  linear program on the 64 by 64 matrix: value -0.05555556, -1/18 = -0.05555556; one solution mixes 3 rows
+  bluff with the jack 0.0000: value -0.055556, NashConv 6.9e-17
+  bluff with the jack 0.1667: value -0.055556, NashConv 8.3e-17
+  bluff with the jack 0.3333: value -0.055556, NashConv 8.3e-17
+  bluff 0.4 (outside the family, king always bets): NashConv 0.0333
+  uniform policies: returns [ 0.125 -0.125]; best response of player 1 earns 0.5000 {'Jcb': 'f', 'J': 'b', 'Qcb': 'c', 'Q': 'b', 'Kcb': 'c', 'K': 'c'}; of player 2 0.4167 {'Qc': 'b', 'Qb': 'c', 'Kc': 'b', 'Kb': 'c', 'Jc': 'b', 'Jb': 'f'}
+  NashConv 0.916667 = 11/12, exploitability 0.458333 = 11/24
+  the same by trying all 64 deterministic policies: [0.5    0.4167]
+  best response with a separate choice at every node (peeking at the other card): [0.5 0.5]
+
+== 5.2.1 one information set by hand: player 2 holds the queen and faces a bet
+  against uniform: weights JQb 0.0833, KQb 0.0833; call +0.0000, fold -0.1667; belief in the king 0.5000
+  against equilibrium with t = 1/3: weights JQb 0.0556, KQb 0.1667; call -0.2222, fold -0.2222; belief in the king 0.7500
+  (5.8) to (5.10) treat hidden state and others' actions as independent given my history: P(bet) P(K) = 0.3333; true P(bet, K) = 0.5000
+
+== 5.2.2 minimax: the duel, rows A, B, columns X, Y, Z
+  pure floors of the rows [-1. -2.], pure ceilings of the columns [3. 2. 1.]: max min = -1, min max = 1
+  linear program: x = [0.5 0.5], y = [0.375 0.625 0.   ], v = 0.500000; x earns [0.5 0.5 1. ] against X, Y, Z; A y = [0.5 0.5]
+    p(A) = 0.2: X -1.00, Y 1.40, Z 1.00, floor -1.00
+    p(A) = 0.5: X 0.50, Y 0.50, Z 1.00, floor 0.50
+    p(A) = 0.8: X 2.00, Y -0.40, Z 1.00, floor -0.40
+    p(A) = 1.0: X 3.00, Y -1.00, Z 1.00, floor -1.00
+  Z costs player 2: 1.00 against 0.50
+
+== 5.2.3 exploitability in rock, paper, scissors
+  rock, rock: max J = 1.0000, min J = -1.0000, exploitability 1.0000, gains [1. 1.], NashConv 2.0000; mean return of the policies against best responses -1.0000
+  (1/2, 1/4, 1/4) twice: max J = 0.2500, min J = -0.2500, exploitability 0.2500, gains [0.25 0.25], NashConv 0.5000; mean return of the policies against best responses -0.2500
+  uniform, rock: max J = 1.0000, min J = 0.0000, exploitability 0.5000, gains [1. 0.], NashConv 1.0000; mean return of the policies against best responses -0.5000
+  uniform twice: max J = 0.0000, min J = 0.0000, exploitability 0.0000, gains [0. 0.], NashConv 0.0000; mean return of the policies against best responses +0.0000
+
+== 5.2.4 equilibria by enumeration of supports, exact
+  chicken: ['1', '0'] against ['0', '1'], action values [7. 6.] and [0. 2.], returns [7. 2.]
+  chicken: ['0', '1'] against ['1', '0'], action values [0. 2.] and [7. 6.], returns [2. 7.]
+  chicken: ['1/3', '2/3'] against ['1/3', '2/3'], action values [4.6667 4.6667] and [4.6667 4.6667], returns [4.6667 4.6667]
+  sexes: ['1', '0'] against ['1', '0'], action values [2. 0.] and [1. 0.], returns [2. 1.]
+  sexes: ['0', '1'] against ['0', '1'], action values [0. 1.] and [0. 2.], returns [1. 2.]
+  sexes: ['2/3', '1/3'] against ['1/3', '2/3'], action values [0.6667 0.6667] and [0.6667 0.6667], returns [0.6667 0.6667]
+  dilemma: ['0', '1'] against ['0', '1'], action values [-5. -3.] and [-5. -3.], returns [-3. -3.]
+  chicken with exact 14/3: 14/3 = 4.6667; both stay with 0.5: gains [0.25 0.25], NashConv 0.5000
+  (5.24) at (A, C): gains (np.float64(0.0), np.float64(0.0)), NashConv 0, returns (np.float64(100.0), np.float64(100.0))
+  (5.24) at (B, D): gains (np.float64(0.0), np.float64(1.0)), NashConv 1, returns (np.float64(1.0), np.float64(1.0))
+  (5.24) at (A, D): gains (np.float64(1.0), np.float64(100.0)), NashConv 101, returns (np.float64(0.0), np.float64(0.0))
+  (5.24) at (B, C): gains (np.float64(99.0), np.float64(0.0)), NashConv 99, returns (np.float64(1.0), np.float64(2.0))
+
+== 5.2.6 quantal response in chicken: p = sigma((1 - 3 q) / alpha), q = sigma((1 - 3 p) / alpha)
+  the symmetric solution splits at alpha = 0.7288, p = 0.4159
+  alpha 3: 1 solutions, (p, q) = [(0.4667, 0.4667)]
+  alpha 1: 1 solutions, (p, q) = [(0.4288, 0.4288)]
+  alpha 0.8: 1 solutions, (p, q) = [(0.4197, 0.4197)]
+  alpha 0.7: 3 solutions, (p, q) = [(0.5812, 0.2569), (0.4142, 0.4142), (0.2569, 0.5812)]
+  alpha 0.5: 3 solutions, (p, q) = [(0.8511, 0.0428), (0.4005, 0.4005), (0.0428, 0.8511)]
+  alpha 0.3: 3 solutions, (p, q) = [(0.9649, 0.0018), (0.3816, 0.3816), (0.0018, 0.9649)]
+  alpha 0.1: 3 solutions, (p, q) = [(1.0, 0.0), (0.3535, 0.3535), (0.0, 1.0)]
+    alpha 1: at (0.4288, 0.4288) NashConv 0.2458, bound 2 alpha log 2 = 1.3863
+    alpha 0.5: at (0.8511, 0.0428) NashConv 0.1963, bound 2 alpha log 2 = 0.6931
+    alpha 0.5: at (0.4005, 0.4005) NashConv 0.1615, bound 2 alpha log 2 = 0.6931
+    alpha 0.5: at (0.0428, 0.8511) NashConv 0.1963, bound 2 alpha log 2 = 0.6931
+
+== 5.2.6 quantal response in rock, paper, scissors where rock's win pays 2: one solution per alpha
+  alpha 10.0000: x = [0.3439 0.3342 0.3219], exploitability 0.3095, bound alpha log 3 = 10.9861
+  alpha 3.1623: x = [0.3621 0.3415 0.2964], exploitability 0.2512, bound alpha log 3 = 3.4741
+  alpha 1.0000: x = [0.3721 0.3891 0.2388], exploitability 0.1333, bound alpha log 3 = 1.0986
+  alpha 0.3162: x = [0.3113 0.4715 0.2172], exploitability 0.0941, bound alpha log 3 = 0.3474
+  alpha 0.1000: x = [0.2687 0.4966 0.2346], exploitability 0.0341, bound alpha log 3 = 0.1099
+  alpha 0.0316: x = [0.2556 0.4997 0.2447], exploitability 0.0109, bound alpha log 3 = 0.0347
+  alpha 0.0100: x = [0.2517 0.5    0.2483], exploitability 0.0035, bound alpha log 3 = 0.0110
+  200 random starts at alpha = 0.3: 200 searches converged, all to the same point within 2.4e-13
+
+== 5.2.6 the same formula from private noise: Gumbel noise of scale alpha on each payoff, everybody takes the best
+  values 14/3 and 5, alpha 0.5: softmax 0.6608, share of a million noisy maximisers 0.6604
+
+== 5.2.7 correlated equilibria of chicken
+  the referee of p. 130: [[0.0, 0.3333], [0.3333, 0.3333]], returns 5.0000, 5.0000; largest gain from disobeying 0.0000; row driver told L: obey 4.0000, stay 3.5000
+  best: [[0.0, 0.25], [0.25, 0.5]], returns 5.2500, 5.2500; largest gain from disobeying 0.0000; row driver told L: obey 4.6667, stay 4.6667
+  worst for both together: [[0.2, 0.4], [0.4, 0.0]], returns 3.6000, 3.6000; largest gain from disobeying 0.0000; row driver told L: obey 2.0000, stay 0.0000
+  always leave, leave: [[0.0, 0.0], [0.0, 1.0]], returns 6.0000, 6.0000; largest gain from disobeying 1.0000; row driver told L: obey 6.0000, stay 7.0000
+  coin over the two pure equilibria: [[0.0, 0.5], [0.5, 0.0]], returns 4.5000, 4.5000; largest gain from disobeying 0.0000; row driver told L: obey 2.0000, stay 0.0000
+  mixed equilibrium: [[0.1111, 0.2222], [0.2222, 0.4444]], returns 4.6667, 4.6667; largest gain from disobeying 0.0000; row driver told L: obey 4.6667, stay 4.6667
+  all three Nash equilibria satisfy the constraints
+  corners of the set of returns: [[7.0, 2.0], [5.25, 5.25], [2.0, 7.0], [3.6, 3.6]]; exact: (7,2), (21/4,21/4), (2,7), (18/5,18/5)
+
+== 5.2.7 and 5.2.11 coarse correlated equilibria
+  rock, paper, scissors with a referee who always sends the same action to both: gain with a reply fixed in advance 0.0000, after seeing the recommendation 0.3333 (times 3 = 1.0000 given that recommendation)
+  with two actions each the two sets of constraints are the same numbers: 300 of 300 random 2 by 2 games
+  the cycle game (win 1, else 0): corners of the returns, correlated [[0.5, 0.5], [0.3333, 0.3333]], coarse [[0.6667, 0.3333], [0.3333, 0.6667], [0.3333, 0.3333]]
+    the coarse equilibrium that is best for player 1: [[0.0, 0.0, 0.3333], [0.3333, 0.0, 0.0], [0.3333, -0.0, 0.0]], gain after a recommendation 0.3333
+
+== 5.2.9 and 5.2.10 Pareto, welfare and fairness
+  chicken, independent policies on a 201 by 201 grid: largest W 12.0000 at [6. 6.], largest F 36.0000 at [6. 6.]
+    mixed equilibrium: W = 9.3333, F = 21.7778, dominated True
+    (S, L): W = 9.0000, F = 14.0000, dominated False
+    (L, L): W = 12.0000, F = 36.0000, dominated False
+    best correlated: W = 10.5000, F = 27.5625, dominated True
+  sexes, all joint distributions in steps of 1/40: largest product 2.2500 at [0.5 0.  0.  0.5], returns [1.5 1.5]; largest sum 3.0000; product of returns in the four cells [2. 0. 0. 2.]
+  dilemma, all joint distributions in steps of 1/40: largest product 9.0000 at [0. 0. 0. 1.], returns [-3. -3.]; largest sum -2.0000; product of returns in the four cells [1. 0. 0. 9.]
+  sexes, independent policies: largest product 2.0000
+  dilemma measured as years saved from a five-year sentence (add 5): products [16.  0.  0.  4.]
+
+== 5.2.11 regret matching in rock, paper, scissors where rock's win pays 2, expected rewards
+  NashConv of the average policies = sum of the average regrets, at 53 times, largest difference 1.2e-15
+  round 1: average x [1. 0. 0.], NashConv 1.3333; last x [1. 0. 0.], NashConv 1.3333
+  round 10: average x [0.2529 0.4638 0.2833], NashConv 0.6273; last x [0. 1. 0.], NashConv 1.8484
+  round 100: average x [0.3144 0.4505 0.2351], NashConv 0.2190; last x [0. 0. 1.], NashConv 2.5914
+  round 1000: average x [0.2513 0.4973 0.2513], NashConv 0.0635; last x [0. 1. 0.], NashConv 1.2070
+  round 10000: average x [0.2567 0.4959 0.2474], NashConv 0.0233; last x [0. 0. 1.], NashConv 2.7887
+  policies of rounds 1,001 to 10,000: NashConv min 1.1664, median 1.9199, max 3.0000
+  same rounds, player 1: at a corner 0.497, on an edge 0.371, inside 0.133; largest change in one round (L1) 0.137
+  same rounds, player 2: at a corner 0.510, on an edge 0.363, inside 0.127; largest change in one round (L1) 0.139
+  first rounds: x [[1.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.4545, 0.303, 0.2424], [0.0748, 0.3098, 0.6154], [0.0, 0.133, 0.867]], y [[0.3333, 0.3333, 0.3333], [0.2, 0.8, 0.0], [0.0, 1.0, 0.0], [0.0, 1.0, 0.0], [0.3862, 0.6138, 0.0]]
+    after round 1: action values [ 0.3333  0.     -0.3333], earned 0.3333, regrets [ 1.     -0.3333 -0.6667]
+    after round 2: action values [-0.8  0.2  0.4], earned -0.8000, regrets [1.     0.6667 0.5333]
+    after round 3: action values [-1.  0.  1.], earned -0.2121, regrets [0.2121 0.8788 1.7455]
+
+== 5.2.11 exponential weights with a constant rate of 0.1, started near the equilibrium
+  KL divergence from the equilibrium to the policies rises in every round: True; at rounds 1, 100, 1000: [0.0275 0.0442 0.9482]
+  round 1: average NashConv 0.1000, last 0.1000
+  round 100: average NashConv 0.0129, last 0.2036
+  round 1000: average NashConv 0.0228, last 1.1167
+  round 5000: average NashConv 0.0258, last 2.7064
+
+== 5.2.11 regret matching with sampled actions, 40 seeds a batch
+  batch 1, round 100: average policies 0.2833 (se 0.0159), current policies 1.9196 (se 0.0789)
+  batch 1, round 1000: average policies 0.0849 (se 0.0049), current policies 1.9973 (se 0.0820)
+  batch 1, round 10000: average policies 0.0301 (se 0.0013), current policies 1.8446 (se 0.0727)
+  batch 2, round 100: average policies 0.2677 (se 0.0175), current policies 1.8728 (se 0.0683)
+  batch 2, round 1000: average policies 0.0822 (se 0.0051), current policies 1.9290 (se 0.0819)
+  batch 2, round 10000: average policies 0.0274 (se 0.0016), current policies 1.8328 (se 0.0766)
+
+== 5.2.11 regret matching in the cycle game: the joint play against both kinds of constraint
+  round 10: returns 0.3709, 0.5958; gain with a fixed reply 0.1750, after a recommendation 0.1750; NashConv of the two averages played independently 0.4108; draws 0.0333
+  round 100: returns 0.4273, 0.5693; gain with a fixed reply 0.0356, after a recommendation 0.1327; NashConv of the two averages played independently 0.3254; draws 0.0033
+  round 1000: returns 0.4395, 0.5601; gain with a fixed reply 0.0044, after a recommendation 0.0851; NashConv of the two averages played independently 0.2884; draws 0.0003
+  round 10000: returns 0.4488, 0.5512; gain with a fixed reply 0.0006, after a recommendation 0.0851; NashConv of the two averages played independently 0.2848; draws 0.0000
+  round 20000: returns 0.4831, 0.5169; gain with a fixed reply 0.0004, after a recommendation 0.0914; NashConv of the two averages played independently 0.2871; draws 0.0000
+  chicken, starting regrets [1, 0]: average policies [1. 0.], [0. 1.], last [1. 0.], [0. 1.]
+  chicken, starting regrets [0.3, 1]: average policies [0. 1.], [1. 0.], last [0. 1.], [1. 0.]
+  chicken, starting regrets [0, 0]: average policies [0.3334 0.6666], [0.3334 0.6666], last [0.3333 0.6667], [0.3333 0.6667]
+
+== 5.2.12 Shapley values of a team of three
+  order ABC: {'A': 6, 'B': 0, 'C': 6}
+  order ACB: {'A': 6, 'B': 0, 'C': 6}
+  order BAC: {'A': 3, 'B': 3, 'C': 6}
+  order BCA: {'A': 3, 'B': 3, 'C': 6}
+  order CAB: {'A': 12, 'B': 0, 'C': 0}
+  order CBA: {'A': 3, 'B': 9, 'C': 0}
+  average {'A': 5.5, 'B': 2.5, 'C': 4.0}, sum 12.000000; by (5.38) {'A': 5.5, 'B': 2.5, 'C': 4.0}; leave one out {'A': 3, 'B': 0, 'C': 6}, sum 9
+  weights of (5.38) for |N| = 3, |S| = 0, 1, 2: ['1/3', '1/6', '1/3']
+
+== 5.2.13 Stackelberg
+  our game: Nash [(['1', '0'], ['1', '0'])], pure commitment (array([0., 1.]), 1, 3.0), mixed (array([0.5, 0.5]), 1, 3.5)
+    leader plays D with 0: follower values [1. 0.], reply L, leader earns 2.000, follower 1.000
+    leader plays D with 0.25: follower values [0.75 0.25], reply L, leader earns 1.750, follower 0.750
+    leader plays D with 0.49: follower values [0.51 0.49], reply L, leader earns 1.510, follower 0.510
+    leader plays D with 0.5: follower values [0.5 0.5], reply R, leader earns 3.500, follower 0.500
+    leader plays D with 0.51: follower values [0.49 0.51], reply R, leader earns 3.490, follower 0.510
+    leader plays D with 0.75: follower values [0.25 0.75], reply R, leader earns 3.250, follower 0.750
+    leader plays D with 1: follower values [0. 1.], reply R, leader earns 3.000, follower 1.000
+  rps: pure commitment earns -1.0000, mixed commitment -0.0000 with [0.3333 0.3333 0.3333]
+  chicken: pure commitment earns 7.0000, mixed commitment 7.0000 with [1. 0.]
+  300 random 3 by 3 games (whole rewards from -9 to 9, uniform): mixed commitment is never below the leader's best equilibrium; pure commitment is below its best equilibrium in 37 and below its worst in 32
+  chicken in turns, threat: always stay: returns [2. 7.], NashConv 0.0e+00
+  chicken in turns, backward induction: returns [7. 2.], NashConv 0.0e+00
+
+== 5.2 in one table: one example that satisfies each concept and one that does not
+  best response to rock: paper gains 0, rock gains 1
+  minimax: uniform is sure of 0.00, (1/2, 1/4, 1/4) of -0.25
+  Nash: (stay, leave) NashConv 0.00; two coins 0.50
+  epsilon: (B, D) largest gain 1.0, so it holds for epsilon = 1 and fails for 0.5
+  quantal response at alpha = 1: p = q = 0.4288 is answered by 0.4289
+  quantal response at alpha = 1: p = q = 0.3333 is answered by 0.5000
+  correlated: referee of p. 130 gain 0.00, always (L, L) gain 1.00
+  coarse: copying referee gain 0.00, always (L, L) in chicken gain 1.00
+  uniform play in the game of Scene 13 (rock wins 2): NashConv 0.6667
+  no regret: always rock against always paper loses 1 a round; scissors would have won 1; average regret 2
+  Stackelberg, pure: leader 3 at (D, R), 2 at (U, L)
+
+== self-check 1: chicken in which staying alone pays the row driver 10 (the column driver still gets 7)
+  ['1', '0'] against ['0', '1']: returns [10.  2.], action values [10.  6.], [0. 2.]
+  ['0', '1'] against ['1', '0']: returns [2. 7.], action values [0. 2.], [7. 6.]
+  ['1/3', '2/3'] against ['2/3', '1/3']: returns [3.3333 4.6667], action values [3.3333 3.3333], [4.6667 4.6667]
+  quantal response at alpha = 1, followed down from uniform play: P(stay) 0.9611, 0.1320; in the original game 0.4288, 0.4288
+
+== self-check 2: Kuhn poker, player 1 always bets
+  best response {'Qc': 'c', 'Qb': 'c', 'Kc': 'c', 'Kb': 'c', 'Jc': 'c', 'Jb': 'f'}, value 0.3333; with the bug 0.5000
+  against uniform play: 0.4167, with the bug 0.5000; exploitability of uniform play would come out as 0.5000
+  an equilibrium would get exploitability 0.2778 from the function with the bug
+  the error is not largest at the equilibrium: a deterministic pair with 0.8333 reported, 0.5000 true, error 0.3333
+
+== self-check 3: referee in chicken, u = P(S, L) = P(L, S), v = P(L, L)
+  v = 0.4: returns 5.100, gain from disobeying 0.0000
+  v = 0.5: returns 5.250, gain from disobeying 0.0000
+  v = 0.6: returns 5.400, gain from disobeying 0.2000
+  public recommendations: only equilibria can be recommended; best sum 9.3333, private 10.5
+
+== self-check 5: commitment in our game with a follower who breaks ties against the leader
+  D with 0.5: leader earns 3.500 if the reply is R
+  D with 0.501: leader earns 3.499 if the reply is R
+  D with 0.51: leader earns 3.490 if the reply is R
+  the follower cannot see the mix: U beats D against L by 1 and against R by 1
+
+all assertions passed

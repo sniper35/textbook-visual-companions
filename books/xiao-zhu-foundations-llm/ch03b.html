@@ -1,0 +1,537 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Foundations of LLMs 3.2 Companion</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>FoundLLM</b> · Chapter 3b</a>
+  <nav aria-label="Sections">
+    <a href="#s321"><span>3.2.1</span>Chain of thought</a>
+    <a href="#s322"><span>3.2.2</span>Decomposition</a>
+    <a href="#s323"><span>3.2.3</span>Self-refinement</a>
+    <a href="#s324"><span>3.2.4</span>Ensembling</a>
+    <a href="#s325"><span>3.2.5</span>RAG and tools</a>
+    <a href="#since"><span>+</span>Since the book</a>
+    <a href="#lines"><span>≡</span>Recap</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Xiao &amp; Zhu, Foundations of Large Language Models (arXiv:2501.09223v2, June 2025) · Chapter 3, Section 3.2 · book pp. 115–138 · PDF pp. 122–145</p>
+  <h1>Advanced prompting methods</h1>
+  <p class="lede">A prompt is one call to a model. The methods in this section get more out of the same model by spending more on each question: more generated tokens before the answer, more calls with partial answers fed back in, more samples to choose among, or text and numbers fetched from outside the model. None of them changes a weight.</p>
+  <p class="thesis"><span class="c-n"><i>a<sub>i</sub></i></span> = <i>S<sub>i</sub></i>( <span class="c-a"><i>p<sub>i</sub></i></span>, { <span class="c-q"><i>p</i><sub>0</sub></span>, <i>p</i><sub>&lt;<i>i</i></sub>, <span class="c-n"><i>a</i></span><sub>&lt;<i>i</i></sub> } )
+    <small>each step answers one sub-problem with the problem and every earlier answer in view (3.3). Chain of thought, decomposition, refinement and tool use are all ways of filling that context.</small></p>
+  <p>Every scene can be played, stepped or scrubbed: <b>Play</b> runs it, <b>Next</b> and <b>Back</b> move one idea at a time, and the arrow keys do the same once a scene has focus. Colours follow the colour key used on every page of this companion: <span class="c-q">the prompt, the problem <i>p</i><sub>0</sub> and the question are blue</span>, <span class="c-n">generated text and answers <i>a<sub>i</sub></i> are green</span>, <span class="c-t">the model is teal</span>, <span class="c-r">feedback, scores and votes are gold</span>, <span class="c-h">retrieved texts and tool results are orange</span>, <span class="c-bad">errors and rejected answers are red</span>, and <span class="c-a">yellow marks the current step or sub-problem</span>. The curves marked “Measured” come from <code>checks/ch03b_gsm8k.py</code>, run on one RTX 5080 with two small open models; the code examples come from <code>code/ch03b_examples.py</code>, whose self-test log is <code>data/ch03b-examples-2026-11-29.txt</code>.</p>
+  <ol class="roadmap">
+    <li><a href="#s321"><span class="n">3.2.1</span><span>Chain of thought<small>Few-shot and zero-shot CoT, why written steps help, and a measurement on GSM8K</small></span></a></li>
+    <li><a href="#s322"><span class="n">3.2.2</span><span>Problem decomposition<small>Least-to-most prompting, sub-problems generated on the fly, solvers that are not LLMs</small></span></a></li>
+    <li><a href="#s323"><span class="n">3.2.3</span><span>Self-refinement<small>Predict, collect feedback, refine; deliberate-then-generate</small></span></a></li>
+    <li><a href="#s324"><span class="n">3.2.4</span><span>Ensembling<small>Model, prompt and output ensembles; self-consistency measured; token-level combination; minimum Bayes risk</small></span></a></li>
+    <li><a href="#s325"><span class="n">3.2.5</span><span>RAG and tool use<small>Retrieve then read, refusing when the texts are wrong, tool markers executed during generation</small></span></a></li>
+    <li><a href="#since"><span class="n">+</span><span>Since the book<small>Reasoning models, faithfulness, self-correction, sampling and verification, function calling, MCP and agents</small></span></a></li>
+    <li><a href="#lines"><span class="n">≡</span><span>Recap<small>The section in seven lines</small></span></a></li>
+  </ol>
+  <p>The book has no exercises, so this page ends with the recap. Section 3.1 (general prompt design) is the previous page and Section 3.3 (learning to prompt) the next.</p>
+</header>
+
+<!-- ============================================================ 3.2.1 -->
+<section id="s321">
+  <h2><span class="sec">3.2.1 · with the opening of 3.2 · book pp. 115–117 · PDF pp. 122–124</span>Chain of thought</h2>
+  <p>Section 3.2 opens by saying it will now improve on the basic prompts of Section 3.1, and starts with the method the rest of the section keeps returning to. <b>Chain of thought</b> (CoT; Wei et al., 2022) prompts a model to write the steps of its reasoning before its conclusion, either by showing it worked examples or by instructing it to reason.</p>
+
+  <figure id="s-cot" class="wide"><figcaption><b>Scene 1</b>The same question, four prompts</figcaption></figure>
+
+  <p>The book lists the benefits: hard problems are broken into small sequential steps; the steps are visible, so a reader can follow and check how a conclusion was reached, and is more likely to trust it; and CoT needs no training, so it works with any capable off-the-shelf model. Scene 1’s fourth step gives the mechanical reason it works at all. A Transformer spends a fixed amount of computation per token. An answer written immediately gets one token’s worth; an answer written after forty tokens of working gets forty more passes, and can read every intermediate result the model wrote down.</p>
+  <p>Two forms. <b>Few-shot CoT</b> puts demonstrations with reasoning in the prompt; the demonstrations are hard to write well, and there is no standard way to break a problem into steps. <b>Zero-shot CoT</b> (Kojima et al., 2022) appends an instruction such as “Let’s think step by step” (or “Let’s think logically”, “Please show me your thinking steps first”), and, if needed, a second call to extract the answer. The book’s Fig. 3.1 shows CoT demonstrations for four kinds of task: commonsense multiple choice (CSQA), yes/no questions that need several facts (StrategyQA), closing brackets in a Dyck language, and concatenating last letters. Beyond a single chain, the book treats reasoning as search over intermediate states, citing tree-based structures (Yao et al., 2024) and graph-based structures (Besta et al., 2024) as analogues of System 2 thinking (Kahneman, 2011; footnote 5). An error in an early step carries through to the conclusion; that is the main limitation the book names.</p>
+  <div class="note book">
+    <span class="tag">Checked against the book · p. 115</span>
+    <p>The worked problem is introduced as the average of 2, 4 and <b>6</b>, and every prompt that follows asks for the average of 2, 4 and <b>9</b>. The prompts are consistent with each other, and their correct answer is 5 (= 15/3); the first prompt’s “6” and the second’s “7” are the wrong answers the book means to show. With 6 the answer would be 4.</p>
+  </div>
+
+  <h3>Measured: does CoT help a small model?</h3>
+  <p>The book gives no numbers. I ran the book’s comparison on the GSM8K grade-school maths benchmark (Cobbe et al., 2021) with two small open instruct models: the first 300 test problems, greedy decoding, the same problems for every prompt. The direct rows use four demonstrations whose answers are only the number, and pre-fill the reply with “The answer is”, so the model must commit before writing anything else. The CoT rows use four demonstrations with the GSM8K reference solutions as their reasoning; sets A, B and C are three different groups of four training problems. Zero-shot CoT has no demonstrations.</p>
+
+  <figure id="w-cot" class="widget wide"><figcaption><b>Measured</b>GSM8K accuracy, direct answers against chain of thought</figcaption></figure>
+
+  <div class="note box">
+    <span class="tag">Measured · 300 GSM8K test problems · greedy · 2026-11-29</span>
+    <div class="tablewrap"><table class="data">
+      <thead><tr><th>Model</th><th>Direct</th><th>Few-shot CoT (A)</th><th>Zero-shot CoT</th><th>CoT (A) − direct, paired</th></tr></thead>
+      <tbody>
+        <tr><td>Qwen2.5-0.5B-Instruct</td><td>5.0% ± 1.3</td><td>43.0% ± 2.9</td><td>46.0% ± 2.9</td><td>+38.0 ± 3.1 points</td></tr>
+        <tr><td>Qwen2.5-1.5B-Instruct</td><td>9.0% ± 1.7</td><td>66.7% ± 2.7</td><td>66.0% ± 2.7</td><td>+57.7 ± 3.1 points</td></tr>
+      </tbody>
+    </table></div>
+    <p class="src">± is one standard error over the 300 problems. Log: <code>data/ch03b-gsm8k-2026-11-29.txt</code>; raw predictions: <code>data/ch03b-gsm8k-q05.json</code>, <code>data/ch03b-gsm8k-q15.json</code>.</p>
+    <p>Writing the reasoning out is worth 38 points to the smaller model and 58 to the larger one. Zero-shot and few-shot CoT are within the noise of each other at both sizes (paired differences +3.0 ± 3.1 and −0.7 ± 3.0 points). Two cautions. These instruct models were trained on large amounts of step-by-step maths, so they are primed to reason; and the direct prompt is the harshest version of “no reasoning”. The demonstration sets matter for the small model: set A beats set B by 6.0 ± 2.3 points, paired, for the 0.5B model (the largest of three pairwise gaps, so part of it may be the luck of picking the largest), while for the 1.5B model the three sets are within noise of each other. That is Section 3.1’s point about choosing demonstrations, measured.</p>
+  </div>
+
+  <h3>Implementation example</h3>
+  <p>Prompt construction is string assembly, and the part that needs care is reading the answer back out of free text. The listing builds few-shot prompts, runs Kojima’s two calls, and extracts a number.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch03b_examples.py</code> · CoT prompts and answer extraction</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03b_examples.py#cot_prompts">def qa_block(q, a=None):
+    return f"Q: {q}\nA:" + (f" {a}" if a is not None else "")
+
+
+def few_shot_prompt(question, demos):
+    """demos: list of (question, answer). With reasoning in the answers this is few-shot CoT."""
+    return "\n\n".join([qa_block(q, a) for q, a in demos] + [qa_block(question)])
+
+
+def zero_shot_cot(llm, question, trigger="Let's think step by step."):
+    """Kojima et al. (2022): one call to reason, a second call to pull out the answer."""
+    first = qa_block(question, trigger)
+    reasoning = llm(first)
+    second = f"{first}\n{reasoning}\nTherefore, the answer (arabic numerals) is"
+    return reasoning, llm(second).strip()
+
+
+NUM = r"-?\d[\d,]*(?:\.\d+)?(?:/-?\d[\d,]*(?:\.\d+)?)?"
+
+
+def extract_answer(text):
+    """The number (or fraction such as 3/8) after 'The answer is', else the last one in the text."""
+    m = re.search(r"answer is[:\s$]*(" + NUM + ")", text, re.I)
+    nums = [m.group(1)] if m else re.findall(NUM, text)
+    if not nums:
+        return None
+    val = nums[-1].replace(",", "")
+    if "/" in val:
+        num, den = val.split("/", 1)
+        return float(num) / float(den) if float(den) != 0 else None
+    return float(val)</pre>
+  <p>With a chat model the demonstrations become earlier turns of the conversation, and the chat template turns them into the token format the model was trained on. This is the function that built the prompts for the measurement above:</p>
+  <p class="listing-cap"><b>Code</b><code>checks/ch03b_gsm8k.py</code> · few-shot prompts as chat turns, with Hugging Face <code>transformers</code></p>
+  <pre class="listing" data-lang="py" data-src="checks/ch03b_gsm8k.py#hf_chat">def chat(question, demos, reasoning, zero_shot=False):
+    msgs = []
+    for d in demos:
+        msgs.append({"role": "user", "content": d["question"]})
+        msgs.append({"role": "assistant", "content": clean_solution(d["answer"]) if reasoning
+                     else f"The answer is {d['answer'].split('####')[-1].strip()}."})
+    q = question + ("\nLet's think step by step." if zero_shot else "")
+    msgs.append({"role": "user", "content": q})
+    text = tok.apply_chat_template(msgs, add_generation_prompt=True, tokenize=False)
+    return text if reasoning or zero_shot else text + "The answer is"</pre>
+  <p>Where the work is in practice: the answer extractor decides the score. A model that writes “$18” or “18 dollars” or ends with a restated question will be marked wrong by a careless parser, and a parser that takes the last number in the text can pick up a number from the reasoning. The CoT rows above also cost far more: they were given up to 320 new tokens per problem, the direct rows 16, and reasoning that long is the real price of the method.</p>
+</section>
+
+<!-- ============================================================ 3.2.2 -->
+<section id="s322">
+  <h2><span class="sec">3.2.2 · book pp. 117–124 · PDF pp. 124–131</span>Problem decomposition</h2>
+  <p><b>Problem decomposition</b> breaks a problem into sub-problems that are easier to solve. The book’s first examples are about writing: give the model an outline of a blog post on the risks of AI, section by section, and it fills in each part, where a bare instruction would produce an arbitrary structure. The outline can come from a person or from a first call to the model. Its second example is divide and conquer: to decide whether a long document discusses AI risks, split it into segments, judge each segment (in parallel if you like), and combine the judgements with a final prompt.</p>
+  <p>For reasoning there are three ways to use a model. It can answer directly, with any reasoning hidden inside the network. It can write a reasoning path in a single call, as in CoT. Or the problem can be split into sub-problems handled by <em>separate</em> calls or by other systems. Decomposition is the third. It has two parts: <b>sub-problem generation</b> and <b>sub-problem solving</b>. When the problem is compositional, as a blog post is, both can be done as two fixed stages. When later steps depend on earlier results, the sub-problems have to be generated as the work proceeds.</p>
+  <p><b>Least-to-most prompting</b> (Zhou et al., 2023) uses one prompt with two demonstrations to generate the sub-problems, then answers them in order with all earlier question–answer pairs in the context. In the book’s notation, with <span class="c-q"><i>p</i><sub>0</sub></span> the problem:</p>
+  <p class="eq left">
+    {<i>p</i><sub>1</sub>, …, <i>p<sub>n</sub></i>} = <i>G</i>(<span class="c-q"><i>p</i><sub>0</sub></span>)<span class="no">(3.2)</span><br>
+    <span class="c-n"><i>a<sub>i</sub></i></span> = <i>S<sub>i</sub></i>( <span class="c-a"><i>p<sub>i</sub></i></span>, { <span class="c-q"><i>p</i><sub>0</sub></span>, <i>p</i><sub>&lt;<i>i</i></sub>, <i>a</i><sub>&lt;<i>i</i></sub> } )<span class="no">(3.3)</span><br>
+    <span class="c-n"><i>a</i><sub>0</sub></span> = <i>S</i><sub>0</sub>( <span class="c-q"><i>p</i><sub>0</sub></span>, { <i>p</i><sub>≤<i>n</i></sub>, <i>a</i><sub>≤<i>n</i></sub> } )<span class="no">(3.4)</span></p>
+  <p>where <i>p</i><sub>&lt;<i>i</i></sub> = {<i>p</i><sub>1</sub>, …, <i>p</i><sub><i>i</i>−1</sub>} and <i>a</i><sub>&lt;<i>i</i></sub> likewise. CoT can be used inside any of these calls.</p>
+
+  <figure id="s-l2m" class="wide"><figcaption><b>Scene 2</b>Least-to-most prompting on the book’s example</figcaption></figure>
+
+  <p>The book then generalises in two directions. First, <i>G</i> can be called once per step with the history so far, so that the next sub-problem is chosen after the previous answer is known (Dua et al., 2022):</p>
+  <p class="eq"><span class="c-a"><i>p<sub>i</sub></i></span> = <i>G<sub>i</sub></i>( <span class="c-q"><i>p</i><sub>0</sub></span>, { <i>p</i><sub>&lt;<i>i</i></sub>, <span class="c-n"><i>a</i></span><sub>&lt;<i>i</i></sub> } )<span class="no">(3.5)</span></p>
+  <p>Second, a solver <i>S<sub>i</sub></i> need not be a prompted LLM. It can query a retrieval system, call a calculator, or be a recursive program that decomposes its own sub-problem further (Khot et al., 2023). Generalised one step more, choosing which function to call next is a sequential decision problem, and the book notes that an agent or controller could learn it with reinforcement learning.</p>
+
+  <figure id="s-dynamic" class="wide"><figcaption><b>Scene 3</b>A multi-hop question, one sub-question at a time</figcaption></figure>
+
+  <p>The example is from the book’s paragraph on <b>multi-hop question answering</b> (Mavi et al., 2024), where answering needs facts from several texts; earlier systems trained a separate network to generate the simpler questions (Andreas et al., 2016; Talmor and Berant, 2018; Min et al., 2019). Decomposition is also tied to <b>compositional generalisation</b>: understanding a new combination from the meanings of its parts and the rules that combine them, tested by tasks such as SCAN (Lake and Baroni, 2018), which maps “jump opposite left and walk thrice” to LTURN LTURN JUMP WALK WALK WALK. And it is the frame for tool use: some sub-problems go to the model, others to external APIs, which is Section 3.2.5.</p>
+  <div class="note book">
+    <span class="tag">A wording slip · p. 123</span>
+    <p>“One way to refine this model is to modify the <i>G</i>(·) function so that the model can dynamically generate <i>answers</i>.” The sentences that follow, and (3.5), are about generating <i>sub-problems</i> dynamically; that is what the sentence means.</p>
+  </div>
+
+  <h3>Implementation example</h3>
+  <p>Both forms are a short loop around a model call. The model is a function from prompt to text; the self-test uses a scripted stand-in so that what runs, and is checked, is the control flow.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch03b_examples.py</code> · least-to-most, (3.2)–(3.4)</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03b_examples.py#least_to_most">def least_to_most(llm, p0, decompose_demos):
+    """Least-to-most prompting (Zhou et al., 2023): decompose once, then solve in order."""
+    # (3.2)  {p_1, ..., p_n} = G(p0): one call that lists the sub-problems
+    reply = llm(few_shot_prompt(p0, decompose_demos))
+    subs = re.findall(r"“([^”]+\?)”", reply.split("we need to know:")[-1])
+    context = [p0]                                   # grows to {p0, p_&lt;i, a_&lt;i}
+    for p_i in subs:
+        # (3.3)  a_i = S_i(p_i, {p0, p_&lt;i, a_&lt;i}): earlier answers are in the prompt
+        a_i = llm("\n".join(context + [qa_block(p_i)]))
+        context.append(qa_block(p_i, a_i))
+    # (3.4)  a0 = S_0(p0, {p_&lt;=n, a_&lt;=n})
+    question = re.findall(r"[^.]*\?$", p0)[0].strip()
+    return llm("\n".join(context + [qa_block(question)])), subs, context</pre>
+  <p class="listing-cap"><b>Code</b><code>code/ch03b_examples.py</code> · sub-problems generated on the fly, (3.5), with a solver per tool</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03b_examples.py#dynamic">def dynamic_decomposition(llm, solvers, p0, max_steps=6):
+    """Successive prompting (3.5): p_i = G_i(p0, {p_&lt;i, a_&lt;i}), one sub-problem at a time.
+
+    solvers maps a tag to a solver S_i: the LLM itself, or a search engine, a calculator...
+    The generator replies 'DONE' when the history is enough to answer p0.
+    """
+    history = []                                     # [(p_i, a_i), ...]
+    for _ in range(max_steps):
+        past = "\n".join(qa_block(p, a) for p, a in history)
+        step = llm(f"Problem: {p0}\n{past}\nNext sub-question (or DONE):").strip()
+        if step == "DONE":
+            break
+        tag, p_i = step.split(":", 1) if ":" in step else ("llm", step)
+        a_i = solvers[tag.strip()](p_i.strip())      # S_i need not be an LLM
+        history.append((p_i.strip(), a_i))
+    past = "\n".join(qa_block(p, a) for p, a in history)
+    return llm(f"Problem: {p0}\n{past}\nFinal answer:").strip(), history</pre>
+  <p class="src">Self-test: least-to-most makes one decomposition call, two sub-problem calls and one final call, and returns “The duration of the environmental study was 5 years.”; the test checks that the 2015 answer is in the prompt of the later calls. The dynamic version asks the second question only after the search returned “Ulm, Germany”, and stops after two steps with “Berlin”.</p>
+  <p>Where the difficulty lies: the decomposition comes back as free text, and the code has to parse it (here, the quoted questions after “we need to know:”). A sub-problem list that is malformed, too long, or never says DONE needs a guard such as <code>max_steps</code>. Each step is a full model call whose prompt grows with the history, so cost and latency grow with the number of steps, and an error in an early answer is copied into every later prompt.</p>
+</section>
+
+<!-- ============================================================ 3.2.3 -->
+<section id="s323">
+  <h2><span class="sec">3.2.3 · book pp. 124–130 · PDF pp. 131–137</span>Self-refinement</h2>
+  <p>People draft, then revise. Predict-then-refine is old in NLP too: Brill’s tagger (1992) improved an initial part-of-speech tagging with rules, and grammar correction and rewriting are refinement problems. Since an LLM can also correct text, it can be prompted to refine its own output. The general framework (Madaan et al., 2024) has three steps:</p>
+  <ul>
+    <li><b>Prediction.</b> The model produces an output.</li>
+    <li><b>Feedback collection.</b> Feedback on that output is obtained: from a person, from a trained feedback or reward model, or from the same LLM prompted to critique.</li>
+    <li><b>Refinement.</b> The model refines the output using the feedback.</li>
+  </ul>
+  <p>The last two steps can repeat. Accurate, specific feedback matters most, because it tells the refinement where to look.</p>
+
+  <figure id="s-refine" class="wide"><figcaption><b>Scene 4</b>Predict, feedback, refine, on the book’s example</figcaption></figure>
+
+  <p>Feedback can also be skipped. The book’s first example prompts the model to “refine the translation to improve its accuracy and fluency if necessary”, with no critique at all, which relies only on its ability to follow instructions. Naming an aspect (“correct all the grammatical errors”) gives the refinement a target.</p>
+  <p>Deliberate-then-generate (DTG; Li et al., 2023) merges feedback and refinement into one call: the prompt asks the model to detect the error type first and then refine. Because judging errors is itself hard, DTG can also be run with a deliberately wrong input, a random translation from the dataset with the error type fixed to “Incorrect Translation”. The model then only deliberates, and the book relates this to learning from negative evidence (Marcus, 1993).</p>
+
+  <figure id="s-dtg" class="wide"><figcaption><b>Scene 5</b>Refining a translation, and deliberate-then-generate</figcaption></figure>
+
+  <p>If labelled data exist, the refiner can be fine-tuned, or replaced by a task-specific model (Welleck et al., 2023; Schick et al., 2023); some self-correction abilities appear after RLHF (Ganguli et al., 2023), which is Chapter 4. Iteration has two costs the book names: an error made early can steer every later round, and deciding when to stop takes engineering. The book connects self-refinement to the idea that models can “self-reflect”, activated by prompts that ask for careful thinking or by examples to learn from. Whether a model can find its own reasoning errors without outside information is the question the <a href="#since">Since the book</a> section takes up.</p>
+  <div class="note book">
+    <span class="tag">Checked against the book · pp. 125–126</span>
+    <p>The translation produced on p. 125 reads “The latest research findings <i>suggest</i>”. The same translation, pasted into the refinement prompt on p. 126, reads “findings <i>suggests</i>”, and the refinement corrects it back. The grammatical error was introduced between the two prompts. The other two edits (“archaeological”, “various”) are genuine improvements.</p>
+  </div>
+
+  <h3>Implementation example</h3>
+  <p class="listing-cap"><b>Code</b><code>code/ch03b_examples.py</code> · the three-step loop with a stopping rule</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03b_examples.py#self_refine">def self_refine(llm, task, max_rounds=3):
+    """Predict, then alternate feedback and refinement (Madaan et al., 2024)."""
+    y = llm(f"{task}\nResponse:")                                        # 1. prediction
+    log = [y]
+    for _ in range(max_rounds):
+        fb = llm(f"{task}\nResponse:\n{y}\nGive feedback, or say NO ISSUES.\nFeedback:")   # 2. feedback
+        if "NO ISSUES" in fb:                                            # a stopping rule is needed:
+            break                                                        # the book leaves it open
+        y = llm(f"{task}\nResponse:\n{y}\nFeedback:\n{fb}\n"             # 3. refinement
+                "Now refine the response based on the feedback.\nRefined Response:")
+        log.append(y)
+    return y, log</pre>
+  <p class="src">Self-test: predict, feedback, refine, feedback that says NO ISSUES: four calls and one refinement.</p>
+  <p>Where the difficulty lies: everything rests on the feedback. A model asked to critique will usually find something, so a loop that refines whenever the feedback is non-empty never stops, and a loop that trusts “no issues” stops when the critic is wrong. Production systems prefer feedback that comes from outside the model: a failing unit test, a compiler error, a schema validator, a retrieval check. Each round also costs two more calls with a growing prompt.</p>
+</section>
+
+<!-- ============================================================ 3.2.4 -->
+<section id="s324">
+  <h2><span class="sec">3.2.4 · book pp. 130–134 · PDF pp. 137–141</span>Ensembling</h2>
+  <p>An ensemble combines several predictions into a better one. For LLMs the predictions can differ in the model, in the prompt, or only in the random draw.</p>
+
+  <figure id="s-ensemble" class="wide"><figcaption><b>Scene 6</b>Three kinds of ensemble, then self-consistency</figcaption></figure>
+
+  <p>For <b>prompt ensembling</b>, let <span class="c-q"><b>x</b><sub>1</sub>, …, <b>x</b><sub><i>K</i></sub></span> be <i>K</i> prompts for the same task. Each gives its best prediction <b>ŷ</b><sub><i>i</i></sub> = arg max<sub><b>y</b><sub><i>i</i></sub></sub> Pr(<b>y</b><sub><i>i</i></sub> | <b>x</b><sub><i>i</i></sub>), and a combination model merges them, by voting or by choosing the prediction that overlaps most with the others:</p>
+  <p class="eq"><span class="c-n"><b>ŷ</b></span> = Combine( <b>ŷ</b><sub>1</sub>, …, <b>ŷ</b><sub><i>K</i></sub> )<span class="no">(3.6)</span></p>
+  <p>The combination can also happen at every token. The next token is the one with the largest sum of log-probabilities across the prompts, each prompt continued with the same output so far:</p>
+  <p class="eq"><span class="c-a"><i>ŷ<sub>j</sub></i></span> = arg max<sub><i>y<sub>j</sub></i></sub> <span style="font-size:1.3em">Σ</span><sub><i>k</i>=1</sub><sup><i>K</i></sup> log <span class="c-t">Pr</span>( <i>y<sub>j</sub></i> | <span class="c-q"><b>x</b><sub><i>k</i></sub></span>, <i>ŷ</i><sub>1</sub>, …, <i>ŷ</i><sub><i>j</i>−1</sub> )<span class="no">(3.7)</span></p>
+
+  <figure id="s-tokens" class="wide"><figcaption><b>Scene 7</b>Summing log-probabilities across prompts</figcaption></figure>
+
+  <figure id="w-combine" class="widget wide"><figcaption><b>Explore</b>Vote, average, or sum the logs: three combination rules on the same distributions</figcaption></figure>
+
+  <p>Diverse prompts help because their errors differ, as in any ensemble. The book gives a Bayesian reading: treat the prompt as a latent variable given the problem <i>p</i>, and average the model’s prediction over prompts,</p>
+  <p class="eq">Pr(<b>y</b> | <i>p</i>) = <span style="font-size:1.3em">∫</span> Pr(<b>y</b> | <b>x</b>) Pr(<b>x</b> | <i>p</i>) d<b>x</b><span class="no">(3.8)</span></p>
+  <p>The integral over all prompts cannot be computed, but a few sampled prompts give a Monte Carlo estimate; with a uniform prior over a handful of prompts, (3.8) becomes an average of the prompts’ predictions, which is one choice of Combine in (3.6). Ways to get diverse prompts: different hand-written demonstrations, demonstrations or prompts generated by an LLM, the same demonstrations in a different order, paraphrases of one prompt, or translations into other languages. The book expects the gain to shrink for stronger models, whose outputs vary less across similar prompts.</p>
+  <p><b>Output ensembling</b> uses the model’s own variability instead: sample several outputs (or keep all the finished hypotheses of a beam search) and combine them. <b>Self-consistency</b> (Wang et al., 2022, 2023) is the best-known case: sample several CoT paths and return the most frequent final answer, rather than the single most probable output. In the book’s view it is not a prompt ensemble, since prompt and model are fixed, but an instance of <b>hypothesis selection</b>: generate candidates, score each, re-rank. The scoring can be agreement with the other candidates, or a stronger model that re-scores each one.</p>
+  <p>Footnote 8 makes the agreement criterion precise as <b>minimum Bayes risk</b> (MBR) decoding. With a risk <i>R</i>(<b>y</b>, <b>y</b><sub><i>r</i></sub>) for outputting <b>y</b> when <b>y</b><sub><i>r</i></sub> is right, choose the candidate in Ω with the smallest expected risk:</p>
+  <p class="eq">Risk(<b>y</b>) = 𝔼<sub><b>y</b><sub><i>r</i></sub>∼Pr(<b>y</b><sub><i>r</i></sub>|<b>x</b>)</sub> <i>R</i>(<b>y</b>, <b>y</b><sub><i>r</i></sub>) = <span style="font-size:1.3em">Σ</span><sub><b>y</b><sub><i>r</i></sub>∈Ω</sub> <i>R</i>(<b>y</b>, <b>y</b><sub><i>r</i></sub>) · Pr(<b>y</b><sub><i>r</i></sub> | <b>x</b>)<span class="no">(3.9)</span></p>
+  <p>With the 0–1 risk (1 if the answers differ, 0 if they agree) and the sample frequencies as Pr, the expected risk of an answer is 1 minus its share of the votes, so MBR picks the majority answer: self-consistency is MBR with exact-match risk. The self-test below checks this on 2,000 random pools. A softer risk, such as one minus a text-similarity score, extends the idea to free-form outputs.</p>
+
+  <h3>Measured: self-consistency on GSM8K</h3>
+  <p>For each of the 300 problems I sampled 16 CoT paths at temperature 0.7 (with top-k 20; see the listing below) with demonstration set A, then computed the accuracy of a majority vote over <i>n</i> paths for every <i>n</i> from 1 to 16, averaged exactly over all <i>n</i>-subsets of the 16 with ties broken at random. The dashed curve is the fraction of problems where at least one of the <i>n</i> paths was right: what a perfect verifier could select. Two horizontal lines give the greedy single path and the vote over the three prompts A, B and C, a prompt ensemble.</p>
+
+  <figure id="w-sc" class="widget wide"><figcaption><b>Measured</b>Accuracy of the vote against the number of sampled paths</figcaption></figure>
+
+  <div class="note box">
+    <span class="tag">Measured · 300 GSM8K problems × 16 paths · T = 0.7 · 2026-11-29</span>
+    <div class="tablewrap"><table class="data">
+      <thead><tr><th>Model</th><th>Greedy CoT</th><th>1 sample</th><th>Vote, 5</th><th>Vote, 16</th><th>Some path right, 16</th><th>Vote 16 − greedy</th></tr></thead>
+      <tbody>
+        <tr><td>Qwen2.5-0.5B</td><td>43.0%</td><td>35.6%</td><td>46.0%</td><td>55.4%</td><td>79.7%</td><td>+12.4 ± 2.4</td></tr>
+        <tr><td>Qwen2.5-1.5B</td><td>66.7%</td><td>59.6%</td><td>71.3%</td><td>77.1%</td><td>93.7%</td><td>+10.4 ± 2.5</td></tr>
+      </tbody>
+    </table></div>
+    <p class="src">Differences are paired by problem, ± one standard error. Log: <code>data/ch03b-gsm8k-2026-11-29.txt</code>.</p>
+    <ul>
+      <li><b>A vote of two equals one sample.</b> With a random tie-break, two paths that disagree give a coin flip between them, so the expected accuracy at <i>n</i> = 2 must equal <i>n</i> = 1. It does, to every printed digit (35.6% and 35.6% for the 0.5B model, 59.6% and 59.6% for the 1.5B). A check, predicted before the run, that the averaging is right.</li>
+      <li><b>One sampled path is worse than the greedy path</b>, by 7.4 ± 2.0 and 7.0 ± 2.0 points: sampling at 0.7 adds errors. Four votes get back to the greedy accuracy at both sizes, and sixteen gain 12.4 ± 2.4 and 10.4 ± 2.5 points over it. The book expects ensembling to help stronger models less; the two gains here differ by less than their noise.</li>
+      <li><b>The prompt ensemble did not help here.</b> A vote over the three greedy prompts scored 42.8% and 68.3%, against 43.0% and 66.7% for prompt A alone: −0.2 ± 1.7 and +1.7 ± 1.6 points, both within about one standard error of zero. A likely reason, not measured: the greedy answers of the three prompts are strongly correlated. Three sampled paths from one prompt did no better (40.1% and 65.8%).</li>
+      <li><b>The vote leaves much of the coverage unused.</b> At 16 paths a right path exists for 79.7% and 93.7% of problems, and the vote finds the right answer on 55.4% and 77.1%. On 70 and 49 of the 300 problems a right path was sampled and outvoted. Votes can also be close: on the 0.5B model’s problem 3 (3 sprints, 3 times a week, 60 meters each) the greedy path answered 180, and the 16 samples split 540 (right) 8, 180 7, and 60 1.</li>
+      <li><b>Agreement is a confidence signal.</b> For the 0.5B model, when the winner had 14 or more of the 16 votes it was right on all 43 such problems; with 5 or fewer it was right on 28% of 156.</li>
+    </ul>
+  </div>
+
+  <p>The widget below is the reason the vote climbs and then flattens. If, on a problem, the right answer is the single most likely answer the model gives, a vote over more samples converges to it; if one wrong answer is more likely, the vote converges to that wrong answer, and more samples only make it surer. Self-consistency returns the mode of the model’s answer distribution.</p>
+
+  <figure id="w-vote" class="widget wide"><figcaption><b>Explore</b>When a majority vote helps, and when it cannot</figcaption></figure>
+
+  <p>The book ends the section with a theme that links refinement and ensembling: both are <b>predict-then-verify</b> methods. A prediction is made, then checked and improved or selected, and the hard part is the checking. Most work trains <b>verifiers</b> as classifiers of right and wrong and uses them as scorers, either of a whole reasoning path (<b>outcome-based</b>; Cobbe et al., 2021) or of each step (<b>process-based</b>; Uesato et al., 2022; Lightman et al., 2024). The book compares this to training reward models in RLHF (Chapter 4). The dashed curve above is the ceiling such a verifier is trying to reach.</p>
+  <div class="note book">
+    <span class="tag">Checked against the book · pp. 130, 132, 134</span>
+    <p><b>Fig. 3.2(a)</b> labels its three models LLM2, LLM2 and LLM1; the top box should be LLM3. Scene 6 numbers them 3, 2, 1.</p>
+    <p><b>(3.7)</b> is introduced as “the probability of predicting <i>ŷ<sub>j</sub></i> is given by”, but the equation defines the token <i>ŷ<sub>j</sub></i> itself, as an arg max.</p>
+    <p><b>Prediction 1</b> on p. 132, labelled “Correct”, says “Out of these, only HHH, HHT, HTH, and THH are relevant”, which is false (those are the outcomes with at least two heads), before reaching the right answer 3/8. As an example of self-consistency this is apt: the vote counted it as a correct path.</p>
+  </div>
+
+  <h3>Implementation example</h3>
+  <p>Self-consistency is a sampler and a counter. Ties need a rule, and the answers must be normalised before counting (3/8 and 0.375 are one answer).</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch03b_examples.py</code> · self-consistency</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03b_examples.py#self_consistency">def self_consistency(sample, prompt, n=16, rng=None):
+    """Wang et al. (2022): sample n reasoning paths, vote on the extracted answers.
+
+    sample(prompt) -&gt; one reasoning path, drawn at temperature &gt; 0.
+    Ties are broken uniformly at random among the most frequent answers.
+    """
+    rng = rng or random.Random(0)
+    answers = [extract_answer(sample(prompt)) for _ in range(n)]
+    counts = Counter(a for a in answers if a is not None)
+    if not counts:
+        return None, counts
+    top = max(counts.values())
+    return rng.choice([a for a, c in counts.items() if c == top]), counts</pre>
+  <p>Sampling the paths is a single call with Hugging Face <code>transformers</code>: <code>num_return_sequences</code> draws several continuations of each prompt in one batch. This is the configuration the measurement used. Instruct models ship with their own sampling defaults (for these two: temperature 0.7, top-p 0.8, top-k 20, repetition penalty 1.1), and in <code>transformers</code> 5 an option the caller leaves at <code>None</code> is filled in from them. Setting <code>top_p=1.0</code> and <code>repetition_penalty=1.0</code> overrode the defaults; <code>top_k=None</code> did not, so the samples above were drawn with top-k 20. I found this after the run by printing the configuration <code>generate</code> actually used; <code>top_k=0</code> disables the filter. It is a mild truncation that self-consistency papers also use, and it is the kind of silent change worth checking for.</p>
+  <p class="listing-cap"><b>Code</b><code>checks/ch03b_gsm8k.py</code> · sampling n paths per prompt</p>
+  <pre class="listing" data-lang="py" data-src="checks/ch03b_gsm8k.py#hf_sample">def run(prompts, max_new, sample=False, k=1):
+    cfg = GenerationConfig(max_new_tokens=max_new, do_sample=sample, temperature=a.temp if sample else None,
+                           top_p=1.0, top_k=None, repetition_penalty=1.0, num_return_sequences=k,
+                           eos_token_id=eos, pad_token_id=tok.pad_token_id)
+    # ... then, per batch of prompts: g = model.generate(**enc, generation_config=cfg)</pre>
+  <p class="listing-cap"><b>Code</b><code>code/ch03b_examples.py</code> · minimum Bayes risk, (3.9)</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03b_examples.py#mbr">def mbr_select(outputs, probs, risk):
+    """Footnote 8, (3.9): pick the output with the lowest expected risk against the others.
+
+    outputs: candidate set Omega; probs[r]: Pr(y_r | x); risk(y, y_r): cost of y if y_r is right.
+    """
+    def expected_risk(y):
+        return sum(risk(y, y_r) * p for y_r, p in zip(outputs, probs))
+    return min(outputs, key=expected_risk)
+
+
+zero_one = lambda y, y_r: float(y != y_r)            # with this risk, MBR = majority vote</pre>
+  <p>Token-level combination (3.7) needs the model’s next-token distributions, so it is written in PyTorch. The <i>K</i> prompts run as one batch, left-padded so that each row’s next position is the last column.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch03b_examples.py</code> · (3.7) as batched greedy decoding</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03b_examples.py#token_ensemble">import torch
+
+
+@torch.no_grad()
+def ensemble_greedy(model, prompts, n_new, pad_id=0):
+    """Token-level prompt ensembling (3.7): at each step sum log Pr(y_j | x_k, y_&lt;j) over the K prompts.
+
+    model(ids, attention_mask) -&gt; logits (K, T, |V|), the interface of a Hugging Face causal LM.
+    prompts: K lists of token ids, left-padded so that every row's next position is the last column.
+    """
+    K, T = len(prompts), max(len(p) for p in prompts)
+    ids = torch.full((K, T), pad_id, dtype=torch.long)
+    attn = torch.zeros((K, T), dtype=torch.long)       # 1 = real token, 0 = padding
+    for k, p in enumerate(prompts):
+        ids[k, T - len(p):] = torch.tensor(p)
+        attn[k, T - len(p):] = 1
+    out = []
+    for _ in range(n_new):
+        logits = model(ids, attention_mask=attn)[:, -1]          # (K, |V|): one distribution per prompt
+        y_j = int(torch.log_softmax(logits, -1).sum(0).argmax())  # (3.7): sum the log-probs, then arg max
+        out.append(y_j)
+        ids = torch.cat([ids, torch.full((K, 1), y_j)], dim=1)   # the same y_j extends every prompt
+        attn = torch.cat([attn, torch.ones((K, 1), dtype=torch.long)], dim=1)
+    return out</pre>
+  <p class="src">Self-test: on a small untrained Transformer with three prompts of different lengths, the batched function returns the same six tokens as running each prompt alone and adding the log-probabilities in a loop; with <i>K</i> = 1 it is plain greedy decoding. With the attention mask removed, all six tokens change.</p>
+  <p>Where the difficulty lies: in the padding. Prompts of different lengths share a batch only if the pad positions are hidden from attention and do not shift the positions of the real tokens; the self-test shows that forgetting the mask changes every output token. Serving engines such as vLLM and SGLang handle this with ragged batches and share the prompt’s KV cache across samples, which is what makes <i>n</i> samples much cheaper than <i>n</i> separate requests (Chapter 5).</p>
+</section>
+
+<!-- ============================================================ 3.2.5 -->
+<section id="s325">
+  <h2><span class="sec">3.2.5 · book pp. 134–138 · PDF pp. 141–145</span>RAG and tool use</h2>
+  <p>A model knows what was in its training data, up to its cutoff. <b>Retrieval-augmented generation</b> (RAG) adds knowledge at inference time, in three steps: keep a collection of texts; retrieve the ones relevant to the query, for instance by vector search in a vector database; and give the retrieved texts and the query to the LLM.</p>
+
+  <figure id="s-rag" class="wide"><figcaption><b>Scene 8</b>Retrieve, then read; and refuse when the texts do not answer</figcaption></figure>
+
+  <p>The first RAG prompt assumes the retrieved texts are relevant. Retrieval does fail, so the book’s second prompt also asks the model to be faithful to the facts and allows it to output “No answer!”. Models can also be fine-tuned on labelled data to refuse. The book stresses that RAG is not trivial: sometimes the answer must come strictly from the texts and sometimes the model should fall back on what it knows, and different uses need different prompts. Its surveys of RAG are Li et al. (2022) and Gao et al. (2023).</p>
+
+  <figure id="w-rag" class="widget wide"><figcaption><b>Explore</b>A retriever you can query: what reaches the prompt</figcaption></figure>
+
+  <p>RAG fits the decomposition frame of Section 3.2.2: one step gathers information, a second answers with it. Extend the idea and an LLM that can call databases, APIs and simulators to get context becomes an <b>autonomous agent</b> (Franklin and Graesser, 1996) rather than a text generator. The book narrows this to calling external APIs to solve some of the sub-problems (Parisi et al., 2022; Gao et al., 2023): the model writes a command in its output, the command is executed, and its result replaces the command before generation continues.</p>
+
+  <figure id="s-tool" class="wide"><figcaption><b>Scene 9</b>Tool markers executed while the model writes</figcaption></figure>
+
+  <p>The difference from RAG is timing: retrieved texts are in the prompt before generation starts, while tool calls happen during it. From the language-modelling side they do the same thing, adding the context needed for the next tokens. A model does not write such markers unprompted, so it is fine-tuned on examples in which the parts of the output that need a tool are replaced by commands (Toolformer; Schick et al., 2024 in the book’s bibliography).</p>
+
+  <h3>Implementation example</h3>
+  <p>A retriever, a prompt template and a refusal line. The scene and the widget use a JavaScript copy of the same TF-IDF arithmetic.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch03b_examples.py</code> · a toy index and the book’s RAG prompt</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03b_examples.py#rag">class TfidfIndex:
+    """A toy retriever: TF-IDF vectors and cosine similarity, all in numpy."""
+
+    def __init__(self, docs):
+        self.docs = docs
+        toks = [self.tokens(d) for d in docs]
+        self.vocab = {w: i for i, w in enumerate(sorted({w for t in toks for w in t}))}
+        df = np.zeros(len(self.vocab))
+        for t in toks:
+            for w in set(t):
+                df[self.vocab[w]] += 1
+        self.idf = np.log((1 + len(docs)) / (1 + df)) + 1           # smoothed idf
+        self.M = np.stack([self.vector(t) for t in toks])            # (n_docs, |vocab|), unit rows
+
+    @staticmethod
+    def tokens(text):
+        return re.findall(r"[a-z0-9]+", text.lower())
+
+    def vector(self, toks):
+        v = np.zeros(len(self.vocab))
+        for w in toks:
+            if w in self.vocab:
+                v[self.vocab[w]] += 1
+        v *= self.idf
+        return v / (np.linalg.norm(v) or 1.0)
+
+    def search(self, query, k=2):
+        scores = self.M @ self.vector(self.tokens(query))            # cosine similarities, (n_docs,)
+        top = np.argsort(-scores)[:k]
+        return [(self.docs[i], float(scores[i])) for i in top]
+
+
+def rag_answer(llm, index, question, k=2, min_score=0.2):
+    hits = [(d, s) for d, s in index.search(question, k) if s &gt;= min_score]
+    texts = "\n".join(f"Relevant Text {i + 1}:\n{d}" for i, (d, _) in enumerate(hits))
+    prompt = ("Your task is to answer the following question. To help you with this, relevant texts "
+              "are provided. Please base your answer on these texts.\nPlease note that your answers need "
+              "to be as accurate as possible and faithful to the facts. If the information provided is "
+              f'insufficient for an accurate response, you may simply output "No answer!".\n'
+              f"Question:\n{question}\n{texts}\n")
+    return llm(prompt), hits</pre>
+  <p class="src">Self-test: the two 2028 texts score 0.429 and 0.425 and the stand-in model answers “Los Angeles”. With them removed, the Paris 2024 text scores 0.524, passes the 0.2 threshold, and only the prompt’s “No answer!” line stops a wrong answer. In the widget’s larger collection the same question ranks “The 2032 Summer Olympics will be held in Brisbane” first: the shared words “will be held” outweigh “2028”.</p>
+  <p>Tool markers need a parser and an executor. The executor must treat the model’s output as untrusted input: it parses arithmetic into a syntax tree and evaluates only numbers and operators.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch03b_examples.py</code> · a calculator that cannot run code</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03b_examples.py#calculator">_OPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.Div: operator.truediv,
+        ast.Pow: operator.pow, ast.USub: operator.neg, ast.UAdd: operator.pos}
+
+
+def calculator(expression):
+    """Evaluate +, -, *, /, ** on numbers. Never eval() model output: it is untrusted input."""
+    def ev(node):
+        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+            return node.value
+        if isinstance(node, ast.BinOp) and type(node.op) in _OPS:
+            return _OPS[type(node.op)](ev(node.left), ev(node.right))
+        if isinstance(node, ast.UnaryOp) and type(node.op) in _OPS:
+            return _OPS[type(node.op)](ev(node.operand))
+        raise ValueError("not arithmetic: " + ast.dump(node)[:40])
+    v = ev(ast.parse(expression, mode="eval").body)
+    return str(int(v)) if float(v).is_integer() else f"{v:.6g}"</pre>
+  <p class="listing-cap"><b>Code</b><code>code/ch03b_examples.py</code> · generate, stop at a marker, execute, splice, continue</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03b_examples.py#tool_markers">MARKER = re.compile(r"\{tool:\s*([\w-]+),\s*(?:expression|query):\s*\"?([^}\"]*)\"?\}")
+
+
+def generate_with_tools(llm, prompt, tools, max_calls=8):
+    """The book's inline markers (Toolformer style): stop at each '}', run the tool, splice the result.
+
+    llm(text, stop='}') returns the continuation up to and including the next '}' (or to the end).
+    """
+    text = ""
+    for _ in range(max_calls + 1):
+        text += llm(prompt + text, stop="}")
+        m = MARKER.search(text)
+        if m is None:                                   # no pending call: generation finished
+            return text
+        name, arg = m.group(1), m.group(2).strip()
+        result = tools[name](arg)                       # run the tool outside the model
+        text = text[:m.start()] + result + text[m.end():]   # the result replaces the marker
+    raise RuntimeError("too many tool calls")</pre>
+  <p class="src">Self-test: the pool example comes out as “… = 80 m3. Thus, 80 x 1000 = 80000 liters.”, the model’s second call already sees “= 80” in its context, and the calculator rejects <code>__import__('os').system('ls')</code>, <code>open('x')</code> and a lambda.</p>
+  <p>Where the difficulty lies: retrieval quality decides RAG quality, and lexical overlap is not relevance (the widget’s marathon question). Long retrieved texts push the question far from the answer position and cost prompt tokens. For tools, the model must learn when to call and with which arguments, its arguments must be validated, and anything a tool or a retrieved web page returns can contain instructions the model may follow. That last risk is prompt injection, taken up below.</p>
+</section>
+
+<!-- ============================================================ since -->
+<section id="since">
+  <h2><span class="sec">Beyond the book · written 2026-11</span>Since the book</h2>
+  <p>The section is dated mid-2025 and most of its methods are current; what changed is where they live. Several moved inside the model or into the API. This companion follows arXiv v2; versions 3 (September 2026) and 4 (October 2026) add a sixth chapter, <i>Reasoning</i>, which covers much of this ground at length.</p>
+
+  <h3>Chain of thought became a trained behaviour</h3>
+  <p>OpenAI’s o1 (September 2024) and DeepSeek-R1 (DeepSeek-AI, 2025) are trained with reinforcement learning to write a long reasoning trace before the answer. Reasoning is now a mode of the model, controlled by a “reasoning effort” or thinking-token budget, and “Let’s think step by step” adds little to such models. The book names o1, o3 and R1 only in Section 4.4.5 and Chapter 5. Its few-shot and zero-shot CoT remain the right tools for models without a reasoning mode, which includes most small open models, as the measurement above shows. Sprague et al. (2024), a meta-analysis of over a hundred papers, found CoT’s gains concentrated on maths and symbolic reasoning and small elsewhere; GSM8K is the favourable case.</p>
+  <p><b>Is the written reasoning the real reasoning?</b> Not reliably. Turpin et al. (2023) biased models toward an answer with features of the prompt and found the explanations rationalised the biased answer without mentioning the bias. Lanham et al. (2023) measured how much answers depend on the stated reasoning by truncating or corrupting it, with results that vary by task and model. Chen et al. (2025) found that reasoning models given a hint used it far more often than they mentioned it. Korbak et al. (2025) argue that reading the reasoning is a useful but fragile window for oversight. My reading: treat a chain of thought as evidence about the computation, not as a transcript of it. The book’s second benefit of CoT, transparency, needs that qualification.</p>
+
+  <h3>Self-correction works when the feedback comes from outside</h3>
+  <p>Huang et al. (2024) showed that asking a model to review and fix its own reasoning, with no external signal, did not improve and often lowered accuracy on GSM8K and other reasoning benchmarks; several earlier reported gains had used the correct answer to decide when to stop. The survey by Kamoi et al. (2024) reaches the same conclusion: refinement helps when feedback is reliable, such as test results, compiler errors or tool outputs. Coding agents that run the tests and fix what fails are the self-refinement loop of Scene 4 with external feedback.</p>
+
+  <h3>Sampling and verifying is a main use of inference compute</h3>
+  <p>Brown et al. (2024, “Large Language Monkeys”) found that coverage, the chance that some sample is right, keeps rising roughly log-linearly with the number of samples over several orders of magnitude, while majority voting and reward-model selection flatten well below it. The 16-path measurement above is the small version of that gap. Closing it is the job of verifiers: outcome and process reward models (Lightman et al., 2024, cited by the book), and search guided by them (Snell et al., 2025). For free-form answers that cannot be compared exactly, universal self-consistency (Chen et al., 2023) asks an LLM to pick the most consistent response. Chapter 5’s inference-time scaling section (page 5b) continues this.</p>
+
+  <h3>Tools are called through structured interfaces</h3>
+  <p>The book’s inline markers come from Toolformer. In deployed systems tool use is a structured exchange instead: the application declares tools with JSON Schema; the model returns a call, a function name with JSON arguments; the application runs it and returns the result as a message; the model continues. OpenAI added this to its chat API in June 2023 and the other major APIs followed. ReAct (Yao et al., 2023; not in the book) interleaves reasoning, actions and observations in one loop, and is the template of today’s agents: the dynamic decomposition of (3.5) with tools as solvers. The Model Context Protocol (Anthropic, November 2024), later adopted by OpenAI and Google, standardises how an application exposes tools and data sources to a model client, so a tool written once works with many models.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch03b_examples.py</code> · function calling: the loop behind current chat APIs</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03b_examples.py#function_calling">import json
+
+TOOLS = [{"name": "calculator",
+          "description": "Evaluate an arithmetic expression.",
+          "parameters": {"type": "object",
+                         "properties": {"expression": {"type": "string"}},
+                         "required": ["expression"]}}]
+
+
+def agent_loop(chat, messages, impl, max_turns=8):
+    """Function calling as in current chat APIs: the model returns a structured call, not a marker.
+
+    chat(messages, tools) -&gt; {"content": str} or {"tool_call": {"name": str, "arguments": json str}}
+    """
+    for _ in range(max_turns):
+        reply = chat(messages, TOOLS)
+        messages.append({"role": "assistant", **reply})
+        if "tool_call" not in reply:
+            return reply["content"]
+        call = reply["tool_call"]
+        args = json.loads(call["arguments"])            # validate against the schema in production
+        messages.append({"role": "tool", "name": call["name"], "content": impl[call["name"]](**args)})
+    raise RuntimeError("no final answer")</pre>
+  <p class="src">Self-test: the pool question takes two calculator calls and ends with “The pool needs 80000 liters.”; the message list alternates user, assistant, tool, assistant, tool, assistant.</p>
+  <p>The new risk is <b>indirect prompt injection</b> (Greshake et al., 2023): instructions hidden in a retrieved page or a tool result, which the model may obey. It applies to everything in Section 3.2.5, and defences are architectural (limiting what tools may do, keeping untrusted text out of instruction positions, confirming actions), not a better prompt.</p>
+
+  <h3>Retrieval in practice</h3>
+  <p>Production RAG usually combines lexical search (BM25) with dense embeddings and re-ranks the candidates with a cross-encoder. Where relevant text sits in a long prompt matters: Liu et al. (2024, “Lost in the middle”) found models used information at the start or end of the context better than in the middle. Long-context models now compete with retrieval for small collections, and agentic “deep research” systems (from late 2024) run retrieval in a loop, issuing new searches as answers come back, which is (3.5) with a search engine as the solver.</p>
+</section>
+
+<!-- ============================================================ recap -->
+<section id="lines">
+  <h2><span class="sec">Recap</span>The section in seven lines</h2>
+  <ol>
+    <li>Chain of thought has the model write its steps before its answer, by example (few-shot) or by instruction (zero-shot). On GSM8K it was worth 38 and 58 points to two small models.</li>
+    <li>The written steps are working memory: each later token can read the intermediate results.</li>
+    <li>Decomposition splits a problem into sub-problems; each answer is computed with the problem and all earlier answers in view (3.3), and sub-problems can be generated as the work proceeds (3.5).</li>
+    <li>Self-refinement is predict, feedback, refine; it is only as good as the feedback and needs a rule to stop.</li>
+    <li>Ensembles combine predictions from several models, prompts or samples (3.6), or combine the prompts token by token by summing log-probabilities (3.7).</li>
+    <li>Self-consistency is a majority vote over sampled reasoning paths, the minimum-Bayes-risk choice under exact-match risk; it converges to the model’s most likely answer, right or wrong.</li>
+    <li>RAG puts retrieved text in the prompt before generation; tool use executes calls during generation; both add context, and both need the model to cope with wrong or hostile input.</li>
+  </ol>
+</section>
+
+<footer class="end">
+  <p>Companion to Section 3.2 of Tong Xiao and Jingbo Zhu, <i>Foundations of Large Language Models</i>, arXiv:2501.09223v2 (June 2025), CC BY-NC 4.0. The text paraphrases the book; prompts are quoted where a scene needs them. Measurements: <code>checks/ch03b_gsm8k.py</code> (PyTorch 2.14.1, Hugging Face <code>transformers</code> 5.24.1, one RTX 5080) and <code>checks/ch03b_analyse.py</code>; code examples: <code>code/ch03b_examples.py</code>; 2026-11-29.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/ch03b-data.js"></script>
+<script src="assets/ch03b.js"></script>
+<script src="assets/ch03b-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

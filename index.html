@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Textbook Visual Companions Library</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="engine/companion.css">
+<style>
+  .lib-grid { list-style: none; padding: 0; margin: 18px auto 32px; max-width: var(--wide-w); display: grid; grid-template-columns: repeat(auto-fill, minmax(310px, 1fr)); gap: 12px; }
+  .lib-card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; }
+  .lib-card a { color: var(--fg); text-decoration: none; font-weight: 600; font-family: var(--sans); font-size: 15px; }
+  .lib-card a:hover { color: var(--blue); }
+  .lib-card .title-todo { color: var(--muted); font-weight: 600; font-family: var(--sans); font-size: 15px; }
+  .lib-card .author { font-size: 13px; color: var(--muted); font-family: var(--sans); }
+  .lib-card .meta { display: flex; justify-content: space-between; align-items: center; font-family: var(--mono); font-size: 11px; color: var(--dim); margin-top: auto; padding-top: 6px; border-top: 1px solid var(--line); }
+  .pill { display: inline-block; padding: 2px 7px; border-radius: 999px; font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; }
+  .pill.done { background: rgba(131,193,103,0.16); color: var(--green); }
+  .pill.wip { background: rgba(244,211,69,0.14); color: var(--yellow); }
+  .pill.todo { background: rgba(163,159,145,0.12); color: var(--muted); }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>Companions</b> · Library</a>
+  <nav aria-label="Categories">
+    <a href="#llm"><span>1</span>LLMs &amp; GenAI</a>
+    <a href="#math"><span>2</span>Mathematics</a>
+    <a href="#systems"><span>3</span>Systems</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Interactive study companions · 8 openly licensed books</p>
+  <h1>Textbook Visual Companions</h1>
+  <p class="lede">One page per chapter across machine learning, generative models, mathematics, and computer systems. Every important concept is shown as a playable animation or interactive figure, every measured curve comes from a seeded script in this repository, and every exercise has a worked answer folded away until you open it.</p>
+</header>
+
+
+<section id="llm">
+  <h2><span class="sec">1 · 4 books</span>Large language models and generative models</h2>
+  <ul class="lib-grid" id="list-llm"></ul>
+</section>
+
+<section id="math">
+  <h2><span class="sec">2 · 2 books</span>Mathematics</h2>
+  <ul class="lib-grid" id="list-math"></ul>
+</section>
+
+<section id="systems">
+  <h2><span class="sec">3 · 2 books</span>Computer systems</h2>
+  <ul class="lib-grid" id="list-systems"></ul>
+</section>
+
+
+<footer class="end"><p>Independent companions, not affiliated with or endorsed by the authors or publishers of the books, or by 3Blue1Brown. Written with AI assistance. Code: MIT. Pages: CC BY-NC-SA 4.0.</p></footer>
+</main>
+
+<script>
+window.LIBRARY = [
+  // Machine learning and AI
+  // LLMs & generative models
+  { cat: 'llm', slug: 'xiao-zhu-foundations-llm', title: 'Foundations of Large Language Models', author: 'Xiao & Zhu (2025)', built: 10, drafted: 10, total: 10, hasIndex: true },
+  { cat: 'llm', slug: 'lambert-rlhf', title: 'Reinforcement Learning from Human Feedback', author: 'Nathan Lambert (Nov 2026 web ed.)', built: 21, drafted: 21, total: 21, hasIndex: true },
+  { cat: 'llm', slug: 'smol-training-playbook', title: 'The Smol Training Playbook', author: 'Ben Allal et al. (Hugging Face, 2025)', built: 10, drafted: 10, total: 10, hasIndex: true },
+  { cat: 'llm', slug: 'murphy-rl-overview', title: 'Reinforcement Learning: An Overview', author: 'Kevin P. Murphy (arXiv v5, Dec 2025)', built: 14, drafted: 14, total: 14, hasIndex: true },
+  // Mathematics
+  { cat: 'math', slug: 'axler-ladr', title: 'Linear Algebra Done Right', author: 'Sheldon Axler (4th ed., 2024)', built: 78, drafted: 78, total: 78, hasIndex: true },
+  { cat: 'math', slug: 'rigollet-hds', title: 'High-Dimensional Statistics', author: 'Philippe Rigollet (MIT 18.S997 notes, 2015)', built: 6, drafted: 6, total: 6, hasIndex: true },
+  // Computer systems
+  { cat: 'systems', slug: 'how-to-scale-your-model', title: 'How to Scale Your Model', author: 'Austin et al. (Google DeepMind, 2025)', built: 10, drafted: 10, total: 10, hasIndex: true },
+  { cat: 'systems', slug: 'ultra-scale-playbook', title: 'The Ultra-Scale Playbook', author: 'Tazi et al. (Hugging Face, 2025)', built: 9, drafted: 9, total: 9, hasIndex: true },
+];
+
+(function () {
+  for (const b of window.LIBRARY) {
+    const ul = document.getElementById('list-' + b.cat);
+    if (!ul) continue;
+    const status = b.total > 0 && b.built >= b.total ? ['done', 'Done']
+      : (b.built > 0 || b.drafted > 0) ? ['wip', `${b.built} verified · ${b.drafted}/${b.total} drafted`]
+      : ['todo', b.total ? `0/${b.total} planned` : 'Planning'];
+    const titleHtml = b.hasIndex
+      ? `<a href="books/${b.slug}/index.html">${b.title}</a>`
+      : `<span class="title-todo">${b.title}</span>`;
+    const li = document.createElement('li');
+    li.className = 'lib-card';
+    li.innerHTML = `${titleHtml}<span class="author">${b.author}</span><div class="meta"><span>${b.slug}</span><span class="pill ${status[0]}">${status[1]}</span></div>`;
+    ul.appendChild(li);
+  }
+})();
+
+</script>
+</body>
+</html>

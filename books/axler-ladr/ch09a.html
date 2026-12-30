@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Ch 9a · Multilinear Algebra and Determinants: Bilinear Forms, Congruence Change of Basis A = C^t B C, Symmetric & Alternating Forms, Quadratic Forms & Diagonalization, Multilinear Forms, Permutation Signs & dim V^{(dim V)}_{alt} = 1 (Sections 9A-9B): Axler LADR 4e Companion</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+.c-bd { color: #29ABCA; }
+.c-te { color: #49A88F; }
+.c-ge { color: #C78D46; }
+.w-auto-body { display: grid; gap: 12px; }
+.w-auto-body .controls label { display: inline-flex; gap: 8px; align-items: center; margin-right: 14px; flex-wrap: wrap; }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="index.html"><b>LADR 4e</b> · Ch 9a · Bilinear, Quadratic & Alternating Forms</a>
+  <nav aria-label="Sections">
+    <a href="#s9a-bilinear-symmetric-and-alternating-forms"><span>9A.1</span>Bilinear & Congruence</a>
+    <a href="#s9a-quadratic-forms"><span>9A.2</span>Quadratic Forms</a>
+    <a href="#s9b-alternating-multilinear-forms"><span>9B</span>Alternating m-Linear Forms</a>
+    <a href="#impl"><span>Py</span>Code</a>
+    <a href="#ex-pages"><span>Ex</span>Pages</a>
+    <a href="#since"><span>+</span>Since 2024</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Chapter 9 Part A · Multilinear Algebra and Determinants · Sections 9A-9B · Book pp. 332-353 · PDF pp. 346-367</p>
+  <h1>Bilinear Forms V^{(2)} & Congruence Change of Basis A = C^t B C, Symmetric & Alternating Bilinear Forms V^{(2)} = V^{(2)}_{sym} (+) V^{(2)}_{alt}, Quadratic Forms & Sum-of-Squares Diagonalization, Alternating Multilinear Forms V^{(m)}_{alt}, Permutation Signs, and the One-Dimensional Space dim V^{(dim V)}_{alt} = 1</h1>
+  <p class="lede">Opening Chapter 9 across Sections 9A-9B (Book pp. 332-353, PDF pp. 346-367; standing assumption V, W finite-dimensional nonzero spaces over F = R or C), Axler studies bilinear forms beta : V x V -> F and their matrix isomorphism V^{(2)} ~= F^{n,n} transforming by congruence A = C^t B C rather than operator similarity C^{-1} B C (9.1-9.8), proves every symmetric bilinear form is diagonalizable (and orthogonally diagonalizable on a real inner product space, 9.9-9.13), splits V^{(2)} = V^{(2)}_{sym} (+) V^{(2)}_{alt} (9.14-9.17), pairs every quadratic form q(v) = beta(v, v) with a unique symmetric bilinear form to eliminate cross terms into sum lambda_k x_k^2 (9.18-9.23), and generalizes to alternating m-linear forms V^{(m)}_{alt} and permutation signs to prove the foundational theorem dim V^{(dim V)}_{alt} = 1 (9.24-9.39) that defines determinants without coordinates.</p>
+  <p class="thesis">Chapter 9 Part A lays the coordinate-free foundation of multilinear algebra: <span class="c-pi">bilinear forms <code>V<sup>(2)</sup> &cong; <b>F</b><sup>n,n</sup></code> transform by <b>congruence</b> <code>A = C<sup>t</sup>BC</code> (9.7), split canonically into <code>V<sup>(2)</sup> = V<sup>(2)</sup><sub>sym</sub> &oplus; V<sup>(2)</sup><sub>alt</sub></code> (9.17), and diagonalize every <b>quadratic form</b> <code>q(v) = &rho;(v, v)</code> into <code>&Sigma;<sub>k=1</sub><sup>n</sup> &lambda;<sub>k</sub>x<sub>k</sub><sup>2</sup></code> (9.21-9.23)</span>; <span class="c-h">alternating <i>m</i>-linear forms <code>&alpha; &isin; V<sup>(m)</sup><sub>alt</sub></code> vanish on linearly dependent lists (9.28), flip sign under slot swaps (9.30), and obey <code>&alpha;(v<sub>j<sub>1</sub></sub>, &hellip;, v<sub>j<sub>m</sub></sub>) = sign(j<sub>1</sub>, &hellip;, j<sub>m</sub>)&alpha;(v<sub>1</sub>, &hellip;, v<sub>m</sub>)</code> (9.35)</span>; and <span class="c-n">at top degree <code>n = dim V</code>, the Leibniz expansion (9.36) forces <b><code>dim V<sup>(dim V)</sup><sub>alt</sub> = 1</code></b> (9.37) with <code>&alpha;(e<sub>1</sub>, &hellip;, e<sub>n</sub>) &ne; 0 &hArr; e<sub>1</sub>, &hellip;, e<sub>n</sub></code> linearly independent (9.39)</span>.</p>
+  <p class="src">Colour key: <span class="c-q">vector <i>v</i> &isin; <i>V</i>, domain basis &amp; coordinates &#8499;(<i>v</i>) (blue)</span> · <span class="c-t">codomain vector <i>w</i> &isin; <i>W</i>, image <i>Tv</i> &amp; range <i>T</i> (teal)</span> · <span class="c-r">linear map / operator <i>T</i> &amp; matrix &#8499;(<i>T</i>) (gold)</span> · <span class="c-n">scalar in <b>F</b>, norm, inner product, dim &amp; rank (green)</span> · <span class="c-u">subspace <i>U</i>, sum <i>U</i><sub>1</sub> + <i>U</i><sub>2</sub>, eigenspace &amp; projection <i>P<sub>U</sub>v</i> (purple)</span> · <span class="c-e">eigenvalue &lambda;, singular value <i>s<sub>k</sub></i> &amp; polynomial zero (pink)</span> · <span class="c-h">polynomial <i>p</i>(<i>z</i>) &amp; operator polynomial <i>p</i>(<i>T</i>) (orange)</span> · <span class="c-pi">functional &phi; &isin; <i>V</i>&prime;, dual/adjoint <i>T</i>&prime;, <i>T</i><sup>&lowast;</sup> &amp; form (maroon)</span> · <span class="c-bad">null <i>T</i>, dependent vector, residual &amp; failed hypothesis (red)</span>.</p>
+</header>
+
+<section id="s9a-bilinear-symmetric-and-alternating-forms">
+  <h2><span class="sec">Section 9A (Part 1) · Bilinear, Symmetric & Alternating Forms (9.1-9.17) · Book pp. 333-340 · PDF pp. 347-354</span>Bilinear Forms V^{(2)}, Matrix Isomorphism dim V^{(2)} = (dim V)^2, Congruence Change of Basis A = C^t B C, Symmetric Diagonalization, and V^{(2)} = V^{(2)}_{sym} (+) V^{(2)}_{alt}</h2>
+  <p>A <b>bilinear form</b> on <i>V</i> is a function <code>&beta; : V &times; V &rarr; <b>F</b></code> that is a linear functional in each slot separately when the other slot is held fixed (<b>Definition 9.1</b>; note a real inner product is bilinear, whereas a complex inner product on nonzero <i>V</i> is <i>not</i> bilinear because scalars pull out of the second slot conjugated, and Exercise 9A.3 proves no nonzero bilinear form is a linear map on <code>V &times; V</code>). Fixing a basis <code>e<sub>1</sub>, &hellip;, e<sub>n</sub></code> of <i>V</i>, <b>Definition 9.4</b> sets <b><code>&#8499;(&beta;)<sub>j,k</sub> = &beta;(e<sub>j</sub>, e<sub>k</sub>)</code></b>, giving an isomorphism <code>V<sup>(2)</sup> &cong; <b>F</b><sup>n,n</sup></code> of dimension <code>(dim V)<sup>2</sup></code> (<b>Theorem 9.5</b>). Composing with <code>T &isin; &#8466;(V)</code> yields <code>&#8499;(&beta;(&middot;, T&middot;)) = &#8499;(&beta;)&#8499;(T)</code> and <code>&#8499;(&beta;(T&middot;, &middot;)) = &#8499;(T)<sup>t</sup>&#8499;(&beta;)</code> (9.6), which immediately gives the <b>change-of-basis congruence law</b> (<b>Theorem 9.7</b>): for bases <code>e<sub>1</sub>, &hellip;, e<sub>n</sub></code> and <code>f<sub>1</sub>, &hellip;, f<sub>n</sub></code> with <code>C = &#8499;(I, (e<sub>k</sub>), (f<sub>k</sub>))</code>, <b><code>&#8499;(&beta;, (e<sub>k</sub>)) = C<sup>t</sup> &#8499;(&beta;, (f<sub>k</sub>)) C</code></b> (with transpose <code>C<sup>t</sup></code> replacing the inverse <code>C<sup>&minus;1</sup></code> of operator similarity 3.84, verified on <code>&beta;(p, q) = p(2)q&prime;(3)</code> in Example 9.8).</p>
+  <p>A bilinear form <code>&rho; &isin; V<sup>(2)</sup></code> is <b>symmetric</b> if <code>&rho;(u, w) = &rho;(w, u)</code> (<b>Definition 9.9</b>, space <code>V<sup>(2)</sup><sub>sym</sub></code>; e.g., <code>&rho;(S, T) = tr(ST)</code> on <code>&#8466;(V)</code> in 9.10). Unlike an operator, whose matrix can be symmetric in one basis and asymmetric in another, <b>Theorem 9.12</b> proves: <b>(a) <code>&rho;</code> is symmetric <code>&hArr;</code> (b) <code>&#8499;(&rho;)</code> is symmetric in <i>every</i> basis <code>&hArr;</code> (c) <code>&#8499;(&rho;)</code> is symmetric in <i>some</i> basis <code>&hArr;</code> (d) <code>&#8499;(&rho;)</code> is diagonal in <i>some</i> basis</b> (proved inductively via <code>2&rho;(u, w) = &rho;(u+w, u+w) &minus; &rho;(u, u) &minus; &rho;(w, w)</code> to find <code>&rho;(v, v) &ne; 0</code> and split <code>V = ker &rho;(&middot;, v) &oplus; span(v)</code>). When <i>V</i> is a <b>real inner product space</b>, <b>Theorem 9.13</b> strengthens 9.12(d) to an <b>orthonormal basis</b> of <i>V</i> via the Real Spectral Theorem (7.29) because real unitary change-of-basis matrices satisfy <code>C<sup>t</sup> = C<sup>&minus;1</sup></code>. Complementarily, <code>&alpha; &isin; V<sup>(2)</sup></code> is <b>alternating</b> if <code>&alpha;(v, v) = 0</code> for all <code>v &isin; V</code> (<b>Definition 9.14</b>, space <code>V<sup>(2)</sup><sub>alt</sub></code>), which holds iff <b><code>&alpha;(u, w) = &minus;&alpha;(w, u)</code></b> (9.16), splitting every bilinear form uniquely into symmetric and alternating halves: <b><code>V<sup>(2)</sup> = V<sup>(2)</sup><sub>sym</sub> &oplus; V<sup>(2)</sup><sub>alt</sub></code></b> (<b>Theorem 9.17</b>).</p>
+  <figure id="s-bilinear-matrix-and-congruence-901-908" class="scene"><figcaption><b>Scene 1</b>9.1-9.8: Bilinear forms as matrices <span class="keep">M(β)<sub>j,k</sub> = β(e<sub>j</sub>, e<sub>k</sub>)</span>, changing basis by A <span class="keep">= C<sup>t</sup> B C</span></figcaption></figure>
+  <figure id="s-symmetric-diag-and-sym-alt-split-909-917" class="scene"><figcaption><b>Scene 2</b>9.9-9.17: Symmetric forms diagonalize, an ONB works over R, and <span class="keep">V<sup>(2)</sup> = V<sup>(2)</sup><sub>sym</sub> ⊕ V<sup>(2)</sup><sub>alt</sub></span></figcaption></figure>
+  <figure id="w-congruence-vs-similarity-explorer-907-908" class="widget wide"><figcaption><b>9.7-9.8 Congruence vs Similarity Lab</b>Section 9A (9.7-9.8): Comparing Bilinear-Form Congruence <span class="keep">C<sup>t</sup> B C</span> Against Operator Similarity C<sup>−1</sup> B C on Book Example 9.8 and Tunable <span class="keep">2x2</span> Forms</figcaption><div class="w-auto-body"></div></figure>
+</section>
+<section id="s9a-quadratic-forms">
+  <h2><span class="sec">Section 9A (Part 2) · Quadratic Forms (9.18-9.23) · Book pp. 341-345 · PDF pp. 355-359</span>Quadratic Forms q_beta(v) = beta(v, v), Homogeneous Degree-2 Polynomials on F^n, Unique Symmetric Polarization, and Sum-of-Squares Diagonalization</h2>
+  <p>Evaluating a bilinear form <code>&beta; &isin; V<sup>(2)</sup></code> along the diagonal defines its associated <b>quadratic form</b> <b><code>q<sub>&beta;</sub>(v) = &beta;(v, v)</code></b> (<b>Definition 9.18</b>; note <code>q<sub>&beta;</sub> = 0 &hArr; &beta; &isin; V<sup>(2)</sup><sub>alt</sub></code>). On <code><b>F</b><sup>n</sup></code>, quadratic forms are precisely homogeneous degree-2 polynomials <code>q(x<sub>1</sub>, &hellip;, x<sub>n</sub>) = &Sigma;<sub>k=1</sub><sup>n</sup> &Sigma;<sub>j=1</sub><sup>n</sup> A<sub>j,k</sub>x<sub>j</sub>x<sub>k</sub></code> (9.19-9.20). Because adding an alternating form leaves <code>&beta;(v, v)</code> unchanged, <code>&beta; = &rho; + &alpha;</code> (9.17) kills <code>q<sub>&alpha;</sub> = 0</code> and proves <b>Theorem 9.21</b>: <i>q</i> is a quadratic form iff there exists a <b>unique symmetric bilinear form <code>&rho; &isin; V<sup>(2)</sup><sub>sym</sub></code></b> with <code>q = q<sub>&rho;</sub></code>, recovered explicitly by the polarization formula <b><code>&rho;(u, w) = (q(u + w) &minus; q(u) &minus; q(w))/2</code></b> (and characterized intrinsically by <code>q(2v) = 4q(v)</code> plus bilinearity of <code>(u, w) &mapsto; q(u + w) &minus; q(u) &minus; q(w)</code>; illustrated on <code>x<sub>1</sub><sup>2</sup> &minus; 4x<sub>1</sub>x<sub>2</sub> + 8x<sub>1</sub>x<sub>3</sub> &minus; 3x<sub>3</sub><sup>2</sup></code> in Example 9.22).</p>
+  <p>Combining Theorem 9.21(b) with symmetric diagonalization (9.12 and 9.13) immediately eliminates all mixed cross terms <code>x<sub>j</sub>x<sub>k</sub></code> (<code>j ≠ k</code>), proving <b>Theorem 9.23 (Diagonalization of Quadratic Forms): for every quadratic form <i>q</i> on <i>V</i>, there exist a basis <code>e<sub>1</sub>, &hellip;, e<sub>n</sub></code> of <i>V</i> (which can be chosen to be an orthonormal basis when <code><b>F</b> = <b>R</b></code> and <i>V</i> is an inner product space) and scalars <code>&lambda;<sub>1</sub>, &hellip;, &lambda;<sub>n</sub> &isin; <b>F</b></code> such that <code>q(x<sub>1</sub>e<sub>1</sub> + ⋯ + x<sub>n</sub>e<sub>n</sub>) = &lambda;<sub>1</sub>x<sub>1</sub><sup>2</sup> + ⋯ + &lambda;<sub>n</sub>x<sub>n</sub><sup>2</sup></code> for all <code>x<sub>1</sub>, &hellip;, x<sub>n</sub> &isin; <b>F</b></code></b>.</p>
+  <figure id="s-quadratic-polarization-and-diag-918-923" class="scene"><figcaption><b>Scene 3</b>9.18-9.23: Quadratic forms, their unique symmetric polarization, and sums of squares</figcaption></figure>
+  <figure id="s-real-vs-complex-form-diagonalization" class="scene"><figcaption><b>Scene 4</b>9.7, 9.12-9.13 &amp; Ex 9A.7: Similarity C<sup>−1</sup> B C versus congruence <span class="keep">C<sup>t</sup> B C</span>, over R and over C</figcaption></figure>
+  <figure id="w-quadratic-polarization-and-axes-919-923" class="widget wide"><figcaption><b>9.19-9.23 Quadratic Polarization & ONB Axes</b>Section 9A (9.19-9.23): Extracting Unique Symmetric Form <span class="keep">ρ</span> From Non-Symmetric <span class="keep">β</span> and Diagonalizing <span class="keep">q(x<sub>1</sub>, x<sub>2</sub>) = a x<sub>1</sub><sup>2</sup> + c<sub>12</sub> x<sub>1</sub> x<sub>2</sub> + d x<sub>2</sub><sup>2</sup></span> in a Real ONB</figcaption><div class="w-auto-body"></div></figure>
+</section>
+<section id="s9b-alternating-multilinear-forms">
+  <h2><span class="sec">Section 9B · Alternating Multilinear Forms (9.24-9.39) · Book pp. 346-353 · PDF pp. 360-367</span>m-Linear Forms V^{(m)}, Alternating Forms V^{(m)}_{alt}, Vanishing on Linearly Dependent Lists, Permutations & Inversion Signs, Leibniz Expansion, and dim V^{(dim V)}_{alt} = 1</h2>
+  <p>Generalizing <code>V<sup>(2)</sup></code> to <code>V<sup>m</sup> = V &times; ⋯ &times; V</code> (<code>m</code> copies, 9.24), an <b><i>m</i>-linear form</b> <code>&beta; &isin; V<sup>(m)</sup></code> is linear in each of its <i>m</i> slots separately when the other <code>m &minus; 1</code> slots are held fixed (<b>Definition 9.25</b>; e.g., <code>&beta;(T<sub>1</sub>, &hellip;, T<sub>m</sub>) = tr(T<sub>1</sub>⋯T<sub>m</sub>)</code> on <code>&#8466;(V)</code> in 9.26, with <code>dim V<sup>(m)</sup> = (dim V)<sup>m</sup></code> in Exercise 9B.1). An <i>m</i>-linear form <code>&alpha;</code> is <b>alternating</b> (<code>&alpha; &isin; V<sup>(m)</sup><sub>alt</sub></code>, <b>Definition 9.27</b>) if <code>&alpha;(v<sub>1</sub>, &hellip;, v<sub>m</sub>) = 0</code> whenever <code>v<sub>j</sub> = v<sub>k</sub></code> for some <code>j &ne; k</code>. Applying the Linear Dependence Lemma (2.19) to expand a dependent vector in earlier slots proves <b>Proposition 9.28: <code>&alpha;(v<sub>1</sub>, &hellip;, v<sub>m</sub>) = 0</code> on every linearly dependent list</b>, which forces <b><code>V<sup>(m)</sup><sub>alt</sub> = {0}</code> whenever <code>m &gt; dim V</code></b> (9.29). Moreover, evaluating <code>0 = &alpha;(v<sub>1</sub> + v<sub>2</sub>, v<sub>1</sub> + v<sub>2</sub>, v<sub>3</sub>, &hellip;, v<sub>m</sub>)</code> proves swapping any two slots multiplies <code>&alpha;</code> by <code>&minus;1</code> (9.30).</p>
+  <p>To track arbitrary slot rearrangements <code>(j<sub>1</sub>, &hellip;, j<sub>m</sub>) &isin; perm m</code> (9.31), <b>Definition 9.32</b> defines <b><code>sign(j<sub>1</sub>, &hellip;, j<sub>m</sub>) = (&minus;1)<sup>N</sup></code></b> where <i>N</i> counts inverted pairs <code>1 &le; k &lt; l &le; m</code> in which <i>k</i> appears <i>after</i> <i>l</i> in <code>(j<sub>1</sub>, &hellip;, j<sub>m</sub>)</code> (9.33). Checking intermediate entries shows swapping any two entries in a permutation changes <i>N</i> by an odd integer and multiplies <code>sign</code> by <code>&minus;1</code> (<b>Proposition 9.34</b>), yielding <b><code>&alpha;(v<sub>j<sub>1</sub></sub>, &hellip;, v<sub>j<sub>m</sub></sub>) = sign(j<sub>1</sub>, &hellip;, j<sub>m</sub>)&alpha;(v<sub>1</sub>, &hellip;, v<sub>m</sub>)</code></b> (9.35). At the critical top degree <code>n = dim V</code>, expanding <code>v<sub>k</sub> = &Sigma;<sub>j=1</sub><sup>n</sup> b<sub>j,k</sub>e<sub>j</sub></code> in any basis <code>e<sub>1</sub>, &hellip;, e<sub>n</sub></code> kills all repeated-index tuples and proves <b>Theorem 9.36</b>:<br><code>&alpha;(v<sub>1</sub>, &hellip;, v<sub>n</sub>) = &alpha;(e<sub>1</sub>, &hellip;, e<sub>n</sub>) &Sigma;<sub>(j<sub>1</sub>, &hellip;, j<sub>n</sub>) &isin; perm n</sub> sign(j<sub>1</sub>, &hellip;, j<sub>n</sub>) b<sub>j<sub>1</sub>,1</sub> ⋯ b<sub>j<sub>n</sub>,n</sub></code>.<br>Because <code>&alpha;(e<sub>1</sub>, &hellip;, e<sub>n</sub>)</code> determines <code>&alpha;</code> completely (<code>dim &le; 1</code>) and dual basis functionals <code>&phi;<sub>1</sub>, &hellip;, &phi;<sub>n</sub></code> explicitly construct a nonzero alternating <i>n</i>-linear form with <code>&alpha;(e<sub>1</sub>, &hellip;, e<sub>n</sub>) = 1</code> (9.38), we obtain the master key to determinants, <b>Theorem 9.37: <code>dim V<sup>(dim V)</sup><sub>alt</sub> = 1</code></b>, together with <b>Corollary 9.39: for nonzero <code>&alpha; &isin; V<sup>(dim V)</sup><sub>alt</sub></code>, <code>&alpha;(e<sub>1</sub>, &hellip;, e<sub>n</sub>) &ne; 0 &hArr; e<sub>1</sub>, &hellip;, e<sub>n</sub></code> is linearly independent</b>.</p>
+  <figure id="s-multilinear-alternating-and-dep-924-930" class="scene"><figcaption><b>Scene 5</b>9.24-9.30: Alternating m-linear forms vanish on dependent lists and flip sign under a slot swap</figcaption></figure>
+  <figure id="s-permutations-and-inversion-sign-931-935" class="scene"><figcaption><b>Scene 6</b>9.31-9.35: Permutations, the inversion-count sign (−1)<sup>N</sup>, and why one swap flips it</figcaption></figure>
+  <figure id="s-leibniz-formula-936" class="scene"><figcaption><b>Scene 7</b>9.36: Deriving the Leibniz permutation sum for every alternating (dim V)-linear form</figcaption></figure>
+  <figure id="s-dim-valt-n-equals-1-937-938" class="scene"><figcaption><b>Scene 8</b>9.37-9.38: <span class="keep">dim V<sup>(dim V)</sup><sub>alt</sub> = 1</span>, from the bound <span class="keep">dim ≤ 1</span> and the dual basis construction</figcaption></figure>
+  <figure id="s-independence-criterion-939" class="scene"><figcaption><b>Scene 9</b>9.39 &amp; Ex 9B.7: <span class="keep">α(e<sub>1</sub></span>, …, <span class="keep">e<sub>n</sub>) ≠ 0</span> exactly when <span class="keep">e<sub>1</sub></span>, …, <span class="keep">e<sub>n</sub></span> is independent, given <span class="keep">m = dim V</span></figcaption></figure>
+  <figure id="w-sym-alt-dimension-and-decomposition-lab" class="widget wide"><figcaption><b>9.5, 9.17, 9.29, 9.37 & Ex 9A.8 / 9B.1 Dimension Map</b>Sections 9A-9B: Comparing Dimensions of <span class="keep">V<sup>(2)</sup>, V<sup>(2)</sup><sub>sym</sub>, V<sup>(2)</sup><sub>alt</sub>, V<sup>(m)</sup></span>, and <span class="keep">V<sup>(m)</sup><sub>alt</sub></span> as <span class="keep">n = dim V</span> and Slot Count <span class="keep">m</span> Vary</figcaption><div class="w-auto-body"></div></figure>
+  <figure id="w-permutation-inversion-and-swap-explorer" class="widget wide"><figcaption><b>9.32-9.35 Permutation Sign & Inversion Inspector</b>Section 9B (9.32-9.35): Counting Inverted Pairs (<span class="keep">k</span> &lt; <span class="keep">l</span> Appearing After <span class="keep">l)</span> and Verifying Transposition Sign Flip (−1)<sup>N</sup></figcaption><div class="w-auto-body"></div></figure>
+  <figure id="w-3d-alternating-form-and-dependence-lab" class="widget wide"><figcaption><b>9.28, 9.36 & 9.39 3-Linear Independence Detector</b>Section 9B (9.28, 9.36, 9.38 &amp; 9.39): Evaluating the Unique Normalized Alternating 3-Linear Form <span class="keep">α(v<sub>1</sub>, v<sub>2</sub>, v<sub>3</sub>)</span> on R<sup>3</sup> Across All 6 Permutations in perm 3</figcaption><div class="w-auto-body"></div></figure>
+  <figure id="w-ch09a-table" class="widget wide"><figcaption><b>Summary</b>Verified Bilinear, Quadratic &amp; Alternating Multilinear Theorems Across Chapter 9 Part A (Sections 9A-9B)</figcaption><div class="tablewrap"><table class="data"><thead><tr><th>Section</th><th>Core Concept / Theorem</th><th>Verified Statement & Structural Meaning</th></tr></thead><tbody id="ch09a-summary-tbody"></tbody></table></div></figure>
+</section>
+
+<section id="impl">
+  <h2><span class="sec">Python Verification · Sections 9A-9B</span>Implementation examples</h2>
+  <p>Listing 9.1 and Listing 9.2 verify Section 9A's congruence law <code>A = C^t B C</code> (<code>9.7-9.8</code>), symmetric/alternating polarization and real ONB quadratic-form diagonalization (<code>9.13, 9.17, 9.21-9.23</code>), and Section 9B's inversion-count permutation sign and 1D alternating <code>n</code>-linear Leibniz formula (<code>9.32-9.39</code>):</p>
+  <p class="listing-cap"><b>Listing 9.1</b>Congruence change-of-basis check <code>A = C^t B C</code> vs <code>C^{-1} B C</code> on <code>P_2(R)</code> (<code>9.7-9.8</code>), symmetric/alternating splitting (<code>9.17</code>), and real ONB diagonalization of Example <code>9.19/9.22</code>'s quadratic form (<code>9.13, 9.23</code>)</p>
+  <pre class="listing" data-lang="python" data-src="code/ch09a_examples.py#bilinear-congruence-and-quadratic-forms-9a">def bilinear_and_quadratic_demo() -&gt; dict[str, object]:
+    """Verify Book Example 9.8 congruence A = C^t B C, Theorem 9.17 sym/alt split, and 9.22-9.23."""
+    # Example 9.8: beta(p, q) = p(2) * q'(3) on P_2(R)
+    # Basis e = (1, x - 2, (x - 3)^2), Basis f = (1, x, x^2)
+    A = np.array([[0.0, 1.0, 0.0], [0.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
+    B = np.array([[0.0, 1.0, 6.0], [0.0, 2.0, 12.0], [0.0, 4.0, 24.0]])
+    C = np.array([[1.0, -2.0, 9.0], [0.0, 1.0, -6.0], [0.0, 0.0, 1.0]])
+    assert np.allclose(A, C.T @ B @ C, atol=1e-12)
+    # Contrast operator similarity C^{-1} B C != A:
+    assert not np.allclose(A, np.linalg.inv(C) @ B @ C)
+
+    # Example 9.19 &amp; 9.22: q(x1, x2, x3) = x1^2 - 4 x1 x2 + 8 x1 x3 - 3 x3^2
+    M_beta = np.array([[1.0, -4.0, 8.0], [0.0, 0.0, 0.0], [0.0, 0.0, -3.0]])
+    M_sym = 0.5 * (M_beta + M_beta.T)
+    M_alt = 0.5 * (M_beta - M_beta.T)
+    assert np.allclose(M_sym, np.array([[1.0, -2.0, 4.0], [-2.0, 0.0, 0.0], [4.0, 0.0, -3.0]]))
+    # Theorem 9.13 &amp; 9.23(b): ONB diagonalization of symmetric bilinear / quadratic form on R^3
+    eigs, Q = np.linalg.eigh(M_sym)
+    assert np.allclose(Q.T @ M_sym @ Q, np.diag(eigs), atol=1e-12)
+    # Verify q_alt(x) == 0 for arbitrary vectors
+    x = np.array([2.5, -1.3, 4.1])
+    assert abs(float(x @ M_alt @ x)) &lt; 1e-14
+    assert abs(float(x @ M_beta @ x) - float(x @ M_sym @ x)) &lt; 1e-13
+
+    return {
+        "ex908_congruence_err": round(float(np.linalg.norm(A - C.T @ B @ C)), 14),
+        "ex922_sym_eigs": [round(float(v), 6) for v in sorted(eigs, reverse=True)],
+        "ex922_sym_matrix": M_sym.tolist(),
+    }</pre>
+  <p>Notice how <code>x @ M_alt @ x == 0</code> holds to machine precision (<code>< 10^{-14}</code>) for every vector <code>x</code>, confirming why infinitely many non-symmetric matrices <code>M_sym + M_alt</code> represent the same quadratic form while <code>M_sym = (M + M^t)/2</code> is unique (<code>9.21b</code>).</p>
+  <p class="listing-cap"><b>Listing 9.2</b>Inversion-count permutation sign <code>(-1)^N</code> (<code>9.32-9.34</code>), cyclic shift sign <code>(-1)^{m-1}</code> (<code>9.33</code>), and 6-permutation Leibniz evaluation of the unique normalized alternating 3-linear form on <code>R^3</code> (<code>9.36-9.39</code>)</p>
+  <pre class="listing" data-lang="python" data-src="code/ch09a_examples.py#alternating-multilinear-and-permutations-9b">def permutation_sign(perm: tuple[int, ...]) -&gt; int:
+    """Definition 9.32: sign(j_1, ..., j_m) = (-1)^N where N counts inversions k &lt; l appearing after l."""
+    m = len(perm)
+    pos = {val: idx for idx, val in enumerate(perm)}
+    inversions = 0
+    for k in range(1, m + 1):
+        for ell in range(k + 1, m + 1):
+            if pos[k] &gt; pos[ell]:
+                inversions += 1
+    return -1 if (inversions % 2) else 1
+
+
+def alternating_multilinear_demo() -&gt; dict[str, object]:
+    """Verify Example 9.33 signs, Theorem 9.36-9.38 alternating n-linear uniqueness, and Ex 9B.2."""
+    assert permutation_sign((1, 2, 3, 4)) == 1
+    assert permutation_sign((2, 1, 3, 4)) == -1
+    for m in range(2, 7):
+        cyc = tuple(list(range(2, m + 1)) + [1])
+        assert permutation_sign(cyc) == ((-1) ** (m - 1))
+
+    # Theorem 9.36 &amp; 9.38 on R^3: unique alternating 3-linear form with alpha(e1, e2, e3) = 1
+    B = np.array([[2.0, -1.0, 3.0], [1.0, 4.0, -2.0], [-3.0, 2.0, 5.0]])
+    leibniz_val = 0.0
+    for perm in itertools.permutations([1, 2, 3]):
+        sgn = permutation_sign(perm)
+        leibniz_val += sgn * B[perm[0] - 1, 0] * B[perm[1] - 1, 1] * B[perm[2] - 1, 2]
+    assert abs(leibniz_val - float(np.linalg.det(B))) &lt; 1e-12
+
+    # Dependent list check (9.28): v3 = 2*v1 - v2 =&gt; alpha(v1, v2, v3) == 0
+    B_dep = np.column_stack([B[:, 0], B[:, 1], 2.0 * B[:, 0] - B[:, 1]])
+    dep_val = sum(
+        permutation_sign(p) * B_dep[p[0] - 1, 0] * B_dep[p[1] - 1, 1] * B_dep[p[2] - 1, 2]
+        for p in itertools.permutations([1, 2, 3])
+    )
+    assert abs(dep_val) &lt; 1e-12
+
+    return {
+        "sample_3x3_leibniz": round(leibniz_val, 6),
+        "dep_3x3_leibniz": round(dep_val, 12),
+        "perm4_even_count": sum(1 for p in itertools.permutations([1, 2, 3, 4]) if permutation_sign(p) == 1),
+        "perm4_odd_count": sum(1 for p in itertools.permutations([1, 2, 3, 4]) if permutation_sign(p) == -1),
+    }</pre>
+  <p>In <code>perm 4</code>, exactly <code>12</code> permutations have <code>sign = +1</code> and <code>12</code> have <code>sign = -1</code> (the alternating group <code>A_4</code> and its odd coset).</p>
+</section>
+
+<section id="ex-pages">
+  <h2><span class="sec">Exercises · Sections 9A-9B (17 Exercises)</span>Chapter Exercise Pages</h2>
+  <p>Complete worked proofs, counterexamples, Riesz representations of bilinear forms, complex failure analysis of Theorem 9.13's proof, periodic-boundary polynomial integrals, and antisymmetrizer/symmetrizer operators for all 17 exercises in Sections 9A and 9B appear across two dedicated pages:</p>
+  <ul class="book-list">
+    <li><a href="ch09x1.html"><b>Ch 9x1 · Exercises 9A.1-9A.10</b> · 1D cxy forms, rank-n functional sums, bilinear+linear=0, real Riesz &lt;u,Tv&gt;, inner-product test T>0, isotropic cone counterexample, why 9.13's proof fails over C, sym/alt dims, and periodic integrals.</a></li>
+    <li><a href="ch09x2.html"><b>Ch 9x2 · Exercises 9B.1-9B.7</b> · dim V^{(m)} = (dim V)^m, 6-term alternating 3-form, adjacent-slot criterion v_j=v_{j+1}, non-subspace zero locus in V^4, antisymmetrizer & symmetrizer sums, and m < dim V failure of 9.39.</a></li>
+  </ul>
+</section>
+
+<section id="since">
+  <h2><span class="sec">Sylvester's Law, Differential Forms & Lean 4 Formalization · 2024-2026</span>Since the book</h2>
+  <p class="src">Numerical linear-algebra references, LAPACK conventions, and Lean 4 mathlib identifiers cited below that were not executed locally are summarized from memory, not checked.</p>
+  <p><b>Sylvester's Law of Inertia, Takagi factorization, and exterior differential forms (<code>9.12-9.13, 9.27-9.37</code>).</b> Over <code>F = R</code>, although the diagonal entries <code>lambda_1, .., lambda_n</code> in Theorem <code>9.23(a)</code> vary under non-orthogonal congruence <code>C^t B C</code>, the counts <code>(n_+, n_-, n_0)</code> of positive, negative, and zero diagonal entries are basis-invariant (Sylvester's Law of Inertia, underlying Lorentzian spacetime signature <code>(-, +, +, +)</code> and Hessian saddle-point classification in optimization). Over <code>F = C</code>, Exercise <code>9A.7</code> shows why <code>9.13</code>'s self-adjoint proof fails, while the Autonne-Takagi factorization uses SVD to find a complex unitary <code>U</code> with <code>U^t B U = diag(s_1, .., s_n)</code>. Meanwhile, <code>V^{(m)}_{alt}</code> (<code>9.27</code>) is the algebraic fiber <code>Lambda^m(V^*)</code> of differential <code>m</code>-forms in smooth manifold theory, where <code>dim V^{(n)}_{alt} = 1</code> (<code>9.37</code>) defines volume forms and orientation.</p>
+  <p><b>Lean 4 mathlib formalization.</b> In Lean 4's <code>mathlib</code>, bilinear and quadratic forms (<code>9.1-9.23</code>) are formalized as <code>LinearMap.BilinForm R M</code> and <code>QuadraticMap R M</code> (with <code>QuadraticMap.associated</code> implementing <code>9.21b</code>'s polarization <code>(q(u+w) - q(u) - q(w))/2</code> and <code>BilinForm.exists_orthogonal_basis</code> implementing <code>9.12d</code>), while alternating multilinear forms (<code>9.27-9.37</code>) are <code>AlternatingMap R M N (Fin m)</code> (<code>M [⋀^Fin m]→ₗ[R] R</code>).</p>
+</section>
+
+<footer class="end">
+  <p>Verified by <code>checks/ch09a_checks.py</code> (<code>data/ch09a-checks-2026-12-07.txt</code>). Throughout Axler 4e, <b>F</b> denotes <b>R</b> or <b>C</b>, lists are ordered tuples (not sets), inner products are linear in the first slot and conjugate-linear in the second, and PDF page = Book page + 14.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch09a-data.js"></script>
+<script src="assets/ch09a.js"></script>
+<script src="assets/ch09a-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

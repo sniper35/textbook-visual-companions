@@ -1,0 +1,817 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>How to Scale Your Model · Chapter 8 Companion</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+  .sel-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 6px 12px; margin-bottom: 8px; }
+  .sel-grid label { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 12.5px; }
+  .sel-grid select { background: #141824; color: #e6eaf2; border: 1px solid #2c3347; border-radius: 4px; padding: 2px 6px; font-family: var(--mono); font-size: 12px; }
+  .chk-row { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; font-size: 12.5px; margin: 6px 0; }
+  .chk-row label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+  .rng-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px 20px; margin-bottom: 10px; }
+  .rng-row label { display: flex; align-items: center; gap: 8px; font-size: 12.5px; min-width: 0; white-space: nowrap; }
+  .rng-row input[type=range] { width: auto; min-width: 0; flex: 1 1 80px; }
+  .rng-row output { min-width: 52px; text-align: right; font-family: var(--mono); font-size: 12px; color: #e6eaf2; flex-shrink: 0; }
+  .btn-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0 10px; }
+  .btn-row .lbl { font-size: 12px; color: var(--muted); margin-right: 4px; }
+  .btn-row button { background: #141824; color: #c7cfdf; border: 1px solid #2c3347; border-radius: 5px; padding: 4px 10px; font-size: 12px; font-family: var(--mono); cursor: pointer; }
+  .btn-row button:hover { border-color: #58c4dd; color: #ffffff; }
+  .btn-row button.on, .btn-row button[aria-pressed="true"] { background: #1d2d3b; border-color: #58c4dd; color: #ffffff; font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>Scaling TPUs</b> · Chapter 8</a>
+  <nav aria-label="Sections">
+    <a href="#s81"><span>8.1</span>Serving Story</a>
+    <a href="#s811"><span>8.1.1</span>Throughput</a>
+    <a href="#s812"><span>8.1.2</span>Prefill</a>
+    <a href="#s82"><span>8.2</span>Pareto Tradeoff</a>
+    <a href="#since"><span>+</span>Since the book</a>
+    <a href="#recap"><span>=</span>Recap</a>
+    <a href="#exercises"><span>?</span>Exercises</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Jacob Austin, Sholto Douglas, Roy Frostig et al., How to Scale Your Model (Google DeepMind, 2025) · Chapter 8 · book pp. 102–110 · PDF pp. 103–111</p>
+  <h1>Serving LLaMA 3-70B on TPUs</h1>
+  <p class="lede">Chapter 8 turns the general inference rooflines of Chapter 7 into a concrete production deployment blueprint for LLaMA 3-70B on TPU v5e. Starting from cloud FLOPs per dollar and the 160 KiB/token int8 KV cache, we work through HBM capacity limits, weight and KV quantization, tensor-parallel ICI ceilings, GQA KV-head replication, disaggregated prefill-to-decode cluster sizing, and the full latency-throughput Pareto frontier.</p>
+  <p class="thesis"><span class="c-t">KV<sub>int8</sub> = 160 KiB/tok</span>, &nbsp;&nbsp; <span class="c-r"><i>B</i><sub>crit,W8A16</sub> = 122</span>, &nbsp;&nbsp; <span class="c-bad"><i>S</i><sub>KV &gt; FLOPs</sub> = 3,541 tok</span>, &nbsp;&nbsp; <span class="c-n"><i>P</i><sub>srv</sub> : <i>G</i><sub>srv</sub> &approx; 3 : 1</span>
+    <small>Because each TPU v5e holds only 16 GB of HBM (810 GB/s), KV caches decide how large a batch LLaMA 3-70B can run, and past 3,541 tokens of context reading them takes longer than the MLP FLOPs at any batch size; doubling the minimum fitting slice triples KV headroom, int8 weight quantization halves the compute-bound batch threshold, and disaggregating 8K prompts needs roughly three prefill servers per decode server.</small></p>
+  <p>Every scene can be played, stepped, or scrubbed. Colours: <span class="c-n">green for compute-bound regimes, MXU FLOPs/s <i>C</i>, and prefill compute</span>, <span class="c-bad">red for communication-bound regimes, HBM capacity walls, and eviction or OOM limits</span>, <span class="c-u">purple for model weights (70.55B parameters)</span>, <span class="c-q">blue for activations, HBM bandwidth <i>W</i><sub>HBM</sub>, and total step latency</span>, <span class="c-h">orange for ICI collectives and inter-pool KV transfers</span>, <span class="c-t">teal for KV caches (2<i>BLKH</i> bytes) and decode pools</span>, <span class="c-r">gold for the Tensor-Parallel axis <i>Y</i>, ridge points, and Pareto knees</span>, <span class="c-pi">maroon for activation headroom and capacity ceilings</span>, and <span class="c-a">yellow for active highlights and optimal SLA operating points</span>.</p>
+  <div class="note box"><span class="tag">Where the numbers come from</span><p>Every roofline point, HBM budget, slice sweep, book-slip audit, disaggregated ratio, and worked exercise on this page is verified deterministically by <code>checks/ch08_checks.py</code> (log: <code>data/ch08-checks-2026-12-20.txt</code>) and <code>code/ch08_examples.py</code> (log: <code>data/ch08-examples-2026-12-20.txt</code>) locally on <b>Apple M3 Max (arm64)</b> using Python 3.13, NumPy 2.5.5, and JAX 0.12.1. The scaled-down LLaMA 3 GQA decode step executes for real on <b>8 virtual XLA CPU devices</b> via <code>jax.shard_map</code>, verifying both <code>Y = K = 8</code> (1.0&times; KV bytes, max error 9.54 &times; 10<sup>&minus;7</sup>) and <code>Y = 8 &gt; K = 4</code> (2.0&times; replicated KV bytes, max error 1.22 &times; 10<sup>&minus;6</sup>) against unsharded decode. All TPU v5e/v5p/v6e FLOPs, HBM capacity, HBM bandwidth, and ICI bandwidth numbers are analytical hardware specifications from Chapter 2 (p. 19) and Chapter 8 (p. 102); no physical Cloud TPU slices exist in this local environment.</p></div>
+  <ol class="roadmap">
+    <li><a href="#s81"><span class="n">8.1</span><span>What's the LLaMA serving story?<small>Why TPU v5e wins FLOPs/dollar, exact 160 KiB/tok int8 KV cache accounting, 32K context HBM explosion, and 4&times;2 vs 4&times;4 decode latency</small></span></a></li>
+    <li><a href="#s811"><span class="n">8.1.1</span><span>Thinking about throughput<small>Quantization rooftops (bf16, W8A16, W8A8), min vs doubled slice QPS/chip gain, 2-axis ICI limits, GQA KV replication, and 8-device JAX shard_map verification</small></span></a></li>
+    <li><a href="#s812"><span class="n">8.1.2</span><span>What about prefill?<small>Compute-bound 0.91 s prefill at 8K, quadratic causal attention scaling, KV eviction rate B(P+G)/G, 3:1 disaggregated sizing, and interactive cluster lab</small></span></a></li>
+    <li><a href="#s82"><span class="n">8.2</span><span>Visualizing the latency-throughput tradeoff<small>4&times;4 Pareto frontier, exact S = 3,541 KV-overtakes-FLOPs crossover, p. 109 code bug audit, and interactive Pareto Explorer</small></span></a></li>
+    <li><a href="#exercises"><span class="n">8.3</span><span>Worked problems (Exercises 8.1 to 8.3)<small>LLaMA 3-405B forward lower bounds, LLaMA 3-8B BS240 memory sizing, and 405B 15 ms SLA serving on TPU v5e</small></span></a></li>
+  </ol>
+</header>
+
+<!-- ================================================================== 8.1 -->
+<section id="s81">
+  <h2><span class="sec">8.1 · book pp. 102–103 · PDF pp. 103–104</span>What's the LLaMA Serving Story?</h2>
+  <p>We carry forward LLaMA 3-70B's exact architecture from Chapter 6 (<i>L</i> = 80 layers, <i>D</i> = 8,192, <i>F</i> = 28,672 SwiGLU, <i>N</i> = 64 query heads, <i>K</i> = 8 GQA KV heads, <i>H</i> = 128 head dimension, <i>V</i> = 128,256 untied vocabulary, totaling <b>70,553,706,496</b> exact parameters vs the book's nominal 70 &times; 10<sup>9</sup>) and ask how to serve it in production at minimum cost per token.</p>
+
+  <p>The first choice is hardware. Because inference cost tracks dollars per FLOP (subject to having enough HBM and ICI bandwidth), the book compares February 2025 Google Cloud list prices across H100, TPU v5p, and TPU v5e:</p>
+
+  <div class="tablewrap">
+    <table class="data">
+      <thead><tr><th>Accelerator</th><th>bfloat16 FLOPs/s</th><th>Google Cloud USD/hr</th><th>(FLOPs/s) / (USD/hr)</th><th>Relative to H100</th></tr></thead>
+      <tbody>
+        <tr><td>NVIDIA H100</td><td>9.90 &times; 10<sup>14</sup></td><td>$10.80</td><td>9.17 &times; 10<sup>13</sup> (book: 9.1e13)</td><td>1.00&times;</td></tr>
+        <tr><td>TPU v5p</td><td>4.59 &times; 10<sup>14</sup></td><td>$4.20</td><td>1.09 &times; 10<sup>14</sup> (book: 1.09e14)</td><td>1.19&times;</td></tr>
+        <tr><td><b>TPU v5e</b></td><td><b>1.97 &times; 10<sup>14</sup></b></td><td><b>$1.20</b></td><td><b>1.64 &times; 10<sup>14</sup> (book: 1.64e14)</b></td><td><b>1.79&times;</b></td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <p>TPU v5e delivers <b>1.79&times;</b> more bf16 FLOPs per dollar than H100 and <b>1.50&times;</b> more than TPU v5p, making it the dedicated inference target throughout Chapter 8. The catch is memory capacity: each TPU v5e carries only <b>16 GB of HBM</b> at <b>8.1 &times; 10<sup>11</sup> B/s</b> (Chapter 2, p. 19), so LLaMA 3-70B must be sharded aggressively across multiple chips even at batch size 1.</p>
+
+  <h3>KV cache size per token and long-context explosion</h3>
+  <p>Each layer stores one key tensor [<i>K, H</i>] and one value tensor [<i>K, H</i>] per token. Summing across all <i>L</i> = 80 layers in int8 (1 byte per element) gives the exact KV footprint per token:</p>
+  <p class="eq"><span class="c-t">KV<sub>int8 / tok</sub></span> = 2 &middot; <i>K</i> &middot; <i>H</i> &middot; <i>L</i> &middot; 1 B = 2 &middot; 8 &middot; 128 &middot; 80</p>
+  <p class="eq">= <b>163,840 B</b> = <b>160 KiB</b> &nbsp;(bf16: 320 KiB, int4: 80 KiB).</p>
+  <p>At a 32,768-token context length, a single sequence consumes 163,840 &times; 32,768 = <b>5.369 GB</b> (5.0 GiB). Pushing batch size to <i>B</i> = 240 explodes the KV cache alone to <b>1.288 TB</b>, which is <b>18.3&times; larger</b> than all 70.55 GB of int8 model weights and demands at least (70.55 + 1,288.49) / 16 = 84.94 &rarr; <b>85 TPU v5e chips</b> (a 128-chip slice) simply to avoid OOM.</p>
+
+  <div class="note book"><span class="tag">Slip in the book (pp. 102 and 104)</span><p>On book p. 102, the text writes <code>2 * 8 * 128 * 80 = 160kB</code> (exact in binary KiB, since 163,840 / 1,024 = 160), then immediately plugs in <code>162e3 * 32,768 = 5.3GB</code> (and prints <code>324kB</code>, <code>162kB</code>, <code>81kB</code> in the p. 104 table), while p. 103 uses decimal <code>160e3</code>. The true byte count is <b>163,840 B</b> (163.84 kB decimal, 160 KiB binary), giving 5.37 GB/seq and 1.29 TB at <i>B</i> = 240 (vs the book's 5.31 GB/seq and 1.3 TB / 86 chips). Also, the p. 102 pricing column labelled <code>FLOPs / $</code> actually divides <code>FLOPs/s</code> by <code>USD/hr</code> (omitting the 3,600 s/hr factor, which scales every row identically).</p></div>
+
+  <figure id="s-cost-kv-scale" class="wide"><figcaption><b>Scene 1</b>Cloud bf16 FLOPs per dollar (H100 vs v5p vs v5e) alongside LLaMA 3-70B int8 HBM growth from B = 1 to B = 240 at 32K context</figcaption></figure>
+
+  <h3>Worked decode step: B = 32, S = 8,192 (int8) on 4&times;2 vs 4&times;4</h3>
+  <p>Consider serving LLaMA 3-70B at <i>B</i> = 32 and <i>S</i> = 8,192 with int8 weights and int8 KV caches while executing matmul FLOPs in bfloat16. Exact KV memory is 32 &times; 8,192 &times; 163,840 = <b>42.95 GB</b> (book p. 103 uses <code>160e3</code> to get 41.9 GB), bringing total HBM to 70.55 + 42.95 = <b>113.50 GB</b> (book: 112 GB). Dividing by 16 GB/chip requires 7.09 chips, so the smallest valid slice is a <b>4&times;2 (8-chip)</b> slice (128 GB total, leaving only 1.8 GB/chip for activations and XLA buffers; production typically steps up to a <b>4&times;4 (16-chip)</b> slice).</p>
+
+  <p>Applying the general Chapter 7 decode roofline (book p. 103) assumes weights and KV caches are fully sharded across all <i>Y</i> chips with no inter-chip communication bottleneck:</p>
+  <p class="eq"><span class="c-q"><i>T</i><sub>step</sub></span> = <span class="fr"><span><i>B</i> &middot; KV<sub>seq</sub></span><span><i>Y</i> &middot; <i>W</i><sub>HBM</sub></span></span> + max(<span class="fr"><span>2 <i>B</i> <i>P</i></span><span><i>Y</i> &middot; <i>C</i></span></span>,&nbsp; <span class="fr"><span><i>P</i><sub>bytes</sub></span><span><i>Y</i> &middot; <i>W</i><sub>HBM</sub></span></span>).</p>
+  <p>With int8 weights and bf16 FLOPs, the MLP compute-bound knee sits at <i>B</i><sub>crit</sub> = (1.97 &times; 10<sup>14</sup> / 8.1 &times; 10<sup>11</sup>) / 2 = <b>121.6</b> (book rounds to 120). Because <i>B</i> = 32 &lt; 121.6, both attention and MLP are HBM bandwidth-bound: on 4&times;2 (<i>Y</i> = 8), weights take <b>10.89 ms</b> (hiding 2.86 ms of FLOPs) and KV loading takes <b>6.63 ms</b>, totaling <b>17.52 ms/step</b> exact (book rounds 112 GB / 6.48 TB/s = 17.28 ms to 17 ms) for <b>1,827 tok/s</b> total, or <b>228.4 tok/s/chip</b> (book: 235 tok/s/chip). Doubling to 4&times;4 (<i>Y</i> = 16) halves latency to <b>8.76 ms/step</b> while keeping throughput per chip unchanged at <b>228.4 tok/s/chip</b>.</p>
+
+  <figure id="s-decode-step-anatomy" class="wide"><figcaption><b>Scene 2</b>Decode step latency decomposition for B = 32, S = 8,192 (int8) on TPU v5e 4&times;2 (17.52 ms) vs 4&times;4 (8.76 ms)</figcaption></figure>
+
+  <!-- ------------------------------------------------------------------ 8.1.1 -->
+  <h3 id="s811">8.1.1 Thinking about throughput (book pp. 103–106 · PDF pp. 104–107)</h3>
+  <p>Maximizing throughput per chip means pushing the MLP matmuls onto the MXU compute roof (<i>T</i><sub>math</sub> &ge; <i>T</i><sub>comms</sub>). For a weight matrix of shape [<i>D, F</i>] with <i>B</i> &ll; <i>D, F</i>, the arithmetic intensity depends on weight precision <i>b</i><sub>W</sub> (bytes/param), while the hardware ridge depends on compute precision <i>C</i>:</p>
+  <p class="eq"><span class="c-r"><i>B</i><sub>crit</sub></span> = <span class="fr"><span><i>C</i></span><span><i>W</i><sub>HBM</sub></span></span> &middot; <span class="fr"><span><i>b</i><sub>W</sub></span><span>2</span></span></p>
+  <p class="eq"><span class="c-q">bf16/bf16: <b>243.2</b></span>, &nbsp; <span class="c-n">int8 W / bf16 FLOPs: <b>121.6</b></span>, &nbsp; <span class="c-r">int8/int8: <b>243.2</b></span> (2&times; peak).</p>
+  <p>Weight-only int8 quantization (W8A16) is a major serving lever because quantizing weights to 8 bits is far easier to keep lossless than quantizing activations, yet it immediately cuts the critical batch size in half from 243 to 122.</p>
+
+  <figure id="s-quant-roofline" class="wide"><figcaption><b>Scene 3</b>TPU v5e MLP rooflines across bf16/bf16, int8 W + bf16 FLOPs (halved knee), and int8/int8 (2&times; roof)</figcaption></figure>
+
+  <h3>Smallest fitting slice vs doubled slice: why bigger slices beat minimum slices</h3>
+  <p>Suppose we serve LLaMA 3-70B at <i>S</i> = 8,192 context with median generation length <i>L</i><sub>decode</sub> = 512 tokens across bf16, int8, and int4 (both weights and KV caches quantized to the same precision, bf16 FLOPs). On the smallest power-of-two TPU v5e slice that holds the parameters, weights occupy <b>55.1%</b> of every chip's 16 GB HBM, leaving room for only <b><i>B</i> = 42</b> exact sequences. When we fill all 16 GB per chip, loading a full chip takes 16 GB / 8.1 &times; 10<sup>11</sup> B/s = <b>19.75 ms/step</b> (book uses 8.2 &times; 10<sup>11</sup> B/s &rarr; 19.5 ms, rounded to 19 ms), or ~10.1 s per 512-token response. Doubling the slice cuts per-chip weights from 8.82 GB to 4.41 GB, <b>tripling</b> aggregate KV headroom (3.23&times;) and lifting fitting batch size from <b>42 to 138</b>:</p>
+
+  <div class="tablewrap">
+    <table class="data">
+      <thead><tr><th>Precision</th><th>Min Slice (<i>N</i>)</th><th>Exact Rem. HBM</th><th>Exact <i>B</i><sub>min</sub></th><th>Exact QPS/chip (min)</th><th>2&times; Slice (2<i>N</i>)</th><th>Exact Rem. HBM</th><th>Exact <i>B</i><sub>dbl</sub></th><th>Step Lat (2&times;)</th><th>Exact QPS/chip (2&times;)</th><th>Gain</th></tr></thead>
+      <tbody>
+        <tr><td><b>bf16</b></td><td>4&times;4 (16)</td><td>114.9 GB</td><td>42</td><td>0.262 (book: 0.27)</td><td>4&times;8 (32)</td><td>370.9 GB</td><td>138</td><td>19.74 ms</td><td><b>0.427</b> (book: 0.51)</td><td><b>1.63&times;</b></td></tr>
+        <tr><td><b>int8</b></td><td>4&times;2 (8)</td><td>57.4 GB</td><td>42</td><td>0.523 (book: 0.66)</td><td>4&times;4 (16)</td><td>185.4 GB</td><td>138</td><td>20.47 ms</td><td><b>0.823</b> (book: 1.03)</td><td><b>1.57&times;</b></td></tr>
+        <tr><td><b>int4</b></td><td>2&times;2 (4)</td><td>28.7 GB</td><td>42</td><td>1.047 (book: 1.72)</td><td>2&times;4 (8)</td><td>92.7 GB</td><td>138</td><td>26.65 ms</td><td><b>1.264</b> (book: 2.06)</td><td><b>1.21&times;</b></td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <p>Notice the extra physics revealed by computing the exact step time on the doubled slice: in bf16 (<i>B</i><sub>crit</sub> = 243), <i>B</i> = 138 remains memory-bound at 19.74 ms, yielding a <b>1.63&times;</b> jump in QPS/chip. In int8 (<i>B</i><sub>crit</sub> = 122), <i>B</i> = 138 barely crosses the compute knee (20.47 ms, <b>1.57&times;</b> gain). In int4 weights with bf16 FLOPs, however, <i>B</i><sub>crit</sub> drops to <b>60.8</b>, so <i>B</i> = 138 becomes deeply MLP compute-bound (12.36 ms FLOPs + 14.29 ms KV = <b>26.65 ms</b>), moderating the gain to <b>1.21&times;</b> unless compute also moves to int8 (which restores 1.57&times;). These rows count no ICI time. By the limits worked out below, 32-way tensor parallelism at <i>B</i> = 138 is ICI-bound (<i>F</i> / (9<i>B</i>) = 23 chips), so read the bf16 4&times;8 row as an upper bound, as the book itself does for that slice on p. 106.</p>
+
+  <div class="note book"><span class="tag">Three arithmetic slips in the tables on pp. 104–105</span><p>Checking every cell of the p. 104 and p. 105 tables in <code>checks/ch08_checks.py</code> uncovered three arithmetic slips (none of which alters the book's qualitative lesson that doubling a KV-limited slice raises QPS/chip): (1) On p. 104 for <code>int8</code> on 4&times;2 (128 GB HBM), remaining HBM is printed as <code>68 GB</code> instead of 128 &minus; 70 = <b>58 GB</b> (exact 57.4 GB), inflating the batch size from 43 (exact 42) to 52 and QPS/chip from 0.523 exact (0.55 at nominal 19 ms) to 0.66. (2) For <code>int4</code> on 2&times;2 (64 GB HBM), param size is printed as <code>45 GB</code> instead of 70 &times; 0.5 = <b>35 GB</b>, giving 19 GB remaining, yet <code>num KV caches @ 8k = 67</code> was computed by dividing <b>45 GB</b> (not 19 GB) by 81 kB &times; 8,192 (45e9 / 663.6e6 = 67.8), inflating QPS/chip to 1.72. (3) On p. 105 for the doubled 4&times;8 bf16 slice (512 GB HBM), the text writes <code>186 GB remaining</code> (which is actually 4&times;4 int8's 256 &minus; 70 = 186 GB; 4&times;8 bf16 has 512 &minus; 140 = <b>372 GB</b>) and plugs <i>B</i> = 161 (exact 138; nominal 140 at 162 kB/tok) into all three rows at a constant 19 ms step time.</p></div>
+
+  <figure id="s-min-vs-double-slice" class="wide"><figcaption><b>Scene 4</b>Per-chip HBM allocation (weights vs KV) and exact QPS/chip jump when doubling minimum TPU v5e slices at 8K context</figcaption></figure>
+
+  <h3>Sharding during decode: ICI ceilings and GQA KV-head replication</h3>
+  <p>During autoregressive decode, FSDP is ruled out because loading every weight from ICI every token is slower than HBM; pure <b>model (tensor) parallelism</b> over <i>Y</i> chips is our primary tool. In the compute-bound regime, sharding over <i>n</i><sub>axes</sub> = 2 wrapped axes becomes ICI-bound when <i>Y</i> &gt; <i>F</i> &middot; <i>n</i><sub>axes</sub> / (<i>C</i> / <i>W</i><sub>ICI</sub>). Using <i>F</i> = 28,672, TPU v5e's exact <i>C</i> / <i>W</i><sub>ICI</sub> = 1.97 &times; 10<sup>14</sup> / 9 &times; 10<sup>10</sup> = <b>2,188.9</b> allows up to <b><i>Y</i> = 26.2</b> (book p. 106 substitutes v5p's 2,550 to get <b>22.5</b>). That formula assumes both axes close into rings, and v5e axes do so only at 16 chips (Chapter 2). On an open 4&times;4 or 4&times;8 mesh a corner chip has one incoming link per axis, half the bandwidth, so an AllGather costs at least (<i>Y</i> &minus; 1)/<i>Y</i> &middot; <i>V</i> / <i>W</i><sub>ICI</sub> and the limit falls to about <b>14.0</b> on 4&times;4 and <b>13.5</b> on 4&times;8. So 4&times;2 is comfortably compute-bound, 4&times;4 sits right at the edge, and 4&times;8 is ICI-bound at large batch sizes.</p>
+
+  <p>At smaller batches, however, weights are HBM-bound rather than compute-bound, so we can push tensor parallelism further to reduce latency without becoming ICI-bound as long as <i>T</i><sub>ICI</sub> &le; <i>T</i><sub>HBM</sub>. Checking a single MLP matmul on <b>4&times;8 (<i>Y</i> = 32)</b> at <b><i>B</i> = 64</b> in bfloat16 (book p. 106):</p>
+  <p class="eq"><span class="c-h"><i>T</i><sub>ICI</sub></span> = <span class="fr"><span>2 <i>B</i> <i>D</i></span><span><i>W</i><sub>ICI</sub></span></span> = <b>11.65 &mu;s</b> &nbsp;&lt;&nbsp; <span class="c-q"><i>T</i><sub>HBM</sub></span> = <span class="fr"><span>2 <i>D</i> <i>F</i></span><span><i>Y</i> <i>W</i><sub>HBM</sub></span></span> = <b>18.12 &mu;s</b></p>
+  <p class="eq"><span class="c-n"><i>T</i><sub>math</sub></span> = <span class="fr"><span>2 <i>B</i> <i>D</i> <i>F</i></span><span><i>Y</i> <i>C</i></span></span> = <b>4.77 &mu;s</b>.</p>
+  <p>Because <i>T</i><sub>HBM</sub> still dominates <i>T</i><sub>ICI</sub>, scaling from 4&times;4 to 4&times;8 at small batches still cuts latency. (Here 2<i>BD</i> / <i>W</i><sub>ICI</sub> is one AllGather per matmul at one axis's bandwidth, which is also what the open 4&times;8 mesh delivers. The HBM-vs-ICI crossover is <i>Y</i> = <i>F</i> / ((<i>W</i><sub>HBM</sub> / <i>W</i><sub>ICI</sub>) <i>B</i>) = <i>F</i> / (9<i>B</i>) = <b>49.8</b> at <i>B</i> = 64; book p. 106 rounds <i>W</i><sub>HBM</sub> / <i>W</i><sub>ICI</sub> = 9 to 8 and writes <i>Y</i> = 56.)</p>
+
+  <div class="note book"><span class="tag">Two approximations and a missing condition (pp. 103 and 106)</span><p>Book pp. 103 and 106 plug TPU v5p's compute-to-ICI ratio <code>2550</code> (4.59 &times; 10<sup>14</sup> / 1.8 &times; 10<sup>11</sup>) into TPU v5e's 2-axis ICI check (yielding <i>Y</i><sub>max</sub> = 22.5 instead of TPU v5e's exact 2 &middot; 28,672 / 2,188.9 = <b>26.2</b>), and p. 106 writes <i>Y</i> = <i>F</i> / (8<i>B</i>) = 56 instead of TPU v5e's exact <i>W</i><sub>HBM</sub> / <i>W</i><sub>ICI</sub> = 9 &rarr; <i>F</i> / (9<i>B</i>) = <b>49.8</b>. Neither page mentions that a v5e slice under 16 chips on a side has no wraparound links, which takes 26.2 down to about 14. The conclusion survives with less room than printed: 4&times;4 is marginal for compute-bound TP, and 4&times;8 only works while HBM-bound at small batches.</p></div>
+
+  <p>There is one more architectural boundary specific to Grouped Query Attention: LLaMA 3-70B has only <b><i>K</i> = 8 KV heads</b>. Sharding purely along the head axis across <i>Y</i> = 16 or 32 chips forces each KV head to be <b>replicated <i>Y</i> / <i>K</i> times</b> (2&times; on 4&times;4, 4&times; on 4&times;8), multiplying both KV HBM capacity and KV load latency by <i>Y</i> / <i>K</i>. The remedy (used in Section 8.2 on 4&times;4) is <b>8-way head TP paired with 2-way batch sharding</b> during attention: zero KV duplication across all 16 chips.</p>
+
+  <figure id="s-tp-ici-kv-rep" class="wide"><figcaption><b>Scene 5</b>TPU v5e mesh scaling, 4&times;8 single-matmul timing comparison (p. 106), and GQA K = 8 KV replication vs batch-sharded attention</figcaption></figure>
+
+  <h3>Implementation example: 8-device JAX <code>shard_map</code> GQA decode (unreplicated vs replicated KV)</h3>
+  <p>The listing below executes a real single-layer LLaMA 3 decode step (RMSNorm, Q/K/V projections, KV cache append, GQA softmax attention, <code>W_O</code> partial sum + <code>psum</code> AllReduce, and SwiGLU 3-matrix MLP + <code>psum</code>) on <b>8 virtual XLA CPU devices</b> on Apple M3 Max arm64, directly contrasting <code>Y = K = 8</code> (zero KV replication) against <code>Y = 8 &gt; K = 4</code> (2&times; KV head replication):</p>
+  <p class="listing-cap">Listing 8.1 · <code>code/ch08_examples.py#jax_gqa_decode_shard_map</code> (8 virtual XLA CPU devices, Apple M3 Max arm64)</p>
+  <pre class="listing" data-lang="py" data-src="code/ch08_examples.py#jax_gqa_decode_shard_map">def _rmsnorm(x: jnp.ndarray, gamma: jnp.ndarray, eps: float = 1e-5) -&gt; jnp.ndarray:
+    rms = jnp.sqrt(jnp.mean(x * x, axis=-1, keepdims=True) + eps)
+    return (x / rms) * gamma
+
+
+def _unsharded_gqa_decode_step(
+    x: jnp.ndarray,          # [B, D] current token hidden state
+    k_cache: jnp.ndarray,    # [B, K, S, H] cached keys
+    v_cache: jnp.ndarray,    # [B, K, S, H] cached values
+    params: dict[str, jnp.ndarray],
+) -&gt; tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray]:
+    """Reference single-layer LLaMA 3 GQA + SwiGLU decode step (unsharded)."""
+    B, D = x.shape
+    N = params["wq"].shape[1]
+    K = params["wk"].shape[1]
+    H = params["wq"].shape[2]
+    G = N // K
+
+    h = _rmsnorm(x, params["attn_norm"])
+    q = jnp.einsum("bd,dnh-&gt;bnh", h, params["wq"])        # [B, N, H]
+    k_new = jnp.einsum("bd,dkh-&gt;bkh", h, params["wk"])    # [B, K, H]
+    v_new = jnp.einsum("bd,dkh-&gt;bkh", h, params["wv"])    # [B, K, H]
+
+    # Append new token to KV cache -&gt; [B, K, S+1, H]
+    k_all = jnp.concatenate([k_cache, k_new[:, :, None, :]], axis=2)
+    v_all = jnp.concatenate([v_cache, v_new[:, :, None, :]], axis=2)
+
+    # Grouped Query Attention: pair G query heads with each KV head
+    q_g = q.reshape(B, K, G, H)
+    scores = jnp.einsum("bkgh,bksh-&gt;bkgs", q_g, k_all) / math.sqrt(H)
+    probs = jax.nn.softmax(scores, axis=-1)
+    ctx = jnp.einsum("bkgs,bksh-&gt;bkgh", probs, v_all).reshape(B, N, H)
+    attn_out = jnp.einsum("bnh,nhd-&gt;bd", ctx, params["wo"])
+    x1 = x + attn_out
+
+    # SwiGLU 3-matrix gated MLP
+    h2 = _rmsnorm(x1, params["mlp_norm"])
+    gate = jax.nn.silu(jnp.einsum("bd,df-&gt;bf", h2, params["w_gate"]))
+    up = jnp.einsum("bd,df-&gt;bf", h2, params["w_up"])
+    mlp_out = jnp.einsum("bf,fd-&gt;bd", gate * up, params["w_down"])
+    return x1 + mlp_out, k_all, v_all
+
+
+def run_jax_gqa_decode_verification(
+    B: int = 8,
+    S: int = 32,
+    D: int = 128,
+    F: int = 256,
+    N: int = 16,
+    H: int = 8,
+    seed: int = 202608,
+) -&gt; dict[str, Any]:
+    """Execute 8-device jax.shard_map GQA decode for both Y=K=8 (unreplicated)
+    and Y=8 &gt; K=4 (2x KV head replication) and verify against unsharded decode.
+    """
+    devices = jax.devices()
+    assert len(devices) == 8, f"Expected 8 virtual XLA CPU devices, got {len(devices)}"
+    Y = 8
+    mesh = Mesh(np.array(devices), ("Y",))
+
+    results: dict[str, Any] = {"device_count": Y, "platform": devices[0].platform}
+
+    for label, K in [("unreplicated_Y8_K8", 8), ("replicated_Y8_K4", 4)]:
+        rep = max(1, Y // K)
+        key = jax.random.PRNGKey(seed + K)
+        ks = jax.random.split(key, 10)
+        x = jax.random.normal(ks[0], (B, D), dtype=jnp.float32) * 0.25
+        k_cache = jax.random.normal(ks[1], (B, K, S, H), dtype=jnp.float32) * 0.25
+        v_cache = jax.random.normal(ks[2], (B, K, S, H), dtype=jnp.float32) * 0.25
+        scale = 1.0 / math.sqrt(D)
+        params = {
+            "attn_norm": jnp.ones((D,), dtype=jnp.float32),
+            "mlp_norm": jnp.ones((D,), dtype=jnp.float32),
+            "wq": jax.random.normal(ks[3], (D, N, H), dtype=jnp.float32) * scale,
+            "wk": jax.random.normal(ks[4], (D, K, H), dtype=jnp.float32) * scale,
+            "wv": jax.random.normal(ks[5], (D, K, H), dtype=jnp.float32) * scale,
+            "wo": jax.random.normal(ks[6], (N, H, D), dtype=jnp.float32) * scale,
+            "w_gate": jax.random.normal(ks[7], (D, F), dtype=jnp.float32) * scale,
+            "w_up": jax.random.normal(ks[8], (D, F), dtype=jnp.float32) * scale,
+            "w_down": jax.random.normal(ks[9], (F, D), dtype=jnp.float32) * (1.0 / math.sqrt(F)),
+        }
+
+        ref_fn = jax.jit(_unsharded_gqa_decode_step)
+        y_ref, k_ref, v_ref = ref_fn(x, k_cache, v_cache, params)
+
+        # When Y &gt; K, replicate each KV head `rep` times so every TP chip owns K_eff/Y = 1 head.
+        if rep &gt; 1:
+            k_sh_in = jnp.repeat(k_cache, rep, axis=1)  # [B, Y, S, H]
+            v_sh_in = jnp.repeat(v_cache, rep, axis=1)
+            wk_sh_in = jnp.repeat(params["wk"], rep, axis=1)  # [D, Y, H]
+            wv_sh_in = jnp.repeat(params["wv"], rep, axis=1)
+        else:
+            k_sh_in, v_sh_in = k_cache, v_cache
+            wk_sh_in, wv_sh_in = params["wk"], params["wv"]
+
+        kv_bytes_logical = int(k_cache.size * 4 * 2)
+        kv_bytes_physical = int(k_sh_in.size * 4 * 2)
+        local_kv_bytes_per_chip = kv_bytes_physical // Y
+
+        sh_params = {
+            "attn_norm": jax.device_put(params["attn_norm"], NamedSharding(mesh, P())),
+            "mlp_norm": jax.device_put(params["mlp_norm"], NamedSharding(mesh, P())),
+            "wq": jax.device_put(params["wq"], NamedSharding(mesh, P(None, "Y", None))),
+            "wk": jax.device_put(wk_sh_in, NamedSharding(mesh, P(None, "Y", None))),
+            "wv": jax.device_put(wv_sh_in, NamedSharding(mesh, P(None, "Y", None))),
+            "wo": jax.device_put(params["wo"], NamedSharding(mesh, P("Y", None, None))),
+            "w_gate": jax.device_put(params["w_gate"], NamedSharding(mesh, P(None, "Y"))),
+            "w_up": jax.device_put(params["w_up"], NamedSharding(mesh, P(None, "Y"))),
+            "w_down": jax.device_put(params["w_down"], NamedSharding(mesh, P("Y", None))),
+        }
+        x_sh = jax.device_put(x, NamedSharding(mesh, P()))
+        k_sh = jax.device_put(k_sh_in, NamedSharding(mesh, P(None, "Y", None, None)))
+        v_sh = jax.device_put(v_sh_in, NamedSharding(mesh, P(None, "Y", None, None)))
+
+        p_specs = {
+            "attn_norm": P(),
+            "mlp_norm": P(),
+            "wq": P(None, "Y", None),
+            "wk": P(None, "Y", None),
+            "wv": P(None, "Y", None),
+            "wo": P("Y", None, None),
+            "w_gate": P(None, "Y"),
+            "w_up": P(None, "Y"),
+            "w_down": P("Y", None),
+        }
+
+        @jax.jit
+        def sharded_step(x_in, kc_in, vc_in, p_in):
+            @jax.shard_map(
+                mesh=mesh,
+                in_specs=(P(), P(None, "Y", None, None), P(None, "Y", None, None), p_specs),
+                out_specs=(P(), P(None, "Y", None, None), P(None, "Y", None, None)),
+            )
+            def _local(xl, kcl, vcl, pl):
+                h = _rmsnorm(xl, pl["attn_norm"])
+                q = jnp.einsum("bd,dnh-&gt;bnh", h, pl["wq"])      # [B, N/Y, H]
+                kn = jnp.einsum("bd,dkh-&gt;bkh", h, pl["wk"])     # [B, 1, H]
+                vn = jnp.einsum("bd,dkh-&gt;bkh", h, pl["wv"])     # [B, 1, H]
+                ka = jnp.concatenate([kcl, kn[:, :, None, :]], axis=2)
+                va = jnp.concatenate([vcl, vn[:, :, None, :]], axis=2)
+                # Local GQA: all N/Y local Q heads attend to the single local KV head.
+                scores = jnp.einsum("bnh,bsh-&gt;bns", q, ka[:, 0, :, :]) / math.sqrt(H)
+                probs = jax.nn.softmax(scores, axis=-1)
+                ctx = jnp.einsum("bns,bsh-&gt;bnh", probs, va[:, 0, :, :])
+                # Local partial sum -&gt; AllReduce (psum) across Y
+                attn_partial = jnp.einsum("bnh,nhd-&gt;bd", ctx, pl["wo"])
+                attn_out = jax.lax.psum(attn_partial, "Y")
+                x1 = xl + attn_out
+
+                h2 = _rmsnorm(x1, pl["mlp_norm"])
+                gate = jax.nn.silu(jnp.einsum("bd,df-&gt;bf", h2, pl["w_gate"]))
+                up = jnp.einsum("bd,df-&gt;bf", h2, pl["w_up"])
+                mlp_partial = jnp.einsum("bf,fd-&gt;bd", gate * up, pl["w_down"])
+                mlp_out = jax.lax.psum(mlp_partial, "Y")
+                return x1 + mlp_out, ka, va
+
+            return _local(x_in, kc_in, vc_in, p_in)
+
+        # Warmup + measure median &amp; IQR over 9 repeats on Apple M3 Max virtual XLA CPUs
+        y_sh, k_out, v_out = sharded_step(x_sh, k_sh, v_sh, sh_params)
+        y_sh.block_until_ready()
+
+        times_ms = []
+        for _ in range(9):
+            t0 = time.perf_counter()
+            y_sh, k_out, v_out = sharded_step(x_sh, k_sh, v_sh, sh_params)
+            y_sh.block_until_ready()
+            times_ms.append((time.perf_counter() - t0) * 1e3)
+
+        max_abs_err = float(np.max(np.abs(np.asarray(y_sh) - np.asarray(y_ref))))
+        ref_norm = float(np.linalg.norm(np.asarray(y_ref)))
+        rel_l2_err = float(np.linalg.norm(np.asarray(y_sh) - np.asarray(y_ref)) / ref_norm)
+        # Verify updated KV cache slice matches reference
+        k_out_np = np.asarray(k_out)[:, ::rep, :, :]
+        kv_err = float(np.max(np.abs(k_out_np - np.asarray(k_ref))))
+
+        q25, q50, q75 = np.percentile(times_ms, [25, 50, 75])
+        results[label] = {
+            "Y": Y,
+            "K": K,
+            "rep_factor": rep,
+            "kv_bytes_logical": kv_bytes_logical,
+            "kv_bytes_physical": kv_bytes_physical,
+            "local_kv_bytes_per_chip": local_kv_bytes_per_chip,
+            "physical_to_logical_ratio": kv_bytes_physical / kv_bytes_logical,
+            "max_abs_err": max_abs_err,
+            "rel_l2_err": rel_l2_err,
+            "kv_cache_max_err": kv_err,
+            "median_ms": float(q50),
+            "iqr_ms": float(q75 - q25),
+        }
+
+    return results</pre>
+  <p><b>Verified output (<code>data/ch08-examples-2026-12-20.txt</code>):</b> On 8 virtual XLA CPU devices (JAX 0.12.1), both sharded paths match unsharded <code>jax.jit</code> decode to machine fp32 precision: <code>Y = K = 8</code> gives max absolute error <b>9.54 &times; 10<sup>&minus;7</sup></b> (relative L2 error 3.79 &times; 10<sup>&minus;7</sup>, physical/logical KV ratio <b>1.0&times;</b>, median 0.231 ms with IQR 0.015 ms over 9 repeats), while <code>Y = 8 &gt; K = 4</code> gives max absolute error <b>1.22 &times; 10<sup>&minus;6</sup></b> (relative L2 error 4.17 &times; 10<sup>&minus;7</sup>, median 0.288 ms with IQR 0.064 ms) while proving the exact <b>2.0&times;</b> physical KV-cache memory inflation (16,384 B/chip even though logical KV heads halved). Notice where the engineering difficulty lies in production: avoiding that 2&times; inflation when <i>Y</i> &gt; <i>K</i> requires resharding activations between MLP (full <i>Y</i>-way TP) and attention (<i>K</i>-way head TP &times; (<i>Y</i> / <i>K</i>)-way batch sharding) via an <code>AllToAll</code> or partitioned <code>ReduceScatter</code>/<code>AllGather</code>.</p>
+
+  <!-- ------------------------------------------------------------------ 8.1.2 -->
+  <h3 id="s812">8.1.2 What about prefill? (book pp. 106–107 · PDF pp. 107–108)</h3>
+  <p>Unlike decode, prefill processes all <i>T</i> prompt tokens in parallel, so at <i>T</i> = 8,192 (&gg; <i>B</i><sub>crit</sub> = 243) it is solidly <b>compute-bound</b>. Using linear forward FLOPs 2<i>PT</i> on a 4&times;4 TPU v5e slice (16 chips) at 40% MFU in bfloat16:</p>
+  <p class="eq"><span class="c-n"><i>T</i><sub>prefill, linear</sub></span> = <span class="fr"><span>2 &middot; 70 &times; 10<sup>9</sup> &middot; 8,192</span><span>16 &middot; 1.97 &times; 10<sup>14</sup> &middot; 0.40</span></span> = <b>0.910 s</b></p>
+  <p class="eq">(exact 70.55B: <b>0.917 s</b>; &nbsp; +7.61% causal attention: <b>0.987 s</b>).</p>
+  <p>At 0.91 seconds, a single 8K prefill takes <b>48&times; longer</b> than one 19 ms decode step. As prompt length grows from 1K to 128K, quadratic causal attention (2<i>LT</i><sup>2</sup><i>D</i> forward FLOPs) shifts from negligible (+0.95% at 1K, +7.61% at 8K) to dominant (+121.8% at 128K, lifting TTFT from 14.669 s linear to 32.530 s). Equally important, on a fixed 4&times;4 bf16 decode slice (256 GB HBM), batch <i>B</i> = 32 exceeds HBM capacity for all prompts <i>T</i> &ge; 16K (at 128K, <i>B</i> = 32 would need 1,515.5 GB, so the largest fitting batch falls to <i>B</i><sub>max</sub> = 2). The table below therefore caps decode batch at <i>B</i><sub>feas</sub> = min(32, <i>B</i><sub>max</sub>) and computes every disaggregated <i>P</i>:<i>G</i> ratio consistently using causal-attention prefill TTFT. The batch limit counts prompt tokens only; reserving room for the 512 generated tokens as well would lower the 16K row from 21 to 20 and leave the other <i>B</i><sub>feas</sub> values as they are:</p>
+
+  <div class="tablewrap">
+    <table class="data">
+      <thead><tr><th>Prompt <i>T</i></th><th>Linear TTFT (4&times;4)</th><th>With Causal Attn</th><th>Attn Overhead</th><th>4&times;4 bf16 Decode <i>B</i><sub>feas</sub></th><th>Feasible <i>P</i>:<i>G</i> (<i>G</i>=512, +attn)</th></tr></thead>
+      <tbody>
+        <tr><td>1,024</td><td>0.115 s</td><td>0.116 s</td><td>+0.95%</td><td>32 (max 342)</td><td>0.62 : 1</td></tr>
+        <tr><td>2,048</td><td>0.229 s</td><td>0.234 s</td><td>+1.90%</td><td>32 (max 171)</td><td>1.16 : 1</td></tr>
+        <tr><td>4,096</td><td>0.458 s</td><td>0.476 s</td><td>+3.80%</td><td>32 (max 85)</td><td>2.09 : 1</td></tr>
+        <tr><td><b>8,192</b></td><td><b>0.917 s</b> (nom: 0.910 s)</td><td><b>0.987 s</b></td><td><b>+7.61%</b></td><td><b>32 (max 42)</b></td><td><b>3.52 : 1</b> (lin: 3.27, book: 2.99)</td></tr>
+        <tr><td>16,384</td><td>1.834 s</td><td>2.113 s</td><td>+15.22%</td><td>21 (OOM at 32)</td><td>4.42 : 1</td></tr>
+        <tr><td>32,768</td><td>3.667 s</td><td>4.784 s</td><td>+30.44%</td><td>10 (OOM at 32)</td><td>4.87 : 1</td></tr>
+        <tr><td>65,536</td><td>7.335 s</td><td>11.800 s</td><td>+60.88%</td><td>5 (OOM at 32)</td><td>6.01 : 1</td></tr>
+        <tr><td>131,072</td><td>14.669 s</td><td>32.530 s</td><td>+121.75%</td><td>2 (OOM at 32)</td><td>7.25 : 1</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>Continuous-batching KV eviction and disaggregated prefill:decode sizing</h3>
+  <p>Under continuous batching with median prompt length <i>P</i> = 8,192, median decode length <i>G</i> = 4,096, and decode batch size <i>B</i> = 32, a sequence finishes every <i>G</i> steps on average, so <b><i>B</i> / <i>G</i> = 32 / 4,096 = 1/128</b> sequences finish per step. Because each completing sequence vacates <i>P</i> + <i>G</i> = 12,288 cached tokens, the server evicts <b><i>B</i> (<i>P</i> + <i>G</i>) / <i>G</i> = 96 KV tokens per decode step</b> on average.</p>
+
+  <figure id="s-prefill-vs-decode" class="wide"><figcaption><b>Scene 6</b>Compute-bound prefill TTFT (linear vs causal attention from 1K to 128K) and continuous-batching KV eviction (96 tokens/step)</figcaption></figure>
+
+  <p>To prevent 0.91 s prefill bursts from stalling 19 ms decode steps, <b>disaggregated serving</b> separates prefill servers (<i>P</i><sub>srv</sub>) from decode servers (<i>G</i><sub>srv</sub>) and ships completed KV caches between pools. Equating sequence production rate to decode consumption rate gives the exact cluster balance (book p. 107, with <i>P</i> = 8,192, <i>G</i> = 512, <i>B</i> = 32, <i>T</i><sub>prefill</sub> = 0.91 s, <i>T</i><sub>step</sub> = 19 ms):</p>
+  <p class="eq"><span class="fr"><span><i>P</i><sub>srv</sub></span><span><i>T</i><sub>prefill</sub></span></span> = <span class="fr"><span><i>B</i> &middot; <i>G</i><sub>srv</sub></span><span><i>T</i><sub>step</sub> &middot; <i>L</i><sub>decode</sub></span></span></p>
+  <p class="eq"><span class="c-n"><span class="fr"><span><i>P</i><sub>srv</sub></span><span><i>G</i><sub>srv</sub></span></span></span> = <span class="fr"><span>32 &middot; 0.91</span><span>0.019 &middot; 512</span></span> = <b>2.99 &approx; 3 : 1</b>.</p>
+  <p>Using exact 70.55B weights and unrounded <i>B</i> = 32 bf16 decode step time (17.52 ms) shifts the linear balance to <b>3.27 : 1</b> (<b>3.52 : 1</b> including causal attention in prefill), and pushing the decode server to its HBM limit (<i>B</i> = 42, 19.59 ms) raises the linear ratio to <b>3.8 : 1</b>. In all cases at 8K/512, roughly <b>75% of the TPU fleet</b> performs prefill while 25% decodes.</p>
+
+  <figure id="s-disagg-pipeline" class="wide"><figcaption><b>Scene 7</b>Disaggregated serving pipeline matching 3 prefill servers (48 chips, 3.30 seq/s) to 1 decode server (16 chips, 3.29 seq/s)</figcaption></figure>
+
+  <h3>Implementation example: prefill latency, eviction, and disaggregated sizing</h3>
+  <p class="listing-cap">Listing 8.2 · <code>code/ch08_examples.py#disagg_sizing</code></p>
+  <pre class="listing" data-lang="py" data-src="code/ch08_examples.py#disagg_sizing">def prefill_and_disagg_sizing(
+    cfg: LlamaConfig,
+    tpu_key: str = "v5e",
+    prefill_chips: int = 16,
+    decode_chips: int = 16,
+    prompt_len: int = 8192,
+    decode_len: int = 512,
+    decode_batch: int = 32,
+    prefill_mfu: float = 0.40,
+    weight_bytes: float = 2.0,
+    kv_bytes: float = 2.0,
+    compute_dtype: str = "bf16",
+    include_causal_attn_flops: bool = False,
+    use_nominal_params: bool = False,
+) -&gt; dict[str, Any]:
+    """Compute prefill latency, KV eviction rate, and disaggregated prefill:decode server ratio."""
+    hw = TPU_SPECS[tpu_key]
+    T = max(1, int(prompt_len))
+    G = max(1, int(decode_len))
+    B = max(1, int(decode_batch))
+    Np = max(1, int(prefill_chips))
+    Nd = max(1, int(decode_chips))
+    c_flops = float(hw["int8_flops"] if compute_dtype == "int8" else hw["bf16_flops"])
+    p_count = float(cfg.nom_params if use_nominal_params else cfg.total_params)
+
+    # Linear forward prefill FLOPs = 2 * P * T; causal attention adds 2 * L * T^2 * D.
+    linear_flops = 2.0 * p_count * T
+    causal_attn_flops = 2.0 * cfg.L * (T ** 2) * cfg.D
+    total_flops = linear_flops + (causal_attn_flops if include_causal_attn_flops else 0.0)
+    prefill_s = total_flops / (Np * c_flops * prefill_mfu)
+
+    # Decode step time at batch B and context (T + G/2 or book's T).
+    dec = decode_step_metrics(
+        cfg, tpu_key=tpu_key, num_chips=Nd, batch_size=B, seq_len=T,
+        weight_bytes=weight_bytes, kv_bytes=kv_bytes, compute_dtype=compute_dtype,
+        use_nominal_params=use_nominal_params,
+    )
+    decode_step_s = dec["latency_ms"] / 1e3
+
+    # Steady-state sequence rates per server:
+    #   Prefill server outputs 1 / prefill_s sequences/sec.
+    #   Decode server finishes B / (decode_step_s * G) sequences/sec.
+    prefill_qps_per_srv = 1.0 / prefill_s
+    decode_qps_per_srv = B / (decode_step_s * G)
+    prefill_to_decode_ratio = decode_qps_per_srv / prefill_qps_per_srv
+
+    # Continuous-batching KV eviction per decode step (book p. 107).
+    seqs_evicted_per_step = B / float(G)
+    tokens_evicted_per_step = B * (T + G) / float(G)
+
+    # KV cache transferred from prefill to decode per sequence (bytes).
+    kv_transfer_gb_per_seq = T * cfg.kv_bytes_per_token(kv_bytes) / 1e9
+    kv_transfer_gb_per_s_per_decode_srv = kv_transfer_gb_per_seq * decode_qps_per_srv
+
+    return {
+        "prefill_s": prefill_s,
+        "prefill_linear_s": linear_flops / (Np * c_flops * prefill_mfu),
+        "prefill_with_attn_s": (linear_flops + causal_attn_flops) / (Np * c_flops * prefill_mfu),
+        "attn_overhead_pct": 100.0 * causal_attn_flops / linear_flops,
+        "decode_step_ms": dec["latency_ms"],
+        "decode_oom": dec["oom"],
+        "prefill_qps_per_srv": prefill_qps_per_srv,
+        "decode_qps_per_srv": decode_qps_per_srv,
+        "prefill_to_decode_ratio": prefill_to_decode_ratio,
+        "seqs_evicted_per_step": seqs_evicted_per_step,
+        "tokens_evicted_per_step": tokens_evicted_per_step,
+        "kv_transfer_gb_per_seq": kv_transfer_gb_per_seq,
+        "kv_transfer_gb_s_per_decode_srv": kv_transfer_gb_per_s_per_decode_srv,
+    }</pre>
+  <p>In real disaggregated clusters (such as DistServe or Splitwise), the hard engineering problem is not just matching average rates: KV cache transfer latency (2.68 GB per 8K bf16 sequence, or ~8.8 GB/s per decode server at 3.29 QPS) must be overlapped layer by layer over ICI or high-bandwidth RDMA/DCN so TTFT does not absorb a multi-hundred-millisecond copy stall, and bursty prompt lengths require elastic pool reallocation.</p>
+
+  <figure id="w-disagg-lab" class="widget wide">
+    <figcaption><b>Explore · Disaggregated Prefill-Decode Cluster Sizing &amp; HBM Budget Lab</b>Adjust TPU generation, precision, prefill/decode slice sizes, workload lengths, and target QPS to inspect HBM headroom, KV link bandwidth, and optimal server split.</figcaption>
+    <div class="ctrl">
+      <div class="btn-row">
+        <span class="lbl">Presets:</span>
+        <button type="button" data-w2-preset="book3to1">Book 8K/512 bf16 (3:1)</button>
+        <button type="button" data-w2-preset="int8">8K/512 int8 (W8A16)</button>
+        <button type="button" data-w2-preset="chat">Chat 2K/1K int8</button>
+        <button type="button" data-w2-preset="rag">RAG 32K/256 int8</button>
+      </div>
+      <div class="sel-grid">
+        <label>TPU <select id="w2-tpu"><option value="v5e" selected>TPU v5e (16 GB)</option><option value="v5p">TPU v5p (96 GB)</option><option value="v6e">TPU v6e (32 GB)</option></select></label>
+        <label>Precision <select id="w2-prec"><option value="bf16" selected>bf16 W + bf16 FLOPs</option><option value="w8a16">int8 W + bf16 FLOPs</option><option value="w4a16">int4 W + bf16 FLOPs</option></select></label>
+        <label>Prefill slice <select id="w2-pchips"><option value="4">2&times;2 (4)</option><option value="8">4&times;2 (8)</option><option value="16" selected>4&times;4 (16)</option><option value="32">4&times;8 (32)</option></select></label>
+        <label>Decode slice <select id="w2-dchips"><option value="4">2&times;2 (4)</option><option value="8">4&times;2 (8)</option><option value="16" selected>4&times;4 (16)</option><option value="32">4&times;8 (32)</option></select></label>
+      </div>
+      <div class="rng-row">
+        <label>Prompt <i>P</i> <input id="w2-prompt" type="range" min="0" max="5" step="1" value="3"><output id="w2-prompt-out">8K</output></label>
+        <label>Decode <i>G</i> <input id="w2-gen" type="range" min="0" max="5" step="1" value="2"><output id="w2-gen-out">512</output></label>
+        <label>Target QPS <input id="w2-qps" type="range" min="1" max="50" step="1" value="10"><output id="w2-qps-out">10 QPS</output></label>
+        <label>Prefill MFU <input id="w2-mfu" type="range" min="20" max="60" step="5" value="40"><output id="w2-mfu-out">40%</output></label>
+        <label>Act headroom <input id="w2-headroom" type="range" min="0" max="30" step="5" value="10"><output id="w2-headroom-out">10%</output></label>
+      </div>
+    </div>
+    <div class="scroll"><svg id="w2-svg" width="900" height="354" role="img" aria-label="Disaggregated cluster sizing and decode HBM budget diagram"></svg></div>
+    <div class="readout" id="w2-readout"><p>Loading cluster sizing...</p></div>
+  </figure>
+</section>
+
+<!-- ================================================================== 8.2 -->
+<section id="s82">
+  <h2><span class="sec">8.2 · book pp. 107–109 · PDF pp. 108–110</span>Visualizing the Latency-Throughput Tradeoff</h2>
+  <p>Sweeping batch size <i>B</i> on a fixed TPU v5e 4&times;4 (16-chip) slice with int8 weights, int8 KV caches, bf16 FLOPs, and 8-way model parallelism traces out the <b>Pareto frontier</b> of throughput per chip (inverse cost per token) against per-token latency. At <i>S</i> = 2,048 context, moving from <i>B</i> = 1 (5.47 ms, 11.4 tok/s/chip) to the compute-bound knee at <i>B</i> = 122 (8.62 ms, 884.5 tok/s/chip) buys a <b>77.4&times; throughput gain</b> (nearly two orders of magnitude cheaper per token) for only a <b>1.58&times; latency increase</b>. Beyond <i>B</i> = 122, both MLP FLOPs and KV loading scale linearly with <i>B</i>, flattening throughput into a horizontal ceiling near <b>0.885 tok/ms/chip</b> while latency climbs to 39.0 ms at the HBM cap <i>B</i> = 552.</p>
+
+  <p>Growing context length reshapes that frontier dramatically. At <i>S</i> = 8,192, HBM fills at <i>B</i> = 138 (20.47 ms, <b>421 tok/s/chip</b>); at <i>S</i> = 32,768, HBM caps batch size at just <i>B</i> = 34 (19.53 ms, <b>109 tok/s/chip</b>), cutting off the curve long before the MXU ever saturates.</p>
+
+  <figure id="s-pareto-frontier" class="wide"><figcaption><b>Scene 8</b>LLaMA 3-70B Pareto frontier on TPU v5e 4&times;4 across S = 2K, 8K, 32K (int8) and bf16 at 8K, marking HBM OOM cutoffs</figcaption></figure>
+
+  <h3>Latency breakdown: when does KV cache loading overtake MLP FLOPs?</h3>
+  <p>Decomposing total step time into its three ingredients explains why long-context throughput collapses. Weight loading <i>T</i><sub>param</sub> = <i>P</i> &middot; <i>b</i><sub>W</sub> / (<i>Y</i> &middot; <i>W</i><sub>HBM</sub>) is flat at <b>5.44 ms</b> across all batch sizes on 4&times;4 int8. Both MLP compute <i>T</i><sub>flops</sub> = 2<i>PB</i> / (<i>YC</i>) and KV cache loading <i>T</i><sub>kv</sub> = <i>BS</i> &middot; KV<sub>tok</sub> / (<i>YW</i><sub>HBM</sub>) scale linearly with <i>B</i>. Setting <i>T</i><sub>kv</sub> = <i>T</i><sub>flops</sub> cancels <i>B</i> and <i>Y</i> identically, giving a single universal crossover context length:</p>
+  <p class="eq"><span class="c-bad"><i>S</i><sub>crit</sub></span> = <span class="fr"><span>2 &middot; <i>P</i> &middot; <i>W</i><sub>HBM</sub></span><span>KV<sub>tok</sub> &middot; <i>C</i></span></span> = <span class="fr"><span>2 &middot; 70.55 &times; 10<sup>9</sup> &middot; 8.1 &times; 10<sup>11</sup></span><span>163,840 &middot; 1.97 &times; 10<sup>14</sup></span></span></p>
+  <p class="eq">= <b>3,541 tokens</b> &nbsp;(book 70B, 8.2 &times; 10<sup>11</sup>: <b>3,557 tokens</b>).</p>
+  <p>This exact number explains the headline observation on book p. 108 ("at all sequence lengths greater than 2048, we spend more time on KV cache loading than we do on FLOPs"): at <i>S</i> = 2,048, KV loading is 0.58&times; of FLOPs time, whereas at <i>S</i> = 4,096 (the very next stop on the book's power-of-two context slider) KV loading jumps to <b>1.16&times;</b> of FLOPs time, rising to 2.31&times; at 8K and 9.25&times; at 32K.</p>
+
+  <figure id="s-latency-breakdown" class="wide"><figcaption><b>Scene 9</b>Log-log latency component breakdown vs batch size animating across S = 2,048, the exact crossover S = 3,541, 8,192, and 32,768</figcaption></figure>
+
+  <figure id="w-pareto-explorer" class="widget wide">
+    <figcaption><b>Explore · LLaMA 3-70B Latency-Throughput Pareto Frontier &amp; Breakdown Explorer</b>Compare TPU generations, weight/compute precision, slice sizes (Y = 4 to 64), SLA targets, ICI AllReduce overhead, and GQA KV replication live.</figcaption>
+    <div class="ctrl">
+      <div class="btn-row">
+        <span class="lbl">Presets:</span>
+        <button type="button" data-w1-preset="book2k">Book 4&times;4 int8 @ 2K</button>
+        <button type="button" data-w1-preset="book8k">Book 4&times;4 int8 @ 8K</button>
+        <button type="button" data-w1-preset="oom32k">32K + KV Rep + ICI</button>
+        <button type="button" data-w1-preset="v6e">TPU v6e Trillium 8K</button>
+      </div>
+      <div class="btn-row">
+        <span class="lbl">Slices (toggle):</span>
+        <button type="button" data-w1-slice="4" aria-pressed="false">Y = 4 (2&times;2)</button>
+        <button type="button" data-w1-slice="8" aria-pressed="true" class="on">Y = 8 (4&times;2)</button>
+        <button type="button" data-w1-slice="16" aria-pressed="true" class="on">Y = 16 (4&times;4)</button>
+        <button type="button" data-w1-slice="32" aria-pressed="true" class="on">Y = 32 (4&times;8)</button>
+        <button type="button" data-w1-slice="64" aria-pressed="false">Y = 64 (8&times;8)</button>
+      </div>
+      <div class="sel-grid">
+        <label>TPU <select id="w1-tpu"><option value="v5e" selected>TPU v5e (16 GB, 810 GB/s)</option><option value="v5p">TPU v5p (96 GB, 2.8 TB/s)</option><option value="v6e">TPU v6e (32 GB, 1.6 TB/s)</option></select></label>
+        <label>Precision <select id="w1-prec"><option value="w8a16" selected>int8 W + bf16 FLOPs</option><option value="bf16">bf16 W + bf16 FLOPs</option><option value="w8a8">int8 W + int8 OPs</option><option value="w4a16">int4 W + bf16 FLOPs</option></select></label>
+      </div>
+      <div class="rng-row">
+        <label>Context <i>S</i> <input id="w1-seq" type="range" min="0" max="6" step="1" value="3"><output id="w1-seq-out">8K</output></label>
+        <label>Latency SLA <input id="w1-sla" type="range" min="5" max="60" step="1" value="20"><output id="w1-sla-out">20 ms</output></label>
+      </div>
+      <div class="chk-row">
+        <label><input id="w1-rep" type="checkbox"> Naive head TP (replicate KV when <i>Y</i> &gt; 8)</label>
+        <label><input id="w1-ici" type="checkbox"> Add 2-axis ICI AllReduce (2<i>L</i> collectives)</label>
+      </div>
+    </div>
+    <div class="scroll"><svg id="w1-svg" width="900" height="376" role="img" aria-label="LLaMA 3-70B Pareto frontier and SLA latency breakdown"></svg></div>
+    <div class="readout" id="w1-readout"><p>Loading Pareto frontier...</p></div>
+  </figure>
+
+  <div class="note book"><span class="tag">Slips in the p. 108 chart label and p. 109 Python listing</span><p>First, the Latency Breakdown plot on book p. 108 prints y-axis label <code>Time (s)</code> while its legend and plotted values (5.3 ms flat param load, 0.01 to 50) are in <b>milliseconds</b>. Second, the Python snippet printed on book p. 109 contains three bugs that prevent it from running verbatim: (1) line 10 computes <code>param_size = bytes_per_param * param_count</code> without defining either variable; (2) <code>def get_max_batch_size(max_num_chips: int = 16)</code> takes one argument but is called with three; and (3) most subtly, <code>get_max_batch_size</code> constructs <code>batch_sizes = np.arange(1, 1024, 4)</code> (stride 4) and returns index <code>max_idx = 34</code>, which the caller then slices into <code>np.arange(1, 512, 1)[:max_idx]</code> (stride 1), silently clipping <i>B</i><sub>max</sub> at 8K from <b>138 down to 34</b> (a 4.06&times; underestimate verified in <code>checks/ch08_checks.py</code>). Listing 8.3 below provides the corrected, boundary-guarded roofline engine.</p></div>
+
+  <h3>Implementation example: corrected serving roofline &amp; HBM cutoff engine</h3>
+  <p class="listing-cap">Listing 8.3 · <code>code/ch08_examples.py#serve_roofline</code></p>
+  <pre class="listing" data-lang="py" data-src="code/ch08_examples.py#serve_roofline">def decode_step_metrics(
+    cfg: LlamaConfig,
+    tpu_key: str = "v5e",
+    num_chips: int = 16,
+    batch_size: int = 32,
+    seq_len: int = 8192,
+    weight_bytes: float = 1.0,
+    kv_bytes: float = 1.0,
+    compute_dtype: str = "bf16",
+    replicate_kv_over_k: bool = False,
+    include_ici: bool = False,
+    use_nominal_params: bool = False,
+    hbm_bw_override: float | None = None,
+    headroom_frac: float = 0.0,
+) -&gt; dict[str, Any]:
+    """Roofline decode latency, HBM budget, and throughput for a LLaMA 3 model on a TPU slice.
+
+    Fixes the indexing and signature issues in Austin et al. (book p. 109) and explicitly
+    guards boundary cases (B &gt;= 1, Y &gt;= 1, T &gt;= 1, Y &gt; K KV replication, and HBM OOM).
+    """
+    hw = TPU_SPECS[tpu_key]
+    Y = max(1, int(num_chips))
+    B = max(1, int(batch_size))
+    S = max(1, int(seq_len))
+    w_hbm = float(hbm_bw_override) if hbm_bw_override is not None else float(hw["hbm_bw"])
+    c_flops = float(hw["int8_flops"] if compute_dtype == "int8" else hw["bf16_flops"])
+    p_count = float(cfg.nom_params if use_nominal_params else cfg.total_params)
+
+    # Exact KV bytes per token = 2 * L * K * H * kv_bytes (163,840 B for 70B int8).
+    kv_tok_bytes = cfg.kv_bytes_per_token(kv_bytes)
+    # If attention is purely head-sharded without batch sharding when Y &gt; K, KV heads replicate.
+    kv_rep = max(1.0, float(Y) / float(cfg.K)) if replicate_kv_over_k else 1.0
+
+    param_bytes_total = p_count * weight_bytes
+    kv_bytes_total = B * S * kv_tok_bytes * kv_rep
+    avail_hbm_total = Y * float(hw["hbm_bytes"]) * (1.0 - headroom_frac)
+    used_hbm_total = param_bytes_total + kv_bytes_total
+    oom = used_hbm_total &gt; avail_hbm_total
+
+    # Per-step times in seconds (Ch 7 eq. 4 / Ch 8 p. 103 &amp; p. 109).
+    param_comms_s = param_bytes_total / (Y * w_hbm)
+    kv_comms_s = kv_bytes_total / (Y * w_hbm)
+    flops_s = (2.0 * p_count * B) / (Y * c_flops)
+    mlp_s = max(flops_s, param_comms_s)
+    attn_s = kv_comms_s
+
+    # Optional ICI AllReduce model: 2 AllReduces per layer (attn + MLP), 2*B*D bf16 bytes each.
+    ici_s = 0.0
+    ici_bw_s = 0.0
+    ici_lat_s = 0.0
+    if Y &gt; 1:
+        rx, ry = factor_2d_slice(Y)
+        # An axis closes into a ring only at 16 chips on v5e/v6e, and only on slices of 4x4x4 or more on
+        # v5p. A ring axis feeds a chip at W_bidi; an open axis feeds its end chip over one link, W_bidi/2.
+        bw_in, hops_per_phase = 0.0, 0.0
+        for n in (rx, ry):
+            if n &gt; 1:
+                wraps = Y &gt;= 64 if tpu_key == "v5p" else n == 16
+                bw_in += float(hw["ici_bidi"]) * (1.0 if wraps else 0.5)
+                hops_per_phase += n / 2.0 if wraps else n - 1.0
+        # AllReduce = ReduceScatter + AllGather; the worst-placed chip receives (Y-1)/Y of V = 2BD bytes.
+        per_ar_bw = 2.0 * (Y - 1.0) / Y * (2.0 * B * cfg.D) / bw_in
+        per_ar_lat = 2.0 * hops_per_phase * float(hw["ici_hop_s"])
+        ici_bw_s = 2.0 * cfg.L * per_ar_bw
+        ici_lat_s = 2.0 * cfg.L * per_ar_lat
+        ici_s = max(ici_bw_s, ici_lat_s)
+
+    step_s = mlp_s + attn_s + (ici_s if include_ici else 0.0)
+    latency_ms = 1e3 * step_s
+    tok_per_s_total = B / step_s
+    tok_per_s_chip = tok_per_s_total / Y
+    tok_per_ms_chip = tok_per_s_chip / 1e3
+    b_crit = (c_flops / w_hbm) * (weight_bytes / 2.0)
+
+    return {
+        "tpu": tpu_key,
+        "Y": Y,
+        "B": B,
+        "S": S,
+        "kv_rep": kv_rep,
+        "param_gb": param_bytes_total / 1e9,
+        "kv_gb": kv_bytes_total / 1e9,
+        "used_hbm_gb_chip": used_hbm_total / Y / 1e9,
+        "avail_hbm_gb_chip": avail_hbm_total / Y / 1e9,
+        "oom": oom,
+        "param_ms": 1e3 * param_comms_s,
+        "kv_ms": 1e3 * kv_comms_s,
+        "flops_ms": 1e3 * flops_s,
+        "mlp_ms": 1e3 * mlp_s,
+        "ici_bw_ms": 1e3 * ici_bw_s,
+        "ici_lat_ms": 1e3 * ici_lat_s,
+        "ici_ms": 1e3 * ici_s,
+        "latency_ms": latency_ms,
+        "tok_per_s_total": tok_per_s_total,
+        "tok_per_s_chip": tok_per_s_chip,
+        "tok_per_ms_chip": tok_per_ms_chip,
+        "b_crit": b_crit,
+        "mlp_compute_bound": flops_s &gt;= param_comms_s,
+        "kv_dominates_flops": kv_comms_s &gt; flops_s,
+    }
+
+
+def max_fitting_batch(
+    cfg: LlamaConfig,
+    tpu_key: str = "v5e",
+    num_chips: int = 16,
+    seq_len: int = 8192,
+    weight_bytes: float = 1.0,
+    kv_bytes: float = 1.0,
+    replicate_kv_over_k: bool = False,
+    use_nominal_params: bool = False,
+    headroom_frac: float = 0.0,
+) -&gt; int:
+    """Exact maximum decode batch size B that fits in slice HBM (returns 0 if weights OOM)."""
+    hw = TPU_SPECS[tpu_key]
+    Y = max(1, int(num_chips))
+    S = max(1, int(seq_len))
+    p_count = float(cfg.nom_params if use_nominal_params else cfg.total_params)
+    avail = Y * float(hw["hbm_bytes"]) * (1.0 - headroom_frac)
+    rem = avail - p_count * weight_bytes
+    if rem &lt;= 0.0:
+        return 0
+    kv_rep = max(1.0, float(Y) / float(cfg.K)) if replicate_kv_over_k else 1.0
+    per_seq = S * cfg.kv_bytes_per_token(kv_bytes) * kv_rep
+    return int(math.floor(rem / per_seq))</pre>
+  <p>In real TPU serving stacks (such as JetStream or MaxText), roofline models serve as the fast upper bound before profiling: paged KV allocation fragmentation, dynamic batch padding, host-to-device token sampling, and imperfect overlap between ICI AllReduce and HBM loads all push achieved step times above the analytical lower bound. The book's own guess (p. 105) is that real throughput may be about half of what these tables give.</p>
+</section>
+
+<!-- ================================================================== SINCE -->
+<section id="since">
+  <h2><span class="sec">Beyond the book · reviewed December 2026</span>Since the book</h2>
+  <p>The PDF edition of Austin et al. is dated February 2025. Four serving developments that the chapter leaves out, some older than the book and some newer, bear directly on its memory-bandwidth and disaggregation tradeoffs:</p>
+  <ul>
+    <li><b>KV-cache compression architectures:</b> DeepSeek-V2 and DeepSeek-V3 (DeepSeek-AI, 2024; from memory, not checked) replace standard GQA with Multi-head Latent Attention (MLA), projecting keys and values into a shared low-rank latent vector and shrinking per-token KV storage far below LLaMA 3-70B's 160 KiB/tok, pushing the KV-overtakes-FLOPs crossover <i>S</i><sub>crit</sub> much higher.</li>
+    <li><b>Production disaggregated serving engines:</b> Systems including DistServe (Zhong et al., 2024; from memory, not checked), Mooncake (Qin et al., 2024; from memory, not checked), vLLM disaggregated prefill (Kwon et al., 2024–2025; from memory, not checked), and SGLang RadixAttention prefix caching (Zheng et al., 2024; from memory, not checked) cover the two halves of the problem: the first three run Section 8.1.2's prefill/decode pool split, and prefix caching cuts prefill compute on multi-turn and RAG traffic by reusing shared prompts.</li>
+    <li><b>FP8 and FP4 serving with native hardware math:</b> Newer accelerators including TPU v6e (Trillium, 32 GB HBM and 1.6 TB/s per chip, already in the Chapter 2 table), TPU7x (Ironwood: 192 GiB of HBM at 7,380 GB/s, 2,307 TFLOPs/s bf16 and 4,614 FP8 per chip; Google Cloud TPU7x page, read 2026-12-22), and NVIDIA Blackwell GB200 NVL72 (NVIDIA, 2024–2025; from memory, not checked) pair larger per-chip HBM and, on the last two, low-precision FP8 or FP4 math with wider high-bandwidth domains, raising both fitting batch size <i>B</i><sub>max</sub> and peak tokens/s/chip.</li>
+    <li><b>JAX <code>shard_map</code> promotion:</b> JAX 0.8.0 (October 2025) deprecated <code>jax.experimental.shard_map</code> in favour of the top-level <code>jax.shard_map</code> (JAX changelog), which Listing 8.1 uses on our local JAX 0.12.1.</li>
+  </ul>
+</section>
+
+<!-- ================================================================== RECAP -->
+<section id="recap">
+  <h2><span class="sec">Recap</span>What Chapter 8 establishes</h2>
+  <ul>
+    <li><b>TPU v5e cost-vs-capacity tension:</b> At February 2025 Cloud pricing, TPU v5e gives 1.79&times; the bf16 FLOPs/s per USD/hr of H100 and 1.50&times; that of v5p, but its 16 GB HBM forces multi-chip sharding and makes KV cache capacity the dominant bottleneck at long contexts (160 KiB/tok int8 &rarr; 5.37 GB per 32K sequence).</li>
+    <li><b>Weight quantization halves the compute-bound knee:</b> Assuming <i>B</i> &ll; <i>D, F</i> on TPU v5e (<i>W</i><sub>HBM</sub> = 810 GB/s, <i>C</i><sub>bf16</sub> = 197 TF/s), W8A16 drops <i>B</i><sub>crit</sub> from 243.2 to 121.6 tokens, while W8A8 restores <i>B</i><sub>crit</sub> = 243.2 at 2&times; peak throughput (394 TOPs/s).</li>
+    <li><b>Minimum slices waste per-chip throughput when KV-limited:</b> Under 8K context and 512 decode tokens, doubling the minimum fitting slice dilutes weights from 55.1% to 27.6% of HBM, jumping exact batch size from 42 to 138 and lifting QPS/chip by 1.63&times; (bf16), 1.57&times; (int8), and 1.21&times; (int4 W with bf16 FLOPs, which hits <i>B</i><sub>crit</sub> = 61).</li>
+    <li><b>Tensor parallelism has two distinct ceilings:</b> Under 2-axis ICI sharding, compute-bound TP stalls past <i>Y</i> &approx; 26 on TPU v5e with wrapped axes (22 using v5p's 2,550) and past about 14 on slices such as 4&times;4 and 4&times;8 that have no wraparound, though small-batch HBM-bound decode can scale to <i>Y</i> = <i>F</i> / (9<i>B</i>) for lower latency; meanwhile, GQA with <i>K</i> = 8 KV heads requires batch-sharded attention whenever <i>Y</i> &gt; 8 to avoid <i>Y</i> / <i>K</i> KV duplication.</li>
+    <li><b>KV loading dominates long-context decode, while prefill dominates cluster chips:</b> For LLaMA 3-70B int8 KV + bf16 FLOPs on TPU v5e, KV bandwidth overtakes MLP FLOPs at every context past <i>S</i><sub>crit</sub> = 3,541 tokens; in disaggregated 8K/512 bf16 serving at 40% prefill MFU and <i>B</i> = 32, matching supply to drain requires roughly 3 prefill servers per decode server.</li>
+  </ul>
+</section>
+
+<!-- ================================================================== EXERCISES -->
+<section id="exercises">
+  <h2><span class="sec">8.3 · book p. 110 · PDF p. 111</span>Worked Problems (Exercises 8.1 to 8.3)</h2>
+  <p>Chapter 12 (Solutions) ends at Exercise 7.7 and prints no solutions for Exercises 8.1 to 8.3. Each problem below is worked independently from first principles and cross-checked in <code>checks/ch08_checks.py</code>. Attempt each calculation using the rooflines in <a href="#s-quant-roofline">Scene 3</a>, <a href="#s-tp-ici-kv-rep">Scene 5</a>, and the <a href="#w-pareto-explorer">Pareto Explorer</a> before opening the fold.</p>
+
+  <!-- Exercise 8.1 -->
+  <article class="ex" id="ex-8-1">
+    <h3><span class="num">Exercise 8.1</span><span>LLaMA 3-405B forward FLOPs and TPU v5e lower bounds</span><span class="where">book p. 110 · PDF p. 111</span></h3>
+    <p class="q">How many FLOPs does a single forward pass for LLaMA 3-405B use per token? Assuming the run is FLOPs-bound, what is a lower bound on a single forward pass across <i>N</i> TPU v5e chips? What if the run is communication-bound (HBM bandwidth-bound)? Ignore the fact that the model does not fit on a single chip. (Use the rooflines in <a href="#s-decode-step-anatomy">Scene 2</a> and <a href="#s-quant-roofline">Scene 3</a> as your template.)</p>
+    <details class="answer">
+      <summary>Show the worked answer</summary>
+      <div>
+        <p><b>1. Exact parameters and forward-pass FLOPs per token.</b> From LLaMA 3.1-405B's architecture (<i>L</i> = 126, <i>D</i> = 16,384, <i>F</i> = 53,248 SwiGLU, <i>N</i> = 128 query heads, <i>K</i> = 8 KV heads, <i>H</i> = 128, <i>V</i> = 128,256 untied), the exact parameter count is <i>P</i><sub>dense</sub> = 405,849,243,648 dense matmul weights plus 4,145,152 RMSNorm weights = <b>405,853,388,800</b> (405.85B; nominal 405B). Because a dense matrix-vector or matrix-matrix forward pass performs 2 FLOPs per parameter per token (one multiply and one accumulate), the linear forward-pass cost per token is:</p>
+        <p class="eq">FLOPs<sub>fwd / tok</sub> = 2 &middot; <i>P</i><sub>dense</sub> = <b>8.117 &times; 10<sup>11</sup> FLOPs/token</b></p>
+        <p class="eq">(nominal 405B: <b>8.10 &times; 10<sup>11</sup> FLOPs/token</b>).</p>
+        <p>Self-attention dot products <i>QK</i><sup>T</sup> and <i>PV</i> add 4<i>LSD</i> FLOPs per decode token (or 2<i>LTD</i> per causal prefill token): at <i>S</i> = 8,192 decode context, 4 &times; 126 &times; 8,192 &times; 16,384 = 6.76 &times; 10<sup>10</sup> FLOPs/token (+8.3%), so linear projections account for over 92% of forward FLOPs at typical contexts.</p>
+
+        <p><b>2. FLOPs-bound lower bound on <i>N</i> TPU v5e chips.</b> Each TPU v5e delivers <i>C</i><sub>bf16</sub> = 1.97 &times; 10<sup>14</sup> FLOPs/s in bfloat16 (or <i>C</i><sub>int8</sub> = 3.94 &times; 10<sup>14</sup> OPs/s in int8). Assuming ideal 100% MXU utilization and zero communication overhead across <i>N</i> chips for a batch of <i>B</i> tokens (setting <i>B</i> = 1 for a single-token pass):</p>
+        <p class="eq"><i>T</i><sub>math, bf16</sub>(<i>B, N</i>) = <span class="fr"><span>2 <i>P</i> <i>B</i></span><span><i>N</i> &middot; <i>C</i><sub>bf16</sub></span></span> = <span class="fr"><span>8.117 &times; 10<sup>11</sup> <i>B</i></span><span><i>N</i> &middot; 1.97 &times; 10<sup>14</sup></span></span></p>
+        <p class="eq">= <b><span class="fr"><span>4.120 <i>B</i></span><span><i>N</i></span></span> ms</b> &nbsp;(nominal 405B: <b>4.112 <i>B</i> / <i>N</i> ms</b>).</p>
+        <p>For a single token (<i>B</i> = 1), the bf16 compute lower bound is <b>4.12 / <i>N</i> ms</b> (or <b>2.06 / <i>N</i> ms</b> using int8 compute). Note that reaching the FLOPs-bound regime in practice requires batch size <i>B</i> &ge; <i>B</i><sub>crit</sub> (243.2 in bf16/bf16, or 121.6 in W8A16), at which point a full compute-bound bf16 step takes at least 4.12 &times; 243.2 / <i>N</i> = <b>1,002 / <i>N</i> ms</b>.</p>
+
+        <p><b>3. Communication-bound (HBM bandwidth-bound) lower bound on <i>N</i> TPU v5e chips.</b> Every forward step must stream all model weights from HBM into the MXU across aggregate bandwidth <i>N</i> &middot; <i>W</i><sub>HBM</sub> = <i>N</i> &times; 8.1 &times; 10<sup>11</sup> B/s. Neglecting KV cache loading gives the weight-load floor:</p>
+        <p class="eq"><i>T</i><sub>HBM, bf16</sub>(<i>N</i>) = <span class="fr"><span>2 <i>P</i></span><span><i>N</i> &middot; <i>W</i><sub>HBM</sub></span></span> = <span class="fr"><span>8.117 &times; 10<sup>11</sup></span><span><i>N</i> &middot; 8.1 &times; 10<sup>11</sup></span></span></p>
+        <p class="eq">= <b><span class="fr"><span>1,002.1</span><span><i>N</i></span></span> ms</b> &nbsp;(nominal 405B: exact <b><span class="fr"><span>1,000</span><span><i>N</i></span></span> ms = <span class="fr"><span>1.00 s</span><span><i>N</i></span></span></b>).</p>
+        <p>With int8 weights (1 byte/param, 405.85 GB), the weight-load floor halves to <b>501.1 / <i>N</i> ms</b> (nominal: exact <b>500 / <i>N</i> ms</b>). Notice why the nominal bf16 answer is exactly 1.000 s / <i>N</i>: 2 &times; 405 GB = 810 GB, which matches TPU v5e's 810 GB/s HBM bandwidth numerically. Including KV cache reads at batch <i>B</i> and context <i>S</i> adds (<i>B</i> &middot; <i>S</i> &middot; KV<sub>tok</sub>) / (<i>N</i> &middot; 8.1 &times; 10<sup>11</sup>), where KV<sub>tok</sub> = 2 &times; 126 &times; 8 &times; 128 = <b>258,048 B/tok</b> (252 KiB/tok) in int8 or 516,096 B/tok in bf16. Once <i>N</i> exceeds the 2-axis ICI limit (2<i>F</i> / 2,189 = 48.7 with both axes wrapped, about half that on slices without wraparound), inter-chip AllReduce latency and bandwidth add a further floor explored in Exercise 8.3.</p>
+      </div>
+    </details>
+  </article>
+
+  <!-- Exercise 8.2 -->
+  <article class="ex" id="ex-8-2">
+    <h3><span class="num">Exercise 8.2</span><span>LLaMA 3-8B memory budget and minimum slice at BS 240</span><span class="where">book p. 110 · PDF p. 111</span></h3>
+    <p class="q">Assume we serve LLaMA 3-8B with batch size <i>B</i> = 240 using int8 weights and int8 KV caches. Roughly how many bytes are consumed by (a) model parameters, (b) KV caches, and (c) peak working activations? What is the smallest TPU v5e topology we can run this on? (Compare with the HBM accounting in <a href="#s-cost-kv-scale">Scene 1</a> and <a href="#s-min-vs-double-slice">Scene 4</a>.)</p>
+    <details class="answer">
+      <summary>Show the worked answer</summary>
+      <div>
+        <p><b>Architecture check.</b> LLaMA 3-8B has <i>L</i> = 32 layers, <i>D</i> = 4,096, <i>F</i> = 14,336 SwiGLU, <i>N</i> = 32 query heads, <i>K</i> = 8 KV heads, <i>H</i> = 128, and <i>V</i> = 128,256 untied embeddings, giving 32(3<i>DF</i> + 2<i>DNH</i> + 2<i>DKH</i>) + 2<i>VD</i> + 65<i>D</i> = <b>8,030,261,248</b> exact parameters (8.03B).</p>
+
+        <p><b>(a) Model parameters (int8, 1 byte/param):</b> 8,030,261,248 &times; 1 B = <b>8.030 GB</b> (nominal 8.0 GB). Even on a single TPU v5e chip, weights consume only half of its 16 GB HBM.</p>
+
+        <p><b>(b) KV caches (int8, 1 byte/elem, <i>B</i> = 240):</b> Per token, LLaMA 3-8B stores 2 &middot; <i>L</i> &middot; <i>K</i> &middot; <i>H</i> &middot; 1 B = 2 &times; 32 &times; 8 &times; 128 = <b>65,536 bytes</b> (exact <b>64 KiB/token</b>). Because Exercise 8.2 does not state the context length <i>S</i>, we write the exact general formula <b>KV(<i>S</i>) = 240 &times; 65,536 &times; <i>S</i> = 15.729 MB &times; <i>S</i></b> and evaluate across Chapter 8's standard context lengths, with <i>S</i> = 8,192 as the Chapter 8 default:</p>
+        <ul>
+          <li>At <i>S</i> = 2,048: <b>32.21 GB</b> (30.0 GiB)</li>
+          <li>At <i>S</i> = 4,096: <b>64.42 GB</b> (60.0 GiB)</li>
+          <li>At <i>S</i> = 8,192 (Ch 8 default): <b>128.85 GB</b> (120.0 GiB, <b>16.0&times;</b> larger than all model weights)</li>
+          <li>At <i>S</i> = 32,768: <b>515.40 GB</b> (480.0 GiB)</li>
+        </ul>
+
+        <p><b>(c) Peak working activations (decode step, bf16 = 2 bytes/elem, 1 layer live at a time):</b> Unlike training, inference discards each layer's intermediates immediately, so only one block's working buffers plus the output logit tensor are live at once at <i>B</i> = 240, <i>T</i> = 1:</p>
+        <ul>
+          <li>Residual stream and Q/O projections ([<i>B, D</i>] bf16): 240 &times; 4,096 &times; 2 B = <b>1.97 MB</b> (~7.9 MB for four concurrent buffers).</li>
+          <li>SwiGLU MLP gate + up intermediates (2 &times; [<i>B, F</i>] bf16): 2 &times; 240 &times; 14,336 &times; 2 B = <b>13.76 MB</b>.</li>
+          <li>Final vocabulary logits ([<i>B, V</i>]): 240 &times; 128,256 &times; 2 B = <b>61.56 MB</b> in bf16 (or <b>123.13 MB</b> if cast to fp32 for sampling).</li>
+          <li>Attention score matrix ([<i>B, N, S</i>] at <i>S</i> = 8,192): with FlashDecoding tiled in on-chip VMEM, HBM usage is negligible; even if naively materialized in bf16 it is 240 &times; 32 &times; 8,192 &times; 2 B = <b>125.83 MB</b>.</li>
+        </ul>
+        <p>Summing these gives peak working activations of only <b>0.14 GB</b> with FlashDecoding (or <b>0.27 GB</b> with materialized attention scores), under 0.2% of total HBM at 8K context.</p>
+
+        <p><b>Smallest TPU v5e topology (16 GB/chip):</b></p>
+        <div class="tablewrap">
+          <table class="data">
+            <thead><tr><th>Context <i>S</i></th><th>Weights (int8)</th><th>KV Cache (<i>B</i>=240)</th><th>Peak Activations</th><th>Total HBM</th><th>Raw Chips</th><th>Smallest v5e Slice</th></tr></thead>
+            <tbody>
+              <tr><td>2,048</td><td>8.03 GB</td><td>32.21 GB</td><td>0.14 GB</td><td>40.39 GB</td><td>2.52</td><td>2&times;2 (4 chips, 64 GB)</td></tr>
+              <tr><td>4,096</td><td>8.03 GB</td><td>64.42 GB</td><td>0.14 GB</td><td>72.60 GB</td><td>4.54</td><td>4&times;2 (8 chips, 128 GB)</td></tr>
+              <tr><td><b>8,192 (default)</b></td><td><b>8.03 GB</b></td><td><b>128.85 GB</b></td><td><b>0.14 GB</b></td><td><b>137.02 GB</b></td><td><b>8.56</b></td><td><b>4&times;4 (16 chips, 256 GB)</b></td></tr>
+              <tr><td>16,384</td><td>8.03 GB</td><td>257.70 GB</td><td>0.14 GB</td><td>265.87 GB</td><td>16.62</td><td>4&times;8 (32 chips, 512 GB)</td></tr>
+              <tr><td>32,768</td><td>8.03 GB</td><td>515.40 GB</td><td>0.14 GB</td><td>523.57 GB</td><td>32.72</td><td>8&times;8 (64 chips, 1 TB)</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>At the Chapter 8 default of <b><i>S</i> = 8,192</b>, total HBM is <b>137.0 GB</b> (8.56 chips), so the smallest valid TPU v5e slice is <b>4&times;4 (16 chips)</b>. Importantly, do <i>not</i> shard 8B across 16-way TP (which would replicate the <i>K</i> = 8 KV heads 2&times;). Instead, run <b>2-way Data Parallelism &times; 8-way Tensor Parallelism</b> (or 4&times;4 DP/TP if latency permits): under DP = 2, TP = 8, each 8-chip replica serves <i>B</i> / 2 = <b>120 sequences</b>, hitting the exact W8A16 compute-bound knee (<i>B</i><sub>crit</sub> = 121.6) with zero KV replication and 9.06 GB/chip HBM utilization.</p>
+      </div>
+    </details>
+  </article>
+
+  <!-- Exercise 8.3 -->
+  <article class="ex" id="ex-8-3">
+    <h3><span class="num">Exercise 8.3</span><span>Serving LLaMA 3-405B on TPU v5e under a 15 ms/token SLA</span><span class="where">book p. 110 · PDF p. 111</span></h3>
+    <p class="q">How would you serve LLaMA 3-405B on TPU v5e assuming int8 weights and bfloat16 FLOPs? Given a firm latency limit of <b>15 ms/token</b>, what is the highest-throughput configuration we can achieve? What is the theoretical minimum step time? (Compare with the multi-slice tradeoff in <a href="#s-pareto-frontier">Scene 8</a> and the <a href="#w-pareto-explorer">Pareto Explorer</a>.)</p>
+    <details class="answer">
+      <summary>Show the worked answer</summary>
+      <div>
+        <p><b>1. Why 32 chips fail the 15 ms SLA even at batch size 1.</b> LLaMA 3.1-405B holds <b>405.85 GB</b> of int8 weights (nominal 405 GB) and <b>258,048 B/tok</b> (252 KiB/tok) of int8 KV cache across <i>L</i> = 126 layers and <i>K</i> = 8 KV heads. Fitting weights alone in 16 GB/chip HBM requires at least 405.85 / 16 = 25.4 &rarr; a <b>4&times;8 (32-chip)</b> slice. However, streaming 405.85 GB of weights from HBM on 32 TPU v5e chips already takes 405.85 &times; 10<sup>9</sup> / (32 &times; 8.1 &times; 10<sup>11</sup>) = <b>15.66 ms/token</b> (nominal: 15.625 ms) at <i>B</i> = 1 with zero KV cache and zero ICI overhead. Therefore, <b>32 chips cannot meet a 15 ms SLA</b>; we must use at least an <b>8&times;8 (64-chip)</b> slice.</p>
+
+        <p><b>2. Sharding strategy and architectural constraints on 64+ chips.</b> Three systems constraints govern how we map 405B onto 64, 128, or 256 TPU v5e chips:</p>
+        <ul>
+          <li><b>Tensor Parallelism (not Pipeline Parallelism) cuts decode latency:</b> Pipeline parallelism splits layers across stages, which execute sequentially for each token and leave single-step latency unchanged. Only Tensor Parallelism cuts weight-load latency as 501.1 / <i>Y</i> ms.</li>
+          <li><b>Batch-sharded attention prevents 8&times; KV duplication:</b> Because LLaMA 3-405B still has only <i>K</i> = 8 KV heads, naive 64-way head TP would replicate every KV head 8&times;. We shard MLP and Q/O weights 64-way while sharding attention as <b>8-way head TP &times; 8-way batch sharding</b> (zero KV duplication).</li>
+          <li><b>2-axis ICI ceiling:</b> With <i>F</i> = 53,248, TPU v5e's compute-bound 2-axis TP limit is <i>Y</i><sub>max</sub> = 2 &middot; 53,248 / 2,188.9 = <b>48.7</b> (41.8 under v5p's 2,550), and that needs both axes wrapped. v5e closes an axis into a ring only at 16 chips, so 8&times;8 has none, 8&times;16 has one and 16&times;16 has two. Every slice here is past its compute-bound limit, and each pays for 2<i>L</i> = 252 AllReduces per decode step.</li>
+        </ul>
+
+        <p><b>3. Highest-throughput configuration meeting &le; 15 ms/token.</b> We sweep all valid TPU v5e slices (<i>Y</i> = 32, 64, 128, 256) at <i>S</i> = 8,192 (Ch 8 default) and <i>S</i> = 2,048 under both the Ch 8 HBM+FLOPs roofline (<code>include_ici = False</code>) and an additive ICI model. An AllReduce is two phases of <i>V</i> = 2<i>BD</i> bytes. A wrapped axis feeds each chip at 90 GB/s, an open axis feeds its end chip over a single 45 GB/s link, and each phase takes the larger of (<i>Y</i> &minus; 1)/<i>Y</i> &middot; <i>V</i> over that bandwidth and 1 &mu;s per hop to the farthest chip:</p>
+
+        <div class="tablewrap">
+          <table class="data">
+            <thead><tr><th>Slice (<i>Y</i>)</th><th><i>B</i>=1 Param ms</th><th><i>B</i>=1 w/ ICI ms</th><th>Max <i>B</i> (HBM-only, 8K)</th><th>Tput (HBM-only)</th><th>Max <i>B</i> (w/ ICI, 8K)</th><th>Tput (w/ ICI)</th><th>HBM / chip (HBM-only)</th></tr></thead>
+            <tbody>
+              <tr><td>4&times;8 (32)</td><td>15.66 ms</td><td>20.78 ms</td><td>Infeasible (&gt; 15 ms)</td><td>0</td><td>Infeasible</td><td>0</td><td>12.7 GB</td></tr>
+              <tr><td>8&times;8 (64)</td><td>7.83 ms</td><td>14.93 ms</td><td><i>B</i> = 142 (14.93 ms)</td><td>148.6 tok/s/chip</td><td><i>B</i> = 2 (14.97 ms)</td><td>2.1 tok/s/chip</td><td>11.0 / 16 GB</td></tr>
+              <tr><td><b>8&times;16 (128)</b></td><td><b>3.91 ms</b></td><td><b>11.49 ms</b></td><td><b><i>B</i> = 285 (14.99 ms)</b></td><td><b>148.6 tok/s/chip</b></td><td><b><i>B</i> = 78 (14.97 ms)</b></td><td><b>40.7 tok/s/chip</b></td><td><b>7.9 / 16 GB</b></td></tr>
+              <tr><td>16&times;16 (256)</td><td>1.96 ms</td><td>10.03 ms</td><td><i>B</i> = 570 (14.99 ms)</td><td>148.6 tok/s/chip</td><td><i>B</i> = 127 (14.95 ms)</td><td>33.2 tok/s/chip</td><td>6.3 / 16 GB</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <p>Under the HBM+FLOPs roofline alone, <i>Y</i> = 64, 128, and 256 tie at <b>148.6 tok/s/chip</b> at <i>S</i> = 8,192 (or <b>209.5 tok/s/chip</b> at <i>S</i> = 2,048 with <i>B</i> = 201 on 64 chips) because batch scales proportionally with <i>Y</i> at fixed 15 ms latency. Once ICI is counted, <b>8&times;16 (128 TPU v5e chips) is the throughput winner</b>: it reaches <b><i>B</i> = 78</b> (<b>40.7 tok/s/chip</b>) at 8K, or <i>B</i> = 87 (<b>45.6 tok/s/chip</b>) at 2K. An 8&times;8 slice barely makes the deadline at all: with no wraparound its farthest chip is 7 + 7 = 14 hops away, so 252 two-phase AllReduces take at least 7.06 ms, which with 7.83 ms of weight loading leaves room for only <i>B</i> = 2 (<i>B</i> = 11 at 2K). On 256 chips the ICI term grows further and throughput drops to 33.2 tok/s/chip. The model is additive, so overlapping ICI with HBM loads would help all three. All HBM budgets fit with 31%+ headroom for activations (11.0 GB/chip at <i>B</i> = 142).</p>
+
+        <p><b>4. Theoretical minimum step time.</b> On a single TPU v5e pod (maximum 16&times;16 = 256 chips), two hard physical floors bound minimum <i>B</i> = 1 latency:</p>
+        <ul>
+          <li><b>HBM weight-load floor (ignoring ICI):</b> <i>T</i><sub>HBM</sub>(<i>N</i>) = 501.1 / <i>N</i> ms, falling monotonically to <b>1.96 ms/token</b> on a full 256-chip pod (3.91 ms on 128 chips, 7.83 ms on 64 chips).</li>
+          <li><b>ICI hop-latency floor (252 AllReduces across 126 layers):</b> Each 2-phase AllReduce (ReduceScatter + AllGather) crosses the slice once per phase at ~1 &mu;s/hop. A wrapped axis of 16 is 8 hops across and an open axis of 8 is 7, so 252 &times; 2 phases take <b>7.06 ms</b> on 8&times;8 (14 hops), <b>7.56 ms</b> on 8&times;16 (15 hops), and <b>8.06 ms</b> on 16&times;16 (16 hops). HBM time falls faster than this rises, so the additive sum keeps shrinking up to the full pod: 14.9, 11.5 and <b>10.0 ms/token on 16&times;16</b>. That is the minimum in this model. Perfect overlap of ICI with HBM would lower it to the larger term, about 8.1 ms on the same pod and about 7.6 ms on 8&times;16.</li>
+        </ul>
+      </div>
+    </details>
+  </article>
+</section>
+
+<footer class="foot">
+  <p>Chapter 8 companion to Austin et al., <em>How to Scale Your Model: A Systems View of LLMs on TPUs</em> (Google DeepMind, 2025). Every number verified by <code>checks/ch08_checks.py</code> (<code>data/ch08-checks-2026-12-20.txt</code>) and <code>code/ch08_examples.py</code> (<code>data/ch08-examples-2026-12-20.txt</code>) on Apple M3 Max (8 virtual XLA CPU devices; no physical Cloud TPU hardware).</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch08-data.js"></script>
+<script src="assets/ch08.js"></script>
+<script src="assets/ch08-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

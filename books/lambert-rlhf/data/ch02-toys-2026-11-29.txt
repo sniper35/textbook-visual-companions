@@ -1,0 +1,44 @@
+# ch02 toys  numpy 2.0.0  full run
+## A. Best-of-n against a reward model that likes length (exact and Monte Carlo)
+E[g | s] = 3s/4 - s^2/8 - 1/4, from q = s/2 + u, l = s/2 - u with u ~ N(0, 1/2) independent of s.
+n=    1  KL= 0.000 (integrated  0.000)  proxy  0.000 (MC -0.026)  true -0.500 (MC -0.512 +- 0.015)  control -0.500 (MC -0.512)
+n=    2  KL= 0.193 (integrated  0.193)  proxy  0.798 (MC  0.812)  true  0.098 (MC  0.106 +- 0.012)  control -0.101 (MC -0.092)
+n=    4  KL= 0.636 (integrated  0.636)  proxy  1.456 (MC  1.464)  true  0.454 (MC  0.457 +- 0.012)  control  0.228 (MC  0.233)
+n=    8  KL= 1.204 (integrated  1.204)  proxy  2.013 (MC  2.016)  true  0.660 (MC  0.688 +- 0.013)  control  0.507 (MC  0.513)
+n=   16  KL= 1.835 (integrated  1.835)  proxy  2.497 (MC  2.479)  true  0.770 (MC  0.750 +- 0.015)  control  0.749 (MC  0.751)
+n=   32  KL= 2.497 (integrated  2.497)  proxy  2.927 (MC  2.928)  true  0.814 (MC  0.802 +- 0.016)  control  0.963 (MC  0.957)
+n=   64  KL= 3.175 (integrated  3.175)  proxy  3.315 (MC  3.314)  true  0.812 (MC  0.823 +- 0.018)  control  1.157 (MC  1.153)
+n=  128  KL= 3.860 (integrated  3.860)  proxy  3.669 (MC  3.670)  true  0.775 (MC  0.742 +- 0.019)  control  1.335 (MC  1.324)
+n=  256  KL= 4.549 (integrated  4.549)  proxy  3.998 (MC  3.997)  true  0.712 (MC  0.706 +- 0.020)  control  1.499 (MC  1.505)
+n=  512  KL= 5.240 (integrated  5.240)  proxy  4.305 (MC  4.305)  true  0.628 (MC  0.640 +- 0.021)  control  1.652 (MC  1.648)
+n= 1024  KL= 5.932 (integrated  5.932)  proxy  4.594 (MC  4.598)  true  0.527 (MC  0.499 +- 0.023)  control  1.797 (MC  1.794)
+n= 2048  KL= 6.625 (integrated  6.625)  proxy  4.867 (MC  4.867)  true  0.411 (MC  0.445 +- 0.024)  control  1.934 (MC  1.927)
+n= 4096  KL= 7.318 (integrated  7.318)  proxy  5.128 (MC  5.132)  true  0.283 (MC  0.289 +- 0.025)  control  2.064 (MC  2.069)
+n= 8192  KL= 8.011 (integrated  8.011)  proxy  5.377 (MC  5.368)  true  0.145 (MC  0.107 +- 0.026)  control  2.189 (MC  2.188)
+KL formula against integration: largest |difference| 1.9e-11
+Monte Carlo against exact: largest |difference| / s.e. = 2.18 over 14 values of n
+true reward peaks at n = 43 (exact, integer n), value 0.818; KL there 2.78 nats
+fit gain(d) = d (alpha - beta d): alpha 1.589, beta 0.480, peak d* = 1.66 (KL 2.74), rms residual 0.005 on gains from 0 to 1.31
+
+## B. Scores or comparisons: held-out pairwise accuracy of the learned reward
+d = 6 features, clips of T = 10 steps, rater noise sd 0.5, 20 raters, 400 seeds; accuracy = 1 - angle(w, w*)/pi
+angle formula 0.9566 against 200,000 sampled pairs 0.9566
+tau=0.0  N=32: score 0.930 compare 0.870 (diff -0.060 +- 0.003)  N=128: score 0.969 compare 0.945 (diff -0.024 +- 0.001)  N=512: score 0.985 compare 0.972 (diff -0.013 +- 0.001)
+tau=0.5  N=32: score 0.904 compare 0.870 (diff -0.033 +- 0.003)  N=128: score 0.956 compare 0.945 (diff -0.012 +- 0.001)  N=512: score 0.979 compare 0.972 (diff -0.007 +- 0.001)
+tau=1.0  N=32: score 0.856 compare 0.870 (diff +0.014 +- 0.004)  N=128: score 0.933 compare 0.945 (diff +0.012 +- 0.001)  N=512: score 0.968 compare 0.972 (diff +0.005 +- 0.001)
+tau=1.5  N=32: score 0.809 compare 0.870 (diff +0.061 +- 0.005)  N=128: score 0.907 compare 0.945 (diff +0.037 +- 0.002)  N=512: score 0.954 compare 0.972 (diff +0.018 +- 0.001)
+tau=2.0  N=32: score 0.769 compare 0.870 (diff +0.101 +- 0.005)  N=128: score 0.882 compare 0.945 (diff +0.062 +- 0.002)  N=512: score 0.941 compare 0.972 (diff +0.031 +- 0.001)
+tau=3.0  N=32: score 0.708 compare 0.870 (diff +0.162 +- 0.006)  N=128: score 0.835 compare 0.945 (diff +0.110 +- 0.003)  N=512: score 0.914 compare 0.972 (diff +0.058 +- 0.002)
+
+## C. KL-regularised optimum pi* = pi_ref exp(r / beta) / Z against mirror ascent
+true reward                      beta= 0.1  E[true r]= 1.385  KL=2.116  pi*(y8)=0.000  |closed form - mirror ascent| 2.1e-17  best of 20,000 perturbations is 6.2e-05 lower
+true reward                      beta= 0.3  E[true r]= 1.153  KL=0.894  pi*(y8)=0.000  |closed form - mirror ascent| 4.4e-16  best of 20,000 perturbations is 7.3e-07 lower
+true reward                      beta= 1.0  E[true r]= 0.774  KL=0.133  pi*(y8)=0.002  |closed form - mirror ascent| 8.3e-17  best of 20,000 perturbations is 9.7e-08 lower
+true reward                      beta= 3.0  E[true r]= 0.597  KL=0.017  pi*(y8)=0.006  |closed form - mirror ascent| 5.6e-17  best of 20,000 perturbations is 1.1e-07 lower
+reward model with a blind spot   beta= 0.1  E[true r]=-1.000  KL=4.605  pi*(y8)=1.000  |closed form - mirror ascent| 1.9e-21  best of 20,000 perturbations is 2.7e-04 lower
+reward model with a blind spot   beta= 0.3  E[true r]=-0.829  KL=4.032  pi*(y8)=0.920  |closed form - mirror ascent| 4.2e-17  best of 20,000 perturbations is 1.3e-06 lower
+reward model with a blind spot   beta= 1.0  E[true r]= 0.607  KL=0.251  pi*(y8)=0.096  |closed form - mirror ascent| 5.6e-17  best of 20,000 perturbations is 4.5e-08 lower
+reward model with a blind spot   beta= 3.0  E[true r]= 0.571  KL=0.022  pi*(y8)=0.022  |closed form - mirror ascent| 1.7e-16  best of 20,000 perturbations is 8.9e-08 lower
+largest difference between the two routes: 4.4e-16
+
+wrote data/ch02-results.json (12192 bytes)  total 7s

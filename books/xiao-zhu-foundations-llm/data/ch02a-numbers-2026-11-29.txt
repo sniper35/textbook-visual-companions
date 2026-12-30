@@ -1,0 +1,101 @@
+# checks/ch02a_numbers.py   numpy 2.0.0   2026-11-29
+1. Table 2.2 recomputed. Weights of every matrix and embedding; norms and biases left out (< 0.1%).
+model                     nominal  book Q/KV config Q/KV  params, config  params, book KV  source
+GPT-1                      0.117B      12/12    12/12              0.12B            0.12B  huggingface.co/openai-community/openai-gpt
+GPT-2                        1.5B      25/25    25/25              1.56B            1.56B  huggingface.co/openai-community/gpt2-xl
+GPT-3                        175B      96/96    96/96            174.59B          174.59B  Brown et al. 2020, Table 2.1
+LLaMA2-7B                      7B      32/32    32/32              6.74B            6.74B  huggingface.co/NousResearch/Llama-2-7b-hf
+LLaMA2-13B                    13B      40/40    40/40             13.02B           13.02B  huggingface.co/NousResearch/Llama-2-13b-hf
+LLaMA2-70B                    70B      64/64    64/8              68.98B           78.37B  huggingface.co/NousResearch/Llama-2-70b-hf   <- KV heads differ
+LLaMA3.1-8B                    8B       32/8    32/8               8.03B            8.03B  huggingface.co/NousResearch/Meta-Llama-3.1-8B
+LLaMA3.1-70B                  70B       64/8    64/8              70.55B           70.55B  huggingface.co/unsloth/Meta-Llama-3.1-70B
+LLaMA3.1-405B                405B      128/8   128/8             405.85B          405.85B  huggingface.co/unsloth/Meta-Llama-3.1-405B-Instruct-bnb-4bit
+Gemma2-2B                      2B        8/4     8/4               2.61B            2.61B  huggingface.co/unsloth/gemma-2-2b
+Gemma2-9B                      9B       16/8    16/8               9.24B            9.24B  huggingface.co/unsloth/gemma-2-9b
+Gemma2-27B (book: 37B)        27B      32/16    32/16             27.23B           27.23B  huggingface.co/unsloth/gemma-2-27b
+Qwen2.5-0.5B                 0.5B       14/2    14/2               0.49B            0.49B  huggingface.co/Qwen/Qwen2.5-0.5B
+Qwen2.5-7B                     7B       28/4    28/4               7.62B            7.62B  huggingface.co/Qwen/Qwen2.5-7B
+Qwen2.5-72B                   72B       64/8    64/8              72.70B           72.70B  huggingface.co/Qwen/Qwen2.5-72B
+Falcon-7B                      7B      71/71    71/1               6.92B            8.22B  huggingface.co/tiiuae/falcon-7b   <- KV heads differ
+Falcon-40B                    40B    128/128   128/8              41.30B           48.85B  huggingface.co/tiiuae/falcon-40b   <- KV heads differ
+Falcon-180B                  180B    232/232   232/8             178.55B          212.61B  Almazrouei et al. 2023 (config file is gated)   <- KV heads differ
+Mistral-7B                     7B      32/32    32/8               7.24B            8.05B  huggingface.co/mistralai/Mistral-7B-v0.1   <- KV heads differ
+
+1b. Current open-weight families (config.json as fetched; text_config where the model is multimodal)
+  Qwen3-8B           2025-04  L= 36 d= 4096 heads 32/8 head_dim 128  |V|=151,936  experts - (active -)    silu
+  Qwen3-235B-A22B    2025-04  L= 94 d= 4096 heads 64/4 head_dim 128  |V|=151,936  experts 128 (active 8)    silu
+  Gemma 3 27B        2025-03  L= 62 d= 5376 heads 32/16 head_dim 128  |V|=262,208  experts - (active -)    gelu_pytorch_tanh
+  Llama 4 Maverick   2025-04  L= 48 d= 5120 heads 40/8 head_dim 128  |V|=202,048  experts 128 (active 1)    silu
+  gpt-oss-120b       2025-08  L= 36 d= 2880 heads 64/8 head_dim 64  |V|=201,088  experts 128 (active 4)    silu
+  DeepSeek-V3        2024-12  L= 61 d= 7168 heads 128/128 head_dim 56  |V|=129,280  experts 256 (active 8)  MLA latent 512  silu
+
+2. Scaling laws (2.36)-(2.39)
+  C = 1.00e+21 FLOPs: (2.39) optimum N = 1.82B, D = 91B, D/N = 50.1  (grid search N = 1.82B, rel. diff 1.1e-16);  Besiroglu refit: N = 2.8B, D/N = 21.6
+  C = 5.76e+23 FLOPs: (2.39) optimum N = 32.19B, D = 2982B, D/N = 92.6  (grid search N = 32.19B, rel. diff 6.7e-16);  Besiroglu refit: N = 72.2B, D/N = 18.4
+  C = 3.80e+25 FLOPs: (2.39) optimum N = 213.48B, D = 29667B, D/N = 139.0  (grid search N = 213.48B, rel. diff 1.8e-15);  Besiroglu refit: N = 618.7B, D/N = 16.5
+  exponent of N_opt in C: (2.39) 0.452; refit 0.513
+  Table 2.2 models on (2.39), with each paper's training tokens:
+    GPT-3                    N =  174.59B  D =  0.30T  D/N =     1.7  L(N,D) = 2.002  Kaplan L(N_non-emb) = 1.605
+    LLaMA2-7B                N =    6.74B  D =  2.00T  D/N =   296.8  L(N,D) = 2.023  Kaplan L(N_non-emb) = 2.061
+    LLaMA2-13B               N =   13.02B  D =  2.00T  D/N =   153.7  L(N,D) = 1.986  Kaplan L(N_non-emb) = 1.958
+    LLaMA2-70B               N =   68.98B  D =  2.00T  D/N =    29.0  L(N,D) = 1.922  Kaplan L(N_non-emb) = 1.723
+    LLaMA3.1-8B              N =    8.03B  D = 15.00T  D/N =  1868.0  L(N,D) = 1.948  Kaplan L(N_non-emb) = 2.050
+    LLaMA3.1-70B             N =   70.55B  D = 15.00T  D/N =   212.6  L(N,D) = 1.857  Kaplan L(N_non-emb) = 1.723
+    LLaMA3.1-405B            N =  405.85B  D = 15.60T  D/N =    38.4  L(N,D) = 1.819  Kaplan L(N_non-emb) = 1.506
+    Gemma2-2B                N =    2.61B  D =  2.00T  D/N =   765.1  L(N,D) = 2.093  Kaplan L(N_non-emb) = 2.252
+    Gemma2-9B                N =    9.24B  D =  8.00T  D/N =   865.7  L(N,D) = 1.956  Kaplan L(N_non-emb) = 2.022
+    Gemma2-27B (book: 37B)   N =   27.23B  D = 13.00T  D/N =   477.5  L(N,D) = 1.893  Kaplan L(N_non-emb) = 1.854
+    Qwen2.5-0.5B             N =    0.49B  D = 18.00T  D/N = 36440.1  L(N,D) = 2.220  Kaplan L(N_non-emb) = 2.569
+    Qwen2.5-7B               N =    7.62B  D = 18.00T  D/N =  2363.7  L(N,D) = 1.947  Kaplan L(N_non-emb) = 2.060
+    Qwen2.5-72B              N =   72.70B  D = 18.00T  D/N =   247.6  L(N,D) = 1.852  Kaplan L(N_non-emb) = 1.720
+    Falcon-7B                N =    6.92B  D =  1.50T  D/N =   216.7  L(N,D) = 2.033  Kaplan L(N_non-emb) = 2.058
+    Falcon-40B               N =   41.30B  D =  1.00T  D/N =    24.2  L(N,D) = 1.969  Kaplan L(N_non-emb) = 1.792
+    Falcon-180B              N =  178.55B  D =  3.50T  D/N =    19.6  L(N,D) = 1.877  Kaplan L(N_non-emb) = 1.603
+  Kaplan L(N = 1e+05) = 4.784
+  Kaplan L(N = 1e+07) = 3.371
+  Kaplan L(N = 1e+09) = 2.376
+  Kaplan L(D = 1e+08) = 3.504
+  Kaplan L(D = 1e+09) = 2.816
+
+3. Worked numbers in the scenes
+  chain rule: 1 x 0.4 x 0.5 x 0.6 x 0.7 = 0.0840;  sum of logs -2.4769, exp 0.0840
+  attention scores QK^T/sqrt(2):
+      0.707   0.707   1.414   0.000
+      1.414   0.000   1.414  -1.414
+      0.000   1.414   1.414   1.414
+      0.707  -0.707   0.000  -1.414
+  weights alpha (row = query i):
+      1.000   0.000   0.000   0.000
+      0.804   0.196   0.000   0.000
+      0.108   0.446   0.446   0.000
+      0.539   0.131   0.266   0.065
+  output alpha V:
+      1.000   0.000
+      0.804   0.196
+      0.554   0.892
+      0.934   0.397
+  prefix-by-prefix route agrees to 1.1e-16
+  LayerNorm: mean 6.0, sd 3.7417 -> [-1.069 -0.535  0.     1.604];  RMSNorm: rms 7.0711 -> [0.283 0.566 0.849 1.697]
+  data parallel: per-sample gradients [ -2.  -4. -24. -32.]; worker 1 -6.0, worker 2 -56.0, total -62.0  (central difference -62.0000);  lr 0.01 -> theta 1.62
+  pipeline idle fraction (L - 1)/(k + L - 1), checked by laying out the schedule slot by slot:
+    L = 4, k =  1: 0.750
+    L = 4, k =  3: 0.500
+    L = 4, k =  8: 0.273
+    L = 4, k = 12: 0.200
+    L = 4, k = 32: 0.086
+  ranking loss, y1 > y4 > y2 > y3, rewards y1 1.2, y4 0.7, y2 0.1, y3 -0.5
+    y1 > y4: -log Sigmoid(+0.5) = 0.4741
+    y1 > y2: -log Sigmoid(+1.1) = 0.2873
+    y1 > y3: -log Sigmoid(+1.7) = 0.1678
+    y4 > y2: -log Sigmoid(+0.6) = 0.4375
+    y4 > y3: -log Sigmoid(+1.2) = 0.2633
+    y2 > y3: -log Sigmoid(+0.6) = 0.4375
+    mean over the 6 pairs 0.3446
+
+4. float16 accumulation depends on the order of the additions
+  in order             -0.657715   error  2.71e-03
+  reversed             -0.654297   error  6.13e-03
+  shuffled             -0.661133   error -7.04e-04
+  pairwise (tree)      -0.661133   error -7.04e-04
+  float32 accumulator  -0.660429   error  5.96e-08
+  exact (float64)      -0.660429

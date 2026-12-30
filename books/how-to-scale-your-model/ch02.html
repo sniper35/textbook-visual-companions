@@ -1,0 +1,708 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>How to Scale Your Model · Chapter 2 Companion</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>Scaling TPUs</b> · Chapter 2</a>
+  <nav aria-label="Sections">
+    <a href="#s21"><span>2.1</span>What is a TPU?</a>
+    <a href="#s22"><span>2.2</span>Networking</a>
+    <a href="#s23"><span>2.3</span>Specs &amp; rings</a>
+    <a href="#s25"><span>2.5</span>Appendices</a>
+    <a href="#since"><span>+</span>Since the book</a>
+    <a href="#exercises"><span>?</span>Exercises</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Jacob Austin, Sholto Douglas, Roy Frostig et al., How to Scale Your Model (Google DeepMind, 2025) · Chapter 2 · book pp. 12–24 · PDF pp. 13–25</p>
+  <h1>All about TPUs</h1>
+  <p class="lede">A Tensor Processing Unit is deliberately simple: one or two specialized matrix-multiply engines wired to high-bandwidth memory, tiled into 2D or 3D nearest-neighbor toruses without external per-chip switches. Chapter 2 dissects the TensorCore (MXU, VPU, VMEM, and Scalar Core), maps the four-order-of-magnitude bandwidth hierarchy from on-chip VMEM down to cross-pod DCN, tabulates five TPU generations, compares TPUs against GPU NVSwitch cliques, and traces weight-stationary systolic arrays down to individual clock cycles.</p>
+  <p class="thesis"><span class="c-t"><i>W</i><sub>VMEM</sub></span> &gg; <span class="c-q"><i>W</i><sub>HBM</sub></span> &gg; <span class="c-h"><i>W</i><sub>ICI</sub></span> &gg; <span class="c-e"><i>W</i><sub>PCIe</sub></span> &gt; <span class="c-bad"><i>W</i><sub>DCN</sub></span>, &nbsp;&nbsp; <i>T</i><sub>AG</sub> = max(<span class="c-bad"><i>T</i><sub>hop</sub> &middot; <i>N</i>/2</span>, <span class="fr"><span><i>V</i>(<i>N</i> &minus; 1)</span><span><i>N</i> &middot; <span class="c-h"><i>W</i><sub>bidi</sub></span></span></span>)
+    <small>Chapter 2 hardware hierarchy and ring collective law (book pp. 15–19). Inside a TPU v5p chip, VMEM (~61.6 TB/s estimated) feeds the MXU roughly 22&times; faster than HBM (2.8 TB/s), HBM outpaces 1-way ICI (90 GB/s) by 31.1&times;, and bidirectional wraparound ICI (180 GB/s) outpaces per-chip DCN (6.25 GB/s) by 28.8&times;. Losing wraparound on a sub-cube or sub-pod slice roughly doubles collective communication time.</small></p>
+  <p>Every scene can be played, stepped, or scrubbed. Colours: <span class="c-n">green for MXU compute throughput <i>C</i>, compute-bound regions, and active systolic MACs</span>, <span class="c-bad">red for bandwidth bottlenecks, latency floors, open-mesh penalties, and DCN</span>, <span class="c-u">purple for HBM capacity and weight matrices <i>W</i></span>, <span class="c-q">blue for VPU vector operations, activations <i>X</i>, and HBM bandwidth</span>, <span class="c-h">orange for inter-chip interconnect ICI and ring collectives</span>, <span class="c-t">teal for on-chip VMEM scratchpad and torus axis <i>X</i></span>, <span class="c-r">gold for ridge points, twisted toruses, and TPU v6e (Trillium)</span>, <span class="c-e">pink for Scalar Core control, host PCIe links, and 3D OCS axis <i>Z</i></span>, and <span class="c-a">yellow for active packets, drained systolic outputs, and operating highlights</span>.</p>
+  <div class="note box"><span class="tag">Where the numbers come from</span><p>Every hardware aggregate, graph BFS shortest-path count, collective crossover, systolic array simulation, and exercise verification on this page is computed deterministically (seed 20261220) by <code>checks/ch02_checks.py</code> and <code>code/ch02_examples.py</code> using Python 3.13.9, NumPy 2.5.5, SciPy 1.18.1, and JAX 0.12.1 locally on Apple M3 Max (arm64); raw logs live in <code>data/ch02-checks-2026-12-20.txt</code> and <code>data/ch02-examples-2026-12-20.txt</code>. All Cloud TPU (v3, v4p, v5e, v5p, v6e) and GPU NVSwitch numbers are analytical calculations from the book's tables (pp. 12–24) in SI decimal units (1 TB/s = 10<sup>12</sup> B/s, 1 GB = 10<sup>9</sup> B, noting binary GiB/MiB explicitly wherever tensor dimensions are powers of two) and are not benchmarked on Cloud TPU hardware. Local empirical checks explicitly disclose Apple M3 Max arm64 execution: a compiled C (Apple <code>clang -O3</code> NEON) memory-hierarchy bandwidth sweep (16 KiB to 128 MiB) and an 8-device virtual XLA CPU JAX <code>shard_map</code> collective test.</p></div>
+  <ol class="roadmap">
+    <li><a href="#s21"><span class="n">2.1</span><span>What is a TPU?<small>Book Figure 3 TensorCore anatomy, MXU/VPU/VMEM/HBM, pipelined streaming, megacores, host PCIe, and M3 Max cache-to-DRAM measurement</small></span></a></li>
+    <li><a href="#s22"><span class="n">2.2</span><span>TPU networking<small>2D/3D ICI toruses, twisted torus BFS hop counts, 4&times;4&times;4 OCS cubes, wraparound rules, and multi-slice DCN</small></span></a></li>
+    <li><a href="#s23"><span class="n">2.3</span><span>Key takeaways and specifications<small>Five TPU generations (book p. 19), unidirectional vs bidirectional rings, latency vs bandwidth collectives, and 8-device JAX checks</small></span></a></li>
+    <li><a href="#s25"><span class="n">2.5</span><span>Appendices A, B, and C<small>GPU NVSwitch cliques vs TPU toruses, weight-stationary systolic array wave and padding cliffs, Scalar Core fanout, and (8, 128) VPU</small></span></a></li>
+    <li><a href="#exercises"><span class="n">2.4</span><span>Worked problems (Exercises 2.1–2.6)<small>All six Chapter 2 exercises with folded step-by-step solutions cross-checked against Chapter 12</small></span></a></li>
+  </ol>
+</header>
+
+<section id="s21">
+  <h2><span class="sec">2.1 · book pp. 12–16 · PDF pp. 13–17</span>What is a TPU?</h2>
+  <p>A TPU is a matrix-multiplication core (called a <b>TensorCore</b>) wired directly to stacks of <span class="c-u">High Bandwidth Memory (HBM)</span>. Book Figure 3 (p. 12) breaks the TensorCore into four cooperating blocks: a <span class="c-n">Matrix Multiply Unit (MXU)</span> built from a 128&times;128 systolic array (256&times;256 on TPU v6e Trillium, p. 12 fn. 1), a <span class="c-q">Vector Processing Unit (VPU)</span> for elementwise operations (ReLU, pointwise add/multiply) and reductions in fp32, an on-chip programmer-managed <span class="c-t">Vector Memory (VMEM)</span> scratchpad (128 MiB on TPU v5e), and a <span class="c-e">Scalar Unit + SMEM</span> that fetches instructions and dispatches DMA transfers.</p>
+  <p>When fully saturated, one 128&times;128 MXU executes one <code>bfloat16[8, 128] @ bfloat16[128, 128] &rarr; float32[8, 128]</code> matrix multiply every 8 clock cycles, which equals 2 &times; 8 &times; 128 &times; 128 / 8 = 32,768 FLOPs/cycle. At 1.5 GHz on TPU v5e, one MXU produces 4.915 &times; 10<sup>13</sup> FLOPs/s (~5 &times; 10<sup>13</sup>), so four MXUs yield 1.966 &times; 10<sup>14</sup> FLOPs/s (listed as 1.97 &times; 10<sup>14</sup> in the p. 19 table). Lower-precision <code>int8</code> doubles MXU throughput on v5e, v5p, and v6e, while VPU operations remain fp32. Since TPU v4, training chips pair two TensorCores sharing one HBM pool into a single logical <b>megacore</b> (2&times; FLOPs without manual inter-core sharding), whereas inference-oriented TPU v5e and v6e place one TensorCore per chip. Four chips sit on a tray connected to a host CPU over <span class="c-e">PCIe</span> (~15–16 GB/s each way per chip on v4/v5, about 54&times; to 187&times; slower than HBM; v5e/v6e place two trays, 4&times;2 = 8 chips, on each host).</p>
+  <figure id="s-tpu-anatomy" class="wide"><figcaption><b>Scene 1</b>Book Figure 3 TPU TensorCore anatomy, dual-core megacore pairing, and the 4-chip host PCIe tray</figcaption></figure>
+
+  <h3 id="pipelined-streaming">Pipelining HBM transfers behind VMEM and compute</h3>
+  <p>Neither the MXU nor the VPU can read HBM directly. Every computation streams tiles from <span class="c-u">HBM</span> into <span class="c-t">VMEM</span>, loads them into <span class="c-a">vector registers (VREGs)</span>, runs them through the VPU or MXU, and writes results back through VMEM to HBM (book p. 14). On an elementwise vector multiply, arithmetic intensity is below 1 FLOP/byte, so the VPU finishes each tile quickly and spends most cycles idle waiting on HBM DMA. On a dense matrix multiply <i>X</i> &middot; <i>W</i>, the compiler double-buffers VMEM so tile <i>k</i>+1 streams in from HBM while the MXU reuses weight tile <i>W</i><sub>k</sub> across many rows of <i>X</i>, hiding HBM transfers behind compute once batch size clears the roofline ridge.</p>
+  <figure id="s-pipeline-stream" class="wide"><figcaption><b>Scene 2</b>Book p. 14 streaming datapath: HBM-starved elementwise VPU execution versus overlapped MXU matmul pipelining</figcaption></figure>
+
+  <h3 id="vmem-vs-hbm">VMEM bandwidth, prefetching, and real local memory-hierarchy evidence</h3>
+  <p>Because <span class="c-t">VMEM</span> sits directly beside the MXU on die, its bandwidth is roughly 22&times; higher than HBM bandwidth (book p. 15: <i>O</i>(10,000) GiB/s versus <i>O</i>(1,000) GiB/s). On TPU v5e (<i>C</i> = 1.97 &times; 10<sup>14</sup> FLOPs/s, <i>W</i><sub>HBM</sub> = 8.1 &times; 10<sup>11</sup> B/s), moving weights from HBM into VMEM shifts the bfloat16 ridge point from 243.2 FLOPs/byte down to 11.1 FLOPs/byte, allowing small batches such as <i>B</i> = 32 to saturate 100% of MXU compute instead of idling at 13.2%. Conversely, streaming weights over host <span class="c-e">PCIe</span> (15 GB/s) pushes the TPU v5e ridge out to 13,133 FLOPs/byte. Because VMEM holds only ~128 MiB on v5e, compilers use <b>VMEM prefetching</b> (p. 15 fn. 3) to load upcoming MLP weights asynchronously while attention executes.</p>
+  <figure id="s-vmem-roofline" class="wide"><figcaption><b>Scene 3</b>TPU v5e memory rooflines across VMEM (~22&times; HBM), HBM (810 GB/s), and host PCIe (15 GB/s)</figcaption></figure>
+
+  <p>Because Cloud TPU VMEM and HBM cannot be timed inside this local sandbox, we verify the exact physical phenomenon on real Apple M3 Max (arm64) hardware using a compiled C (Apple <code>clang -O3</code> NEON 128-bit vector load-accumulate) microbenchmark in <code>checks/ch02_checks.py</code> sweeping working sets from 16 KiB to 128 MiB (9 trials per point). Single-core streaming bandwidth holds at 166.4–168.6 GB/s inside the 128 KiB L1 data cache, drops sharply at 256 KiB to a 104.9–108.7 GB/s L2 plateau, and drops again past 16 MiB to 79.1 GB/s in unified DRAM (a 2.13&times; single-core cliff, disclosed as arm64 CPU cache versus DRAM rather than TPU VMEM versus HBM).</p>
+  <figure id="w-m3-hierarchy" class="widget wide">
+    <figcaption><b>Measured</b>Apple M3 Max arm64 compiled C (NEON) streaming bandwidth across L1, L2, and unified DRAM (9 trials/point, median &amp; IQR)</figcaption>
+    <div class="split">
+      <div class="scroll"><svg id="w-m3-svg" viewBox="0 0 560 268" width="560" height="268" role="img" aria-label="Measured Apple M3 Max memory hierarchy bandwidth sweep"></svg></div>
+      <div class="panel">
+        <div class="controls">
+          <div class="btn-row">
+            <button type="button" id="w-m3-gbs" data-m3view="gbs" class="on">Bandwidth (GB/s)</button>
+            <button type="button" id="w-m3-ratio" data-m3view="ratio">Ratio to DRAM</button>
+          </div>
+        </div>
+        <div id="w-m3-readout" class="readout"></div>
+      </div>
+    </div>
+  </figure>
+
+  <div class="note book"><span class="tag">Book pp. 12–14 TPU v5e MXU int8 slip, TPU v5p rounding and multiply-adds · verified on PDF pp. 13–15 and 20</span><p>Three numerical discrepancies appear in Section 2.1 relative to the canonical Chapter 2 spec table (book p. 19, PDF p. 20). First, book p. 12 states that "each TPU v5e MXU can do <code>4e14</code> int8 OPs/s". However, the line immediately above derives ~<code>5e13</code> bf16 FLOPs/s per MXU (exact: 32,768 FLOPs/cycle &times; 1.5 GHz = 4.915 &times; 10<sup>13</sup>) and multiplies by 4 MXUs to get <code>2e14</code> bf16 FLOPs/s for the whole chip. Doubling for <code>int8</code> yields <b>9.85 &times; 10<sup>13</sup> (~10<sup>14</sup>) OPs/s per MXU</b> and <b>3.94 &times; 10<sup>14</sup> (~4 &times; 10<sup>14</sup>) OPs/s for the entire TPU v5e chip</b>, so p. 12 inadvertently wrote "MXU" where it meant "chip" (a 4&times; factor).</p><p>Second, book p. 13 rounds per-chip TPU v5p throughput upward to <code>2.5e14</code> bf16 FLOPs/s/core and <code>5e14</code>/chip, whereas the canonical p. 19 specification table lists <b>4.59 &times; 10<sup>14</sup> FLOPs/s/chip</b> (2.295 &times; 10<sup>14</sup>/core). Using the canonical p. 19 table value throughout this chapter avoids an 8.9% upward rounding bias on per-chip and pod-level calculations (worked in <a href="#ex22">Exercise 2.2</a> below).</p><p>Third, the takeaway on book p. 14 says the systolic array performs "around 200 trillion multiply-adds per second". The p. 19 rate of 1.97 &times; 10<sup>14</sup> counts a multiply and an add as two FLOPs, so the chip performs about <b>98 trillion</b> multiply-adds per second (4 MXUs &times; 16,384 PEs &times; 1.5 GHz = 9.83 &times; 10<sup>13</sup>).</p></div>
+</section>
+
+<section id="s22">
+  <h2><span class="sec">2.2 · book pp. 16–18 · PDF pp. 17–19</span>TPU networking</h2>
+  <p>Inside a TPU pod, chips communicate directly over the <span class="c-h">Inter-Chip Interconnect (ICI)</span> without routing through host CPUs. Each chip wires only to its nearest neighbors: 4 neighbors in a 2D torus on TPU v2, v3 (32&times;32), v5e (16&times;16), and v6e Trillium (16&times;16), or 6 neighbors in a 3D torus on TPU v4p (16&times;16&times;16 = 4,096 chips) and TPU v5p (16&times;20&times;28 = 8,960 chips). Closing an axis of length <i>N</i> into a torus ring cuts maximum distance along that axis from <i>N</i> &minus; 1 down to &lfloor;<i>N</i>/2&rfloor; and doubles bisection bandwidth. A <b>twisted torus</b> adds a Mobius-like shift across one wraparound boundary, lowering both diameter and average shortest-path hops even further.</p>
+  <p>Large 3D superpods (v4p and v5p) are assembled from 4&times;4&times;4 (64-chip) racks linked through <span class="c-e">Optical Circuit Switches (OCS)</span> that reconfigure arbitrary 4<i>i</i> &times; 4<i>j</i> &times; 4<i>k</i> toruses with full optical wraparound (book pp. 16–17). Footnote 6 states a vital operational caveat: smaller sub-cube slices such as 2&times;2&times;1, 2&times;2&times;2, or 2&times;2&times;4 lack optical wraparounds, which typically <b>doubles collective communication time</b>. Fixed 2D inference pods (v5e and v6e) do not use OCS, so an axis wraps only when its requested dimension equals 16 (for instance, an 8&times;16 TPU v5e slice wraps along its length-16 axis but not its length-8 axis).</p>
+  <figure id="s-torus-topology" class="wide"><figcaption><b>Scene 4</b>Exact 2D open mesh, 2D torus, Mobius twisted torus, and 3D OCS cube wraparound rules (book pp. 16–17)</figcaption></figure>
+
+  <div class="tablewrap">
+    <table class="data">
+      <thead>
+        <tr>
+          <th>Slice topology</th>
+          <th>Chips <i>N</i></th>
+          <th>Wrap axes</th>
+          <th>Degree [min, max]</th>
+          <th>Diameter (hops)</th>
+          <th>Avg hops (BFS exact)</th>
+          <th>Bisection <i>X</i> links</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td>4&times;4 open mesh (v5e 4&times;4)</td><td>16</td><td>none</td><td>[2, 4]</td><td>6</td><td>2.667</td><td>4</td></tr>
+        <tr><td>4&times;4 standard 2D torus</td><td>16</td><td><i>X</i>, <i>Y</i></td><td>[4, 4]</td><td>4</td><td>2.133</td><td>8</td></tr>
+        <tr><td>4&times;4 twisted torus (shift 2)</td><td>16</td><td><i>X</i> (twist), <i>Y</i></td><td>[4, 4]</td><td>3</td><td>2.000</td><td>8</td></tr>
+        <tr><td>8&times;16 partial wrap (v5e)</td><td>128</td><td><i>Y</i> only</td><td>[3, 4]</td><td>15</td><td>6.677</td><td>16</td></tr>
+        <tr><td>16&times;16 open mesh</td><td>256</td><td>none</td><td>[2, 4]</td><td>30</td><td>10.667</td><td>16</td></tr>
+        <tr><td>16&times;16 standard 2D torus</td><td>256</td><td><i>X</i>, <i>Y</i></td><td>[4, 4]</td><td>16</td><td>8.031</td><td>32</td></tr>
+        <tr><td>16&times;16 twisted torus (shift 8)</td><td>256</td><td><i>X</i> (twist), <i>Y</i></td><td>[4, 4]</td><td>12</td><td>7.686</td><td>32</td></tr>
+        <tr><td>4&times;4&times;4 open cube</td><td>64</td><td>none</td><td>[3, 6]</td><td>9</td><td>3.810</td><td>16</td></tr>
+        <tr><td>4&times;4&times;4 3D torus (OCS cube)</td><td>64</td><td><i>X</i>, <i>Y</i>, <i>Z</i></td><td>[6, 6]</td><td>6</td><td>3.048</td><td>32</td></tr>
+        <tr><td>4&times;4&times;4 3D twisted torus</td><td>64</td><td><i>X</i> (twist), <i>Y</i>, <i>Z</i></td><td>[6, 6]</td><td>5</td><td>2.921</td><td>32</td></tr>
+      </tbody>
+    </table>
+    <p class="src">Exact BFS shortest paths cross-checked against closed-form separable grid and ring formulas to machine precision in <code>checks/ch02_checks.py</code> (log: <code>data/ch02-checks-2026-12-20.txt</code>).</p>
+  </div>
+
+  <h3 id="bw-hierarchy">ICI versus HBM, PCIe, and multi-slice DCN</h3>
+  <p>A contiguous group of ICI-connected TPUs is called a <b>slice</b>. Scaling beyond one pod (or connecting multiple 16&times;16 v5e/v6e pods) links slices through host CPUs over <span class="c-bad">Data Center Networking (DCN)</span> at roughly 25 GB/s per host (6.25 GB/s per TPU v5p chip across 4 chips/host, or 3.125 GB/s per TPU v5e chip across 8 chips/host). Across the full hierarchy on TPU v5p, bandwidth drops across four orders of magnitude: VMEM (~61.6 TB/s) &rarr; HBM (2.8 TB/s) &rarr; bidirectional ICI (180 GB/s/axis; 90 GB/s 1-way, 31.1&times; slower than HBM) &rarr; PCIe (15 GB/s/chip) &rarr; DCN (6.25 GB/s/chip). Keeping the MXU saturated therefore forces algorithm communication volume on each channel to shrink in direct proportion to that channel's speed.</p>
+  <figure id="s-bw-hierarchy" class="wide"><figcaption><b>Scene 5</b>Four orders of magnitude from VMEM to DCN on TPU v5p and physical multi-slice DCN bridging</figcaption></figure>
+
+  <h3>Implementation example</h3>
+  <p class="listing-cap">TPU pod specification, OCS/fixed-pod wraparound rules, and exact 1D/2D/3D mesh, torus, and twisted-torus BFS graph metrics with <i>N</i> = 1 boundary guards (<code>code/ch02_examples.py#tpu_topology</code>).</p>
+  <pre class="listing" data-lang="py" data-src="code/ch02_examples.py#tpu_topology">@dataclass(frozen=True)
+class TpuSpec:
+    """Single-chip and pod specification from Austin et al. (book p. 19, PDF p. 20)."""
+
+    name: str
+    pod_shape: tuple[int, ...]      # e.g. (16, 16) for v5e, (16, 20, 28) for v5p
+    host_shape: tuple[int, ...]     # chips per CPU host, e.g. (4, 2) or (2, 2, 1)
+    cores_per_chip: int             # 1 for v5e/v6e, 2 for v3/v4p/v5p
+    mxu_dim: int                    # 128 for v3..v5, 256 for v6e (Trillium)
+    mxus_per_core: int              # 2 for v3, 4 for v4/v5 (per book p. 23)
+    hbm_gb: float                   # HBM capacity per chip (GB)
+    hbm_bw_bps: float               # HBM bandwidth per chip (bytes/s)
+    bf16_flops: float               # bf16 peak FLOPs/s per chip
+    int8_ops: float                 # int8 peak OPs/s per chip
+    ici_1way_bps: float             # unidirectional ICI link bandwidth (bytes/s)
+    ici_bidi_bps: float             # bidirectional ICI bandwidth per axis (bytes/s)
+    pcie_bps: float                 # host-to-chip PCIe bandwidth each way (bytes/s)
+    has_ocs: bool                   # optical wraparounds on 4x4x4 cube multiples
+
+
+TPU_V5E = TpuSpec(
+    name="TPU v5e", pod_shape=(16, 16), host_shape=(4, 2), cores_per_chip=1,
+    mxu_dim=128, mxus_per_core=4, hbm_gb=16.0, hbm_bw_bps=8.1e11,
+    bf16_flops=1.97e14, int8_ops=3.94e14, ici_1way_bps=4.5e10,
+    ici_bidi_bps=9.0e10, pcie_bps=1.5e10, has_ocs=False,
+)
+
+TPU_V5P = TpuSpec(
+    name="TPU v5p", pod_shape=(16, 20, 28), host_shape=(2, 2, 1), cores_per_chip=2,
+    mxu_dim=128, mxus_per_core=4, hbm_gb=96.0, hbm_bw_bps=2.8e12,
+    bf16_flops=4.59e14, int8_ops=9.18e14, ici_1way_bps=9.0e10,
+    ici_bidi_bps=1.8e11, pcie_bps=1.5e10, has_ocs=True,
+)
+
+
+def axis_has_wraparound(slice_shape: tuple[int, ...], spec: TpuSpec) -&gt; tuple[bool, ...]:
+    """Return per-axis wraparound availability (book p. 17 &amp; fn. 6).
+
+    On OCS-equipped 3D pods (v4p, v5p), wraparound is available only when the slice is
+    a multiple of a full 4x4x4 cube (every axis &gt;= 4 and divisible by 4). On fixed 2D
+    pods (v3, v5e, v6e), an axis wraps only when it spans the full pod extent.
+    """
+    if len(slice_shape) != len(spec.pod_shape):
+        raise ValueError(f"Expected {len(spec.pod_shape)}D slice for {spec.name}")
+    if any(d &lt; 1 for d in slice_shape):
+        raise ValueError("All slice dimensions must be positive integers")
+    if spec.has_ocs:
+        full_cube_mult = all(d &gt;= 4 and d % 4 == 0 for d in slice_shape)
+        return tuple(full_cube_mult and d &gt; 1 for d in slice_shape)
+    return tuple(d == p and d &gt; 1 for d, p in zip(slice_shape, spec.pod_shape))
+
+
+def torus_graph_metrics(
+    shape: tuple[int, ...],
+    wraps: tuple[bool, ...],
+    *,
+    twisted: bool = False,
+) -&gt; dict[str, float]:
+    """Exact diameter and average shortest-path hops via BFS on a 1D/2D/3D chip grid.
+
+    Supports open meshes, standard toruses, and 2D/3D twisted toruses (Mobius-like
+    shift along the second axis when wrapping the first axis; requires wrap on axis 0).
+    Handles N=1 chip and unit-length axes cleanly without division by zero.
+    """
+    if len(shape) != len(wraps) or not shape or any(d &lt; 1 for d in shape):
+        raise ValueError("shape and wraps must have matching positive lengths")
+    n_chips = math.prod(shape)
+    if n_chips == 1:
+        return {"n_chips": 1, "diameter": 0, "avg_hops": 0.0, "degree_min": 0, "degree_max": 0}
+
+    # Build adjacency list over grid coordinates
+    coords = [tuple(idx) for idx in np.ndindex(*shape)]
+    adj: dict[tuple[int, ...], set[tuple[int, ...]]] = {c: set() for c in coords}
+    twist_shift = shape[1] // 2 if (twisted and len(shape) &gt;= 2 and shape[1] &gt; 1) else 0
+
+    for c in coords:
+        for ax, dim in enumerate(shape):
+            if dim == 1:
+                continue
+            for step in (-1, 1):
+                nxt = list(c)
+                if 0 &lt;= c[ax] + step &lt; dim:
+                    nxt[ax] = c[ax] + step
+                    adj[c].add(tuple(nxt))
+                elif wraps[ax]:
+                    nxt[ax] = (c[ax] + step) % dim
+                    if twisted and ax == 0 and twist_shift &gt; 0:
+                        # Mobius-like shift on axis 1 across the axis-0 wraparound link
+                        nxt[1] = (c[1] + (twist_shift if step == 1 else -twist_shift)) % shape[1]
+                    adj[c].add(tuple(nxt))
+
+    # All-pairs shortest paths via BFS from each node (small slices) or origin if vertex-transitive
+    vertex_transitive = all(w or d == 1 for w, d in zip(wraps, shape))
+    sources = [coords[0]] if vertex_transitive else coords
+    max_dist = 0
+    total_dist = 0
+    total_pairs = 0
+    for src in sources:
+        dist = {src: 0}
+        q = deque([src])
+        while q:
+            u = q.popleft()
+            for v in adj[u]:
+                if v not in dist:
+                    dist[v] = dist[u] + 1
+                    q.append(v)
+        max_dist = max(max_dist, max(dist.values()))
+        total_dist += sum(dist.values())
+        total_pairs += n_chips - 1
+
+    degrees = [len(adj[c]) for c in coords]
+    return {
+        "n_chips": n_chips,
+        "diameter": max_dist,
+        "avg_hops": total_dist / total_pairs,
+        "degree_min": min(degrees),
+        "degree_max": max(degrees),
+    }</pre>
+  <p>The self-test in <code>data/ch02-examples-2026-12-20.txt</code> confirms that wrapping a 4&times;4 mesh into a torus lowers diameter from 6 to 4 and average hops from 2.667 to 2.133, while adding a Mobius shift cuts diameter to 3 and average hops to 2.000. In real cluster scheduling, the subtle engineering trap is requesting a non-cube slice such as 2&times;2&times;4 on TPU v5p: it is a quarter of a 4&times;4&times;4 cube (16 of 64 chips) with one full-length axis, yet losing OCS wraparounds immediately halves effective ring bandwidth on every axis.</p>
+</section>
+
+<section id="s23">
+  <h2><span class="sec">2.3 · book pp. 18–19 · PDF pp. 19–20</span>Key takeaways and hardware specifications</h2>
+  <p>Section 2.3 distills TPU hardware into five operational rules and two canonical specification tables (book p. 19, PDF p. 20) reused throughout the remainder of the book: (1) communication tiers strictly order HBM &gg; ICI &gg; PCIe &gt; DCN; (2) ICI connects only nearest neighbors so distant transfers hop across intermediate chips; (3) weight matrices must be padded to multiples of 128 in every dimension (256 on TPU v6e) to fill the MXU; (4) lower-precision <code>int8</code>/<code>int4</code> accelerates MXU matrix multiplies by 2&times;/4&times; on supported generations while VPU operations stay fp32; and (5) communication volume per link must match link speed to avoid starving the MXU.</p>
+  <figure id="s-tpu-generations" class="wide"><figcaption><b>Scene 6</b>Five generations of TPUs compared: single-chip bf16/int8 rooflines, HBM capacity, and ICI bidirectional ridges</figcaption></figure>
+
+  <div class="tablewrap">
+    <table class="data">
+      <thead>
+        <tr>
+          <th>Model</th>
+          <th>Pod size</th>
+          <th>Host size</th>
+          <th>Cores / chip</th>
+          <th>HBM / chip</th>
+          <th>HBM BW (B/s)</th>
+          <th>bf16 FLOPs/s</th>
+          <th>int8 OPs/s</th>
+          <th>ICI 1-way (B/s)</th>
+          <th>ICI bidi (B/s)</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td>TPU v3</td><td>32&times;32</td><td>4&times;2</td><td>2</td><td>32 GB</td><td>9.0 &times; 10<sup>11</sup></td><td>1.40 &times; 10<sup>14</sup></td><td>1.40 &times; 10<sup>14</sup></td><td>1.0 &times; 10<sup>11</sup></td><td>2.0 &times; 10<sup>11</sup></td></tr>
+        <tr><td>TPU v4p</td><td>16&times;16&times;16</td><td>2&times;2&times;1</td><td>2 (mega)</td><td>32 GB</td><td>1.2 &times; 10<sup>12</sup></td><td>2.75 &times; 10<sup>14</sup></td><td>2.75 &times; 10<sup>14</sup></td><td>4.5 &times; 10<sup>10</sup></td><td>9.0 &times; 10<sup>10</sup></td></tr>
+        <tr><td>TPU v5p</td><td>16&times;20&times;28</td><td>2&times;2&times;1</td><td>2 (mega)</td><td>96 GB</td><td>2.8 &times; 10<sup>12</sup></td><td>4.59 &times; 10<sup>14</sup></td><td>9.18 &times; 10<sup>14</sup></td><td>9.0 &times; 10<sup>10</sup></td><td>1.8 &times; 10<sup>11</sup></td></tr>
+        <tr><td>TPU v5e</td><td>16&times;16</td><td>4&times;2</td><td>1</td><td>16 GB</td><td>8.1 &times; 10<sup>11</sup></td><td>1.97 &times; 10<sup>14</sup></td><td>3.94 &times; 10<sup>14</sup></td><td>4.5 &times; 10<sup>10</sup></td><td>9.0 &times; 10<sup>10</sup></td></tr>
+        <tr><td>TPU v6e</td><td>16&times;16</td><td>4&times;2</td><td>1</td><td>32 GB</td><td>1.6 &times; 10<sup>12</sup></td><td>9.20 &times; 10<sup>14</sup></td><td>1.84 &times; 10<sup>15</sup></td><td>9.0 &times; 10<sup>10</sup></td><td>1.8 &times; 10<sup>11</sup></td></tr>
+      </tbody>
+    </table>
+    <p class="src">Canonical Chapter 2 hardware specification tables (book p. 19, PDF p. 20; verified in <code>checks/ch02_checks.py</code>). Host PCIe bandwidth is ~1.5 &times; 10<sup>10</sup> B/s per chip (16 GB/s on v4, 32 GB/s on v6e); DCN is ~2.5 &times; 10<sup>10</sup> B/s per host.</p>
+  </div>
+
+  <h3 id="ring-collectives">Unidirectional versus bidirectional ICI rings and collective costs</h3>
+  <p>Footnote 8 on p. 19 explains why the interconnect table lists both unidirectional (<i>W</i><sub>1way</sub>) and bidirectional (<i>W</i><sub>bidi</sub> = 2<i>W</i><sub>1way</sub>) ICI bandwidth. Each physical copper or optical link is full duplex: it transmits <i>W</i><sub>1way</sub> bytes/s simultaneously in both directions. When a slice has an active wraparound link along an <i>N</i>-chip axis, a ring collective (<code>AllGather</code>, <code>ReduceScatter</code>, <code>AllReduce</code>, or <code>AllToAll</code>) splits every tensor half clockwise and half counter-clockwise, realizing <i>W</i><sub>bidi</sub> = 2<i>W</i><sub>1way</sub> in &lfloor;<i>N</i>/2&rfloor; hops. Without wraparound (an open line), boundary chips cannot transmit outward, halving effective bandwidth to <i>W</i><sub>1way</sub> and extending latency to <i>N</i> &minus; 1 hops:</p>
+  <p class="eq"><i>T</i><sub>AG</sub> = <i>T</i><sub>RS</sub> = max<big>(</big><i>T</i><sub>hop</sub> &middot; <span class="fr"><span><i>N</i></span><span>2</span></span>, &nbsp;<span class="fr"><span><i>V</i>(<i>N</i> &minus; 1)</span><span><i>N</i> &middot; <i>W</i><sub>bidi</sub></span></span><big>)</big>, &qquad <i>T</i><sub>AR</sub> = 2 &middot; <i>T</i><sub>AG</sub>, &qquad <i>T</i><sub>A2A,BW</sub> = <span class="fr"><span><i>V</i></span><span>4 &middot; <i>W</i><sub>bidi</sub></span></span>.</p>
+  <p>On a 4-chip TPU v5p ring (<i>W</i><sub>bidi</sub> = 180 GB/s, <i>T</i><sub>hop</sub> = 1 &mu;s), <code>AllGather</code> and <code>ReduceScatter</code> transition from hop-latency bound to bandwidth bound at <i>V</i> = 468.7 KiB (1,406.2 KiB for <code>AllToAll</code>). Under the roofline formula max(<i>T</i><sub>lat</sub>, <i>T</i><sub>BW</sub>) at <i>V</i> = 64 MiB, wrapped <code>AllGather</code> completes in 279.6 &mu;s versus 559.2 &mu;s on an open 4-chip mesh (exact 2.0&times; penalty), <code>AllReduce</code> takes 559.2 &mu;s (1,118.5 &mu;s open), and <code>AllToAll</code> takes 93.2 &mu;s wrapped, one third of the <code>AllGather</code> (the ratio is <i>N</i> / 4(<i>N</i> &minus; 1), which tends to 1/4 on a long ring), versus 186.4 &mu;s open (exact 2.0&times; penalty; verified also on the <i>N</i> = 2 open-link counterexample where each chip swaps <i>V</i>/4 over <i>W</i><sub>1way</sub>). Locally on Apple M3 Max, <code>checks/ch02_checks.py</code> also verifies all four collective semantics (<code>all_gather</code>, <code>psum</code>, <code>psum_scatter</code>, and elementwise transposed shard contents for <code>all_to_all</code>) on an 8-device virtual XLA CPU 2&times;4 JAX mesh with 0.00 &times; 10<sup>0</sup> numerical error against unsharded NumPy references.</p>
+  <figure id="s-ring-collectives" class="wide"><figcaption><b>Scene 7</b>Bidirectional wraparound rings versus open meshes for AllGather, ReduceScatter, AllReduce, and AllToAll</figcaption></figure>
+
+  <figure id="w-tpu-collective" class="widget wide">
+    <figcaption><b>Explore</b>Interactive TPU ICI collective latency versus bandwidth calculator (wrapped ring versus open mesh)</figcaption>
+    <div class="split">
+      <div class="scroll"><svg id="w-ic-svg" viewBox="0 0 560 268" width="560" height="268" role="img" aria-label="Interactive TPU ICI collective latency versus bandwidth chart"></svg></div>
+      <div class="panel">
+        <div class="controls">
+          <div class="btn-row">
+            <button type="button" id="w-ic-v3" data-chip="tpu_v3">v3</button>
+            <button type="button" id="w-ic-v4p" data-chip="tpu_v4p">v4p</button>
+            <button type="button" id="w-ic-v5e" data-chip="tpu_v5e">v5e</button>
+            <button type="button" id="w-ic-v5p" data-chip="tpu_v5p" class="on">v5p</button>
+            <button type="button" id="w-ic-v6e" data-chip="tpu_v6e">v6e</button>
+          </div>
+          <div class="btn-row">
+            <button type="button" id="w-ic-ag" data-coll="all_gather" class="on">AllGather</button>
+            <button type="button" id="w-ic-rs" data-coll="reduce_scatter">ReduceScatter</button>
+            <button type="button" id="w-ic-ar" data-coll="all_reduce">AllReduce</button>
+            <button type="button" id="w-ic-a2a" data-coll="all_to_all">AllToAll</button>
+          </div>
+          <div class="btn-row">
+            <button type="button" id="w-ic-wrap1" data-wrap="1" class="on">Wraparound ring</button>
+            <button type="button" id="w-ic-wrap0" data-wrap="0">Open mesh</button>
+          </div>
+          <label for="w-ic-n">Axis size <i>N</i>: <output id="w-ic-n-out">4</output>
+            <input type="range" id="w-ic-n" min="0" max="3" step="1" value="1">
+          </label>
+          <label for="w-ic-v">Tensor volume <i>V</i>: <output id="w-ic-v-out">64 MiB</output>
+            <input type="range" id="w-ic-v" min="0" max="7" step="1" value="6">
+          </label>
+        </div>
+        <div id="w-ic-readout" class="readout"></div>
+      </div>
+    </div>
+  </figure>
+
+  <h3>Implementation example</h3>
+  <p class="listing-cap">Multi-axis ICI collective latency-plus-bandwidth cost model handling wrapped rings, open meshes, and boundary cases <i>N</i> = 1 chip or <i>V</i> = 0 bytes (<code>code/ch02_examples.py#collective_cost</code>).</p>
+  <pre class="listing" data-lang="py" data-src="code/ch02_examples.py#collective_cost">def collective_time_s(
+    kind: str,
+    total_bytes: float,
+    axis_sizes: tuple[int, ...],
+    ici_1way_bps: float,
+    *,
+    wraps: tuple[bool, ...] | None = None,
+    hop_latency_s: float = 1e-6,
+) -&gt; dict[str, float]:
+    """Latency-plus-bandwidth ICI collective cost on a 1D/2D/3D TPU slice.
+
+    Matches Austin et al. (Ch 2 p. 19 fn. 8 &amp; Ch 3/NOTES collective formulas):
+      - With wraparound on an axis of size N &gt; 1, a bidirectional ring delivers
+        W_bidi = 2 * ici_1way_bps and takes floor(N/2) hops.
+      - Without wraparound (open mesh), each edge only transfers half-ring bandwidth
+        (effective W_1way) and requires (N - 1) hops, roughly doubling communication time.
+      - Guards N = 1 chip (zero communication) and M = 0 bytes (zero serialization).
+    """
+    if total_bytes &lt; 0 or ici_1way_bps &lt;= 0 or hop_latency_s &lt; 0:
+        raise ValueError("total_bytes &gt;= 0, ici_1way_bps &gt; 0, hop_latency_s &gt;= 0 required")
+    active_axes = [i for i, d in enumerate(axis_sizes) if d &gt; 1]
+    if wraps is None:
+        wraps = tuple(d &gt; 1 for d in axis_sizes)
+    if len(wraps) != len(axis_sizes):
+        raise ValueError("wraps must match length of axis_sizes")
+
+    n_chips = math.prod(axis_sizes)
+    if n_chips &lt;= 1 or not active_axes or total_bytes == 0:
+        return {"t_latency_s": 0.0, "t_bw_s": 0.0, "t_max_s": 0.0, "t_sum_s": 0.0, "hops": 0.0}
+
+    n_axes = len(active_axes)
+    # Effective per-axis ring bandwidth: 2*W_1way if wrapped, W_1way on an open mesh
+    per_axis_bw = [
+        (2.0 * ici_1way_bps if wraps[i] else ici_1way_bps) for i in active_axes
+    ]
+    # Bottleneck aggregate bandwidth across participating axes
+    agg_bw = min(per_axis_bw) * n_axes
+    # Worst-case hop count across axes for ring/mesh phase
+    hops_per_axis = [
+        (axis_sizes[i] // 2 if wraps[i] else axis_sizes[i] - 1) for i in active_axes
+    ]
+    total_hops = float(sum(hops_per_axis))
+    ring_factor = (n_chips - 1.0) / n_chips  # exact ring volume factor (N-1)/N
+
+    if kind in ("all_gather", "reduce_scatter"):
+        t_lat = hop_latency_s * total_hops
+        t_bw = (total_bytes * ring_factor) / agg_bw
+    elif kind == "all_reduce":
+        # ReduceScatter + AllGather = 2x hops and 2x bytes
+        t_lat = 2.0 * hop_latency_s * total_hops
+        t_bw = (2.0 * total_bytes * ring_factor) / agg_bw
+    elif kind == "all_to_all":
+        # One axis: V/4 crosses the ring, so T = V / (4 * W_axis) with W_axis = 2*W_1way
+        # (wrapped) or W_1way (open), an exact 2.0x open-mesh penalty.
+        # Several axes: routing one axis at a time, axis i carries V * D_i / (4 * N * W_i);
+        # the slowest axis sets the time (extra axes help by more than a factor n_axes).
+        t_lat = hop_latency_s * total_hops
+        t_bw = max(
+            0.25 * total_bytes * axis_sizes[i] / (n_chips * bw)
+            for i, bw in zip(active_axes, per_axis_bw)
+        )
+    elif kind == "p2p":
+        # Corner-to-corner transfer across all active axes using edge-disjoint paths
+        # Open mesh corner has n_axes outgoing links (each W_1way); full torus has 2*n_axes
+        n_ports = sum(2 if wraps[i] else 1 for i in active_axes)
+        t_lat = hop_latency_s * total_hops
+        t_bw = total_bytes / (n_ports * ici_1way_bps)
+    else:
+        raise ValueError(f"Unknown collective kind: {kind}")
+
+    return {
+        "t_latency_s": t_lat,
+        "t_bw_s": t_bw,
+        "t_max_s": max(t_lat, t_bw),
+        "t_sum_s": t_lat + t_bw,
+        "hops": total_hops,
+    }</pre>
+  <p>In real XLA multi-axis collectives, the engineering challenge is avoiding silent imbalance across heterogeneous axes: if a 2D collective spans one wrapped axis (<i>W</i><sub>bidi</sub>) and one open axis (<i>W</i><sub>1way</sub>), as on an 8&times;16 TPU v5e slice, the open axis cuts aggregate throughput unless the compiler splits payload asymmetrically in proportion to per-axis bandwidth.</p>
+
+  <div class="note book"><span class="tag">Book pp. 18–19 TPU v5p HBM rounding and Trillium PCIe ratio · verified on PDF pp. 19–20</span><p>Two minor slips appear in Sections 2.2 and 2.3. First, book p. 18 quotes TPU v5p HBM bandwidth as <code>2.5e12</code> bytes/s ("about 25x" higher than <code>9e10</code> 1-way ICI; exact 27.8&times;), whereas the p. 19 specification table directly below lists <b>2.8 &times; 10<sup>12</sup> bytes/s</b> (31.1&times; higher than 1-way ICI and 15.6&times; higher than 1.8 &times; 10<sup>11</sup> bidirectional ICI).</p><p>Second, footnote 9 on book p. 19 writes "Trillium (TPU v6e) has 32 GB/s [PCIe], about 4x higher than v5". Relative to the p. 19 body text's <code>1.5e10</code> bytes/s (15 GB/s per chip on v5), 32 / 15 = <b>2.13&times;</b> (about 2&times; higher, not 4&times;; likely comparing 32 GB/s bidirectional or PCIe Gen5 against an older 8 GB/s baseline).</p></div>
+</section>
+
+<section id="s25">
+  <h2><span class="sec">2.5 · book pp. 20–24 · PDF pp. 21–25</span>Appendices A, B, and C</h2>
+
+  <h3 id="app-a">2.5.1 Appendix A: Let's talk briefly about GPUs (book pp. 20–21)</h3>
+  <p>Conceptually, GPUs are also host-attached accelerators with high-bandwidth memory, yet they invert two TPU design choices: GPUs present a <b>simpler communication model</b> inside a clique and a <b>more complex programming model</b> inside a chip. Rather than 1–2 massive TensorCores fed by a flat programmer-managed VMEM scratchpad, a GPU distributes compute across over a hundred Streaming Multiprocessors (SMs), each with its own L1 cache / user-managed shared memory backed by a shared L2 cache.</p>
+  <p>On the network side, NVIDIA GPUs connect 8 to 256 chips in all-to-all switched <b>cliques</b> (NVLink into NVSwitch). Inside a clique, any GPU talks to any other in a single hop, which simplifies sparse Mixture-of-Experts (MoE) routing even though dense <code>AllReduce</code> asymptotically gains nothing over a ring/torus. The tradeoff is sharp: NVSwitch hardware costs roughly as much as the GPUs themselves (book p. 21), and crossing beyond 256 GPUs hits a steep bandwidth cliff onto InfiniBand or Ethernet, forcing GPU clusters into pipeline parallelism far earlier than 4,096–8,960 chip TPU superpods (for example, PaLM trained on two 3,072-chip TPU v4 pods).</p>
+  <figure id="s-gpu-vs-tpu" class="wide"><figcaption><b>Scene 8</b>Appendix A comparison: TPU constant-degree ICI toruses versus NVIDIA GPU NVSwitch cliques</figcaption></figure>
+
+  <h3 id="app-b">2.5.2 Appendix B: How does a systolic array work? (book pp. 21–24)</h3>
+  <p>At the heart of every TPU MXU sits a 2D <b>systolic array</b> of 128&times;128 = 16,384 multiply-accumulate ALUs (256&times;256 = 65,536 ALUs on TPU v6e Trillium, quadrupling FLOPs/cycle). In the TPU's weight-stationary dataflow (book pp. 21–22), the right-hand weight tile <i>W</i> shifts down from the top and latches into the processing elements (PEs); note that book p. 22 draws weights transposed by output column (<i>W</i><sub>j,k</sub> in column <i>j</i>, row <i>k</i>), whereas standard matrix convention places <i>W</i>[<i>r</i>, <i>c</i>] at PE(<i>r</i>, <i>c</i>) to compute <i>Y</i> = <i>X</i> &middot; <i>W</i>. Skewed activation rows <i>X</i> then stream horizontally from the left, multiplying against each latched weight and adding the partial sum flowing downward from the PE above.</p>
+  <p>After an initial <i>S</i>-cycle pipeline fill bubble (where <i>S</i> = 128 or 256), back-to-back LHS and RHS parallelograms stream through the MXU with zero additional bubbles (book p. 23). Two sizing laws immediately follow (book p. 24): (1) tensor dimensions <i>K</i> and <i>N</i> must be multiples of <i>S</i> (and <i>S</i> &times; <i>n</i><sub>MXU</sub> when a core has 2 or 4 MXUs) because exceeding 128 by even 2 elements (130&times;130) pads both dimensions to 256&times;256 and plunges spatial utilization from 100% down to <b>25.8%</b>; and (2) batch dimension <i>M</i> must be large relative to <i>S</i> to amortize the (<i>S</i> &minus; 1)-cycle fill/drain skew. Moving from a 128&times;128 MXU to TPU v6e's 256&times;256 MXU requires 2&times; larger dimensions along every axis: a 128&times;128 tile uses only 25.0% of Trillium's spatial lanes.</p>
+  <figure id="s-systolic-wave" class="wide"><figcaption><b>Scene 9</b>Code-mapped 2&times;2 weight-stationary systolic wave, back-to-back pipelining, and the 128&times;128 vs 256&times;256 padding cliff</figcaption></figure>
+
+  <figure id="w-systolic-eff" class="widget wide">
+    <figcaption><b>Explore</b>Interactive MXU systolic array padding and pipeline fill/drain utilization calculator</figcaption>
+    <div class="split">
+      <div class="scroll"><svg id="w-mx-svg" viewBox="0 0 560 264" width="560" height="264" role="img" aria-label="Interactive MXU systolic array padding and pipeline efficiency diagram"></svg></div>
+      <div class="panel">
+        <div class="controls">
+          <div class="btn-row">
+            <button type="button" id="w-mx-128" data-mxudim="128" class="on">128&times;128 (v4/v5)</button>
+            <button type="button" id="w-mx-256" data-mxudim="256">256&times;256 (v6e)</button>
+          </div>
+          <div class="btn-row">
+            <button type="button" id="w-mx-n1" data-nmxu="1" class="on">1 MXU</button>
+            <button type="button" id="w-mx-n2" data-nmxu="2">2 MXUs</button>
+            <button type="button" id="w-mx-n4" data-nmxu="4">4 MXUs</button>
+          </div>
+          <label for="w-mx-m">Batch rows <i>M</i>: <output id="w-mx-m-out">256</output>
+            <input type="range" id="w-mx-m" min="0" max="7" step="1" value="4">
+          </label>
+          <label for="w-mx-k">Contracting <i>K</i>: <output id="w-mx-k-out">130</output>
+            <input type="range" id="w-mx-k" min="0" max="7" step="1" value="2">
+          </label>
+          <label for="w-mx-n">Output width <i>N</i>: <output id="w-mx-n-out">130</output>
+            <input type="range" id="w-mx-n" min="0" max="7" step="1" value="2">
+          </label>
+        </div>
+        <div id="w-mx-readout" class="readout"></div>
+      </div>
+    </div>
+  </figure>
+
+  <div class="tablewrap">
+    <table class="data">
+      <thead>
+        <tr>
+          <th>Shape [<i>M</i>, <i>K</i>] &middot; [<i>K</i>, <i>N</i>]</th>
+          <th>MXU size <i>S</i></th>
+          <th><i>n</i><sub>MXU</sub></th>
+          <th>Padded (<i>K</i><sub>pad</sub>, <i>N</i><sub>pad</sub>)</th>
+          <th>Spatial eff.</th>
+          <th>Temporal eff.</th>
+          <th>Combined eff.</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td>64 &times; 64 &times; 64</td><td>128</td><td>1</td><td>(128, 128)</td><td>25.0%</td><td>33.5%</td><td>8.4%</td></tr>
+        <tr><td>128 &times; 128 &times; 128</td><td>128</td><td>1</td><td>(128, 128)</td><td>100.0%</td><td>50.2%</td><td>50.2%</td></tr>
+        <tr><td>130 &times; 130 &times; 130</td><td>128</td><td>1</td><td>(256, 256)</td><td>25.8%</td><td>50.6%</td><td>13.0%</td></tr>
+        <tr><td>256 &times; 256 &times; 256</td><td>128</td><td>1</td><td>(256, 256)</td><td>100.0%</td><td>66.8%</td><td>66.8%</td></tr>
+        <tr><td>1024 &times; 1024 &times; 1024</td><td>128</td><td>4</td><td>(1024, 1024)</td><td>100.0%</td><td>89.0%</td><td>89.0%</td></tr>
+        <tr><td>128 &times; 128 &times; 128 (v6e)</td><td>256</td><td>1</td><td>(256, 256)</td><td>25.0%</td><td>33.4%</td><td>8.4%</td></tr>
+        <tr><td>256 &times; 256 &times; 256 (v6e)</td><td>256</td><td>1</td><td>(256, 256)</td><td>100.0%</td><td>50.1%</td><td>50.1%</td></tr>
+        <tr><td>1024 &times; 1024 &times; 1024 (v6e)</td><td>256</td><td>1</td><td>(1024, 1024)</td><td>100.0%</td><td>80.1%</td><td>80.1%</td></tr>
+      </tbody>
+    </table>
+    <p class="src">Computed by <code>mxu_efficiency()</code> in <code>code/ch02_examples.py</code> and verified in <code>checks/ch02_checks.py</code> (log: <code>data/ch02-checks-2026-12-20.txt</code>). Temporal efficiency models a single-tile (<i>S</i> &minus; 1)-cycle skew bubble; steady-state multi-tile pipelining raises temporal efficiency toward 100%.</p>
+  </div>
+
+  <h3>Implementation example</h3>
+  <p class="listing-cap">Cycle-by-cycle weight-stationary systolic array simulator and MXU padding/pipeline efficiency calculator (<code>code/ch02_examples.py#systolic_sim</code>).</p>
+  <pre class="listing" data-lang="py" data-src="code/ch02_examples.py#systolic_sim">def systolic_matmul_trace(
+    X: np.ndarray,
+    W: np.ndarray,
+    array_size: int,
+) -&gt; tuple[np.ndarray, int, list[dict[str, object]]]:
+    """Cycle-by-cycle weight-stationary systolic array simulator (Appendix B, pp. 21-24).
+
+    Tiles [M, K] @ [K, N] onto an S x S grid of multiply-accumulate PEs where PE(r, c)
+    latches W_tile[r, c]. Activations X_tile[:, r] enter row r from the left skewed by r
+    cycles; partial sums stream downward through column c, accumulating into Y_tile[:, c].
+
+    Cycle accounting note: a single standalone tile flushed completely from PE(0, 0) to
+    PE(S - 1, S - 1) takes S weight-load cycles plus (M + 2*S - 2) streaming cycles.
+    When back-to-back tiles are pipelined (book p. 23), each subsequent tile overlaps
+    the drain ramp of its predecessor, leaving only the (S - 1)-cycle skew overhead
+    modeled by mxu_efficiency() below.
+    """
+    if X.ndim != 2 or W.ndim != 2 or X.shape[1] != W.shape[0]:
+        raise ValueError("Expected 2D matrices with X.shape[1] == W.shape[0]")
+    if array_size &lt; 1:
+        raise ValueError("array_size must be &gt;= 1")
+
+    M, K = X.shape
+    _, N = W.shape
+    S = array_size
+    Y = np.zeros((M, N), dtype=np.float64)
+    trace: list[dict[str, object]] = []
+    total_cycles = 0
+
+    for k0 in range(0, K, S):
+        k_len = min(S, K - k0)
+        for n0 in range(0, N, S):
+            n_len = min(S, N - n0)
+            # Load weight tile into S x S PEs (zero-padded to array_size)
+            W_pe = np.zeros((S, S), dtype=np.float64)
+            W_pe[:k_len, :n_len] = W[k0:k0 + k_len, n0:n0 + n_len]
+
+            # Stream all M rows of X[:, k0:k0+k_len] through the latched S x S array:
+            # Wavefront cycle t: PE(r, c) processes row i = t - r - c when 0 &lt;= i &lt; M.
+            # Total streaming cycles = M + 2*S - 2 (plus S cycles initial weight load).
+            n_stream = M + 2 * S - 2
+            y_tile = np.zeros((M, S), dtype=np.float64)
+            psum_buf = np.zeros((S, S), dtype=np.float64)
+
+            for t in range(n_stream):
+                next_psum = np.zeros((S, S), dtype=np.float64)
+                active_pes = 0
+                for r in range(S):
+                    for c in range(S):
+                        i = t - r - c
+                        if 0 &lt;= i &lt; M:
+                            x_val = float(X[i, k0 + r]) if r &lt; k_len else 0.0
+                            in_sum = psum_buf[r - 1, c] if r &gt; 0 else 0.0
+                            out_sum = in_sum + x_val * W_pe[r, c]
+                            next_psum[r, c] = out_sum
+                            if r &lt; k_len and c &lt; n_len:
+                                active_pes += 1
+                            if r == S - 1:
+                                y_tile[i, c] = out_sum
+                psum_buf = next_psum
+                if M &lt;= 4 and K &lt;= 4 and N &lt;= 4 and S &lt;= 4:
+                    trace.append({
+                        "cycle": t,
+                        "active_pes": active_pes,
+                        "psum_snapshot": psum_buf.copy(),
+                    })
+
+            Y[:, n0:n0 + n_len] += y_tile[:, :n_len]
+            total_cycles += S + n_stream
+
+    return Y, total_cycles, trace
+
+
+def mxu_efficiency(
+    M: int,
+    K: int,
+    N: int,
+    array_size: int = 128,
+    n_mxus: int = 1,
+) -&gt; dict[str, float]:
+    """Exact spatial padding and pipelined temporal utilization on an S x S MXU.
+
+    Spatial efficiency measures useful MACs vs zero-padded tiles of size S (and n_mxus
+    tiling across N, per book p. 23). Temporal efficiency M / (M + S - 1) models
+    pipelined execution across M activation rows where double-buffered weight preload
+    and back-to-back tile overlap hide the second (S - 1)-cycle flush ramp seen in a
+    standalone systolic_matmul_trace() tile (M + 2*S - 2 cycles).
+    """
+    if M &lt; 1 or K &lt; 1 or N &lt; 1 or array_size &lt; 1 or n_mxus &lt; 1:
+        raise ValueError("All dimensions, array_size, and n_mxus must be &gt;= 1")
+    S = array_size
+    k_pad = math.ceil(K / S) * S
+    n_tile_unit = S * n_mxus
+    n_pad = math.ceil(N / n_tile_unit) * n_tile_unit
+    spatial_eff = (K / k_pad) * (N / n_pad)
+    # Single-tile pipeline cycles = M steady cycles + (S - 1) fill/drain skew cycles
+    temporal_eff = M / (M + S - 1)
+    # Combined utilization assuming weight preload is double-buffered after first tile
+    combined_eff = spatial_eff * temporal_eff
+    return {
+        "k_pad": k_pad,
+        "n_pad": n_pad,
+        "spatial_eff": spatial_eff,
+        "temporal_eff": temporal_eff,
+        "combined_eff": combined_eff,
+    }</pre>
+  <p>Running <code>code/ch02_examples.py</code> verifies exact matrix equality against NumPy's <code>X @ W</code> on both the 2&times;2 pedagogical example and non-multiple tiled shapes (maximum error 1.33 &times; 10<sup>&minus;15</sup>, well within floating-point rounding). In production LLM architectures, this hardware padding law explains why hidden widths, vocabulary sizes (e.g., 128,256 = 1,002 &times; 128 in LLaMA 3), and GQA head counts are deliberately chosen as clean multiples of 128 or 256.</p>
+
+  <h3 id="app-c">2.5.3 Appendix C: TPU internals (book p. 24)</h3>
+  <p>Beneath the TensorCore abstraction sits an unusually wide compute-to-control ratio. A single <span class="c-e">Scalar Core</span> fetches instructions and issues all HBM &harr; VMEM DMA requests (at most one DMA request per cycle), yet controls 2,048 VPU ALUs, 4 MXUs (65,536 MACs), 2 XLUs (cross-lane permute/transpose units), and multiple DMA engines. Spending almost zero silicon on branch predictors and out-of-order schedulers yields high energy efficiency on dense Transformer workloads at the cost of weak support for irregular, data-dependent control flow.</p>
+  <p>The <span class="c-q">VPU</span> is a 2D SIMD array of shape (8, 128): 8 sublanes by 128 lanes = 1,024 lane-sublane pairs. On TPU v4, each pair contains 2 floating-point/integer ALUs (2,048 ALUs total), backed by 32 vector registers (VREGs) of shape (8, 128), totaling 32 &times; 8 &times; 128 &times; 4 = 128 KiB of fp32 register storage. Most vector instructions have 2-cycle latency and 1-cycle throughput per ALU, and VLIW instruction bundles such as <code>{v2 = vadd.8x128.f32 v0, v1}</code> let the two ALUs in every lane-sublane pair execute independent vector operations (such as one <code>vadd</code> and one <code>vsub</code>) in the same clock cycle.</p>
+  <figure id="s-tpu-internals" class="wide"><figcaption><b>Scene 10</b>Appendix C internals: Scalar Core control fanout, the (8, 128) SIMD VPU grid, 32 VREGs, and dual-ALU VLIW bundles</figcaption></figure>
+
+  <div class="note book"><span class="tag">Book p. 24 Appendix C typo · verified on PDF p. 25</span><p>In Section 2.5.3 (book p. 24, PDF p. 25), the second paragraph under "Scalar Core" prints "a single 4 scalar core controls a VPU consisting of 2048 ALUs, 4 MXUs, 2 XLUs, and multiple DMA engines". The stray digit <code>4</code> is a typographical slip for "a single TPU v4 scalar core" (matching the TPU v4 VPU and VREG numbers in the next paragraph).</p></div>
+</section>
+
+<section id="since">
+  <h2><span class="sec">Since the book · December 2026</span>Hardware evolution past February 2025</h2>
+  <p>The source PDF was compiled on February 16, 2025, right as TPU v6e (Trillium) was entering broad deployment. Three major hardware shifts have expanded the design space described in Chapter 2 since that snapshot (the TPU7x figures come from the page named in the item; the other two items are from memory, not checked):</p>
+  <ul>
+    <li><b>TPU7x (Ironwood, Google, 2025):</b> Google's documentation (<code>docs.cloud.google.com/tpu/docs/tpu7x</code>, read 2026-12-22) describes a chip with 192 GiB of HBM at 7,380 GB/s, 2,307 TFLOPs/s in bf16, 4,614 TFLOPs/s in FP8, and 9,216-chip pods wired as a 3D torus. A chip Google announced for inference therefore uses the topology this chapter reserves for training superpods.</li>
+    <li><b>NVIDIA Blackwell GB200 NVL72 (NVIDIA, 2024–2025, from memory, not checked):</b> Rack-scale liquid-cooled NVLink 5 domains pack 72 Blackwell GPUs into a single high-bandwidth all-to-all clique with FP4/FP8 Tensor Cores, shifting the GPU TP/PP transition point discussed in Appendix A upward while maintaining the switch-cost versus torus-wiring contrast.</li>
+    <li><b>Programmer-managed VMEM kernels via Pallas (JAX/Google, 2024–2025, from memory, not checked):</b> Writing custom fused attention and MoE kernels directly against VMEM DMA pipelines and (8, 128) VREG tiling in Pallas is one way to reclaim the 22&times; VMEM bandwidth advantage highlighted in Section 2.1.</li>
+  </ul>
+</section>
+
+<section id="recap">
+  <h2><span class="sec">Recap</span>What Chapter 2 establishes</h2>
+  <ul>
+    <li><b>TensorCore anatomy (Section 2.1):</b> Every TPU pairs an MXU (128&times;128 systolic array, 256&times;256 on v6e), an fp32 VPU, a fast on-chip VMEM scratchpad (~22&times; HBM bandwidth, 128 MiB on v5e), and a thin Scalar Core with HBM. Training chips (v4p, v5p) merge two cores into a megacore; four-chip trays attach to a host CPU over PCIe (~15–16 GB/s/chip, 32 GB/s on v6e).</li>
+    <li><b>ICI torus networking (Section 2.2):</b> Direct nearest-neighbor links form 2D (v3, v5e, v6e) or 3D OCS-reconfigurable (v4p, v5p) toruses. Closing wraparound links cuts diameter in half and doubles bisection bandwidth; twisted toruses trim average hops further (4&times;4 average drops from 2.667 on an open mesh to 2.133 on a torus and 2.000 twisted). Sub-cube OCS slices and sub-16 2D axes lose wraparound and roughly double collective time.</li>
+    <li><b>Four-tier bandwidth hierarchy (Section 2.3):</b> VMEM (~18–62 TB/s) &gg; HBM (0.81–2.8 TB/s) &gg; ICI bidi (90–180 GB/s/axis) &gg; PCIe (15–32 GB/s/chip) &gt; DCN (25 GB/s/host). Bidirectional ring collectives saturate bandwidth above ~0.5–1.4 MiB on 4-chip v5p rings and run 2&times; faster than open meshes.</li>
+    <li><b>GPUs, systolic arrays, and VPU internals (Section 2.5):</b> GPUs trade switch hardware cost and smaller clique boundaries (8–256 chips) for 1-hop MoE routing and SM-based caches. On TPUs, keep matrix dimensions as multiples of 128 (256 on v6e) so systolic padding never collapses utilization from 100% to 25%, and recognize that one Scalar Core feeds 2,048 (8, 128) VPU ALUs in lockstep SIMD.</li>
+  </ul>
+</section>
+
+<section id="exercises">
+  <h2><span class="sec">2.4 · book pp. 19–20 · PDF pp. 20–21</span>Worked problems</h2>
+  <p>All six numbered exercises from Section 2.4 (book pp. 19–20, PDF pp. 20–21) appear below in book order. Attempt each calculation using the hardware tables in <a href="#s23">Section 2.3</a> before opening its folded solution. Every numerical answer is computed from first principles and verified in <code>checks/ch02_checks.py</code> (log: <code>data/ch02-checks-2026-12-20.txt</code>), and cross-checked against the printed solutions in Chapter 12 (book pp. 128–131, PDF pp. 129–132).</p>
+
+  <article class="ex" id="ex21">
+    <h3><span class="num">Exercise 2.1</span><span>Bounding LLM sampling latency on TPU v4p</span><span class="where">Section 2.4 · book p. 20 (Ch 12 sol. pp. 128–129)</span></h3>
+    <p class="q">Suppose you want to sample from a 200B-parameter model stored in <code>bfloat16</code> that is sharded evenly across 32 TPU v4p chips (compare the HBM-to-MXU streaming path in <a href="#s-tpu-anatomy">Scene 1</a> and the hardware table in <a href="#s23">Section 2.3</a>). How long does it take to load all model parameters from HBM into the systolic array, and what does this imply for autoregressive generation latency?</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>Step 1: Total and per-chip parameter footprint.</b> Each parameter in <code>bfloat16</code> occupies 2 bytes. A 200-billion-parameter model therefore requires 200 &times; 10<sup>9</sup> &times; 2 = 400 &times; 10<sup>9</sup> bytes (400 GB in SI decimal units). Sharding the weights evenly across 32 TPU v4p chips places 400 &times; 10<sup>9</sup> / 32 = <b>12.5 &times; 10<sup>9</sup> bytes (12.5 GB)</b> of parameters in each chip's HBM.</p>
+      <p><b>Step 2: Capacity check.</b> From the Chapter 2 spec table (book p. 19), every TPU v4p chip provides 32 GB of HBM. Holding 12.5 GB of weights consumes 12.5 / 32 = 39.1% of HBM capacity, leaving 19.5 GB per chip for KV cache and activation buffers. No host offloading or extra chips are needed just to fit the weights.</p>
+      <p><b>Step 3: Parameter load time from HBM.</b> All 32 chips stream their local 12.5 GB weight shard from HBM into VMEM and the MXU in parallel at each chip's HBM bandwidth. Using the canonical p. 19 table bandwidth for TPU v4p (<i>W</i><sub>HBM</sub> = 1.2 &times; 10<sup>12</sup> bytes/s):</p>
+      <p class="eq"><i>T</i><sub>load</sub> = <span class="fr"><span>12.5 &times; 10<sup>9</sup> bytes</span><span>1.2 &times; 10<sup>12</sup> bytes/s</span></span> = 0.010417 s = <b>10.42 ms</b>.</p>
+      <p>Chapter 12 Solution 2.1 (book p. 128) uses a slightly sharper v4 HBM bandwidth figure of 1.23 &times; 10<sup>12</sup> bytes/s, which gives 12.5 &times; 10<sup>9</sup> / 1.23 &times; 10<sup>12</sup> = <b>10.16 ms</b> (rounded to ~10 ms). Either figure sits squarely around 10 ms per forward pass.</p>
+      <p><b>Step 4: Systems interpretation.</b> Because autoregressive decoding generates one token at a time and must inspect every weight in every layer to produce that token, 10.4 ms is a hard physical lower bound on per-token latency at small batch sizes (capping single-stream speed below ~96 tokens/s on 32 v4p chips, ignoring attention KV-cache reads and cross-chip ICI communication). Increasing batch size up to the TPU v4p bfloat16 ridge (<i>B</i> &approx; 229) amortizes this exact same 10.4 ms weight load across hundreds of concurrent sequences for nearly free.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex22">
+    <h3><span class="num">Exercise 2.2</span><span>Full TPU v5e and TPU v5p pod capacities</span><span class="where">Section 2.4 · book p. 20 (Ch 12 sol. p. 129)</span></h3>
+    <p class="q">Consider a full TPU v5e pod and a full TPU v5p pod using the pod topologies, host topologies, core counts, and per-chip specifications in <a href="#s23">Section 2.3</a> and <a href="#s-tpu-anatomy">Scene 1</a>. For each pod, determine: (1) total CPU hosts, (2) total TPU TensorCores, (3) total peak FLOPs/s (both bfloat16 and int8), and (4) total aggregate HBM capacity.</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>Part A: Full TPU v5e pod.</b> From the Chapter 2 specification table (book p. 19), a TPU v5e pod is a 16&times;16 2D torus containing 16 &times; 16 = <b>256 chips</b>. Each host manages a 4&times;2 slice of 8 chips, so the pod contains 256 / 8 = <b>32 CPU hosts</b>. Because TPU v5e is an inference-oriented single-core chip (1 TensorCore per chip, Section 2.1 p. 15), there are 256 &times; 1 = <b>256 TensorCores</b>. Multiplying per-chip specifications across all 256 chips yields:</p>
+      <ul>
+        <li><b>Peak bfloat16 FLOPs/s:</b> 256 &times; 1.97 &times; 10<sup>14</sup> = <b>5.043 &times; 10<sup>16</sup> FLOPs/s</b> (50.43 PFLOPs/s; Chapter 12 Solution 2.2 rounds 1.97 to 2.0 to obtain 5.12 &times; 10<sup>16</sup> &approx; 5.1 &times; 10<sup>16</sup>).</li>
+        <li><b>Peak int8 OPs/s:</b> 256 &times; 3.94 &times; 10<sup>14</sup> = <b>1.009 &times; 10<sup>17</sup> OPs/s</b> (100.86 POPs/s).</li>
+        <li><b>Aggregate HBM:</b> 256 &times; 16 GB = <b>4,096 GB = 4.096 TB</b> (4 TiB if per-chip capacity is counted in GiB; Solution 2.2 writes 4 TB).</li>
+      </ul>
+      <p><b>Part B: Full TPU v5p pod.</b> From book p. 19, a TPU v5p superpod is a 16&times;20&times;28 3D OCS torus containing 16 &times; 20 &times; 28 = <b>8,960 chips</b>. Each CPU host attaches to a 2&times;2&times;1 tray of 4 chips, giving 8,960 / 4 = <b>2,240 CPU hosts</b>. Each TPU v5p chip integrates 2 TensorCores (paired as one logical megacore), so the full pod houses 8,960 &times; 2 = <b>17,920 TensorCores</b>. Aggregating per-chip rates across 8,960 chips gives:</p>
+      <ul>
+        <li><b>Peak bfloat16 FLOPs/s:</b> 8,960 &times; 4.59 &times; 10<sup>14</sup> = <b>4.113 &times; 10<sup>18</sup> FLOPs/s</b> (4.11 exaFLOPs/s; Solution 2.2 rounds 4.59 to 4.5 to get 4.032 &times; 10<sup>18</sup> &approx; 4 &times; 10<sup>18</sup>).</li>
+        <li><b>Peak int8 OPs/s:</b> 8,960 &times; 9.18 &times; 10<sup>14</sup> = <b>8.225 &times; 10<sup>18</sup> OPs/s</b> (8.23 exaOPs/s).</li>
+        <li><b>Aggregate HBM:</b> 8,960 &times; 96 GB = <b>860,160 GB = 860.16 TB</b> (Solution 2.2 rounds to 860 TB).</li>
+      </ul>
+      <p><b>Takeaway.</b> Scaling from an inference 2D v5e pod to a 3D OCS v5p superpod multiplies chip count by 35&times;, core count by 70&times;, peak bfloat16 compute by 81.5&times;, and aggregate HBM capacity by 210&times; (verified in <code>checks/ch02_checks.py</code>).</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex23">
+    <h3><span class="num">Exercise 2.3</span><span>PCIe operational intensity on TPU v6e</span><span class="where">Section 2.4 · book p. 20 (Ch 12 sol. p. 129)</span></h3>
+    <p class="q">Suppose a large weight matrix <i>A</i> of shape <code>bfloat16[D, F]</code> and an activation batch <i>x</i> of shape <code>bfloat16[B, D]</code> reside in host DRAM and must be streamed over PCIe onto a single TPU v6e chip to compute <i>x</i> &middot; <i>A</i> (compare the host PCIe tier in <a href="#s-vmem-roofline">Scene 3</a>). Assume <i>B</i> &ll; <i>D</i>, <i>F</i> = 4<i>D</i>, and PCIe bandwidth is 1.5 &times; 10<sup>10</sup> bytes/s. What is the smallest batch size <i>B</i> required to remain compute-bound over PCIe?</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>Step 1: Compute and PCIe communication times.</b> Multiplying <code>bfloat16[B, D]</code> by <code>bfloat16[D, F]</code> executes 2<i>BDF</i> FLOPs. On a single TPU v6e chip (<i>C</i> = 9.20 &times; 10<sup>14</sup> bfloat16 FLOPs/s from book p. 19), compute time is <i>T</i><sub>math</sub> = 2<i>BDF</i> / (9.20 &times; 10<sup>14</sup>) seconds. Streaming the weights and activations from host DRAM to the TPU over PCIe and returning the output <code>bfloat16[B, F]</code> transfers 2(<i>BD</i> + <i>DF</i> + <i>BF</i>) bytes (note that under <i>B</i> &ll; <i>D</i>, <i>F</i>, omitting the output return still leaves the same leading term 2<i>DF</i>). At the prompt's PCIe rate of <i>W</i><sub>PCIe</sub> = 1.5 &times; 10<sup>10</sup> bytes/s, transfer time is <i>T</i><sub>comms</sub> = 2(<i>BD</i> + <i>DF</i> + <i>BF</i>) / (1.5 &times; 10<sup>10</sup>) seconds.</p>
+      <p><b>Step 2: Apply <i>B</i> &ll; <i>D</i> and <i>F</i> = 4<i>D</i>.</b> Substituting <i>F</i> = 4<i>D</i> gives 2<i>BDF</i> = 8<i>BD</i><sup>2</sup> FLOPs, while <i>B</i> &ll; <i>D</i> collapses 2(<i>BD</i> + <i>DF</i> + <i>BF</i>) &approx; 2<i>DF</i> = 8<i>D</i><sup>2</sup> bytes. Setting <i>T</i><sub>math</sub> &gt; <i>T</i><sub>comms</sub> cancels 8<i>D</i><sup>2</sup> cleanly from both sides:</p>
+      <p class="eq"><span class="fr"><span>8<i>BD</i><sup>2</sup></span><span>9.20 &times; 10<sup>14</sup></span></span> &gt; <span class="fr"><span>8<i>D</i><sup>2</sup></span><span>1.5 &times; 10<sup>10</sup></span></span> &nbsp;&rArr;&nbsp; <i>B</i> &gt; <span class="fr"><span>9.20 &times; 10<sup>14</sup></span><span>1.5 &times; 10<sup>10</sup></span></span> = <b>61,333.33</b>.</p>
+      <p>The smallest integer batch size that keeps TPU v6e compute-bound over 15 GB/s PCIe is therefore <b><i>B</i> = 61,334 tokens</b> (matching Chapter 12 Solution 2.3's rounded ~61,000, and cross-checked independently by SciPy Brent root finding in <code>checks/ch02_checks.py</code>).</p>
+      <p><b>Step 3: Sensitivity and engineering takeaway.</b> Notice why this threshold is 106.7&times; larger than TPU v6e's HBM ridge (575.0 tokens): 1.6 &times; 10<sup>12</sup> / 1.5 &times; 10<sup>10</sup> = 106.7. Even if we substitute TPU v6e's faster 32 GB/s PCIe bandwidth from book p. 19 footnote 9, the required batch size is still 9.20 &times; 10<sup>14</sup> / 3.2 &times; 10<sup>10</sup> = <b>28,750 tokens</b>. Consequently, offloading active model weights to host DRAM cannot keep a modern accelerator compute-bound during low-batch serving; host offloading is viable only when a huge batch or infrequent layer-level prefetching hides the PCIe transfer behind seconds of other work.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex24">
+    <h3><span class="num">Exercise 2.4</span><span>General int8 matrix-multiply latency from HBM versus VMEM</span><span class="where">Section 2.4 · book p. 20 (Ch 12 sol. p. 129)</span></h3>
+    <p class="q">Consider multiplying a weight matrix of shape <code>int8[16384, 4096]</code> by an activation matrix of shape <code>int8[B, 4096]</code> on a single TPU v5e chip (compare the HBM and VMEM tiers in <a href="#s-vmem-roofline">Scene 3</a>). (1) How long does this multiplication take as a function of <i>B</i> when tensors live in HBM, and which regime bottlenecks execution? (2) Does the weight matrix fit in TPU v5e VMEM, and how does the runtime function of <i>B</i> change if we run out of VMEM?</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>Part 1: Execution out of HBM.</b> Here <i>D</i> = 4,096 and <i>F</i> = 16,384, with 1 byte per element in <code>int8</code>. Total integer operations are 2 &times; 4,096 &times; 16,384 &times; <i>B</i> = 134,217,728 &middot; <i>B</i> OPs. At TPU v5e's peak <code>int8</code> rate of 3.94 &times; 10<sup>14</sup> OPs/s (book p. 19), compute time is <i>T</i><sub>math</sub>(<i>B</i>) = (134,217,728 &middot; <i>B</i>) / (3.94 &times; 10<sup>14</sup>) = <b>0.34065 &middot; <i>B</i> &mu;s</b>. Loading the weight matrix (16,384 &times; 4,096 = 67,108,864 bytes = 64 MiB), loading activations (4,096 &middot; <i>B</i> bytes), and writing outputs (16,384 &middot; <i>B</i> bytes) transfers 67,108,864 + 20,480 &middot; <i>B</i> bytes across HBM (<i>W</i><sub>HBM</sub> = 8.1 &times; 10<sup>11</sup> B/s), taking <i>T</i><sub>HBM</sub>(<i>B</i>) = <b>82.850 + 0.02528 &middot; <i>B</i> &mu;s</b>. Under ideal overlap, total time is:</p>
+      <p class="eq"><i>T</i><sub>lower,HBM</sub>(<i>B</i>) = max<big>(</big>82.850 + 0.02528 &middot; <i>B</i>, &nbsp; 0.34065 &middot; <i>B</i><big>)</big> &mu;s.</p>
+      <p>Solving <i>T</i><sub>math</sub>(<i>B</i>) = <i>T</i><sub>HBM</sub>(<i>B</i>) exactly (and verifying via Brent root finding in <code>checks/ch02_checks.py</code>) gives <i>B</i><sub>crit,HBM</sub> = 82.850 / (0.34065 &minus; 0.02528) = <b>262.71 tokens</b> (ceil 263). Below <i>B</i> = 263 the operation is HBM bandwidth-bound (~83–89 &mu;s); above <i>B</i> = 263 it is MXU compute-bound (0.341 &mu;s per token). Note the rounding subtlety against Chapter 12 Solution 2.4 (book p. 129): Solution 2.4 rounds 134,217,728 down by 3.1% to 1.3 &times; 10<sup>8</sup> (and 67,108,864 to 6.7 &times; 10<sup>7</sup>, 20,480 to 2 &times; 10<sup>4</sup>), which shifts the crossover upward from exact 262.7 to 271.0.</p>
+      <p><b>Part 2: Execution out of VMEM.</b> First verify capacity: the <code>int8[16384, 4096]</code> weight matrix occupies exactly 64.0 MiB, fitting inside TPU v5e's 128 MiB VMEM (book p. 12) with 64 MiB remaining for activations and outputs. Scaling bandwidth by the book's 22&times; VMEM factor (p. 15) gives <i>W</i><sub>VMEM</sub> = 22 &times; 8.1 &times; 10<sup>11</sup> = 1.782 &times; 10<sup>13</sup> bytes/s, shrinking transfer time to <i>T</i><sub>VMEM</sub>(<i>B</i>) = <b>3.766 + 0.00115 &middot; <i>B</i> &mu;s</b>. Setting <i>T</i><sub>math</sub>(<i>B</i>) = <i>T</i><sub>VMEM</sub>(<i>B</i>) drops the exact crossover 23.7&times; down to <i>B</i><sub>crit,VMEM</sub> = <b>11.09 tokens</b> (matching Solution 2.4's <i>B</i> &gt; 11, and noting as the book does that shared VMEM contention pushes practical saturation closer to <i>B</i> &approx; 20).</p>
+      <div class="scroll"><svg id="w-ex24-svg" viewBox="0 0 540 276" width="540" height="276" role="img" aria-label="Exercise 2.4 HBM versus VMEM int8 matmul latency curves"></svg></div>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex25">
+    <h3><span class="num">Exercise 2.5</span><span>Corner-to-corner ICI transfer on a 4&times;4 TPU v5e slice</span><span class="where">Section 2.4 · book p. 20 (Ch 12 sol. p. 130)</span></h3>
+    <p class="q">Consider a TPU v5e 4&times;4 slice where we send a tensor of type <code>bfloat16[8, 128, 8192]</code> from <code>TPU{0, 0}</code> to the opposite corner <code>TPU{3, 3}</code>, assuming a per-hop ICI latency of 1 &mu;s (compare the open-mesh topology in <a href="#s-torus-topology">Scene 4</a>). (1) How soon does the first byte arrive at <code>TPU{3, 3}</code>? (2) How long does the entire transfer take?</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>Step 1: Check wraparound availability and hop count.</b> A full TPU v5e pod is a fixed 16&times;16 2D torus without optical circuit switches (book p. 17 fn. 6). Because both axes of a 4&times;4 slice are strictly smaller than 16, <b>neither axis has wraparound links</b>: the slice is an open 4&times;4 grid. The shortest Manhattan distance from <code>TPU{0, 0}</code> to <code>TPU{3, 3}</code> is |3 &minus; 0| + |3 &minus; 0| = <b>6 hops</b> (verified by BFS in <code>checks/ch02_checks.py</code>). At 1 &mu;s per hop, the first byte reaches <code>TPU{3, 3}</code> after <b>6.0 &mu;s</b>.</p>
+      <p><b>Step 2: Active ports and parallel paths.</b> On an open 4&times;4 grid, corner chip <code>TPU{0, 0}</code> has exactly 2 active outgoing ICI links (east to <code>{0, 1}</code> and south to <code>{1, 0}</code>), and destination corner <code>TPU{3, 3}</code> has exactly 2 active incoming ICI links (west from <code>{3, 2}</code> and north from <code>{2, 3}</code>). Two edge-disjoint 6-hop routes connect them (for example, east along row 0 then south down column 3, and south down column 0 then east along row 3), allowing half the tensor to stream along each port simultaneously. Each unidirectional TPU v5e ICI link carries 4.5 &times; 10<sup>10</sup> bytes/s (book p. 19), so the two ports combine for 2 &times; 4.5 &times; 10<sup>10</sup> = <b>9.0 &times; 10<sup>10</sup> bytes/s</b>.</p>
+      <p><b>Step 3: Serialization time and total transfer duration.</b> The exact payload size is 2 &times; 8 &times; 128 &times; 8,192 = <b>16,777,216 bytes</b> (16.0 MiB, or 16.777 MB decimal; Solution 2.5 rounds to 1.7 &times; 10<sup>7</sup> bytes). Pipelined across both ports, serialization takes:</p>
+      <p class="eq"><i>T</i><sub>BW</sub> = <span class="fr"><span>16,777,216 bytes</span><span>9.0 &times; 10<sup>10</sup> bytes/s</span></span> = <b>186.41 &mu;s</b> &nbsp; (Solution 2.5 rounded 1.7 &times; 10<sup>7</sup> / 9 &times; 10<sup>10</sup> = 188.9 &rarr; 188 &mu;s).</p>
+      <p>Adding the 6.0 &mu;s first-byte pipeline latency gives a total transfer time of 6.0 + 186.41 = <b>192.41 &mu;s</b> (Solution 2.5 writes 188 + 6 = 194 &mu;s). Notice how bandwidth dominates latency by 31&times; at 16 MiB, whereas losing wraparounds tripled the hop count relative to a 2-hop torus corner-to-corner path.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex26">
+    <h3><span class="num">Exercise 2.6</span><span>Pulling PCIe, ICI, HBM, and MXU compute together</span><span class="where">Section 2.4 · book p. 20 (Ch 12 sol. pp. 130–131)</span></h3>
+    <p class="q">Suppose a large matrix <i>A</i> of type <code>int8[128 * 1024, 128 * 1024]</code> is sharded evenly across a TPU v5e 4&times;4 slice (16 chips across 2 hosts) and offloaded to host DRAM on each chip (compare the full hierarchy in <a href="#s-bw-hierarchy">Scene 5</a>). You want to gather the entire matrix onto <code>TPU{0, 0}</code> and multiply it by a tensor <code>bfloat16[8, 128 * 1024]</code>. How long will this end-to-end operation take?</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>Step 1: Footprint and routing strategy.</b> With <i>N</i> = 128 &times; 1024 = 131,072 and 1 byte per <code>int8</code> element, matrix <i>A</i> occupies 131,072<sup>2</sup> = <b>17,179,869,184 bytes = 16.0 GiB</b> (17.180 GB decimal; Chapter 12 Solution 2.6 approximates this as 16 &times; 10<sup>9</sup> bytes). A 4&times;4 TPU v5e slice contains 16 chips across two 4&times;2 hosts, so each chip's host DRAM holds 1/16 of <i>A</i> (1.0 GiB = 1.074 GB, or 8 GiB per host). Note also a practical capacity fact: 16 GiB fills 100% of <code>TPU{0, 0}</code>'s 16 GiB HBM, so in real code the gather and matmul must be chunked and pipelined. Between Option 1 (ship 8 GiB over 25 GB/s DCN = 343.6 ms, then load all 16 GiB into <code>TPU{0, 0}</code> over one 15 GB/s PCIe link = 1,145 ms) and Option 2 (load all 16 shards in parallel over 16 PCIe links, then gather over ICI to <code>TPU{0, 0}</code>), Option 2 wins overwhelmingly.</p>
+      <p><b>Step 2: Stage-by-stage timing under Option 2 (binary 16 GiB / book decimal 16 GB).</b></p>
+      <ol>
+        <li><b>Parallel PCIe load (host DRAM &rarr; 16 chips):</b> Each of the 16 PCIe links transfers 1.0 GiB at 1.5 &times; 10<sup>10</sup> B/s, taking 1.0737 &times; 10<sup>9</sup> / 1.5 &times; 10<sup>10</sup> = <b>71.58 ms</b> (or 10<sup>9</sup> / 1.5 &times; 10<sup>10</sup> = <b>66.67 ms</b> in book decimal GB; Solution 2.6 writes 66 ms).</li>
+        <li><b>ICI gather onto <code>TPU{0, 0}</code>:</b> Chip <code>{0, 0}</code> already holds 1 shard and must receive 15 shards (15 GiB = 16.106 GB). On an open 4&times;4 v5e slice (no wraparounds), <code>TPU{0, 0}</code> has only 2 incoming ICI links at 4.5 &times; 10<sup>10</sup> B/s each (9.0 &times; 10<sup>10</sup> B/s total), yielding a hard lower bound of 16.106 &times; 10<sup>9</sup> / 9.0 &times; 10<sup>10</sup> = <b>178.96 ms</b> (or 15 &times; 10<sup>9</sup> / 9.0 &times; 10<sup>10</sup> = <b>166.67 ms</b> in book decimal GB; Solution 2.6 writes 167 ms).</li>
+        <li><b>HBM &rarr; MXU load on <code>TPU{0, 0}</code>:</b> Streaming <i>A</i> (17.180 GB) plus reading <code>bf16[8, 131072]</code> (2.10 MB) and writing the output (2.10 MB) at v5e HBM bandwidth (8.1 &times; 10<sup>11</sup> B/s) takes <b>21.21 ms</b> (or <b>19.75 ms</b> in decimal GB; Solution 2.6 writes 19 ms).</li>
+        <li><b>MXU compute (W8A16 in bfloat16):</b> Total FLOPs are 2 &times; 8 &times; 131,072<sup>2</sup> = 2.749 &times; 10<sup>11</sup> FLOPs. Because the activation vector is <code>bfloat16</code>, the MXU runs at TPU v5e's bfloat16 rate (1.97 &times; 10<sup>14</sup> FLOPs/s), taking <b>1.40 ms</b> (Solution 2.6 writes 1.3 ms).</li>
+      </ol>
+      <p><b>Step 3: End-to-end bounds.</b> Fully pipelined across all four stages, runtime is lower-bounded by the slowest bottleneck (the 2-port ICI gather into <code>TPU{0, 0}</code>): <b>179.0 ms</b> in exact binary GiB (<b>166.7 ms</b> in book decimal GB). With zero overlap, the sequential upper bound is 71.58 + 178.96 + 21.21 + 1.40 = <b>273.15 ms</b> (<b>254.48 ms</b> decimal). Thus end-to-end latency sits around <b>170–270 ms</b> (matching Solution 2.6's ~150–200 ms pipelined estimate), dominated completely by funneling 15 shards through two open-mesh ICI links.</p>
+    </div></details>
+  </article>
+
+  <div class="note book"><span class="tag">Chapter 12 Solutions 2.1, 2.4, and 2.6 arithmetic and typo audit · verified on PDF pp. 129–132</span><p>Cross-checking our independent scripts against Chapter 12's printed solutions exposed three small slips worth noting: (1) Solution 2.1 (p. 128) uses <code>1.23e12</code> B/s for TPU v4p HBM (10.16 ms) versus <code>1.2e12</code> B/s in the Chapter 2 spec table (10.42 ms); (2) Solution 2.4 (p. 129) rounds 2 &times; 16,384 &times; 4,096 = 134,217,728 down by 3.1% to <code>1.3e8</code>, inflating the HBM crossover from exact <b>262.7</b> to 271; and (3) Solution 2.6 (p. 131) prints "Our ICI bandwidth is <code>10e10</code> bytes/second per link bidirectional" for TPU v5e before using the correct <code>4.5e10</code> 1-way (<code>9e10</code> bidirectional) in the very next equation, and cites "Section 2" for AllGather cost where it means Section 3 (Chapter 3).</p></div>
+</section>
+
+<footer class="end"><p>Companion to Jacob Austin et al., <i>How to Scale Your Model: A Systems View of LLMs on TPUs</i> (Google DeepMind, February 2025 PDF), Chapter 2 (book pp. 12–24, PDF pp. 13–25; Exercises 2.1–2.6 cross-checked against Chapter 12 solutions on book pp. 128–131). Verified locally on Apple M3 Max (arm64, Python 3.13.9, NumPy 2.5.5, SciPy 1.18.1, JAX 0.12.1, Apple clang 21.0.0) via <code>checks/ch02_checks.py</code> (log: <code>data/ch02-checks-2026-12-20.txt</code>) and <code>code/ch02_examples.py</code> (log: <code>data/ch02-examples-2026-12-20.txt</code>). Cloud TPU hardware rates are analytical from book tables and not locally benchmarked on Cloud TPU hardware.</p></footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch02-data.js"></script>
+<script src="assets/ch02.js"></script>
+<script src="assets/ch02-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

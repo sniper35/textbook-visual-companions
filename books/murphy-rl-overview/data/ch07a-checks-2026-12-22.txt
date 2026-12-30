@@ -1,0 +1,320 @@
+
+== 7.1 one world: success rates 0.7 and 0.3, 20 pulls (exact)
+  thompson: cumulative regret 1.9303 = 0.4 x 4.826 pulls of the worse arm; simple regret 0.0156 (names the wrong arm with chance 0.0391)
+  turns: cumulative regret 4.0000 = 0.4 x 10.000 pulls of the worse arm; simple regret 0.0130 (names the wrong arm with chance 0.0326)
+  greedy: cumulative regret 1.3110 = 0.4 x 3.278 pulls of the worse arm; simple regret 0.0321 (names the wrong arm with chance 0.0803)
+  one run of Thompson sampling, seed 0: arms [2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], wins [0, 0, 1, 1, 0, 1, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 0, 1, 1, 1]; 2 pulls of arm 2, wins 14; gap counted 0.8; 14 - wins = 0
+
+== 7.1 all worlds: exact regret after 20 pulls on a grid of success rates
+  Bayes-optimal: expected wins 12.4313, Bayesian regret 0.9021 = 20 x 2/3 - wins; minimax program: value 1.2701
+  bayes: average 0.9021, largest 1.3248 at [0.25, 0.56] (on the coarse grid 1.3240); in the world (0.7, 0.3) 1.2355; symmetric: True
+  minimax: average 0.9150, largest 1.2745 at [0.73, 1.0] (on the coarse grid 1.2702); in the world (0.7, 0.3) 1.1799; symmetric: True
+  thompson: average 1.4015, largest 2.0519 at [0.05, 0.58] (on the coarse grid 2.0506); in the world (0.7, 0.3) 1.9303; symmetric: True
+  hardest prior: 14 worlds, gaps [0.25, 0.3], total weight 1.0000
+  planning against that prior gives regret 1.270123, the minimax value is 1.270109
+
+== 7.1.1 regret in an MDP: (7.3) as printed against the footnote
+  agent that goes left: (7.3), rewards compared in the states the agent visits: 0; footnote, difference of the returns: 1
+
+== 7.1.2 two arms (0.8, 0.2) that swap after 100 of 200 pulls: Thompson sampling
+  forgetting factor and dynamic regret, tuning runs: [(1, 46.77), (0.995, 32.91), (0.99, 25.62), (0.98, 20.06), (0.96, 17.32), (0.93, 17.94), (0.9, 19.53), (0.85, 22.71), (0.8, 25.86)] best 0.96
+  all, batch 0: dynamic regret 46.36 (standard error 0.20), against the best single arm -13.64
+  all, batch 1: dynamic regret 46.71 (standard error 0.20), against the best single arm -13.29
+  forget, batch 0: dynamic regret 17.44 (standard error 0.06), against the best single arm -42.56
+  forget, batch 1: dynamic regret 17.31 (standard error 0.06), against the best single arm -42.69
+  told, batch 0: dynamic regret 5.29 (standard error 0.03), against the best single arm -54.71
+  told, batch 1: dynamic regret 5.37 (standard error 0.04), against the best single arm -54.63
+  best single arm earns 0.8 x 100 + 0.2 x 100 = 100, the moving best 160; variation budget |0.2 - 0.8| + |0.8 - 0.2| = 1.2
+  all data: regret 2.62 at the swap, 46.36 at the end
+
+== 7.2.1 planning over beliefs
+  arm 1 with 3 wins and 2 losses, arm 2 untried, 1 pulls left: Q = 0.5714, 0.5000, difference -0.0714
+  arm 1 with 3 wins and 2 losses, arm 2 untried, 2 pulls left: Q = 1.1429, 1.1190, difference -0.0238
+  arm 1 with 3 wins and 2 losses, arm 2 untried, 3 pulls left: Q = 1.7500, 1.7500, difference -0.0000
+  arm 1 with 3 wins and 2 losses, arm 2 untried, 4 pulls left: Q = 2.3571, 2.3810, difference +0.0238
+  arm 1 with 3 wins and 2 losses, arm 2 untried, 5 pulls left: Q = 2.9817, 3.0179, difference +0.0361
+  arm 1 with 3 wins and 2 losses, arm 2 untried, 6 pulls left: Q = 3.6071, 3.6548, difference +0.0477
+  arm 1 with 3 wins and 2 losses, arm 2 untried, 7 pulls left: Q = 4.2377, 4.2950, difference +0.0574
+  arm 1 with 3 wins and 2 losses, arm 2 untried, 8 pulls left: Q = 4.8753, 4.9373, difference +0.0620
+  5 pulls left, values of the four next beliefs with 4 left: {'w1': 2.5243, 'l1': 2.2583, 'w2': 2.75, 'l2': 2.2857}
+  the untried arm becomes the better choice from 4 pulls left on (checked to 8)
+  and it stays so up to 25 pulls left
+  beliefs of two arms with at most h pulls, C(h + 4, 4): {10: 1001, 100: 4598126, 1000: 42084793751} ; ten arms, h = 100: C(120, 20) = 2.95e+22
+  first pull of the Bayes-optimal plan with 20 pulls: probability of arm 1 is 0.5 because Q is tied
+
+== 7.2.1.1 Gittins index, uniform prior
+  gamma = 0.9, rows wins 0..5, columns losses 0..5
+ [[0.7029 0.5001 0.3796 0.3021 0.2488 0.2103]
+ [0.8001 0.6346 0.5163 0.4342 0.372  0.3245]
+ [0.8452 0.7072 0.601  0.5184 0.4561 0.4058]
+ [0.8723 0.7539 0.6579 0.5809 0.5179 0.4677]
+ [0.8905 0.7869 0.6996 0.6276 0.5676 0.5168]
+ [0.9039 0.8115 0.7318 0.6642 0.6071 0.5581]]
+  (0, 0): 0.7029 by root finding, 0.7029 from the table
+  (1, 0): 0.8001 by root finding, 0.8001 from the table
+  (0, 1): 0.5001 by root finding, 0.5001 from the table
+  untried arm: gamma 0.5: 0.5590, 0.95: 0.7614, 0.99: 0.8697 (by summing 600 steps)
+  three wins and two losses: index 0.6579, mean 0.5714; untried arm: index 0.7029, mean 0.5
+
+== 7.2.2 Thompson sampling
+  arm 1: 2 wins 1 loss, mean 0.6000; arm 2: 4 wins 5 losses, mean 0.4545; P(arm 1 better) = 0.7203
+  first eight pairs of draws, seed 0: [[0.522, 0.412], [0.321, 0.305], [0.63, 0.204], [0.426, 0.347], [0.454, 0.598], [0.722, 0.599], [0.834, 0.632], [0.747, 0.258]] arm 1 chosen 7 of 8
+  ten times the data (20 of 30, 40 of 90): P(arm 1 better) = 0.9817
+  planning on the first pair of counts, 1, 5 and 10 pulls left: [[0.6, 0.4545], [3.0216, 2.8701], [6.095, 5.9429]]
+  share of arm 1 in 1,000 choices: 0.712
+
+== 7.2.3 upper confidence bounds
+  three arms, wins [6 3 1], pulls [10  6  3], t = 19: means [0.6    0.5    0.3333], widths sqrt(2 log t / N) [0.7674 0.9907 1.4011], bounds [1.3674 1.4907 1.7344]
+  after one more loss of arm 3: mean 0.25, bounds [1.374  1.4993 1.4739]
+  chance allowed per side: t^-4 = 7.67e-06; with constant width c / sqrt(N) it is exp(-2 c^2) = 0.368 for c = 0.707 at every N
+  Hoeffding checked for N = 1..40, 49 success rates, three widths: the true chance is at most 0.824 of the bound
+  constant width 0.707: after 3 losses in the first 3 pulls the bound of the better arm is 0.408 < 0.5; chance of that start 0.0640
+  arm 2, whose rate is 0.5, falls below that bound at some time in its first 1000 pulls with chance 0.1147; so the start alone locks arm 1 out in about 0.0567 of all runs
+  arm 2, whose rate is 0.5, falls below that bound at some time in its first 4000 pulls with chance 0.1147; so the start alone locks arm 1 out in about 0.0567 of all runs
+
+== 7.2 exact Bayesian regret after 100 pulls, uniform prior; 15 dials per family, same criterion
+  epsilon-greedy, constant: best dial 0.002 of 0.002..0.5, regret 2.6933 (smallest dial tried); all [2.693, 2.694, 2.697, 2.701, 2.708, 2.723, 2.752, 2.808, 2.915, 3.113, 3.467, 4.071, 5.061, 6.63, 9.05]
+  epsilon-greedy, c/t: best dial 0.4843 of 0.05..10, regret 2.6162; all [2.677, 2.671, 2.663, 2.652, 2.64, 2.626, 2.616, 2.62, 2.659, 2.765, 2.987, 3.367, 3.956, 4.802, 5.948]
+  UCB, c sqrt(log t / N): best dial 0.3873 of 0.05..3, regret 2.0371; all [3.51, 3.401, 3.244, 3.018, 2.724, 2.406, 2.125, 2.037, 2.355, 2.924, 3.853, 5.02, 6.385, 7.861, 9.358]
+  UCB, c / sqrt(N): best dial 0.7071 of 0.1..5, regret 1.9491; all [3.49, 3.369, 3.204, 2.97, 2.694, 2.384, 2.101, 1.949, 2.058, 2.517, 3.224, 4.17, 5.33, 6.65, 8.069]
+  Thompson, sharpened: best dial 2.692 of 0.25..16, regret 2.1774; all [5.303, 4.593, 3.979, 3.458, 3.026, 2.681, 2.421, 2.252, 2.177, 2.199, 2.312, 2.5, 2.732, 2.975, 3.197]
+  the same dials by a continuous search between the neighbours on the grid: {'epsilon/t': [0.5473, 2.6154], 'ucb': [0.3779, 2.029], 'ucb constant': [0.734, 1.9425], 'thompson': [2.9197, 2.1737]}
+  recomputed, ucb 0.3873: 2.0371
+  recomputed, thompson 1: 2.7862
+  recomputed, greedy 0: 2.6915
+  recomputed, epsilon 0: 2.6915
+  method, then T = 25, 50, 100, 200: Bayesian regret | largest regret over worlds | regret in the world (0.7, 0.3)
+  greedy 0                   1.099   1.672   2.691   4.606 |   1.957   3.738   7.320  14.499 |   1.464   2.074   3.029   4.660 |
+                           factor per doubling, largest regret: [1.91, 1.958, 1.981] ; added per doubling in (0.7, 0.3): [0.61, 0.955, 1.631] ; worst world at 200: [0.73, 1.0]
+  epsilon 0.1                1.353   2.136   3.430   5.634 |   1.805   2.950   5.450  10.450 |   1.752   2.567   3.789   5.881 |
+                           factor per doubling, largest regret: [1.635, 1.847, 1.917] ; added per doubling in (0.7, 0.3): [0.815, 1.222, 2.092] ; worst world at 200: [1.0, 0.0]
+  epsilon 0.002              1.104   1.679   2.693   4.560 |   1.952   3.711   7.221  14.186 |   1.469   2.081   3.024   4.578 |
+                           factor per doubling, largest regret: [1.901, 1.946, 1.965] ; added per doubling in (0.7, 0.3): [0.611, 0.943, 1.554] ; worst world at 200: [0.74, 1.0]
+  epsilon/t 0.4843           1.209   1.748   2.616   4.123 |   1.731   2.996   5.501  10.443 |   1.590   2.153   2.933   4.126 |
+                           factor per doubling, largest regret: [1.731, 1.836, 1.898] ; added per doubling in (0.7, 0.3): [0.563, 0.78, 1.193] ; worst world at 200: [0.8, 1.0]
+  ucb 0.3873                 1.115   1.519   2.037   2.675 |   1.571   2.365   3.586   5.278 |   1.467   1.819   2.258   2.471 |
+                           factor per doubling, largest regret: [1.506, 1.516, 1.472] ; added per doubling in (0.7, 0.3): [0.352, 0.439, 0.212] ; worst world at 200: [0.5700000000000001, 0.7000000000000001]
+  ucb constant 0.7071        1.113   1.481   1.949   2.580 |   1.559   2.309   3.557   5.655 |   1.459   1.747   1.978   2.196 |
+                           factor per doubling, largest regret: [1.481, 1.54, 1.59] ; added per doubling in (0.7, 0.3): [0.288, 0.232, 0.218] ; worst world at 200: [0.49, 0.63]
+  thompson 2.692             1.238   1.660   2.177   2.818 |   1.766   2.546   3.751   5.567 |   1.727   2.159   2.519   2.833 |
+                           factor per doubling, largest regret: [1.442, 1.473, 1.484] ; added per doubling in (0.7, 0.3): [0.432, 0.36, 0.313] ; worst world at 200: [0.59, 0.45]
+  thompson 1                 1.563   2.126   2.786   3.551 |   2.231   2.979   4.103   5.747 |   2.150   2.811   3.389   3.920 |
+                           factor per doubling, largest regret: [1.335, 1.377, 1.401] ; added per doubling in (0.7, 0.3): [0.66, 0.578, 0.531] ; worst world at 200: [0.39, 0.53]
+  ucb 1.414                  2.148   3.523   5.588   8.556 |   3.327   4.858   7.213  10.771 |   2.810   4.564   7.097  10.404 |
+                           factor per doubling, largest regret: [1.46, 1.485, 1.493] ; added per doubling in (0.7, 0.3): [1.754, 2.533, 3.307] ; worst world at 200: [0.31, 0.0]
+  bayes-optimal              0.997   1.337   1.748   2.239 |   1.476   2.140   3.141   4.600 |   1.319   1.537   1.706   1.933 |
+                           factor per doubling, largest regret: [1.449, 1.468, 1.465] ; added per doubling in (0.7, 0.3): [0.218, 0.169, 0.226] ; worst world at 200: [0.47000000000000003, 0.58]
+  sharpened Thompson: change when the quadrature nodes are doubled 2.9e-10
+  ties: greedy that always gives ties to arm 1 has Bayesian regret 2.8305 (coin: 2.6915); in the world (0.7, 0.3) 2.282, in (0.3, 0.7) 3.881
+  UCB1 in (0.7, 0.3) after 200 pulls: 26.0 pulls of the worse arm, whose width is sqrt(2 log 200 / 26.0) = 0.638, against a gap of 0.4
+  worst worlds for Thompson sampling at T = 25, 50, 100, 200: [[0.57, 0.11], [0.55, 0.25], [0.55, 0.34], [0.39, 0.53]]
+
+== 7.1, 7.2 how regret grows: world (0.6, 0.5), 100,000 pulls, 1,000 runs per batch
+  Lai and Robbins: slope at least gap / KL(0.5, 0.6) = 0.1 / 0.02041 = 4.899 per unit of log T
+  greedy 0             batch 0: T=100 3.69, 1,000 34.46, 10,000 337.87, 100,000 3361.9 (se 149.4), median 0.3; last factor of ten adds 1313.31 per unit of log T; runs mostly on the worse arm after 10,000: 0.336
+  greedy 0             batch 1: T=100 3.70, 1,000 34.28, 10,000 335.38, 100,000 3341.4 (se 149.2), median 0.3; last factor of ten adds 1305.49 per unit of log T; runs mostly on the worse arm after 10,000: 0.334
+  epsilon 0.1          batch 0: T=100 3.34, 1,000 16.10, 10,000 64.34, 100,000 514.7 (se 1.3), median 504.4; last factor of ten adds 195.60 per unit of log T; runs mostly on the worse arm after 10,000: 0.000
+  epsilon 0.1          batch 1: T=100 3.24, 1,000 14.34, 10,000 60.82, 100,000 511.0 (se 0.9), median 504.6; last factor of ten adds 195.51 per unit of log T; runs mostly on the worse arm after 10,000: 0.000
+  epsilon 0.002        batch 0: T=100 3.56, 1,000 32.07, 10,000 236.02, 100,000 690.6 (se 52.2), median 11.8; last factor of ten adds 197.42 per unit of log T; runs mostly on the worse arm after 10,000: 0.032
+  epsilon 0.002        batch 1: T=100 3.63, 1,000 32.03, 10,000 231.14, 100,000 581.2 (se 44.5), median 11.8; last factor of ten adds 152.02 per unit of log T; runs mostly on the worse arm after 10,000: 0.024
+  epsilon/t 0.4843     batch 0: T=100 3.54, 1,000 30.81, 10,000 281.88, 100,000 2673.6 (se 138.7), median 0.8; last factor of ten adds 1038.72 per unit of log T; runs mostly on the worse arm after 10,000: 0.266
+  epsilon/t 0.4843     batch 1: T=100 3.47, 1,000 30.00, 10,000 276.61, 100,000 2643.4 (se 138.3), median 0.7; last factor of ten adds 1027.89 per unit of log T; runs mostly on the worse arm after 10,000: 0.264
+  ucb 0.3873           batch 0: T=100 3.20, 1,000 12.96, 10,000 32.56, 100,000 64.4 (se 14.4), median 12.8; last factor of ten adds 13.85 per unit of log T; runs mostly on the worse arm after 10,000: 0.002
+  ucb 0.3873           batch 1: T=100 3.17, 1,000 11.41, 10,000 29.89, 100,000 74.2 (se 18.0), median 12.4; last factor of ten adds 19.23 per unit of log T; runs mostly on the worse arm after 10,000: 0.002
+  ucb constant 0.7071  batch 0: T=100 3.23, 1,000 18.92, 10,000 138.80, 100,000 1214.6 (se 101.9), median 2.8; last factor of ten adds 467.23 per unit of log T; runs mostly on the worse arm after 10,000: 0.119
+  ucb constant 0.7071  batch 1: T=100 3.03, 1,000 17.91, 10,000 134.45, 100,000 1237.1 (se 103.2), median 2.3; last factor of ten adds 478.87 per unit of log T; runs mostly on the worse arm after 10,000: 0.123
+  thompson 2.692       batch 0: T=100 3.37, 1,000 15.03, 10,000 49.81, 100,000 151.2 (se 30.8), median 10.3; last factor of ten adds 44.04 per unit of log T; runs mostly on the worse arm after 10,000: 0.010
+  thompson 2.692       batch 1: T=100 3.20, 1,000 13.44, 10,000 41.02, 100,000 112.1 (se 23.6), median 10.6; last factor of ten adds 30.86 per unit of log T; runs mostly on the worse arm after 10,000: 0.005
+  thompson 1           batch 0: T=100 3.29, 1,000 11.59, 10,000 19.47, 100,000 27.9 (se 0.8), median 24.7; last factor of ten adds 3.65 per unit of log T; runs mostly on the worse arm after 10,000: 0.000
+  thompson 1           batch 1: T=100 3.21, 1,000 11.44, 10,000 18.94, 100,000 27.6 (se 0.5), median 24.7; last factor of ten adds 3.74 per unit of log T; runs mostly on the worse arm after 10,000: 0.000
+  ucb 1.414            batch 0: T=100 3.96, 1,000 25.02, 10,000 86.23, 100,000 170.5 (se 1.1), median 168.2; last factor of ten adds 36.58 per unit of log T; runs mostly on the worse arm after 10,000: 0.000
+  ucb 1.414            batch 1: T=100 3.89, 1,000 25.09, 10,000 87.44, 100,000 172.7 (se 1.1), median 171.0; last factor of ten adds 37.02 per unit of log T; runs mostly on the worse arm after 10,000: 0.000
+  ucb 0.3873, batch 0: mean without the worst k of 1,000 runs {'0': 64.45, '2': 48.09, '5': 38.07, '10': 27.61, '15': 21.93, '20': 19.57}; runs with regret above 500: 18
+  ucb 0.3873, batch 1: mean without the worst k of 1,000 runs {'0': 74.17, '2': 54.28, '5': 39.16, '10': 23.88, '15': 20.37, '20': 18.02}; runs with regret above 500: 18
+  thompson 1, batch 0: mean without the worst k of 1,000 runs {'0': 27.88, '2': 27.18, '5': 26.96, '10': 26.68, '15': 26.45, '20': 26.24}; runs with regret above 500: 1
+  thompson 1, batch 1: mean without the worst k of 1,000 runs {'0': 27.56, '2': 27.31, '5': 27.13, '10': 26.86, '15': 26.63, '20': 26.41}; runs with regret above 500: 0
+  UCB with c^2 = 0.150: after n losses the bound c sqrt(log t / n) reaches 0.5 at t = exp(1.667 n); n = 5, 6, 7: [4160, 22026, 116619]; such a start has chance 0.4^n = [0.0102, 0.0041, 0.0016]; with n = 0.60 log T the regret is at least about T^0.45; with c^2 = 2 the same start gives T^-6.33, so nothing
+  at T = 100 every simulated mean agrees with the exact value within 4 standard errors
+
+== Figure 7.1: Thompson sampling on the linear-Gaussian contextual bandit
+  batch 0, 400 runs: final regret 47.2 (se 0.5); 10, 50, 90 percent quantiles [35.28, 45.74, 59.76]; shares of the arms [0.5645, 0.0586, 0.3769]; arm 1 in the window 0.441; c in c sqrt(k) fitted per run [1.733, 2.256, 2.946]
+  batch 1, 400 runs: final regret 48.0 (se 0.5); 10, 50, 90 percent quantiles [35.84, 46.93, 62.17]; shares of the arms [0.5626, 0.0614, 0.3759]; arm 1 in the window 0.467; c in c sqrt(k) fitted per run [1.747, 2.308, 3.14]
+  arm 0 pays less than 0 before t = 1.742, arm 2 less than 0 after t = 1.608: in between arm 1, which pays 0, is the best; there arms 0 and 2 pay -0.278, -0.278 at t = 5/3
+  17 of 500 steps; cumulative reward of the best arm after t = 1.74 with 500 steps: 1435 (Figure 7.1(b) ends near 1,430)
+
+== 7.2.1.2 a door that opens with unknown chance p, uniform prior
+  pay 0.35, 2 steps left: take 0.7000, try 0.6750 -> take
+  pay 0.35, 3 steps left: take 1.0500, try 1.0250 -> take
+  pay 0.35, 4 steps left: take 1.4000, try 1.4167 -> try
+  pay 0.35, 5 steps left: take 1.7667, try 1.7667 -> tie
+  pay 0.35, 6 steps left: take 2.1167, try 2.1625 -> try
+  pay 0.35, 10 steps left: take 3.6200, try 3.6594 -> try
+  pay 0.35, 20 steps left: take 7.4004, try 7.4361 -> try
+  pay 0.4, 2 steps left: take 0.8000, try 0.7000 -> take
+  pay 0.4, 3 steps left: take 1.2000, try 1.1000 -> take
+  pay 0.4, 4 steps left: take 1.6000, try 1.5000 -> take
+  pay 0.4, 5 steps left: take 2.0000, try 1.9000 -> take
+  pay 0.4, 6 steps left: take 2.4000, try 2.3167 -> take
+  pay 0.4, 10 steps left: take 4.0000, try 3.9567 -> take
+  pay 0.4, 20 steps left: take 8.0520, try 8.0689 -> try
+  pay 0.45, 2 steps left: take 0.9000, try 0.7250 -> take
+  pay 0.45, 3 steps left: take 1.3500, try 1.1750 -> take
+  pay 0.45, 4 steps left: take 1.8000, try 1.6250 -> take
+  pay 0.45, 5 steps left: take 2.2500, try 2.0750 -> take
+  pay 0.45, 6 steps left: take 2.7000, try 2.5250 -> take
+  pay 0.45, 10 steps left: take 4.5000, try 4.3250 -> take
+  pay 0.45, 20 steps left: take 9.0000, try 8.8250 -> take
+  pay 0.35, 1 to 40 steps left: a tie at [5], trying strictly better at 4 and from 6 to 40
+  p known to be 1/2: try-and-collect takes 3 steps on average and earns 1, so 1/3 a step
+  pay 0.35 and p known to be 1/2: taking the pay is better at every horizon up to 200
+  by hand, pay 0.35, 3 left: try = 0.5 x 1.3500 + 0.5 x 0.7000 = 1.0250; take = 1.0500
+
+== 7.2 deep sea: episodes until the prize is found; dials tuned at N = 8 on 40 other seeds, 8 dials each (epsilon 12); 40 runs per point and batch
+  epsilon-greedy: dials [0.001, 0.003, 0.01, 0.02, 0.05, 0.1, 0.2, 0.3, 0.5, 0.7, 0.85, 1.0], mean episodes at N = 8 (cap 4,000) [3801.0, 3801.0, 3704.6, 3801.0, 3701.8, 3801.0, 3755.8, 3646.5, 2968.4, 1907.1, 602.8, 239.6] -> 1.0
+    batch 0: N [4, 6, 8, 10, 12], mean [15.7, 62.9, 335.1, 1080.9, 4494.7], se [2.7, 10.8, 55.6, 139.3, 646.1], median [10.0, 35.0, 202.0, 920.5, 3577.0], 10 and 90 percent [3.0, 5.0, 36.0, 127.0, 871.0] [29.0, 148.0, 842.0, 2441.0, 10327.0], not found within 40,000: 0
+    batch 1: N [4, 6, 8, 10, 12], mean [16.2, 87.9, 192.0, 946.2, 3922.4], se [2.2, 16.2, 26.8, 177.8, 667.2], median [12.5, 52.5, 147.5, 581.0, 2580.5], 10 and 90 percent [4.0, 6.0, 31.0, 101.0, 567.0] [34.0, 218.0, 416.0, 2189.0, 8652.0], not found within 40,000: 0
+    regret over 1,000 episodes at N = 8, own dial 0.01 (tuning [940.8, 941.1, 922.3, 944.4, 929.9, 957.7, 969.0, 976.9, 979.4, 984.3, 987.6, 991.1]): [[990.1, 0.0], [990.1, 0.0]] (mean, se; two batches)
+  bonus on the choice: dials [0.003, 0.01, 0.03, 0.1, 0.3, 1, 3, 10], mean episodes at N = 8 (cap 4,000) [3707.6, 2168.6, 254.4, 174.9, 163.5, 160.9, 160.4, 160.4] -> 3
+    batch 0: N [4, 6, 8, 10, 12], mean [9.6, 37.0, 191.6, 693.5, 2714.9], se [1.0, 3.3, 13.2, 62.4, 223.1], median [8.0, 32.0, 256.0, 1026.0, 2057.0], 10 and 90 percent [2.0, 15.0, 64.0, 122.0, 512.0] [16.0, 64.0, 256.0, 1026.0, 4125.0], not found within 40,000: 0
+    batch 1: N [4, 6, 8, 10, 12], mean [10.6, 51.2, 167.3, 705.0, 2327.2], se [0.9, 3.1, 14.5, 51.0, 241.5], median [8.0, 64.0, 128.0, 512.0, 2057.0], 10 and 90 percent [4.0, 30.0, 32.0, 256.0, 474.0] [16.0, 64.0, 256.0, 1026.0, 4125.0], not found within 40,000: 0
+    regret over 1,000 episodes at N = 8, own dial 0.3 (tuning [922.7, 662.5, 252.0, 173.0, 162.4, 184.8, 416.8, 940.1]): [[193.7, 13.5], [169.1, 14.8]] (mean, se; two batches)
+  bonus in the reward: dials [0.003, 0.01, 0.03, 0.1, 0.3, 1, 3, 10], mean episodes at N = 8 (cap 4,000) [33.4, 24.9, 24.0, 21.7, 21.7, 21.7, 21.7, 21.7] -> 0.1
+    batch 0: N [4, 6, 8, 10, 12, 16, 20, 24], mean [6.6, 12.8, 24.3, 34.2, 49.8, 91.2, 136.4, 210.9], se [0.5, 0.7, 0.9, 2.0, 1.7, 3.0, 4.8, 7.6], median [6.0, 12.0, 28.0, 44.0, 48.0, 104.0, 134.0, 249.0], 10 and 90 percent [2.0, 8.0, 16.0, 14.0, 30.0, 67.0, 91.0, 162.0] [10.0, 18.0, 28.0, 44.0, 60.0, 106.0, 166.0, 250.0], not found within 40,000: 0
+    batch 1: N [4, 6, 8, 10, 12, 16, 20, 24], mean [7.2, 15.0, 22.9, 35.2, 50.0, 93.9, 134.5, 205.4], se [0.5, 0.7, 1.1, 1.7, 2.0, 2.4, 5.2, 7.3], median [6.0, 18.0, 28.0, 34.0, 48.0, 104.0, 134.0, 194.0], 10 and 90 percent [3.0, 8.0, 12.0, 25.0, 38.0, 70.0, 90.0, 162.0] [10.0, 18.0, 28.0, 44.0, 64.0, 106.0, 166.0, 250.0], not found within 40,000: 0
+    regret over 1,000 episodes at N = 8, own dial 0.03 (tuning [32.2, 23.8, 22.8, 31.1, 216.5, 749.7, 920.1, 953.0]): [[25.1, 1.0], [21.9, 1.4]] (mean, se; two batches)
+  posterior sampling: dials [0.003, 0.01, 0.03, 0.1, 0.3, 1, 3, 10], mean episodes at N = 8 (cap 4,000) [124.4, 52.8, 47.2, 56.7, 53.4, 54.3, 54.3, 54.2] -> 0.03
+    batch 0: N [4, 6, 8, 10, 12, 16, 20, 24], mean [13.2, 25.9, 48.6, 89.0, 153.6, 288.0, 543.3, 841.5], se [1.5, 2.6, 4.1, 6.3, 7.9, 17.8, 23.6, 48.9], median [13.0, 25.5, 46.5, 90.0, 147.5, 285.0, 543.5, 842.5], 10 and 90 percent [2.0, 6.0, 19.0, 31.0, 98.0, 152.0, 349.0, 473.0] [23.0, 42.0, 84.0, 138.0, 228.0, 416.0, 708.0, 1397.0], not found within 40,000: 0
+    batch 1: N [4, 6, 8, 10, 12, 16, 20, 24], mean [14.0, 30.9, 51.3, 90.7, 154.6, 310.5, 529.4, 820.9], se [1.5, 3.7, 4.4, 6.0, 11.6, 17.8, 27.4, 45.8], median [12.0, 22.0, 51.0, 91.0, 147.5, 309.0, 509.0, 761.5], 10 and 90 percent [4.0, 6.0, 24.0, 39.0, 82.0, 179.0, 327.0, 438.0] [26.0, 64.0, 81.0, 141.0, 257.0, 457.0, 681.0, 1158.0], not found within 40,000: 0
+    regret over 1,000 episodes at N = 8, own dial 0.03 (tuning [124.2, 53.8, 48.8, 59.9, 87.3, 531.0, 926.2, 963.4]): [[49.6, 3.8], [52.4, 4.1]] (mean, se; two batches)
+  epsilon-greedy with small epsilon, regret over 1,000 episodes at N = 8, 400 other runs each: 0.001: 987.3 (se 2.5), 1 runs below 500; 0.01: 985.9 (se 3.0), 2 runs below 500; 0.05: 984.9 (se 3.2), 3 runs below 500; 0.1: 979.5 (se 3.9), 5 runs below 500
+  N = 6, batch 0 repeated for the four methods: identical
+  a bonus so large that only counts matter, N = 5: 400 runs, mean 20.7 (se 0.6), by hand 21.3; share of runs that need all 32 0.477, by hand 0.5; random play 2^N = 32 on average
+  a bonus so large that only counts matter, N = 7: 400 runs, mean 85.4 (se 2.3), by hand 85.3; share of runs that need all 128 0.495, by hand 0.5; random play 2^N = 128 on average
+  the same law for N = 4, 6, 8, 10, 12: [10.7, 42.7, 170.7, 682.7, 2730.7]
+  mean visits to the diagonal cells in 64 episodes, bonus on the choice: [64.  33.  17.1  9.   4.7  2.5  1.4  0.6]
+  mean visits to the diagonal cells in 64 episodes, bonus in the reward: [64.  51.9 48.6 46.2 44.4 43.5 42.6 41.8]
+  posterior sampling, N = 5, seed 0, prior width 0.03: prize in episode 28; [([0, 1, 2, 1, 2, 1], [0, 0, 1, 0, 0, 0]), ([0, 0, 0, 0, 0, 0], [0, 1, 2, 3, 4, 3]), ([0, 1, 2, 3, 4, 3], [0, 1, 0, 1, 0, 0])] ... [0, 1, 2, 3, 4, 3] [0, 1, 2, 3, 4, 4]
+  the same over 200 seeds: median 21.0, mean 20.6
+
+== 7.3 a coin paid for ever: reward 0 or 1, gamma = 1/2; the return is uniform on [0, 2]
+  after 0 backups: 1 atoms, mean 0.0000, variance 0.0000, Wasserstein-1 1.00000, Cramer 0.81650, total variation 1 (atoms against a density)
+  after 1 backups: 2 atoms, mean 0.5000, variance 0.2500, Wasserstein-1 0.50000, Cramer 0.40825, total variation 1 (atoms against a density)
+  after 2 backups: 4 atoms, mean 0.7500, variance 0.3125, Wasserstein-1 0.25000, Cramer 0.20412, total variation 1 (atoms against a density)
+  after 3 backups: 8 atoms, mean 0.8750, variance 0.3281, Wasserstein-1 0.12500, Cramer 0.10206, total variation 1 (atoms against a density)
+  after 4 backups: 16 atoms, mean 0.9375, variance 0.3320, Wasserstein-1 0.06250, Cramer 0.05103, total variation 1 (atoms against a density)
+  after 5 backups: 32 atoms, mean 0.9688, variance 0.3330, Wasserstein-1 0.03125, Cramer 0.02552, total variation 1 (atoms against a density)
+  after 6 backups: 64 atoms, mean 0.9844, variance 0.3333, Wasserstein-1 0.01562, Cramer 0.01276, total variation 1 (atoms against a density)
+  300 random pairs, random gamma: distance after / distance before, divided by the bound: Wasserstein-1 (gamma) at most 1.000, Cramer (sqrt gamma) at most 0.905
+
+== 7.3.2 categorical projection on the coin
+  5 atoms, after 0 backups: [1. 0. 0. 0. 0.], mean 0.00000; plain value iteration 0.00000
+  5 atoms, after 1 backups: [0.5 0.  0.5 0.  0. ], mean 0.50000; plain value iteration 0.50000
+  5 atoms, after 2 backups: [0.25 0.25 0.25 0.25 0.  ], mean 0.75000; plain value iteration 0.75000
+  5 atoms, after 3 backups: [0.1875 0.25   0.25   0.25   0.0625], mean 0.87500; plain value iteration 0.87500
+  5 atoms, after 4 backups: [0.1562 0.25   0.25   0.25   0.0938], mean 0.93750; plain value iteration 0.93750
+  3 atoms: fixed point [0.25 0.5  0.25]..., mean 1.0000, variance 0.5000 = 1/3 + step^2 / 6 (exact 0.3333)
+  5 atoms: fixed point [0.125 0.25  0.25  0.25 ]..., mean 1.0000, variance 0.3750 = 1/3 + step^2 / 6 (exact 0.3333)
+  11 atoms: fixed point [0.05 0.1  0.1  0.1 ]..., mean 1.0000, variance 0.3400 = 1/3 + step^2 / 6 (exact 0.3333)
+  51 atoms: fixed point [0.01 0.02 0.02 0.02]..., mean 1.0000, variance 0.3336 = 1/3 + step^2 / 6 (exact 0.3333)
+
+== 7.3 two roads: bridge returns 5 with chance 0.8 and -4 with 0.2; road returns 2 or 4, chance 1/2 each
+  bridge [(-4.0, 0.2), (5.0, 0.8)] mean 3.2 ; road [(2.0, 0.5), (4.0, 0.5)] mean 3.0
+  categorical, atoms -6..6, step 3: bridge [0.0667 0.1333 0.     0.2667 0.5333], mean 3.2000; road [0.     0.     0.1667 0.6667 0.1667], mean 3.0000
+  categorical, atoms -4..4, step 2: bridge [0.2 0.  0.  0.  0.8], mean 2.4000; road [0.  0.  0.  0.5 0.5], mean 3.0000
+  quantiles: N, mean for the bridge, mean for the road: [[1.0, 5.0, 3.0], [2.0, 5.0, 3.0], [3.0, 2.0, 3.0], [4.0, 2.75, 3.0], [5.0, 3.2, 3.0], [6.0, 3.5, 3.0], [7.0, 3.714, 3.0], [8.0, 2.75, 3.0], [10.0, 3.2, 3.0], [20.0, 3.2, 3.0], [32.0, 3.312, 3.0]]
+  N from 1 to 40 for which the road looks better: [3, 4, 8, 13] ; for which the two tie: [9, 18]
+  mean of the worst fifth: bridge -4.000, road 2.000
+  quantile regression from samples, N = 4, 20,000 steps, 40 runs: mean estimate [-3.998  4.998  4.999  5.002], mean value 2.750
+  three hand steps from 0 with step size 1 and targets 5, 5, -4: [[0.0, 0.0, 0.0, 0.0], [0.125, 0.375, 0.625, 0.875], [0.25, 0.75, 1.25, 1.75], [-0.625, 0.125, 0.875, 1.625]]
+
+== 7.3 is the mean different? categorical TD and quantile TD against plain TD on the same samples
+  atoms -5..5, 20,000 steps: largest difference between the categorical mean and TD at any step 3.1e-15; final: exact [-0.1714  0.3714 -1.4   ], TD [-0.22    0.3521 -1.4388], categorical [-0.22    0.3521 -1.4388], quantile [-0.1636  0.4102 -1.3922]
+  atoms -1..1, 20,000 steps: largest difference between the categorical mean and TD at any step 8.3e-01; final: exact [-0.1714  0.3714 -1.4   ], TD [-0.22    0.3521 -1.4388], categorical [ 0.0863  0.6044 -0.7827], quantile [-0.1636  0.4102 -1.3922]
+
+== 7.3 the returns lie within the atoms, a target does not: x pays -1 and leads to y, y pays 0 and ends, gamma = 0.8
+  4 even atoms on [-1, 1]: mean of y 0.0000, lowest target with mass -1.2667, mean of x -0.8667 (value -1)
+  50 even atoms on [-1, 1]: mean of y 0.0000, lowest target with mass -1.0163, mean of x -0.9918 (value -1)
+  4 atoms on [-5, 0], [-5, 5] or [-7, 1], which contain 0 and r_min / (1 - gamma) = -5: mean of x -1 exactly
+
+== Figure 7.3: how a number becomes a histogram, atoms -2, -1, 0, 1, 2
+  y = 0.0: nearest atom 0.0, two-hot [0. 0. 1. 0. 0.] mean 0.000; HL-Gauss sigma 0.25: [0.    0.023 0.954 0.023 0.   ] mean 0.000; HL-Gauss sigma 0.75: [0.022 0.23  0.495 0.23  0.022] mean 0.000
+  y = 0.3: nearest atom 0.0, two-hot [0.  0.  0.7 0.3 0. ] mean 0.300; HL-Gauss sigma 0.25: [0.    0.001 0.787 0.212 0.   ] mean 0.211; HL-Gauss sigma 0.75: [0.008 0.135 0.463 0.341 0.053] mean 0.296
+  y = 0.8: nearest atom 1.0, two-hot [0.  0.  0.2 0.8 0. ] mean 0.800; HL-Gauss sigma 0.25: [0.    0.    0.115 0.882 0.003] mean 0.887; HL-Gauss sigma 0.75: [0.001 0.041 0.307 0.486 0.166] mean 0.774
+  y = 1.9: nearest atom 2.0, two-hot [0.  0.  0.  0.1 0.9] mean 1.900; HL-Gauss sigma 0.25: [0.    0.    0.    0.055 0.945] mean 1.945; HL-Gauss sigma 0.75: [0.    0.001 0.038 0.337 0.623] mean 1.583
+  largest error of the decoded mean on [-2, 2]: {0.25: 0.093, 0.5: 0.19, 0.75: 0.369, 1.0: 0.552} ; on [-0.5, 0.5]: {0.25: 0.0927, 0.5: 0.0023, 0.75: 0.0095, 1.0: 0.0548}
+  entropy at y = 0: two-hot 0.000, HL-Gauss 0.75 1.194; at y = 0.5: 0.693, 1.179
+
+== 7.4.1 four intrinsic rewards for one cell with 8 possible pictures (exact means)
+  ordinary cell
+    after 0 visits: count 1.0000, surprise 2.0794, KL 2.07944, gain 0.036250
+    after 1 visits: count 0.7071, surprise 1.5041, KL 1.50408, gain 0.016279
+    after 2 visits: count 0.5774, surprise 1.2040, KL 1.20397, gain 0.009301
+    after 3 visits: count 0.5000, surprise 1.0116, KL 1.01160, gain 0.005965
+    after 5 visits: count 0.4082, surprise 0.7732, KL 0.77319, gain 0.002967
+    after 10 visits: count 0.3015, surprise 0.4925, KL 0.49248, gain 0.000887
+    after 20 visits: count 0.2182, surprise 0.2877, KL 0.28768, gain 0.000200
+    after 50 visits: count 0.1400, surprise 0.1286, KL 0.12862, gain 0.000020
+    after 100 visits: count 0.0995, surprise 0.0670, KL 0.06701, gain 0.000003
+    after 200 visits: count 0.0705, surprise 0.0342, KL 0.03423, gain 0.000000
+    after 500 visits: count 0.0447, surprise 0.0139, KL 0.01388, gain 0.000000
+    after 1000 visits: count 0.0316, surprise 0.0070, KL 0.00697, gain 0.000000
+  noisy screen
+    after 0 visits: count 1.0000, surprise 2.0794, KL 0.00000, gain 0.036250
+    after 1 visits: count 0.7071, surprise 2.1106, KL 0.03114, gain 0.031145
+    after 2 visits: count 0.5774, surprise 2.1338, KL 0.05435, gain 0.027003
+    after 3 visits: count 0.5000, surprise 2.1511, KL 0.07168, gain 0.023599
+    after 5 visits: count 0.4082, surprise 2.1735, KL 0.09406, gain 0.018394
+    after 10 visits: count 0.3015, surprise 2.1918, KL 0.11232, gain 0.010803
+    after 20 visits: count 0.2182, surprise 2.1803, KL 0.10081, gain 0.004798
+    after 50 visits: count 0.1400, surprise 2.1370, KL 0.05752, gain 0.001108
+    after 100 visits: count 0.0995, surprise 2.1112, KL 0.03180, gain 0.000311
+    after 200 visits: count 0.0705, surprise 2.0961, KL 0.01669, gain 0.000082
+    after 500 visits: count 0.0447, surprise 2.0863, KL 0.00687, gain 0.000014
+    after 1000 visits: count 0.0316, surprise 2.0829, KL 0.00347, gain 0.000003
+  screen after 10 visits, 20,000 simulated: surprise 2.1950, gain 0.01084, KL 0.1123; exact 2.1918, 0.01080, 0.1123
+  large n, screen: KL x 2n / 7 = 0.991, gain x 2 n^2 / 7 = 0.988; ordinary cell: surprise x n / 7 = 0.996; gain x 2 n^3 / 7 = 0.982; log 8 = 2.0794
+
+== 7.4.1 a grid of 36 cells with a noisy screen, 1,000 moves, 100 runs per batch
+  random, batch 0: all cells seen after median 514.5, mean 574.0 (se 25.8), 13 runs not finished; share of time at the screen by hundreds of moves [0.058, 0.036, 0.033, 0.031, 0.027, 0.023, 0.025, 0.031, 0.031, 0.025] (last se 0.003); cells seen after 50 moves 13.36
+  random, batch 1: all cells seen after median 584.5, mean 611.5 (se 24.3), 10 runs not finished; share of time at the screen by hundreds of moves [0.054, 0.035, 0.032, 0.031, 0.03, 0.022, 0.025, 0.025, 0.022, 0.025] (last se 0.003); cells seen after 50 moves 13.46
+  count, batch 0: all cells seen after median 44.5, mean 45.1 (se 0.4), 0 runs not finished; share of time at the screen by hundreds of moves [0.025, 0.028, 0.025, 0.03, 0.026, 0.025, 0.028, 0.028, 0.027, 0.027] (last se 0.001); cells seen after 50 moves 35.87
+  count, batch 1: all cells seen after median 45.0, mean 45.5 (se 0.4), 0 runs not finished; share of time at the screen by hundreds of moves [0.026, 0.028, 0.025, 0.03, 0.024, 0.026, 0.029, 0.024, 0.029, 0.028] (last se 0.001); cells seen after 50 moves 35.89
+  surprise, batch 0: all cells seen after median 45.0, mean 46.9 (se 0.7), 0 runs not finished; share of time at the screen by hundreds of moves [0.034, 0.101, 0.175, 0.211, 0.266, 0.342, 0.323, 0.372, 0.39, 0.405] (last se 0.010); cells seen after 50 moves 35.79
+  surprise, batch 1: all cells seen after median 45.0, mean 47.2 (se 0.7), 0 runs not finished; share of time at the screen by hundreds of moves [0.032, 0.102, 0.184, 0.203, 0.256, 0.352, 0.311, 0.386, 0.397, 0.393] (last se 0.009); cells seen after 50 moves 35.8
+  gain, batch 0: all cells seen after median 44.5, mean 45.4 (se 0.5), 0 runs not finished; share of time at the screen by hundreds of moves [0.028, 0.029, 0.024, 0.033, 0.029, 0.026, 0.035, 0.027, 0.03, 0.032] (last se 0.001); cells seen after 50 moves 35.87
+  gain, batch 1: all cells seen after median 45.0, mean 45.6 (se 0.4), 0 runs not finished; share of time at the screen by hundreds of moves [0.028, 0.029, 0.022, 0.032, 0.029, 0.027, 0.034, 0.029, 0.029, 0.03] (last se 0.001); cells seen after 50 moves 35.9
+  count of cell and picture, 8 pictures: share at the screen in moves 901 to 1,000, two batches [0.123, 0.125] (se [0.003, 0.003]); all cells seen after median [44.0, 45.0]
+  count of cell and picture, every picture new: share at the screen in moves 901 to 1,000, two batches [0.5, 0.5] (se [0.0, 0.0]); all cells seen after median [47.0, 46.0]
+  random walk: exact expected visits to the screen 32.26, simulated 32.11; largest gap over cells 3.99
+
+== 7.4.1.2 random network distillation on a line, only [0, 0.4] visited, 100 runs per batch
+  batch 0, after 0 training steps: error at 0.2, 0.4, 0.6, 0.8, 1.0 = [0.9411, 0.9415, 1.0031, 1.0493, 1.0923] (se at 1.0 0.031)
+  batch 0, after 10 training steps: error at 0.2, 0.4, 0.6, 0.8, 1.0 = [0.0106, 0.0326, 0.1464, 0.2591, 0.3449] (se at 1.0 0.021)
+  batch 0, after 100 training steps: error at 0.2, 0.4, 0.6, 0.8, 1.0 = [0.0032, 0.0083, 0.0898, 0.1925, 0.2777] (se at 1.0 0.020)
+  batch 0, after 1000 training steps: error at 0.2, 0.4, 0.6, 0.8, 1.0 = [0.0003, 0.0012, 0.0469, 0.1338, 0.2169] (se at 1.0 0.019)
+  batch 1, after 0 training steps: error at 0.2, 0.4, 0.6, 0.8, 1.0 = [0.8654, 0.9253, 1.0429, 1.1175, 1.1696] (se at 1.0 0.031)
+  batch 1, after 10 training steps: error at 0.2, 0.4, 0.6, 0.8, 1.0 = [0.0094, 0.039, 0.1545, 0.262, 0.3459] (se at 1.0 0.020)
+  batch 1, after 100 training steps: error at 0.2, 0.4, 0.6, 0.8, 1.0 = [0.0029, 0.0076, 0.0841, 0.182, 0.2643] (se at 1.0 0.017)
+  batch 1, after 1000 training steps: error at 0.2, 0.4, 0.6, 0.8, 1.0 = [0.0002, 0.0011, 0.0465, 0.1287, 0.205] (se at 1.0 0.014)
+
+== 7.4.2.1 empowerment on the same grid
+  1 moves: corner 1.585, doorway 1.585, largest 2.000 at (0, 1)
+  2 moves: corner 2.585, doorway 3.170, largest 3.322 at (2, 2)
+  3 moves: corner 3.170, doorway 4.248, largest 4.248 at (2, 3)
+  two moves from (2, 5): 9 cells, capacity 3.1699 = log2; uniform over the 16 action pairs gives only 3.0000 bits
+  with a random picture added: H(S) 6.0000, H(S|A) 3.0000, capacity 3.1699
+  one move, four free neighbours, move replaced by one of the other three with chance f: [[0.0, 2.0], [0.125, 1.2583], [0.25, 0.7925], [0.375, 0.4512], [0.5, 0.2075], [0.625, 0.055], [0.75, 0.0]]
+
+== self-check 1: explore m pulls of each arm, then commit (exact)
+  gap 0.2, T = 1000: best m 50, regret 13.95; with m = 50: 13.95; bound for the chance of the wrong arm at m = 50: exp(-m d^2) = 0.1353, true 0.0219
+  gap 0.2, T = 10000: best m 99, regret 24.23; with m = 50: 53.42; bound for the chance of the wrong arm at m = 50: exp(-m d^2) = 0.1353, true 0.0219
+  gap 0.2, T = 100000: best m 151, regret 34.70; with m = 50: 448.17; bound for the chance of the wrong arm at m = 50: exp(-m d^2) = 0.1353, true 0.0219
+  T = 1000, m = 50: worst gap 0.900, regret 45.0
+  T = 8000, m = 200: worst gap 0.900, regret 180.0, factor 4.00 for eight times the horizon
+  T = 64000, m = 800: worst gap 0.900, regret 720.0, factor 4.00 for eight times the horizon
+
+== self-check 4: the distributional optimality operator
+  gamma 1.0, e = 0.1: before 0.200, after one backup, at the first state 1.000, factor 5.00; values there 0.100 and 0.000, difference 0.100 <= 0.200
+  gamma 0.9, e = 0.1: before 0.200, after one backup, at the first state 0.900, factor 4.50; values there 0.090 and 0.000, difference 0.090 <= 0.180
+
+all assertions passed

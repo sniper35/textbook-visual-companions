@@ -1,0 +1,51 @@
+[PASS] Preference gradient check (4 losses x 6 pts): max relative err = 2.31e-09
+       origin (0,0,beta=0.1) dpo      : loss= 0.6931, dL/ddc=-0.5000, dL/ddr=+0.5000
+       origin (0,0,beta=0.1) ipo      : loss=25.0000, dL/ddc=-100.0000, dL/ddr=+100.0000
+       origin (0,0,beta=0.1) apo_zero : loss= 0.0000, dL/ddc=-0.2500, dL/ddr=+0.2500
+       origin (0,0,beta=0.1) apo_down : loss= 0.0000, dL/ddc=+0.0000, dL/ddr=+0.2500
+[PASS] Coupled-feature likelihood displacement (3-action softmax, beta=0.2, lr=0.25, 100 steps):
+       dpo      : log(pi/ref) c=-0.5765, r=-1.1825, other=+0.7569 | margin_unscaled=+0.6060 | p_c=0.187, p_r=0.102, p_o=0.711
+       ipo      : log(pi/ref) c=-4.4058, r=-6.9058, other=+1.0942 | margin_unscaled=+2.5000 | p_c=0.004, p_r=0.000, p_o=0.996
+       apo_zero : log(pi/ref) c=-0.2146, r=-0.5267, other=+0.4716 | margin_unscaled=+0.3121 | p_c=0.269, p_r=0.197, p_o=0.534
+       apo_down : log(pi/ref) c=-0.9425, r=-1.5696, other=+0.8764 | margin_unscaled=+0.6271 | p_c=0.130, p_r=0.069, p_o=0.801
+       Norm-threshold counterexample (phi_other=[0.6, 1.0], dot=0.05 < ||d||^2=0.25): d_lc=+0.00067 > 0
+       Uncoupled logits (ref=[0.2, 0.2, 0.6], beta=0.2, 60 steps):
+       dpo      : log(pi/ref) c=+1.2311, r=-2.6150, other=-0.6920
+       ipo      : log(pi/ref) c=+0.9459, r=-1.5541, other=-0.3041
+       apo_zero : log(pi/ref) c=+0.9170, r=-1.4702, other=-0.2795
+       apo_down : log(pi/ref) c=-0.3401, r=-1.6148, other=+0.3098
+[PASS] KL-constrained optimum pi*(y) proportional to pi_ref(y) exp(r/beta): KL strictly decreases as beta increases:
+       beta=0.05: KL=1.89712, E[r]=2.0000, pi*=[1.0, 0.0, 0.0], LBFGS err=2.5e-11
+       beta=0.10: KL=1.89595, E[r]=1.9999, pi*=[0.9999, 0.0001, 0.0], LBFGS err=8.4e-11
+       beta=0.20: KL=1.80250, E[r]=1.9842, pi*=[0.9844, 0.0155, 0.0001], LBFGS err=1.7e-09
+       beta=0.35: KL=1.37244, E[r]=1.8638, pi*=[0.8734, 0.117, 0.0096], LBFGS err=2.6e-08
+       beta=0.50: KL=0.94126, E[r]=1.6820, pi*=[0.7263, 0.2294, 0.0443], LBFGS err=1.4e-07
+       beta=1.00: KL=0.29775, E[r]=1.2377, pi*=[0.433, 0.3717, 0.1953], LBFGS err=1.7e-09
+       beta=2.00: KL=0.07366, E[r]=0.9379, pi*=[0.2746, 0.3886, 0.3367], LBFGS err=2.6e-10
+       beta=5.00: KL=0.01115, E[r]=0.7601, pi*=[0.1944, 0.3713, 0.4343], LBFGS err=1.3e-10
+[PASS] GRPO/DAPO autograd, padding-mask & Schulman k3 KL checks (min k3 = 0.0e+00); Scene 7 mean=0.3125, std=0.8173, loss=-0.0624:
+       y1: len=1200, R_ver=1.0, R_len=+0.000, R_tot=+1.000, A=+0.841, rho=1.10, clipped=False
+       y2: len=1950, R_ver=1.0, R_len=+0.000, R_tot=+1.000, A=+0.841, rho=0.85, clipped=False
+       y3: len=2432, R_ver=1.0, R_len=-0.750, R_tot=+0.250, A=-0.076, rho=1.32, clipped=False
+       y4: len=2900, R_ver=0.0, R_len=-1.000, R_tot=-1.000, A=-1.606, rho=0.70, clipped=True
+[PASS] Toy RLVR length sim (10 seeds, step 400): naive len=2925.9+/-114.1 (acc=0.815) vs penalty len=1795.4+/-0.5 (acc=0.652)
+[PASS] Toy off-policy lag DPO sim (10 seeds, 160 steps, 4 pairs/step, init E[r]=-0.2869):
+       offline  : final E[r]=0.2066 +/- 0.0139
+       semi_10  : final E[r]=0.9377 +/- 0.0135
+       online_1 : final E[r]=0.9664 +/- 0.0178
+       paired online_1 - semi_10 = +0.0288 +/- 0.0160
+[PASS] Self-Check 1 (beta=0.2):
+       pt_a (dc=0.4, dr=-0.6): {'dpo': {'loss': 0.3133, 'dL_ddc': -0.2689, 'dL_ddr': 0.2689}, 'ipo': {'loss': 6.25, 'dL_ddc': 25.0, 'dL_ddr': -25.0}, 'apo_zero': {'loss': -0.2443, 'dL_ddc': -0.2403, 'dL_ddr': 0.2288}, 'apo_down': {'loss': -0.1324, 'dL_ddc': 0.0436, 'dL_ddr': 0.1966}}
+       pt_b (dc=-0.5, dr=-2.0): {'dpo': {'loss': 0.2014, 'dL_ddc': -0.1824, 'dL_ddr': 0.1824}, 'ipo': {'loss': 25.0, 'dL_ddc': 50.0, 'dL_ddr': -50.0}, 'apo_zero': {'loss': -0.2583, 'dL_ddc': -0.235, 'dL_ddr': 0.105}, 'apo_down': {'loss': -0.44, 'dL_ddc': 0.0859, 'dL_ddr': 0.1491}}
+       bandit r=[2.4,1.0,0.0]: {'0.25': {'pi': [0.9962, 0.0037, 0.0001], 'kl': 1.0736, 'exp_r': 2.3947}, '2.5': {'pi': [0.5117, 0.2923, 0.1959], 'kl': 0.0769, 'exp_r': 1.5205}}
+[PASS] Self-Check 2 (GRPO L_max=3072, L_cache=512, eps=0.20): mean_tot=0.3750, std_tot=0.8197
+       y1: {'id': 1, 'len': 1800, 'r_ver': 1.0, 'r_len': 0.0, 'r_tot': 1.0, 'adv': 0.7625, 'rho': 1.15, 'unclipped': 0.8769, 'clipped_term': 0.8769, 'grad_zero': False}
+       y2: {'id': 2, 'len': 2400, 'r_ver': 1.0, 'r_len': 0.0, 'r_tot': 1.0, 'adv': 0.7625, 'rho': 0.72, 'unclipped': 0.549, 'clipped_term': 0.61, 'grad_zero': False}
+       y3: {'id': 3, 'len': 2816, 'r_ver': 1.0, 'r_len': -0.5, 'r_tot': 0.5, 'adv': 0.1525, 'rho': 1.35, 'unclipped': 0.2059, 'clipped_term': 0.183, 'grad_zero': True}
+       y4: {'id': 4, 'len': 3500, 'r_ver': 0.0, 'r_len': -1.0, 'r_tot': -1.0, 'adv': -1.6775, 'rho': 0.85, 'unclipped': -1.4259, 'clipped_term': -1.4259, 'grad_zero': False}
+[PASS] Self-Check 3: Qwen3 RL/OPD GPU-hr ratio = 9.956x; fair macro-avg = {'Seed': 35.0, 'Offline_inf': 39.63, 'Semi_100': 44.43, 'Semi_10': 42.67, 'Online_1': 43.73, 'GRPO': 43.5}
+       AMC23 SE(N=40, p=0.351)=7.55 pp; AIME25 unp SE(diff)=12.56 pp (opd=8.68, rl=9.07)
+[PASS] p-150 histograms: /think bars hold 1769 and /no_think bars 1808 of at most 1,920 generations; tallest /think bin is 3k to 4k tokens
+[PASS] All playbook p-145..p-157 digitized & exact tables validated.
+[PASS] Wrote assets/ch08-data.js (68034 bytes)
+ALL CHECKS PASSED.

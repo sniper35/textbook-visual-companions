@@ -1,0 +1,480 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Prefilling and Decoding</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+  /* The colour key of this book, as text classes. */
+  .k-x { color: #58C4DD; } .k-y { color: #83C167; } .k-th { color: #5CD0B3; } .k-fz { color: #ECABC1; }
+  .k-h { color: #CAA3E8; } .k-q { color: #D147BD; } .k-kv { color: #FF862F; } .k-r { color: #F0AC5F; }
+  .k-del { color: #FC6255; } .k-cur { color: #F4D345; }
+  /* Section numbers run to 5.1.3: give the Contents sidebar's number column room for them. */
+  .toc a { grid-template-columns: 3.3em minmax(0, 1fr); }
+  .toc-sub a { padding-left: calc(3.3em + 12px); }
+  .sbars { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 18px; margin-top: 14px; }
+  .sbars .sb { min-width: 0; }
+  .widget .sbars svg { min-width: 0; }
+  .widget .sbars svg text { font-size: 13px; }
+  .sbars .cap { font-family: var(--sans); font-size: 13px; color: var(--muted); text-align: center; margin: 4px 0 0; max-width: none; line-height: 1.45; }
+  .widget .ctl { display: flex; flex-wrap: wrap; gap: 10px 22px; align-items: center; }
+  .samples { font-family: var(--mono); font-size: 12.5px; color: var(--muted); line-height: 1.5; }
+  .samples b { color: var(--fg); font-weight: 500; }
+  figcaption i { text-transform: none; }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>FoundLLM</b> · Chapter 5a</a>
+  <nav aria-label="Sections">
+    <a href="#s5"><span>5</span>Inference</a>
+    <a href="#s511"><span>5.1.1</span>Preliminaries</a>
+    <a href="#s512"><span>5.1.2</span>Two phases</a>
+    <a href="#s513"><span>5.1.3</span>Decoding</a>
+    <a href="#s514"><span>5.1.4</span>Metrics</a>
+    <a href="#since"><span>+</span>Since the book</a>
+    <a href="#lines"><span>≡</span>Recap</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Xiao &amp; Zhu, Foundations of Large Language Models (arXiv:2501.09223v2, June 2025) · Chapter 5, Section 5.1 · book pp. 203–222 · PDF pp. 210–229</p>
+  <h1>Inference: prefilling and decoding</h1>
+  <p class="lede">A trained model gives a probability to every possible continuation of a prompt. Inference is the business of turning that into one answer, quickly. It splits into two problems that this section takes in turn: computing each next-token distribution without redoing old work, which is what the KV cache and the split into a prefilling phase and a decoding phase are for, and choosing the output from those distributions, which is greedy search, beam search, sampling, penalties and speculative decoding.</p>
+  <p class="thesis"><b>ŷ</b> = arg max<sub><span class="k-y"><b>y</b></span></sub> Σ<sub><i>i</i></sub> log <span class="k-th">Pr</span>(<span class="k-y"><i>y<sub>i</sub></i></span> | <span class="k-x"><b>x</b></span>, <span class="k-y"><b>y</b><sub>&lt;<i>i</i></sub></span>)
+    <small>Every term is one forward step of the model, and the KV cache makes each step cost one new row instead of the whole sequence. The arg max over all outputs is out of reach, so every decoding algorithm is a rule for which partial outputs to keep.</small></p>
+  <p>Every scene can be played, stepped or scrubbed: <b>Play</b> runs it, <b>Next</b> and <b>Back</b> move one idea at a time, and the arrow keys do the same once a figure has focus. The colours are the ones every page of this companion uses: <span class="k-x">input tokens <b>x</b> and the prompt are blue</span>, <span class="k-y">output tokens <b>y</b>, and anything kept or accepted, are green</span>, <span class="k-th">the model being run and its distribution Pr<sub>θ</sub> are teal</span>, <span class="k-fz">the other model, here the draft model Pr<sub>q</sub>, is rose</span>, <span class="k-h">hidden states <b>h</b> are lavender</span>, <span class="k-q">queries <b>q</b> and attention weights <i>α</i> are pink</span>, <span class="k-kv">keys, values and the KV cache are orange</span>, <span class="k-del">anything masked, pruned or rejected is red</span>, and <span class="k-cur">yellow marks the position or step being worked on</span>.</p>
+  <p>The book writes vectors as rows, so a sequence is a matrix with one token per row and a query times a key is <b>q</b><b>k</b><sup>T</sup>. PyTorch also stores one token per row, so the code follows the book without transposes. The book has no exercises. Real-model numbers on this page come from GPT-2 (Radford et al., 2019): <code>checks/ch05a_gpt2.py</code> runs GPT-2 small on the laptop CPU (log <code>data/ch05a-gpt2-2026-11-29.txt</code>) and <code>checks/ch05a_spec.py</code> runs GPT-2 small, medium, large and XL on one GPU of a shared server (log <code>data/ch05a-spec-2026-11-29.txt</code>). Exact arithmetic is in <code>checks/ch05a_exact.py</code> (log <code>data/ch05a-exact-2026-11-29.txt</code>), and every listing is from <code>code/ch05a_examples.py</code>, whose self-test log is <code>data/ch05a-examples-2026-11-29.txt</code>.</p>
+  <ol class="roadmap">
+    <li><a href="#s5"><span class="n">5</span><span>Inference<small>The arg max of Pr(<b>y</b>|<b>x</b>), and the two problems hidden in it</small></span></a></li>
+    <li><a href="#s511"><span class="n">5.1.1</span><span>Preliminaries<small>Scoring a response token by token, the cost of attention, and the KV cache</small></span></a></li>
+    <li><a href="#s512"><span class="n">5.1.2</span><span>A two-phase framework<small>Prefilling is one big parallel pass, decoding is many thin ones; measured on GPT-2</small></span></a></li>
+    <li><a href="#s513"><span class="n">5.1.3</span><span>Decoding algorithms<small>The search tree, greedy and beam search, top-k, top-p and temperature, penalties, speculative decoding, stopping</small></span></a></li>
+    <li><a href="#s514"><span class="n">5.1.4</span><span>Evaluation metrics for LLM inference<small>Latency, throughput, time to first token, inter-token latency</small></span></a></li>
+    <li><a href="#since"><span class="n">+</span><span>Since the book<small>Min-p and other samplers, grammar-constrained decoding, deployed speculative decoding, goodput</small></span></a></li>
+    <li><a href="#lines"><span class="n">≡</span><span>Recap<small>The section in seven lines</small></span></a></li>
+  </ol>
+</header>
+
+<!-- ============================================================ 5 -->
+<section id="s5">
+  <h2><span class="sec">5 · book pp. 203–204 · PDF pp. 210–211</span>Inference</h2>
+  <p>Once a model is pre-trained and fine-tuned, using it means computing probabilities of outputs for a new input and picking the best one:</p>
+  <p class="eq"><b>ŷ</b> = arg max<sub><span class="k-y"><b>y</b></span></sub> <span class="k-th">Pr</span>(<span class="k-y"><b>y</b></span> | <span class="k-x"><b>x</b></span>)<span class="no">(5.1)</span></p>
+  <p>The formula is older than LLMs; it is the decision rule of statistical speech recognition and machine translation. For a large model both halves of it are expensive. Computing Pr(<b>y</b>|<b>x</b>) runs a network with billions of weights once per token, and the arg max ranges over more outputs than there are atoms in the universe. The chapter therefore asks two questions: how to compute the model’s predictions efficiently, and how to search for a good <b>ŷ</b> without looking at every candidate. A third reason the book gives for caring is recent: reasoning models such as OpenAI’s o1 (2024) and DeepSeek-R1 (2025) get better answers by generating longer outputs, so inference compute has become a way to buy accuracy. That is the subject of Section 5.3, on the <a href="ch05b.html">next page</a>.</p>
+  <p>Section 5.1 sets up the standard picture used by every serving engine: a <b>prefilling</b> phase that reads the prompt, a <b>decoding</b> phase that writes the response, the algorithms that choose each next token, and the numbers by which an inference system is judged.</p>
+</section>
+
+<!-- ============================================================ 5.1.1 -->
+<section id="s511">
+  <h2><span class="sec">5.1.1 · book pp. 204–207 · PDF pp. 211–214</span>Preliminaries</h2>
+  <p>The input <span class="k-x"><b>x</b> = <i>x</i><sub>0</sub> … <i>x<sub>m</sub></i></span> is the whole prompt (instructions, user input, any added context), <i>m</i> + 1 tokens starting with the start symbol <i>x</i><sub>0</sub> = ⟨SOS⟩. The output is <span class="k-y"><b>y</b> = <i>y</i><sub>1</sub> … <i>y<sub>n</sub></i></span>, and <b>y</b><sub>&lt;<i>i</i></sub> = <i>y</i><sub>1</sub> … <i>y</i><sub><i>i</i>−1</sub>. [<b>x</b>, <b>y</b>] is the two glued together. A decoder-only model gives the conditional probability as a difference of two sequence scores, and each score is a sum by the chain rule:</p>
+  <p class="eq">log Pr(<span class="k-y"><b>y</b></span> | <span class="k-x"><b>x</b></span>) = log Pr([<b>x</b>, <b>y</b>]) − log Pr(<b>x</b>)<span class="no">(5.2)</span></p>
+  <p class="eq left">log Pr(<b>x</b>) = log Pr(<i>x</i><sub>0</sub>) + Σ<sub><i>j</i>=1</sub><sup><i>m</i></sup> log Pr(<i>x<sub>j</sub></i> | <b>x</b><sub>&lt;<i>j</i></sub>)<br>
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;= Σ<sub><i>j</i>=1</sub><sup><i>m</i></sup> log Pr(<i>x<sub>j</sub></i> | <b>x</b><sub>&lt;<i>j</i></sub>)<span class="no">(5.3)</span></p>
+  <p>since the start symbol is given and Pr(<i>x</i><sub>0</sub>) = 1. In practice nobody scores the prompt: the model is run on [<b>x</b>, <b>y</b>] and only the output positions are added up,</p>
+  <p class="eq">log Pr(<span class="k-y"><b>y</b></span> | <span class="k-x"><b>x</b></span>) = Σ<sub><i>i</i>=1</sub><sup><i>n</i></sup> log <span class="k-th">Pr</span>(<span class="k-y"><i>y<sub>i</sub></i></span> | <span class="k-x"><b>x</b></span>, <span class="k-y"><b>y</b><sub>&lt;<i>i</i></sub></span>)<span class="no">(5.4)</span></p>
+  <p>That leaves two sub-problems. <b>Model computation</b>: produce each Pr(<i>y<sub>i</sub></i> | <b>x</b>, <b>y</b><sub>&lt;<i>i</i></sub>) efficiently. <b>Search</b>: find a good output in terms of log Pr(<b>y</b>|<b>x</b>). The scene computes (5.2) and (5.4) on a real model for one short response.</p>
+
+  <figure id="s-score" class="wide"><figcaption><b>Scene 1</b>Scoring a response with GPT-2: one number per output token</figcaption></figure>
+
+  <p>The distribution itself comes from a Transformer decoder (Fig. 5.1 of the book). Dec(·) maps the <i>i′</i> = <i>m</i> + <i>i</i> context tokens to an <i>i′</i> × <i>d</i> matrix of representations, one row per position, and an output layer <b>W</b><sup><i>o</i></sup> ∈ ℝ<sup><i>d</i>×|<i>V</i>|</sup> with a Softmax turns the last row into a distribution over the vocabulary:</p>
+  <p class="eq"><span class="k-th">Pr</span>(· | <b>x</b>, <b>y</b><sub>&lt;<i>i</i></sub>) = Softmax(<span class="k-h"><b>H</b></span><b>W</b><sup><i>o</i></sup>)<sub><i>m</i>+<i>i</i></sub>, &nbsp;&nbsp; <span class="k-h"><b>H</b></span> = Dec([<b>x</b>, <b>y</b><sub>&lt;<i>i</i></sub>])<span class="no">(5.5)–(5.6)</span></p>
+  <p>The expensive part inside Dec is self-attention. The query of the newest position, <span class="k-q"><b>q</b><sub><i>i′</i></sub></span> ∈ ℝ<sup><i>d</i></sup>, is compared with the keys of every position so far and mixes their values:</p>
+  <p class="eq">Att<sub>qkv</sub>(<span class="k-q"><b>q</b><sub><i>i′</i></sub></span>, <span class="k-kv"><b>K</b></span>, <span class="k-kv"><b>V</b></span>) = Softmax(<span class="fr"><span><span class="k-q"><b>q</b><sub><i>i′</i></sub></span><span class="k-kv"><b>K</b></span><sup>T</sup></span><span>√<i>d</i></span></span>) <span class="k-kv"><b>V</b></span>, &nbsp;&nbsp; <span class="k-kv"><b>K</b>, <b>V</b></span> ∈ ℝ<sup><i>i′</i>×<i>d</i></sup><span class="no">(5.7)</span></p>
+  <p>That is <i>i′</i> dot products for the scores and <i>i′</i> more for the weighted sum of values: 2<i>i′</i> vector products per position per layer. Generating a sequence of length <i>len</i> adds up to about <i>len</i><sup>2</sup> products per layer, <i>O</i>(<i>L</i> × <i>len</i><sup>2</sup>) in all. The quadratic term is why so much of Chapter 2 is about cheaper attention; this chapter keeps standard attention and removes the waste around it.</p>
+  <p>The waste is this. A key and a value are linear maps of one position’s input, and once computed they never change: every later query uses the same <b>k</b><sub><i>j</i></sub> and <b>v</b><sub><i>j</i></sub>. So they are stored, in the <b>key-value cache</b> or <span class="k-kv"><b>KV cache</b></span>, and each new position only appends its own row:</p>
+  <p class="eq"><span class="k-kv"><b>K</b></span> = Append(<span class="k-kv"><b>K</b></span>, <span class="k-kv"><b>k</b><sub><i>i′</i></sub></span>), &nbsp;&nbsp; <span class="k-kv"><b>V</b></span> = Append(<span class="k-kv"><b>V</b></span>, <span class="k-kv"><b>v</b><sub><i>i′</i></sub></span>)<span class="no">(5.8)–(5.9)</span></p>
+
+  <figure id="s-kv" class="wide"><figcaption><b>Scene 2</b>The KV cache, position by position (Fig. 5.2)</figcaption></figure>
+
+  <p>Put together, the book’s procedure for log Pr(<b>y</b>|<b>x</b>) walks along [<b>x</b>, <b>y</b>]: at each position embed the token, and in each layer compute <b>q</b>, <b>k</b>, <b>v</b>, append <b>k</b> and <b>v</b> to that layer’s cache, attend, and pass the result through the FFN; at the output positions read off the log-probability of the next token; at the end add them up.</p>
+  <div class="note box">
+    <span class="tag">Checked · GPT-2 small, float64 · 2026-11-29</span>
+    <p>The three routes of Scene 1 agree. <code>checks/ch05a_gpt2.py</code> computes log Pr(<b>y</b>|<b>x</b>) for the response in the scene as the difference of two sequence scores (5.2), as one pass over [<b>x</b>, <b>y</b>] summing only the output positions (5.4), and token by token with GPT-2’s own KV cache (5.8)–(5.9). All three give −18.736154; the largest disagreement is 1.9 × 10<sup>−13</sup>.</p>
+  </div>
+  <div class="note book">
+    <span class="tag">Checked against the book · p. 207 and Fig. 5.3</span>
+    <p>Step 1(c) of the procedure on p. 207 says that if <i>i′</i> &gt; <i>m</i>, the output at position <i>i′</i> gives Pr(<i>y<sub>i</sub></i> | <b>x</b>, <b>y</b><sub>&lt;<i>i</i></sub>) with <i>i</i> = <i>i′</i> − <i>m</i>, which it describes as ≥ 0 although <i>i′</i> &gt; <i>m</i> makes it at least 1. With <i>x</i><sub>0</sub> at position 0, the token at position <i>i′</i> &gt; <i>m</i> is <i>y</i><sub><i>i′</i>−<i>m</i></sub> itself, and the output there predicts the token after it. The prediction of <i>y<sub>i</sub></i> is read at position <i>m</i> + <i>i</i> − 1, so the first one, Pr(<i>y</i><sub>1</sub>|<b>x</b>), comes from the position of <i>x<sub>m</sub></i>. That is how Fig. 5.3(b) draws it: decoding is fed <i>x<sub>m</sub></i>, <i>y</i><sub>1</sub>, …, <i>y</i><sub><i>n</i>−1</sub> and returns Pr(<i>y</i><sub>1</sub>|<b>x</b>) … Pr(<i>y<sub>n</sub></i>|<b>x</b>, <b>y</b><sub>&lt;<i>n</i></sub>). (The figure labels those <i>n</i> inputs with <i>n</i> + 1 queries, <b>q</b><sub><i>m</i></sub> … <b>q</b><sub><i>m</i>+<i>n</i></sub>; the last should be <b>q</b><sub><i>m</i>+<i>n</i>−1</sub>.) The code below reads the shifted rows.</p>
+  </div>
+
+  <h3>Implementation example</h3>
+  <p>Single-head attention with a cache is short. The one subtle line is the mask: when <i>t</i> new rows arrive on top of <i>past</i> cached ones, new row <i>r</i> may see keys 0 … <i>past</i> + <i>r</i>. With <i>t</i> = 1 that is every key, which is why decoding needs no mask at all.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch05a_examples.py</code> · attention with a KV cache, (5.7)–(5.9)</p>
+  <pre class="listing" data-lang="py" data-src="code/ch05a_examples.py#attention">class CachedSelfAttention(nn.Module):
+    """Single-head causal self-attention that keeps its keys and values: (5.7)-(5.9), (5.13)."""
+
+    def __init__(self, d):
+        super().__init__()
+        self.Wq, self.Wk, self.Wv, self.Wo = (nn.Linear(d, d, bias=False) for _ in range(4))
+        self.d = d
+
+    def forward(self, h, cache):
+        # h: (t, d), the t newest positions: t = m + 1 when prefilling, t = 1 when decoding.
+        # cache: {"K": (i' - t, d) or None, "V": same}, this layer's share of the KV cache.
+        q, k, v = self.Wq(h), self.Wk(h), self.Wv(h)                       # (t, d) each
+        K = k if cache["K"] is None else torch.cat([cache["K"], k])  # K = Append(K, k_i')   (5.8)
+        V = v if cache["V"] is None else torch.cat([cache["V"], v])  # V = Append(V, v_i')   (5.9)
+        cache["K"], cache["V"] = K, V
+        scores = q @ K.T / math.sqrt(self.d)  # (t, i'): 2i' products per query
+        past = K.shape[0] - h.shape[0]  # positions already in the cache
+        visible = torch.ones_like(scores, dtype=torch.bool).tril(past)  # row r sees keys &lt;= past + r
+        scores = scores.masked_fill(~visible, float("-inf"))              # the Mask of (5.13)
+        return self.Wo(scores.softmax(-1) @ V)                             # (t, d)</pre>
+  <p>A model is a stack of such layers, each with its own share of the cache, and its <code>forward</code> takes only the new tokens:</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch05a_examples.py</code> · a tiny decoder whose forward pass takes only the new tokens</p>
+  <pre class="listing" data-lang="py" data-src="code/ch05a_examples.py#model">class Block(nn.Module):
+    def __init__(self, d):
+        super().__init__()
+        self.ln1, self.ln2 = nn.LayerNorm(d), nn.LayerNorm(d)
+        self.att = CachedSelfAttention(d)
+        self.ffn = nn.Sequential(nn.Linear(d, 4 * d), nn.GELU(), nn.Linear(4 * d, d))
+
+    def forward(self, h, cache):
+        h = h + self.att(self.ln1(h), cache)  # pre-norm residual blocks
+        return h + self.ffn(self.ln2(h))
+
+
+class TinyLM(nn.Module):
+    """Dec(.) of (5.6) and the output layer W^o of (5.5). forward() takes only the new tokens."""
+
+    def __init__(self, vocab=50, d=32, layers=2, max_len=256):
+        super().__init__()
+        self.emb, self.pos = nn.Embedding(vocab, d), nn.Embedding(max_len, d)
+        self.blocks = nn.ModuleList(Block(d) for _ in range(layers))
+        self.ln, self.Wo = nn.LayerNorm(d), nn.Linear(d, vocab, bias=False)
+
+    def new_cache(self):
+        return [{"K": None, "V": None} for _ in self.blocks]  # cache = {cache^1 .. cache^L}  (5.11)
+
+    def forward(self, ids, cache):
+        # ids: (t,) ids of the new positions -&gt; logits (t, |V|); the cache grows by t rows per layer.
+        start = 0 if cache[0]["K"] is None else cache[0]["K"].shape[0]
+        h = self.emb(ids) + self.pos(torch.arange(start, start + len(ids)))
+        for block, layer_cache in zip(self.blocks, cache):
+            h = block(h, layer_cache)
+        return self.Wo(self.ln(h))  # H W^o; softmax is the caller's</pre>
+  <p class="listing-cap"><b>Code</b><code>code/ch05a_examples.py</code> · log Pr(<b>y</b>|<b>x</b>) by (5.4)</p>
+  <pre class="listing" data-lang="py" data-src="code/ch05a_examples.py#score">@torch.no_grad()
+def log_prob(model, x, y):
+    """log Pr(y | x) by (5.4) in one pass over [x, y]. Row j predicts token j + 1."""
+    xy = torch.cat([x, y])
+    logp = model(xy, model.new_cache()).log_softmax(-1)                    # (m + 1 + n, |V|)
+    rows = torch.arange(len(x) - 1, len(xy) - 1)  # positions m .. m + n - 1
+    return logp[rows, y].sum()</pre>
+  <p class="src">Self-test, float64, a random 2-layer model: token-by-token logits with the cache match one full pass to 6.7 × 10<sup>−16</sup>; prefilling the prompt in two chunks matches one chunk to 1.0 × 10<sup>−15</sup>; (5.4) and (5.2) agree to 3.6 × 10<sup>−15</sup>. Log: <code>data/ch05a-examples-2026-11-29.txt</code>.</p>
+  <p>The hard part in practice is not the arithmetic but the memory. The cache holds 2 × <i>L</i> × <i>d</i> numbers per token: for GPT-2 small (<i>L</i> = 12, <i>d</i> = 768) that is 18,432 numbers, 36 KiB (36.9 kB) in 16-bit floats, so a 1,000-token conversation carries 36.9 MB (35.2 MiB) of cache. Large models with long contexts carry gigabytes per request, which is why Section 2.3 shrinks it (grouped-query attention, windows, low precision) and why Section 5.2 manages it in pages. Real engines also batch many sequences of different lengths, so the cache cannot be one tensor that grows by concatenation as it does here; it is preallocated and indexed, and the attention kernel reads it in place.</p>
+</section>
+
+<!-- ============================================================ 5.1.2 -->
+<section id="s512">
+  <h2><span class="sec">5.1.2 · book pp. 207–211 · PDF pp. 214–218</span>A two-phase framework</h2>
+  <p>Looked at from the side of the cache, inference has two phases.</p>
+  <ul>
+    <li><b>Prefilling</b> computes the cache for the whole prompt before any output exists, cache = Dec<sub>kv</sub>(<b>x</b>) (5.10), one entry per layer, cache = {cache<sup>1</sup>, …, cache<sup><i>L</i></sup>} (5.11).</li>
+    <li><b>Decoding</b> generates tokens one at a time from the cache, appending one row per layer per token, until a stopping criterion fires. Its goal is written <b>ŷ</b> = arg max<sub><b>y</b></sub> Pr(<b>y</b> | cache) (5.12), to stress that after prefilling the prompt is present only as its cache.</li>
+  </ul>
+  <p>Prefilling is an encoding step, like BERT reading a sentence, except that it stays left-to-right. Because the whole prompt is known, all its queries can be stacked into one matrix and attended in a single operation, with a mask that hides the future:</p>
+  <p class="eq">Att<sub>qkv</sub>(<span class="k-q"><b>Q</b></span>, <span class="k-kv"><b>K</b></span>, <span class="k-kv"><b>V</b></span>) = Softmax(<span class="fr"><span><span class="k-q"><b>Q</b></span><span class="k-kv"><b>K</b></span><sup>T</sup></span><span>√<i>d</i></span></span> + <span class="k-del"><b>Mask</b></span>) <span class="k-kv"><b>V</b></span><span class="no">(5.13)</span></p>
+  <p>with <b>Mask</b>(<i>i</i>, <i>j</i>) = −∞ when key <i>j</i> comes after query <i>i</i> (<i>i</i> &lt; <i>j</i>) and 0 otherwise. Decoding cannot do this: token <i>y</i><sub><i>i</i>+1</sub> does not exist until <i>y<sub>i</sub></i> has been chosen.</p>
+
+  <figure id="s-phases" class="wide"><figcaption><b>Scene 3</b>Prefilling fills the cache in one pass; decoding adds one row per step (Fig. 5.3)</figcaption></figure>
+
+  <p>The book’s Table 5.1 sums up the contrast.</p>
+  <div class="tablewrap"><table class="data prose">
+    <thead><tr><th></th><th>Prefilling</th><th>Decoding</th></tr></thead>
+    <tbody>
+      <tr><td>Goal</td><td>Set up the initial context <b>x</b></td><td>Generate the tokens of <b>y</b></td></tr>
+      <tr><td>Visibility</td><td>All tokens of <b>x</b> at once</td><td>One token at a time; each waits for the one before</td></tr>
+      <tr><td>Context use</td><td>Builds the cache</td><td>Reads the cache and adds to it</td></tr>
+      <tr><td>Limited by</td><td>Compute</td><td>Memory bandwidth</td></tr>
+      <tr><td>Cost</td><td>High</td><td>Very high</td></tr>
+    </tbody>
+  </table></div>
+  <p>“Compute-bound” and “memory-bound” are the key words. Every weight matrix has to be read from memory for every forward call. Prefilling a 512-token prompt reads each weight once and uses it 512 times; decoding reads it once and uses it for one token. On a GPU the arithmetic units then sit idle in decoding, waiting for memory, and the time per step barely depends on how much work the step contains. The measurement below shows both effects on GPT-2 small on a laptop CPU.</p>
+
+  <figure id="w-timing" class="widget wide"><figcaption><b>Measured</b>GPT-2 small on a laptop CPU: prefilling against decoding</figcaption></figure>
+
+  <div class="note box">
+    <span class="tag">Measured · GPT-2 small, laptop CPU, 4 threads, float32 · medians · 2026-11-29</span>
+    <p>Prefilling a 512-token prompt takes 165 ms, 3,095 tokens per second. Decoding then takes 13.3 ms per token, 75 tokens per second, and that time hardly moves with the length of the context (12–16 ms from 16 to 1,000 tokens), consistent with reading the 124M weights dominating over attending to the short cache, though hardware counters were not measured here. Without the cache, each decoded token costs as much as prefilling the whole sequence again: 167 ms at 512 tokens, about twelve times more. Decoding 16 sequences at once takes 31.7 ms per step instead of 12.7, so throughput rises from 79 to 505 tokens per second, consistent with amortising the weight reads across the batch. At 32 sequences the step time roughly doubles (57.7 ms, 554 tokens per second), where per-token arithmetic appears to catch up.</p>
+    <p class="src">Wall-clock medians over 7 repeats (16 or 12 decode steps per repeat) on a shared laptop; per-run spread was not logged, and shared-machine load produced one visible outlier (the no-cache time at 32 tokens, 72.9 ms). On a GPU the gap between the phases is wider, since a GPU’s arithmetic grows much faster than its memory bandwidth. Log: <code>data/ch05a-gpt2-2026-11-29.txt</code>.</p>
+  </div>
+  <div class="note book">
+    <span class="tag">Checked against the book · p. 209</span>
+    <p>Below (5.13) the book gives <b>Q</b>, <b>K</b>, <b>V</b> ∈ ℝ<sup><i>d</i>×(<i>m</i>+1)</sup>. With the book’s own row convention, used in (5.7) where <b>K</b>, <b>V</b> ∈ ℝ<sup><i>i′</i>×<i>d</i></sup>, they are (<i>m</i> + 1) × <i>d</i>. As printed, <b>QK</b><sup>T</sup> would be <i>d</i> × <i>d</i> and could not take the (<i>m</i> + 1) × (<i>m</i> + 1) mask added to it.</p>
+  </div>
+
+  <h3>Implementation example</h3>
+  <p>The two phases are visible in the generation loop: one call with the whole prompt, then one call per token. The <code>select</code> argument is where the decoding algorithms of the next section plug in, and the loop also holds the stopping criteria of Section 5.1.3.6.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch05a_examples.py</code> · prefill, then decode until a stopping criterion</p>
+  <pre class="listing" data-lang="py" data-src="code/ch05a_examples.py#generate">@torch.no_grad()
+def generate(model, x, select, max_new=50, eos=None, time_budget=None):
+    """Prefill the prompt (5.10), then decode one token per step (5.12) until a stopping rule fires."""
+    cache = model.new_cache()
+    logits = model(x, cache)[-1]  # prefilling: all m + 1 prompt tokens in one call;
+    y, start = [], time.perf_counter()             # the last row already predicts y_1
+    while True:
+        token = select(logits, y)  # greedy, beam step, top-k, top-p, temperature ...
+        y.append(token)
+        if token == eos or len(y) == max_new:  # stopping criteria (5.1.3.6): end symbol, length,
+            break
+        if time_budget and time.perf_counter() - start &gt; time_budget:      # ... or a time limit
+            break
+        logits = model(torch.tensor([token]), cache)[-1]  # decoding: one row per layer
+    return y</pre>
+  <p class="src">Self-test: 12 greedy tokens with the cache are identical to 12 tokens computed by rerunning the model on the whole sequence each time; with an end symbol set, the loop stops on it.</p>
+  <p>In a serving engine this loop is turned inside out. One sequence at a time wastes most of the hardware during decoding, as the measurement shows, so engines run a single loop over a changing batch: requests join when they arrive, are prefilled, and are decoded alongside everyone else’s, and the scheduler decides each step which prefills and which decodes to run together. That is <b>continuous batching</b> (Yu et al., 2022, Orca), and it is in Section 5.2 of the book and on the <a href="ch05b.html">next page</a>.</p>
+</section>
+
+<!-- ============================================================ 5.1.3 -->
+<section id="s513">
+  <h2><span class="sec">5.1.3 · book pp. 211–221 · PDF pp. 218–228</span>Decoding algorithms</h2>
+  <p>Now the search problem: given the model, find a good <b>ŷ</b>. Scoring every possible output is exact and hopeless, because their number grows exponentially with length. A <b>hypothesis</b> is an output sequence (the input is fixed), and the <b>search space</b> 𝒴 is the set of all of them:</p>
+  <p class="eq"><b>ŷ</b> = arg max<sub><b>y</b> ∈ 𝒴</sub> Pr(<b>y</b> | <b>x</b>)<span class="no">(5.14)</span></p>
+  <p>𝒴 is naturally a tree (Fig. 5.4). The root stands for the prompt, each node is a prefix, and each child adds one token. A node’s log-probability is its parent’s plus the log-probability of the new token, so a root-to-node path accumulates log Pr(<b>y</b>|<b>x</b>) as it goes. Level <i>i</i> holds the sequences of length <i>i</i>, and breadth-first search generates left to right. Writing <i>Y<sub>i</sub></i> for the hypotheses at step <i>i</i>,</p>
+  <p class="eq"><i>Y<sub>i</sub></i> = <i>Y</i><sub><i>i</i>−1</sub> × <i>V</i><span class="no">(5.15)</span></p>
+  <p>every hypothesis extended by every token, except finished ones (ending in ⟨EOS⟩), which stop. With Ψ(<i>Y<sub>i</sub></i>) the finished sequences at step <i>i</i>, 𝒴 = Ψ(<i>Y</i><sub>1</sub>) ∪ … ∪ Ψ(<i>Y</i><sub><i>n</i><sub>max</sub></sub>) (5.16). No algorithm can afford that, so all of them prune:</p>
+  <p class="eq"><i>Y<sub>i</sub></i> = <span class="k-del">Prune</span>(<i>Y</i><sub><i>i</i>−1</sub> × <i>V</i>), &nbsp;&nbsp; |<i>Y<sub>i</sub></i>| ≪ |<i>Y</i><sub><i>i</i>−1</sub>| · |<i>V</i>|<span class="no">(5.17)</span></p>
+
+  <figure id="s-tree" class="wide"><figcaption><b>Scene 4</b>The search tree, and why every algorithm prunes it (Fig. 5.4)</figcaption></figure>
+
+  <p>The algorithms differ only in their <span class="k-del">Prune</span>.</p>
+
+  <h3>5.1.3.1 Greedy decoding</h3>
+  <p>The accumulated score splits into a part fixed by the parent and a part the current step adds:</p>
+  <p class="eq">log Pr(<i>y</i><sub>1</sub> … <i>y<sub>i</sub></i> | <b>x</b>) = log Pr(<b>y</b><sub>&lt;<i>i</i></sub> | <b>x</b>) + log Pr(<i>y<sub>i</sub></i> | <b>x</b>, <b>y</b><sub>&lt;<i>i</i></sub>)<span class="no">(5.18)</span></p>
+  <p>With one parent, the first term is the same for every child, so the best child is simply the most probable next token, <i>y<sub>i</sub></i><sup>top1</sup> = arg max<sub><i>y<sub>i</sub></i></sub> log Pr(<i>y<sub>i</sub></i> | <b>x</b>, <b>y</b><sub>&lt;<i>i</i></sub>) (5.19), the sequence grows by it (5.20), and <i>Y<sub>i</sub></i> = {<b>y</b><sup>top1</sup>} (5.21). Greedy search is fast and simple. Its weakness is that a good sequence whose first token is not the single most likely one is pruned at once.</p>
+
+  <h3>5.1.3.2 Beam decoding</h3>
+  <p>Beam search keeps the <i>K</i> best hypotheses instead of one; <i>K</i> is the <b>beam width</b>. From one parent it takes the top <i>K</i> next tokens, {<i>y<sub>i</sub></i><sup>top1</sup>, …, <i>y<sub>i</sub></i><sup>top<i>K</i></sup>} = argTopK Pr(<i>y<sub>i</sub></i> | <b>x</b>, <b>y</b><sub>&lt;<i>i</i></sub>) (5.22), and <i>Y<sub>i</sub></i> is the <i>K</i> extended sequences (5.23)–(5.25). The equations describe one parent. Once there are <i>K</i> parents, the usual rule, and the one coded below, scores all <i>K</i> × |<i>V</i>| children by their accumulated log-probability (5.18) and keeps the best <i>K</i> overall, so one strong parent can supply several survivors. The scene runs Fig. 5.5(a)–(b) and then one step further.</p>
+
+  <figure id="s-beam" class="wide"><figcaption><b>Scene 5</b>Greedy and beam search on Fig. 5.5, one step further</figcaption></figure>
+
+  <p>The book suggests a small width, <i>K</i> = 2 or 4, as usually enough, and warns that a very large beam may not help. The measurement in Section 5.1.3.4 below shows a sharper version of the warning: on GPT-2, beam search finds outputs the model rates much more probable than greedy’s, and those outputs repeat themselves more.</p>
+  <h3>Implementation example: beam search</h3>
+  <p class="listing-cap"><b>Code</b><code>code/ch05a_examples.py</code> · beam search over accumulated log-probabilities</p>
+  <pre class="listing" data-lang="py" data-src="code/ch05a_examples.py#beam">def beam_search(next_logp, K, n_max, eos, length_alpha=0.0):
+    """Keep the K best prefixes by accumulated log Pr(y | x), (5.18) and (5.22)-(5.25).
+
+    next_logp(prefix) -&gt; {token: log Pr(token | x, prefix)}; in an LLM, one decoding step per beam.
+    """
+    beams, done = [((), 0.0)], []  # (prefix, log Pr(prefix | x))
+    for _ in range(n_max):
+        expanded = [(prefix + (tok,), score + lp)                          # Y_{i-1} x V   (5.15)
+                    for prefix, score in beams for tok, lp in next_logp(prefix).items()]
+        expanded.sort(key=lambda c: c[1], reverse=True)
+        beams = []
+        for prefix, score in expanded[:K]:  # Prune: K best of K x |V|   (5.17)
+            (done if prefix[-1] == eos else beams).append((prefix, score))
+        if not beams:  # every survivor has ended
+            break
+    final = done + beams
+    return sorted(final, key=lambda c: c[1] / len(c[0]) ** length_alpha, reverse=True)</pre>
+  <p class="src">Self-test on the toy of Scene 5: <i>K</i> = 1 returns “cute .” with Pr = 0.136; <i>K</i> = 2 and 3 return “on the” with Pr = 0.288, the best of all 25 two-token outputs (<code>checks/ch05a_exact.py</code>).</p>
+  <p>Written over a dictionary this is a page of logic. The engineering is in batching it: <i>K</i> live hypotheses are <i>K</i> rows of one decoding batch, and when beam search keeps two children of the same parent, the parent’s KV cache must be shared or copied, which is exactly what the block tables of paged attention make cheap (Kwon et al., 2023). Finished hypotheses need a rule too; the <code>length_alpha</code> argument divides scores by length<sup><i>α</i></sup>, because raw log-probabilities favour stopping early.</p>
+
+  <h3>5.1.3.3 Sampling-based decoding</h3>
+  <p>Greedy and beam search are deterministic: the same prompt always gives the same output. That is right for a formal document and wrong for a story or a conversation, where it reads as generic and repetitive. Sampling draws the next token at random from a cut-down distribution.</p>
+  <ul>
+    <li><b>Top-<i>k</i> sampling</b> (Fan et al., 2018) keeps the <i>k</i> most probable tokens as the pool <i>V̄<sub>i</sub></i> = {<i>y<sub>i</sub></i><sup>top1</sup>, …, <i>y<sub>i</sub></i><sup>top<i>k</i></sup>} (5.26), renormalises their probabilities, either directly, Pr(<i>y<sub>i</sub></i>|·) / Σ<sub><i>y<sub>j</sub></i>∈<i>V̄<sub>i</sub></i></sub> Pr(<i>y<sub>j</sub></i>|·) (5.27), or by a Softmax over their logits <i>u</i> (5.28), and draws <i>ȳ<sub>i</sub></i> from the result (5.29), so <i>Y<sub>i</sub></i> = {<b>ȳ</b>} (5.30).</li>
+    <li><b>Top-<i>p</i></b> or <b>nucleus sampling</b> (Holtzman et al., 2020) keeps the smallest set of most probable tokens whose total probability reaches <i>p</i>, of size <i>k<sub>p</sub></i> (5.31), then renormalises and samples the same way. The pool shrinks when the model is confident and grows when it is not.</li>
+  </ul>
+  <p>A <b>temperature</b> <i>β</i> controls how peaked the pool’s distribution is:</p>
+  <p class="eq"><span class="k-th">Pr̄</span>(<i>y<sub>i</sub></i> | <b>x</b>, <b>y</b><sub>&lt;<i>i</i></sub>) = <span class="fr"><span>exp(<i>u<sub>y<sub>i</sub></sub></i> / <span class="k-cur"><i>β</i></span>)</span><span>Σ<sub><i>y<sub>j</sub></i>∈<i>V̄<sub>i</sub></i></sub> exp(<i>u<sub>y<sub>j</sub></sub></i> / <span class="k-cur"><i>β</i></span>)</span></span><span class="no">(5.32)</span></p>
+  <p>Dividing logits by a large <i>β</i> shrinks their differences and flattens the distribution; a small <i>β</i> stretches them, and as <i>β</i> → 0 all the mass goes to the top token. With <i>p</i> = 1 and <i>β</i> → 0, top-<i>p</i> sampling becomes greedy search. (Practice writes the temperature as <i>T</i>; the book uses <i>β</i>, which Chapter 4 also uses for the KL weight.)</p>
+
+  <figure id="s-sample" class="wide"><figcaption><b>Scene 6</b>Top-<i>k</i>, top-<i>p</i> and temperature on Fig. 5.5’s numbers</figcaption></figure>
+
+  <div class="note book">
+    <span class="tag">Checked against the book · p. 215, Fig. 5.5(c)</span>
+    <p>The top-<i>k</i> pool of Fig. 5.5(c) holds 0.34, 0.32 and 0.21, which sum to 0.87. Renormalised by (5.27) they are 0.391, 0.368 and 0.241. The figure prints .39, .36 and .25. In panel (d) the top-<i>p</i> pool 0.34, 0.32 renormalises to 0.515 and 0.485, printed .51 and .49, which is rounding.</p>
+  </div>
+
+  <figure id="w-sampler" class="widget wide"><figcaption><b>Explore</b>One sampling step: pool, temperature and renormalisation</figcaption></figure>
+
+  <p>The book’s Fig. 5.6 shows the effect of <i>β</i> on a made-up histogram. Here is the same picture from a real model: GPT-2 small’s seven most likely next tokens after “The cat sat on the”, renormalised by (5.32) at the book’s three temperatures.</p>
+
+  <figure id="w-fig56" class="widget wide"><figcaption><b>Measured</b>Fig. 5.6 redrawn from GPT-2’s logits</figcaption></figure>
+
+  <p>The pool size is the other dial, and the two interact: with the full vocabulary, GPT-2 at <i>β</i> = 0.1 puts 90% of its mass on one token, at 0.8 it needs 115 tokens to reach 90%, and at 2.0 it needs 15,602 of its 50,257, which is why high temperatures are only usable with a pool. The book’s warning applies to both dials: too small, and sampling collapses toward greedy; too large, and the long tail of the distribution produces nonsense.</p>
+  <h3>Implementation example: samplers</h3>
+  <p class="listing-cap"><b>Code</b><code>code/ch05a_examples.py</code> · temperature, top-k, top-p and a repetition penalty in one step</p>
+  <pre class="listing" data-lang="py" data-src="code/ch05a_examples.py#samplers">def truncated_probs(logits, temperature=1.0, top_k=0, top_p=1.0):
+    """What one sampling step draws from: rescale (5.32), keep a pool (5.26)/(5.31), renormalise (5.28)."""
+    u = logits / temperature  # temperature first, as engines do
+    order = u.argsort(descending=True)
+    p_sorted = u[order].softmax(-1)
+    n = len(u) if top_k == 0 else min(top_k, len(u))                       # top-k pool size
+    n = min(n, int((p_sorted.cumsum(0) &lt; top_p).sum()) + 1)  # smallest pool with mass &gt;= p
+    keep = torch.zeros_like(u, dtype=torch.bool)
+    keep[order[:n]] = True
+    return u.masked_fill(~keep, float("-inf")).softmax(-1)                 # zero outside the pool
+
+
+def select_token(logits, history=(), temperature=1.0, top_k=0, top_p=1.0,
+                 repetition_penalty=1.0, generator=None):
+    """One decoding step. temperature == 0 is greedy search (5.19); anything else samples (5.29)."""
+    u = logits.clone()
+    if repetition_penalty != 1.0 and len(history):  # Keskar et al. (2019): make every
+        seen = torch.tensor(sorted(set(history)))  # token already generated less likely
+        r = repetition_penalty
+        u[seen] = torch.where(u[seen] &gt; 0, u[seen] / r, u[seen] * r)
+    if temperature == 0:
+        return int(u.argmax())
+    p = truncated_probs(u, temperature, top_k, top_p)
+    return int(torch.multinomial(p, 1, generator=generator))</pre>
+  <p class="src">Self-test on Fig. 5.5’s numbers: top-<i>k</i> with <i>k</i> = 3 gives 0.3908, 0.3678, 0.2414; top-<i>p</i> with <i>p</i> = 0.6 gives 0.5152, 0.4848; temperature 0.1 gives 0.644 for the top token and 2.0 gives 0.284, as <code>checks/ch05a_exact.py</code> computes; 20,000 top-<i>k</i> draws land within 0.015 of the pool.</p>
+  <p>One detail varies between implementations. Hugging Face <code>transformers</code> and vLLM divide by the temperature first and then cut the pool, so top-<i>p</i> is measured on the rescaled distribution; the book cuts the pool first and then rescales it (5.32), and so does llama.cpp’s default sampler chain, which applies the temperature last. For top-<i>k</i> the order does not matter; for top-<i>p</i> it changes the pool, and the explorer above has a switch for it. The real engineering of samplers is speed: they run on the GPU over a vocabulary of 100,000 or more for every sequence in the batch, and a full sort per token is too slow, so engines avoid it with partial sorts and rejection tricks.</p>
+
+  <h3>5.1.3.4 Decoding with penalty terms</h3>
+  <p>Another way to improve decoding is to change what it maximises. Minimum Bayes risk decoding (Kumar and Byrne, 2004) chooses the output with the least expected loss against the model’s other likely outputs. The book’s focus is a penalty subtracted from the objective:</p>
+  <p class="eq"><b>ŷ</b> = arg max<sub><b>y</b> ∈ 𝒴</sub> [ Pr(<b>y</b> | <b>x</b>) − <i>λ</i> · <span class="k-del">Penalty</span>(<b>x</b>, <b>y</b>) ]<span class="no">(5.33)</span></p>
+  <p>The penalty can count <b>repetition</b> of tokens or phrases, enforce a <b>length</b>, push a beam toward <b>diversity</b> by penalising hypotheses that resemble each other, or impose a <b>constraint</b> such as required terminology. It can also look at hidden states instead of surface tokens: Su et al. (2022) penalise a candidate whose representation is too close to those of earlier tokens, which suppresses loops. Any search can use (5.33): greedy keeps the single best penalised sequence, and sampling ranks by it to build the pool.</p>
+
+  <figure id="w-decode" class="widget wide"><figcaption><b>Measured</b>Five decoding rules on GPT-2 small: probability against repetition</figcaption></figure>
+
+  <p>The measurement shows why the penalties exist. Greedy and beam search maximise likelihood, and on GPT-2 the most likely continuations repeat: beam search with <i>K</i> = 4 raises the model’s own log-probability per token from −1.13 to −0.75 (paired difference 0.37 ± 0.08, higher on 17 of 20 prompts) and raises the share of repeated 4-grams from 30% to 44%. A repetition penalty of 1.3 (Keskar et al., 2019) on greedy removes the repeats at a cost of 1.13 nats per token, and sampling with top-<i>k</i> or top-<i>p</i> removes them by never committing to the mode. Lower log-probability is not lower quality here; Holtzman et al. (2020) called this mismatch between likelihood and good text <i>neural text degeneration</i>.</p>
+
+  <h3>5.1.3.5 Speculative decoding</h3>
+  <p>Speculative decoding borrows speculative execution from processors: guess ahead, check the guess, keep what was right. A small, fast <span class="k-fz"><b>draft model</b> Pr<sub><i>q</i></sub></span> proposes the next <i>τ</i> tokens one by one. The large <span class="k-th"><b>verification model</b> Pr<sub><i>p</i></sub></span> (in practice the <i>target</i> model) then scores all of them in one parallel call, as in prefilling, and the longest acceptable prefix is kept. Because decoding is memory-bound, one call that checks five tokens costs about the same as one call that produces one.</p>
+  <p>In Leviathan et al. (2023), the method the book follows, write <i>q</i>(<i>ŷ</i><sub><i>i</i>+<i>t</i></sub>) and <i>p</i>(<i>ŷ</i><sub><i>i</i>+<i>t</i></sub>) for the two models’ probabilities of the <i>t</i>-th drafted token. If <i>q</i> ≤ <i>p</i> the token is accepted; if <i>q</i> &gt; <i>p</i> it is rejected with probability 1 − <i>p</i>/<i>q</i>. With <i>r<sub>t</sub></i> uniform on (0, 1), the number of accepted tokens is</p>
+  <p class="eq"><i>n<sub>a</sub></i> = min { <i>t</i> − 1 | 1 ≤ <i>t</i> ≤ <i>τ</i>, <i>r<sub>t</sub></i> &gt; <span class="fr"><span><i>p</i>(<i>ŷ</i><sub><i>i</i>+<i>t</i></sub>)</span><span><i>q</i>(<i>ŷ</i><sub><i>i</i>+<i>t</i></sub>)</span></span> }<span class="no">(5.35)</span></p>
+  <p>and the verification model supplies one more token at position <i>i</i> + <i>n<sub>a</sub></i> + 1 (5.36). One step therefore yields between 1 and <i>τ</i> + 1 tokens for one call of the large model.</p>
+
+  <figure id="s-spec" class="wide"><figcaption><b>Scene 7</b>One step of speculative decoding with <i>τ</i> = 5 (Fig. 5.7)</figcaption></figure>
+
+  <p>If each drafted token is accepted with probability <i>α</i>, independently, a step yields on average (1 − <i>α</i><sup><i>τ</i>+1</sup>) / (1 − <i>α</i>) tokens (Leviathan et al., 2023), and <i>α</i> is the expected overlap of the two distributions, 𝔼[Σ<sub><i>y</i></sub> min(<i>p</i>(<i>y</i>), <i>q</i>(<i>y</i>))]. Both can be measured.</p>
+
+  <figure id="w-spec" class="widget wide"><figcaption><b>Measured</b>GPT-2 small drafting for GPT-2 large: tokens per call of the large model</figcaption></figure>
+
+  <div class="note box">
+    <span class="tag">Measured · GPT-2 small → GPT-2 medium, large, XL · 12 prompts × 64 tokens · 2026-11-29</span>
+    <p>With GPT-2 small (124M) drafting, the acceptance rate <i>α</i> is 0.733 for GPT-2 medium (355M), 0.702 for large (774M) and 0.674 for XL (1.5B), each ± 0.006 or less. A bigger target agrees less with the same draft. For the large target, the measured tokens per verification call track the formula closely: 1.69 at <i>τ</i> = 1 (predicted 1.70), 2.74 at <i>τ</i> = 4 (2.78), 3.19 at <i>τ</i> = 8 (3.21). The gain flattens fast, because the chance that all <i>τ</i> drafts survive is <i>α</i><sup><i>τ</i></sup>, and each extra draft costs a call of the small model whether it survives or not.</p>
+    <p>The temperature-0 version (draft by arg max, accept a draft only if it equals the large model’s arg max, otherwise take the large model’s arg max) produced output identical to plain greedy decoding of GPT-2 large on all 12 prompts, at 3.39 tokens per call with <i>τ</i> = 4.</p>
+    <p class="src">Counts of model calls, not times: the GPU was shared with other jobs. Log: <code>data/ch05a-spec-2026-11-29.txt</code>; script <code>checks/ch05a_spec.py</code>.</p>
+  </div>
+  <div class="note book">
+    <span class="tag">Checked against the book · p. 219, (5.34)–(5.36)</span>
+    <p>As printed, the draft tokens are chosen by arg max (5.34), accepted or rejected by the probabilistic test (5.35), and the token after the last accepted one is again an arg max (5.36), whose subscript switches from <i>n<sub>a</sub></i> to <i>n<sub>s</sub></i>. That mixture reproduces neither of the two decoders it could be meant to speed up. Leviathan et al. sample the drafts from <i>q</i> and, on a rejection, sample the replacement from the leftover distribution norm(max(0, <i>p</i> − <i>q</i>)); then every emitted token has exactly the verification model’s distribution. The greedy version accepts a draft only when it equals <i>p</i>’s arg max. Mixing them, as printed, emits <i>q</i>’s favourite with probability min(1, <i>p</i>/<i>q</i>) even when <i>p</i> prefers another token. For <i>p</i> = (0.5, 0.3, 0.2) and <i>q</i> = (0.2, 0.7, 0.1) it emits token 2 with probability 0.429, where greedy would never emit it and sampling from <i>p</i> would emit it with probability 0.3.</p>
+    <p><code>checks/ch05a_exact.py</code> computes the output distribution of one step exactly for 2,000 random pairs of distributions over 8 tokens. Leviathan et al.’s rule matches <i>p</i> to 3 × 10<sup>−16</sup>. The rule as printed is on average 0.527 from <i>p</i> in total variation and differs from greedy decoding in 88% of the pairs. (5.35) also needs a convention for the case where every draft passes and the set is empty: then <i>n<sub>a</sub></i> = <i>τ</i>, and the verification call already contains the distribution for one more token, which Leviathan et al. sample for free.</p>
+  </div>
+  <h3>Implementation example: speculative sampling</h3>
+  <p class="listing-cap"><b>Code</b><code>code/ch05a_examples.py</code> · one step of speculative sampling</p>
+  <pre class="listing" data-lang="py" data-src="code/ch05a_examples.py#speculative">@torch.no_grad()
+def speculative_step(p_next, q_next, prefix, tau, generator=None):
+    """One step of speculative sampling (Leviathan et al., 2023). Returns 1 to tau + 1 new tokens.
+
+    q_next(seq) -&gt; (|V|,)           the draft model's next-token probabilities (called tau times)
+    p_next(seq) -&gt; (len(seq), |V|)  the target model's next-token probabilities, every position
+    """
+    seq, qs = list(prefix), []
+    for _ in range(tau):  # draft tau tokens (5.34), sampled
+        q = q_next(seq)
+        seq.append(int(torch.multinomial(q, 1, generator=generator)))
+        qs.append(q)
+    P = p_next(seq)[len(prefix) - 1:]  # (tau + 1, |V|), all in parallel
+    for t in range(tau):
+        y = seq[len(prefix) + t]
+        if torch.rand(1, generator=generator) &gt;= P[t, y] / qs[t][y]:  # reject w.p. 1 - p/q (5.35)
+            residual = (P[t] - qs[t]).clamp_min(0)  # resample from norm(max(0, p - q))
+            fix = int(torch.multinomial(residual / residual.sum(), 1, generator=generator))
+            return seq[len(prefix):len(prefix) + t] + [fix]
+    bonus = int(torch.multinomial(P[tau], 1, generator=generator))     # all accepted: one more from p
+    return seq[len(prefix):] + [bonus]</pre>
+  <p class="src">Self-test: 20,000 runs of three tokens over a 4-symbol toy model, <i>τ</i> = 2, with a draft whose own distribution is 0.888 from the target’s in total variation. The output is 0.0158 from the target distribution over all 64 sequences, against an expected 0.0155 from sampling noise alone.</p>
+  <p>Speculative sampling is exact, so the engineering is all in speed. The draft has to be much cheaper than the target and still agree with it, and the book is right that this is a trade-off: in the measurement above a draft one sixth the size of GPT-2 large is accepted 70% of the time. The verification call needs the target’s KV cache rolled back past rejected tokens, and the draft’s cache too. And the gain depends on the batch: when a server is already decoding many sequences at once, the target is no longer idle waiting for memory, and the free verification slots that speculation exploits disappear.</p>
+
+  <h3>5.1.3.6 Stopping criteria</h3>
+  <p>Decoding stops when the model emits its end symbol (⟨EOS⟩, &lt;/s&gt; or in GPT-2’s case &lt;|endoftext|&gt;). Beam search can stop once a given number of hypotheses have finished. Practical systems add limits: a maximum output length, a budget of time or compute (a chatbot that must answer within a second), a probability floor below which the next token is not worth generating, and a repetition detector that stops a model stuck in a loop. The <code>generate</code> loop in Section 5.1.2 has three of these. Today’s chat APIs also take user-supplied stop strings, which end generation as soon as the decoded text contains one.</p>
+</section>
+
+<!-- ============================================================ 5.1.4 -->
+<section id="s514">
+  <h2><span class="sec">5.1.4 · book pp. 221–222 · PDF pp. 228–229</span>Evaluation metrics for LLM inference</h2>
+  <p>The quality of outputs is measured as for any NLP system: accuracy metrics such as perplexity and F1, robustness on ambiguous, adversarial or out-of-distribution inputs, human ratings of fluency, coherence and relevance, and checks for bias and harm. Deployment adds metrics of efficiency, which the book takes from NVIDIA’s benchmarking guide (2025):</p>
+  <ul>
+    <li><b>Request latency</b>: from sending a request to receiving the whole response, transmission included.</li>
+    <li><b>Throughput</b>: tokens or requests processed per second, by the whole system.</li>
+    <li><b>Time to first token</b> (TTFT): from sending the request to the first output token. Without network delays it is mostly prefilling plus one prediction.</li>
+    <li><b>Inter-token latency</b> (ITL): the time between successive output tokens, a measure of decoding.</li>
+    <li><b>Tokens per second</b> (TPS): how fast tokens are generated.</li>
+    <li><b>Resource utilisation</b>: CPU and GPU utilisation and memory.</li>
+  </ul>
+  <p>Energy and cost per token complete the list for deployment at scale. The first four are tied together by the two phases, as the scene shows with the GPT-2 measurements.</p>
+
+  <figure id="s-metrics" class="wide"><figcaption><b>Scene 8</b>One request’s clock, and what batching does to it</figcaption></figure>
+
+  <figure id="w-latency" class="widget wide"><figcaption><b>Explore</b>Latency and throughput from the measured GPT-2 timings</figcaption></figure>
+
+  <p>The tension the scene ends on is the central one of serving. A user feels TTFT and ITL; the operator pays for throughput. Batching raises throughput and worsens every user’s ITL, and a long prefill in the batch stalls everyone’s decoding. The book closes by asking for both kinds of metric, quality and efficiency, in any serious evaluation.</p>
+</section>
+
+<!-- ============================================================ since -->
+<section id="since">
+  <h2><span class="sec">Beyond the book · written 2026-11</span>Since the book</h2>
+  <p>The two-phase picture and the decoding algorithms of Section 5.1 are what engines implement today. What has moved is which samplers are used, how output is constrained, how speculative decoding is done in production, and how serving is measured. Where something below is my reading rather than a published result, it says so.</p>
+
+  <h3>Samplers in current engines</h3>
+  <ul>
+    <li><b>Min-<i>p</i></b> (Nguyen et al., 2024, published at ICLR 2025) keeps every token whose probability is at least a fraction <i>p</i><sub>min</sub> of the top token’s. Like top-<i>p</i> it adapts to the model’s confidence, but the threshold scales with the peak, so it stays sensible at high temperatures. vLLM, llama.cpp and Hugging Face <code>transformers</code> all offer it next to temperature, top-<i>k</i> and top-<i>p</i>.</li>
+    <li><b>Typical sampling</b> (Meister et al., 2023) and <b>η-sampling</b> (Hewitt et al., 2022) are other truncation rules, based on how surprising a token is relative to the distribution’s entropy.</li>
+    <li><b>Repetition controls</b> come in two families: Keskar et al.’s (2019) multiplicative penalty used in the measurement above, and the additive presence and frequency penalties of the OpenAI API, which subtract a constant, or a constant times the count, from the logit of every token already generated.</li>
+    <li><b>Recommended settings ship with models.</b> DeepSeek-R1’s model card (2025) asks for temperature 0.5–0.7 and warns that greedy decoding leads to endless repetition; Qwen3 (2025) recommends temperature 0.6 with top-<i>p</i> 0.95 and top-<i>k</i> 20 in its thinking mode. The degeneration of Section 5.1.3.4 is still the reason.</li>
+    <li><b>Beam search is rare for chat models.</b> The main hosted chat APIs expose no beam-search option, consistent with the measurement above and with Holtzman et al. (2020) and Meister et al. (2020). It survives where the output is short and checkable: translation, speech recognition (Whisper decodes with five beams, Radford et al., 2022) and constrained generation.</li>
+  </ul>
+
+  <h3>Constrained decoding</h3>
+  <p>The constraint-based penalty of (5.33) has become a product feature with <i>λ</i> = ∞: at each step, the logits of tokens that would break a grammar or a JSON schema are set to −∞, so the output is guaranteed to parse. Willard and Louf (2023, the Outlines library) compile a regular expression or schema into a finite-state machine over tokens; XGrammar (Dong et al., 2024) makes context-free grammars fast enough to run inside the decoding loop; llama.cpp has its GBNF grammars; and OpenAI’s Structured Outputs (2024) and similar features from other providers expose it through the API. The engineering problem is that tokens and grammar symbols do not line up, so a precomputed index from grammar states to allowed tokens is what makes it cheap.</p>
+
+  <h3>Speculative decoding as deployed</h3>
+  <ul>
+    <li>Chen et al. (2023, DeepMind) published the same algorithm as Leviathan et al. at the same time, as <i>speculative sampling</i>.</li>
+    <li><b>Draft heads instead of draft models.</b> Medusa (Cai et al., 2024) adds extra output heads to the target that guess several tokens ahead; EAGLE (Li et al., 2024) and its successors EAGLE-2 (2024) and EAGLE-3 (2025) train a one-layer draft that reads the target’s own hidden states, which gives much higher acceptance than an independent small model. DeepSeek-V3 (2024) trains a multi-token-prediction module and reports that its second-token guess is accepted 85–90% of the time, for about 1.8 times the tokens per second.</li>
+    <li><b>Drafts without a model.</b> Prompt lookup and n-gram drafting copy candidate continuations from the prompt itself, which works well for editing and retrieval-heavy tasks; lookahead decoding (Fu et al., 2024) generates n-grams from the target in parallel.</li>
+    <li>vLLM, SGLang and TensorRT-LLM all ship speculative decoding, with EAGLE-style, n-gram and separate-model drafts. My reading of their documentation and published benchmarks agrees with the last paragraph of Section 5.1.3.5: the gain is largest at small batch sizes and shrinks as the batch fills the hardware. I did not measure that here.</li>
+  </ul>
+
+  <h3>Metrics and the shape of serving systems</h3>
+  <ul>
+    <li><b>Goodput.</b> Throughput counts every token, including those of requests that missed their latency target. DistServe (Zhong et al., 2024) proposed goodput: the request rate a system sustains while meeting service-level objectives for both TTFT and time per output token (TPOT, the ITL of the book). MLPerf Inference’s LLM benchmarks (MLCommons, 2024 onward) likewise report throughput under TTFT and TPOT limits.</li>
+    <li><b>The two phases now shape the hardware.</b> Because prefilling is compute-bound and decoding memory-bound, DistServe and Splitwise (Patel et al., 2024) run them on different GPUs and ship the KV cache between them, and Sarathi-Serve (Agrawal et al., 2024) splits long prefills into chunks so they do not stall the decoding of other requests. Both are covered with Section 5.2 on the <a href="ch05b.html">next page</a>.</li>
+    <li><b>Decoding attention got its own kernels.</b> In decoding there is one query per sequence, so the parallelism of FlashAttention (over queries) is missing; Flash-Decoding (Dao et al., 2023) splits the cache along its length instead and combines the pieces with the same running-maximum trick as the sequence-parallel attention of Section 2.3.1.</li>
+    <li><b>Long outputs.</b> Reasoning models write thousands of tokens of thinking per answer, so decoding, not prefilling, now dominates the cost of many requests. That makes the ITL and the speculative methods of this page more important than when the chapter was written; Section 5.3 is about spending that compute on purpose.</li>
+  </ul>
+</section>
+
+<!-- ============================================================ recap -->
+<section id="lines">
+  <h2><span class="sec">Recap</span>The section in seven lines</h2>
+  <ol>
+    <li>Inference is ŷ = arg max Pr(<b>y</b>|<b>x</b>): computing each next-token distribution, and searching over outputs.</li>
+    <li>log Pr(<b>y</b>|<b>x</b>) is a sum of one log-probability per output token, read one position early; (5.2) and (5.4) agree to rounding.</li>
+    <li>Keys and values never change once computed, so they are cached; each new token then costs one row per layer and 2<i>i′</i> vector products.</li>
+    <li>Prefilling reads the whole prompt in one masked pass and is compute-bound; decoding adds one token per call and is memory-bound, which is why batching helps it.</li>
+    <li>Every decoding algorithm prunes the tree of continuations: greedy keeps one, beam keeps <i>K</i>, sampling keeps one at random from a pool shaped by <i>k</i>, <i>p</i> and <i>β</i>.</li>
+    <li>Maximum likelihood is not the same as good text: beam search raises probability and repetition together, and penalties or sampling bring diversity back.</li>
+    <li>Speculative decoding lets a cheap draft propose and the large model verify in one call; done as Leviathan et al. specify, the output distribution is exactly the large model’s.</li>
+  </ol>
+</section>
+
+<footer class="end">
+  <p>Companion to the introduction of Chapter 5 and Section 5.1 of Tong Xiao and Jingbo Zhu, <i>Foundations of Large Language Models</i>, arXiv:2501.09223v2 (June 2025), CC BY-NC 4.0. The text paraphrases the book; its figures are redrawn as scenes, Fig. 5.6 from real logits. Checks: <code>checks/ch05a_exact.py</code> (numpy), <code>checks/ch05a_gpt2.py</code> (PyTorch and <code>transformers</code>, CPU) and <code>checks/ch05a_spec.py</code> (one RTX 5080), merged into <code>assets/ch05a-data.js</code> by <code>checks/ch05a_data.py</code>, 2026-11-29.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/ch05a-data.js"></script>
+<script src="assets/ch05a.js"></script>
+<script src="assets/ch05a-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

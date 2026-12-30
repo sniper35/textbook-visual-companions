@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Ch 8 · Operators on Complex Vector Spaces: Generalized Eigenvectors, Nilpotent Operators, Generalized Eigenspace Decomposition, Characteristic Polynomial & Cayley-Hamilton, Operator Square Roots, Jordan Form & Trace (Sections 8A-8D): Axler LADR 4e Companion</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+.c-bd { color: #29ABCA; }
+.c-te { color: #49A88F; }
+.c-ge { color: #C78D46; }
+.w-auto-body { display: grid; gap: 12px; }
+.w-auto-body .controls label { display: inline-flex; gap: 8px; align-items: center; margin-right: 14px; flex-wrap: wrap; }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="index.html"><b>LADR 4e</b> · Ch 8 · Generalized Eigenspaces, Jordan & Trace</a>
+  <nav aria-label="Sections">
+    <a href="#s8a-generalized-eigenvectors-and-nilpotent-operators"><span>8A</span>Gen Eigvecs & Nilpotent</a>
+    <a href="#s8b-generalized-eigenspace-decomposition-and-cayley-hamilton"><span>8B</span>G(lam, T) & Cayley-Hamilton</a>
+    <a href="#s8c-consequences-of-decomposition-sqrt-and-jordan-form"><span>8C</span>Operator Sqrt & Jordan Form</a>
+    <a href="#s8d-trace"><span>8D</span>Trace & ST - TS != I</a>
+    <a href="#impl"><span>Py</span>Code</a>
+    <a href="#ex-pages"><span>Ex</span>Pages</a>
+    <a href="#since"><span>+</span>Since 2024</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Chapter 8 · Operators on Complex Vector Spaces · Sections 8A-8D · Book pp. 297-331 · PDF pp. 311-345</p>
+  <h1>Stabilizing Null-Space Chains, V = null T^n (+) range T^n, Generalized Eigenvectors & Nilpotent Operators, Generalized Eigenspace Decomposition V = G(lambda_1, T) (+) .. (+) G(lambda_m, T), Characteristic Polynomial & Cayley-Hamilton q(T) = 0, Block Diagonal Upper-Triangular Matrices, Operator Square Roots, Jordan Form, and Operator Trace</h1>
+  <p class="lede">Across Sections 8A-8D (Book pp. 297-331, PDF pp. 311-345; standing assumption dim V >= 1 finite), Axler uncovers the complete structure of arbitrary linear operators when eigenvectors alone do not span V: stabilizing the ascending chain null T^k by power dim V to split V = null T^{dim V} (+) range T^{dim V} (8.1-8.6), introducing generalized eigenvectors (T - lambda I)^k v = 0 and nilpotent operators T^{dim V} = 0 (8.8-8.18), decomposing every complex vector space into T-invariant generalized eigenspaces V = G(lambda_1, T) (+) .. (+) G(lambda_m, T) on which T - lambda_k I is nilpotent (8.19-8.22), defining multiplicities and the determinant-free characteristic polynomial q(z) = prod (z - lambda_k)^{d_k} to prove the Cayley-Hamilton Theorem q(T) = 0 and block-diagonal upper-triangular form (8.23-8.38), extracting square roots of invertible complex operators and proving Jordan Form via nilpotent cycles (8.39-8.46), and developing the basis-independent trace tr T with tr(ST) = tr(TS) and ST - TS ≠ I (8.47-8.57).</p>
+  <p class="thesis">Chapter 8 achieves complete determinant-free structure theory for general operators: <span class="c-u">stabilizing <code>null T<sup>dim V</sup> = null T<sup>dim V + 1</sup></code> yields the canonical splitting <code>V = null T<sup>dim V</sup> &oplus; range T<sup>dim V</sup></code> (8.4) and powers the <b>Generalized Eigenspace Decomposition</b> <code>V = G(&lambda;<sub>1</sub>, T) &oplus; ⋯ &oplus; G(&lambda;<sub>m</sub>, T)</code> with each <code>(T &minus; &lambda;<sub>k</sub>I)|<sub>G(&lambda;<sub>k</sub>, T)</sub></code> nilpotent (8.22)</span>; <span class="c-h">multiplicities <code>d<sub>k</sub> = dim G(&lambda;<sub>k</sub>, T)</code> define the <b>characteristic polynomial</b> <code>q(z) = &Pi;<sub>k=1</sub><sup>m</sup> (z &minus; &lambda;<sub>k</sub>)<sup>d<sub>k</sub></sup></code> so the <b>Cayley-Hamilton Theorem</b> <code>q(T) = 0</code> falls out in four lines (8.29) alongside block-diagonal upper-triangular matrices (8.37)</span>; and <span class="c-r">nilpotent power series and cycle induction give complex operator square roots (8.41), <b>Jordan Form</b> (8.46), and basis-free <b>trace</b> <code>tr T = &Sigma; d<sub>k</sub>&lambda;<sub>k</sub></code> with <code>tr(ST) = tr(TS)</code> and <code>ST &minus; TS &ne; I</code> (8.47-8.57)</span>.</p>
+  <p class="src">Colour key: <span class="c-q">vector <i>v</i> &isin; <i>V</i>, domain basis &amp; coordinates &#8499;(<i>v</i>) (blue)</span> · <span class="c-t">codomain vector <i>w</i> &isin; <i>W</i>, image <i>Tv</i> &amp; range <i>T</i> (teal)</span> · <span class="c-r">linear map / operator <i>T</i> &amp; matrix &#8499;(<i>T</i>) (gold)</span> · <span class="c-n">scalar in <b>F</b>, norm, inner product, dim &amp; rank (green)</span> · <span class="c-u">subspace <i>U</i>, sum <i>U</i><sub>1</sub> + <i>U</i><sub>2</sub>, eigenspace &amp; projection <i>P<sub>U</sub>v</i> (purple)</span> · <span class="c-e">eigenvalue &lambda;, singular value <i>s<sub>k</sub></i> &amp; polynomial zero (pink)</span> · <span class="c-h">polynomial <i>p</i>(<i>z</i>) &amp; operator polynomial <i>p</i>(<i>T</i>) (orange)</span> · <span class="c-pi">functional &phi; &isin; <i>V</i>&prime;, dual/adjoint <i>T</i>&prime;, <i>T</i><sup>&lowast;</sup> &amp; form (maroon)</span> · <span class="c-bad">null <i>T</i>, dependent vector, residual &amp; failed hypothesis (red)</span>.</p>
+</header>
+
+<section id="s8a-generalized-eigenvectors-and-nilpotent-operators">
+  <h2><span class="sec">Section 8A · Generalized Eigenvectors and Nilpotent Operators (8.1-8.18) · Book pp. 298-307 · PDF pp. 312-321</span>Ascending Null-Space Chains null T^k, Stabilization by Power dim V, Direct Sum V = null T^{dim V} (+) range T^{dim V}, Generalized Eigenvectors, and Nilpotent Operators T^{dim V} = 0</h2>
+  <p>Throughout Chapter 8, <i>V</i> denotes a finite-dimensional <b>nonzero</b> vector space over <b>F</b> (<code><b>R</b></code> or <code><b>C</b></code>). Even when <code>T &isin; &#8466;(V)</code> fails to split <i>V</i> as <code>null T &oplus; range T</code> (as for the nilpotent shift <code>T(z<sub>1</sub>, z<sub>2</sub>, z<sub>3</sub>) = (4z<sub>2</sub>, 0, 5z<sub>3</sub>)</code> where <code>(1, 0, 0) &isin; null T &cap; range T</code>, Example 8.6), iterating powers of <i>T</i> produces the ascending chain <b><code>{0} = null T<sup>0</sup> &sube; null T<sup>1</sup> &sube; ⋯ &sube; null T<sup>k</sup> &sube; null T<sup>k+1</sup> &sube; ⋯</code></b> (8.1). Once two consecutive null spaces agree (<code>null T<sup>m</sup> = null T<sup>m+1</sup></code>), every subsequent null space stabilizes (<code>null T<sup>m</sup> = null T<sup>m+k</sup></code> for all <code>k &ge; 1</code>, 8.2); because <code>dim V = n</code> allows at most <i>n</i> strict dimension jumps, stabilization <i>must</i> occur by <code>m = dim V</code>: <b><code>null T<sup>dim V</sup> = null T<sup>dim V + k</sup></code></b> (8.3). That stabilization immediately decouples kernel and image at power <code>n = dim V</code>, proving <b>Theorem 8.4: <code>V = null T<sup>dim V</sup> &oplus; range T<sup>dim V</sup></code></b> (since <code>v = T<sup>n</sup>u &isin; null T<sup>n</sup> &cap; range T<sup>n</sup> &rArr; T<sup>2n</sup>u = 0 &rArr; u &isin; null T<sup>2n</sup> = null T<sup>n</sup> &rArr; v = 0</code>, plus <code>dim null T<sup>n</sup> + dim range T<sup>n</sup> = dim V</code>).</p>
+  <p>Replacing eigenspaces <code>null(T &minus; &lambda;I)</code> by stabilized power kernels motivates <b>Definition 8.8</b>: a nonzero vector <code>v &isin; V</code> is a <b>generalized eigenvector</b> of <i>T</i> corresponding to eigenvalue <code>&lambda;</code> if <b><code>(T &minus; &lambda;I)<sup>j</sup>v = 0</code></b> for some positive integer <i>j</i>. Applying Theorem 8.4 to <code>T &minus; &lambda;I</code> (where <code>&lambda;</code> exists over <b>C</b> by Theorem 5.19) and inducting on <code>dim V</code> proves <b>Theorem 8.9: if <code><b>F</b> = <b>C</b></code>, then <i>V</i> has a basis of generalized eigenvectors of <i>T</i></b>. Each generalized eigenvector corresponds to a unique eigenvalue (8.11), and <b>Theorem 8.12</b> proves generalized eigenvectors corresponding to distinct eigenvalues are linearly independent. Isolating the shift part defines <b>nilpotent operators</b> (<code>T<sup>m</sup> = 0</code> for some <code>m &ge; 1</code>, <b>Definition 8.14</b>, such as <code>[[&minus;3, 9, 0], [&minus;7, 9, 6], [4, 0, &minus;6]]</code> with <code>M<sup>2</sup> &ne; 0, M<sup>3</sup> = 0</code> in 8.15b): nilpotency forces <b><code>T<sup>dim V</sup> = 0</code></b> (8.16), implies 0 is the only possible eigenvalue (with converse holding when <code><b>F</b> = <b>C</b></code>, 8.17), and is equivalent to minimal polynomial <code>z<sup>m</sup></code> and to having a <b>strictly upper-triangular matrix</b> (0s on and below the diagonal) in some basis of <i>V</i> (<b>Theorem 8.18</b>).</p>
+  <div class="note warn"><span class="tag">Official 4e Errata Watch (8A.5 & 8A.23)</span><p>Two post-June-2026 corrections from Sheldon Axler's official errata list apply to Section 8A exercises: in the Hint to Exercise 8A.5 (Book p. 306), Exercise 21 in Section 3B should read Exercise 22 (<code>dim null(ST) &le; dim null S + dim null T</code>); and after Exercise 8A.23 (Book p. 307), the comment means directly that <code>8.17(b)</code> fails without the hypothesis <code><b>F</b> = <b>C</b></code> (see <a href="ch08x1.html#ex-8a-5">Ch 8x1</a> and <a href="ch08x2.html#ex-8a-23">Ch 8x2</a>).</p></div>
+  <figure id="s-null-chain-and-direct-sum-801-806" class="scene"><figcaption><b>Scene 1</b>8.1-8.6: <span class="keep">null T<sup>k</sup></span> chain stabilizes by <span class="keep">k = dim V</span>, and <span class="keep">V = null T<sup>n</sup></span> plus <span class="keep">range T<sup>n</sup></span></figcaption></figure>
+  <figure id="s-gen-eigenvectors-and-nilpotent-808-818" class="scene"><figcaption><b>Scene 2</b>8.8-8.18: generalized eigenvectors, their independence, and nilpotent N with <span class="keep">N<sup>dim</sup> V = 0</span></figcaption></figure>
+  <figure id="w-null-chain-and-nilpotent-explorer-8a" class="widget wide"><figcaption><b>8.1-8.6 & 8.15-8.18 Null Chain & Nilpotent Lab</b>Section 8A (8.1-8.6, <span class="keep">8.15b</span> &amp; Ex 8A.24): Inspecting Null/Range Stabilization Chains and Strictly Upper-Triangular Nilpotent Bases</figcaption><div class="w-auto-body"></div></figure>
+</section>
+<section id="s8b-generalized-eigenspace-decomposition-and-cayley-hamilton">
+  <h2><span class="sec">Section 8B · Generalized Eigenspace Decomposition (8.19-8.38) · Book pp. 308-318 · PDF pp. 322-332</span>Generalized Eigenspaces G(lambda, T) = null(T - lambda I)^{dim V}, Decomposition V = G(lambda_1, T) (+) .. (+) G(lambda_m, T), Multiplicity, Characteristic Polynomial, Cayley-Hamilton Theorem q(T) = 0, and Block Diagonal Matrices</h2>
+  <p>Collecting all generalized eigenvectors for <code>&lambda; &isin; <b>F</b></code> (together with 0) defines the <b>generalized eigenspace</b> <code>G(&lambda;, T)</code> (8.19), which <b>Theorem 8.20</b> identifies cleanly as the <i>T</i>-invariant subspace <b><code>G(&lambda;, T) = null(T &minus; &lambda;I)<sup>dim V</sup></code></b>. Combining Theorem 8.9 (complex basis of generalized eigenvectors) with Theorem 8.12 (linear independence across distinct eigenvalues) yields one of the central theorems of linear algebra, <b>Theorem 8.22 (Generalized Eigenspace Decomposition): if <code><b>F</b> = <b>C</b></code> and <code>&lambda;<sub>1</sub>, &hellip;, &lambda;<sub>m</sub></code> are the distinct eigenvalues of <code>T &isin; &#8466;(V)</code>, then (a) <code>V = G(&lambda;<sub>1</sub>, T) &oplus; ⋯ &oplus; G(&lambda;<sub>m</sub>, T)</code>, (b) each <code>G(&lambda;<sub>k</sub>, T)</code> is invariant under <i>T</i>, and (c) each <code>(T &minus; &lambda;<sub>k</sub>I)|<sub>G(&lambda;<sub>k</sub>, T)</sub></code> is nilpotent</b>. Defining the <b>multiplicity</b> of an eigenvalue <code>&lambda;</code> as <b><code>d = dim G(&lambda;, T)</code></b> (<b>Definition 8.23</b>; note algebraic multiplicity needs no determinants.) immediately gives <code>d<sub>1</sub> + ⋯ + d<sub>m</sub> = dim V</code> over <b>C</b> (8.25).</p>
+  <p>With multiplicities in hand, <b>Definition 8.26</b> defines the <b>characteristic polynomial</b> of <code>T &isin; &#8466;(V)</code> over <b>C</b> as <b><code>q(z) = (z &minus; &lambda;<sub>1</sub>)<sup>d<sub>1</sub></sup> ⋯ (z &minus; &lambda;<sub>m</sub>)<sup>d<sub>m</sub></sup></code></b> (degree <code>dim V</code>, zeros equal to the eigenvalues of <i>T</i>, 8.28). Because <code>(T &minus; &lambda;<sub>k</sub>I)|<sub>G(&lambda;<sub>k</sub>, T)</sub></code> is nilpotent on a subspace of dimension <code>d<sub>k</sub></code>, Theorem 8.16 gives <code>(T &minus; &lambda;<sub>k</sub>I)<sup>d<sub>k</sub></sup>|<sub>G(&lambda;<sub>k</sub>, T)</sub> = 0</code> for every <i>k</i>; since the factors <code>(T &minus; &lambda;<sub>j</sub>I)<sup>d<sub>j</sub></sup></code> commute, <code>q(T)</code> annihilates every summand <code>G(&lambda;<sub>k</sub>, T)</code> in 8.22(a), proving <b>Theorem 8.29 (Cayley-Hamilton Theorem): <code>q(T) = 0</code></b> (so the minimal polynomial divides the characteristic polynomial, 8.30). Moreover, in <i>any</i> upper-triangular matrix of <i>T</i>, the number of times <code>&lambda;</code> appears on the diagonal equals its multiplicity <code>dim G(&lambda;, T)</code> (8.31), and stitching strictly upper-triangular nilpotent bases (8.18d) across <code>G(&lambda;<sub>1</sub>, T), &hellip;, G(&lambda;<sub>m</sub>, T)</code> produces a <b>block diagonal matrix</b> <code>diag(A<sub>1</sub>, &hellip;, A<sub>m</sub>)</code> where each <code>d<sub>k</sub> &times; d<sub>k</sub></code> block <code>A<sub>k</sub></code> is upper-triangular with <code>&lambda;<sub>k</sub></code> on its diagonal (<b>Theorem 8.37</b>, illustrated on <code>[[6, 3, 4], [0, 6, 2], [0, 0, 7]]</code> in Examples 8.24 &amp; 8.38).</p>
+  <figure id="s-generalized-eigenspace-decomp-819-825" class="scene"><figcaption><b>Scene 3</b>8.19-8.25: generalized eigenspaces <span class="keep">G(λ, T) =</span> null(T <span class="keep">− λ I)<sup>dim</sup> V</span> fill V as a direct sum</figcaption></figure>
+  <figure id="s-char-poly-cayley-hamilton-blocks-826-838" class="scene"><figcaption><b>Scene 4</b>8.26-8.37: characteristic polynomial, Cayley-Hamilton, and block diagonal upper-triangular form</figcaption></figure>
+  <figure id="s-worked-block-upper-tri-824-838" class="scene"><figcaption><b>Scene 5</b>8.24, 8.27 &amp; 8.38: worked <span class="keep">3x3</span> example with eigenvalues 6, 6, 7, its blocks and its polynomials</figcaption></figure>
+  <figure id="w-block-upper-tri-and-cayley-hamilton-8b" class="widget wide"><figcaption><b>8.22, 8.29 & 8.37-8.38 Block Diagonal & Cayley-Hamilton</b>Section 8B (Examples 8.24, 8.27 &amp; 8.38): Eliminating Cross-Block Entries via V = G(6, T) ⊕ G(7, T) on <span class="keep">T(z) = (6z<sub>1</sub> + 3z<sub>2</sub> + c<sub>1</sub> z<sub>3</sub>, 6z<sub>2</sub> + c<sub>2</sub> z<sub>3</sub>, 7z<sub>3</sub>)</span></figcaption><div class="w-auto-body"></div></figure>
+</section>
+<section id="s8c-consequences-of-decomposition-sqrt-and-jordan-form">
+  <h2><span class="sec">Section 8C · Consequences of Generalized Eigenspace Decomposition (8.39-8.46) · Book pp. 319-325 · PDF pp. 333-339</span>Finite Taylor Square Root of I + N, Square Roots of Invertible Complex Operators, Nilpotent Shift Block Examples, and Jordan Form on Complex Vector Spaces</h2>
+  <p>Generalized eigenspace decomposition reduces nonlinear operator equations on <b>C</b> to nilpotent algebra on each <code>G(&lambda;<sub>k</sub>, T)</code>. Mimicking the Maclaurin series <code>&radic;(1 + x) = 1 + x/2 &minus; x<sup>2</sup>/8 + x<sup>3</sup>/16 &minus; 5x<sup>4</sup>/128 + ⋯</code> (where a nilpotent operator <code>N<sup>m</sup> = 0</code> automatically truncates the series after <code>N<sup>m&minus;1</sup></code>) and solving recursively for <code>a<sub>1</sub>, &hellip;, a<sub>m&minus;1</sub></code> in <code>(I + a<sub>1</sub>N + ⋯ + a<sub>m&minus;1</sub>N<sup>m&minus;1</sup>)<sup>2</sup> = I + N</code> proves <b>Lemma 8.39: if <code>N &isin; &#8466;(V)</code> is nilpotent, then <code>I + N</code> has a square root</b>. When <code><b>F</b> = <b>C</b></code> and <code>T &isin; &#8466;(V)</code> is invertible, every eigenvalue <code>&lambda;<sub>k</sub></code> is nonzero, so writing <code>T|<sub>G(&lambda;<sub>k</sub>, T)</sub> = &lambda;<sub>k</sub>(I + N<sub>k</sub>)</code> with nilpotent <code>N<sub>k</sub> = (T|<sub>G(&lambda;<sub>k</sub>, T)</sub> &minus; &lambda;<sub>k</sub>I)/&lambda;<sub>k</sub></code> and multiplying <code>&radic;&lambda;<sub>k</sub></code> by a square root of <code>I + N<sub>k</sub></code> on each summand proves <b>Theorem 8.41: every invertible operator on a complex vector space has a square root</b>.</p>
+  <p>Can we find a basis in which <code>&#8499;(T)</code> is as close to diagonal as possible? Examples 8.42 and 8.43 show that nilpotent shifts like <code>T(z<sub>1</sub>, &hellip;, z<sub>6</sub>) = (0, z<sub>1</sub>, z<sub>2</sub>, 0, z<sub>4</sub>, 0)</code> decompose into cycle blocks with <code>0</code> on the diagonal and <code>1</code> on the superdiagonal. <b>Definition 8.44</b> calls a basis of <i>V</i> a <b>Jordan basis</b> for <i>T</i> if <code>&#8499;(T) = diag(A<sub>1</sub>, &hellip;, A<sub>p</sub>)</code> where each block <code>A<sub>j</sub></code> has an eigenvalue <code>&lambda;<sub>j</sub></code> on the diagonal, <code>1</code>s directly above the diagonal, and <code>0</code>s everywhere else. <b>Lemma 8.45</b> proves every nilpotent operator (over <b>R</b> or <b>C</b>) has a Jordan basis: choosing a maximal-length cycle vector <i>u</i> with <code>T<sup>m&minus;1</sup>u &ne; 0 = T<sup>m</sup>u</code> (<code>m</code> minimal polynomial exponent), setting <code>U = span(u, Tu, &hellip;, T<sup>m&minus;1</sup>u)</code>, and extending a linear functional <code>&phi; &isin; U&prime;</code> (<code>phi(T^{m-1}u) = 1</code>, <code>phi(T^k u) = 0</code> for <code>k < m-1</code>) to <code>V&prime;</code> carves out a complementary <i>T</i>-invariant subspace <b><code>W = {v &isin; V : &phi;(T<sup>k</sup>v) = 0 for k = 0, &hellip;, m &minus; 1}</code></b> with <code>V = U &oplus; W</code>. Applying Lemma 8.45 to <code>(T &minus; &lambda;<sub>k</sub>I)|<sub>G(&lambda;<sub>k</sub>, T)</sub></code> on each generalized eigenspace proves <b>Theorem 8.46 (Jordan Form): every operator on a complex vector space has a Jordan basis</b>.</p>
+  <figure id="s-nilpotent-sqrt-and-invertible-sqrt-839-841" class="scene"><figcaption><b>Scene 6</b>8.39-8.41: square root of I + N for nilpotent N from the Taylor series of <span class="keep">√(1 + x)</span></figcaption></figure>
+  <figure id="s-nilpotent-cycles-and-jordan-form-842-846" class="scene"><figcaption><b>Scene 7</b>8.42-8.46: nilpotent shift chains, a complement W from a functional, and Jordan form</figcaption></figure>
+  <figure id="w-nilpotent-taylor-sqrt-explorer-8c" class="widget wide"><figcaption><b>8.39-8.41 & Ex 8C.2 Exact Operator Square Root</b>Section 8C (8.39-8.40 &amp; Ex 8C.2): Truncated Maclaurin Square Root <span class="keep">R<sub>K</sub> = Σ<sub>j=0</sub><sup>K</sup> c<sub>j</sub> N<sup>j</sup></span> of I + N on F<sup>5</sup> Where <span class="keep">N(x<sub>1</sub></span>, …, <span class="keep">x<sub>5</sub>) = (2x<sub>2</sub>, 3x<sub>3</sub>, −x<sub>4</sub>, 4x<sub>5</sub></span>, 0) (N<sup>5</sup> = 0)</figcaption><div class="w-auto-body"></div></figure>
+  <figure id="w-jordan-blocks-min-char-explorer-8c" class="widget wide"><figcaption><b>8.43-8.46 & Ex 8B.21 / 8C.7-8C.13 Jordan Structure</b>Sections 8B-8C (8.43-8.46, Ex 8B.21, 8C.7 &amp; 8C.13): Comparing Block Partitions of <span class="keep">G(λ, T)</span>: Multiplicity sum <span class="keep">s<sub>j</sub></span>, Minimal Exponent <span class="keep">max s<sub>j</sub></span>, and Geometric Eigenspace Count</figcaption><div class="w-auto-body"></div></figure>
+</section>
+<section id="s8d-trace">
+  <h2><span class="sec">Section 8D · Trace (8.47-8.57) · Book pp. 326-331 · PDF pp. 340-345</span>Matrix Trace & Cyclic Identity tr(AB) = tr(BA), Basis-Independent Operator Trace tr T, Sum of Complex Eigenvalues & Characteristic Coefficient, Orthonormal Formula sum &lt;Te_k, e_k&gt;, and ST - TS ≠ I</h2>
+  <p>For any square matrix <i>A</i>, <b>Definition 8.47</b> defines <b><code>tr A</code></b> as the sum of the diagonal entries of <i>A</i>. For any <i>m</i>-by-<i>n</i> matrix <i>A</i> and <i>n</i>-by-<i>m</i> matrix <i>B</i>, swapping summation order over <code>1 &le; j &le; m</code> and <code>1 &le; k &le; n</code> proves the fundamental cyclic identity <b><code>tr(AB) = &Sigma;<sub>j=1</sub><sup>m</sup> &Sigma;<sub>k=1</sub><sup>n</sup> A<sub>j,k</sub>B<sub>k,j</sub> = tr(BA)</code></b> (<b>Theorem 8.49</b>). Combining change-of-basis similarity <code>&#8499;(T, (u<sub>k</sub>)) = A<sup>&minus;1</sup>&#8499;(T, (v<sub>k</sub>))A</code> (Theorem 3.84) with <code>tr((A<sup>&minus;1</sup>B)A) = tr(A(A<sup>&minus;1</sup>B)) = tr B</code> proves <b>Corollary 8.50: <code>tr &#8499;(T)</code> is independent of the choice of basis of <i>V</i></b>, making <b><code>tr T := tr &#8499;(T)</code></b> well defined on every finite-dimensional vector space (<b>Definition 8.51</b>; notice no inner product or determinant is needed.).</p>
+  <p>When <code><b>F</b> = <b>C</b></code>, evaluating <code>tr &#8499;(T)</code> in an upper-triangular basis where each eigenvalue <code>&lambda;<sub>k</sub></code> appears on the diagonal <code>d<sub>k</sub> = dim G(&lambda;<sub>k</sub>, T)</code> times (8.31) proves <b>Theorem 8.52: <code>tr T</code> equals the sum of the eigenvalues of <i>T</i>, each repeated according to its multiplicity</b>, which equals the negative of the coefficient of <code>z<sup>n&minus;1</sup></code> in the characteristic polynomial <code>q(z) = z<sup>n</sup> &minus; (tr T)z<sup>n&minus;1</sup> + ⋯</code> (8.54; verified on <code>[[3, &minus;1, &minus;2], [3, 2, &minus;3], [1, 2, 0]]</code> with eigenvalues <code>1, 2 + 3i, 2 &minus; 3i</code> summing to <code>tr = 5</code> in Example 8.53). On an inner product space, <code>&#8499;(T)<sub>k,k</sub> = &lang;Te<sub>k</sub>, e<sub>k</sub>&rang;</code> in any ONB gives <b><code>tr T = &Sigma;<sub>k=1</sub><sup>n</sup> &lang;Te<sub>k</sub>, e<sub>k</sub>&rang;</code></b> (8.55). Finally, <b>Theorem 8.56</b> records <code>tr(S + T) = tr S + tr T</code>, <code>tr(cT) = c(tr T)</code>, and <b><code>tr(ST) = tr(TS)</code></b>, immediately proving <b>Corollary 8.57: there do not exist operators <code>S, T &isin; &#8466;(V)</code> on a finite-dimensional nonzero vector space such that <code>ST &minus; TS = I</code></b> (since <code>tr(ST &minus; TS) = 0 &ne; dim V = tr I</code>; contrast infinite-dimensional <code>D(zp) &minus; z(Dp) = p</code> on <code>&#8473;(<b>F</b>)</code> in Exercise 8D.13).</p>
+  <figure id="s-trace-cyclic-and-eigensum-847-855" class="scene"><figcaption><b>Scene 8</b>8.47-8.55: trace, <span class="keep">tr(AB) = tr(BA)</span>, independence of basis, and trace as the sum of eigenvalues</figcaption></figure>
+  <figure id="s-commutator-obstruction-856-857" class="scene"><figcaption><b>Scene 9</b>8.56-8.57 &amp; Ex 8D.13: <span class="keep">tr(ST) = tr(TS)</span> rules out ST − TS = I unless V is infinite-dimensional</figcaption></figure>
+  <figure id="w-trace-eigenvalue-and-commutator-lab-8d" class="widget wide"><figcaption><b>8.49-8.57 & Ex 8D.6-8D.7 Trace & Commutator Lab</b>Section 8D (8.49-8.57, Ex 8.53 &amp; Ex 8D.7): Verifying Basis-Invariance <span class="keep">tr(P<sup>−1</sup>MP) = tr M</span>, Instant Missing-Eigenvalue Recovery, and <span class="keep">tr(ST −</span> TS) = 0</figcaption><div class="w-auto-body"></div></figure>
+  <figure id="w-ch08-table" class="widget wide"><figcaption><b>Summary</b>Verified Structure Theorems, Polynomial Identities, Canonical Forms &amp; Trace Laws Across Chapter 8 (Sections 8A-8D)</figcaption><div class="tablewrap"><table class="data"><thead><tr><th>Section</th><th>Core Concept / Theorem</th><th>Verified Statement & Algebraic Mechanism</th></tr></thead><tbody id="ch08-summary-tbody"></tbody></table></div></figure>
+</section>
+
+<section id="impl">
+  <h2><span class="sec">Python & Exact Rational Verification · Sections 8A-8D</span>Implementation examples</h2>
+  <p>Listing 8.1 and Listing 8.2 verify Chapter 8's generalized eigenspace block-diagonalization (<code>8.22, 8.24, 8.38</code>), Cayley-Hamilton (<code>8.29</code>), exact rational Maclaurin operator square roots (<code>8.39</code> & Exercise <code>8C.2</code>), Jordan bases (Exercise <code>8C.5</code>), and trace eigenvalue recovery (<code>8.52-8.53</code> & Exercise <code>8D.7</code>):</p>
+  <p class="listing-cap"><b>Listing 8.1</b>Nontrivial 3x3 nilpotent index check (<code>8.15b</code>), generalized eigenspace block-diagonalization <code>V = G(6, T) (+) G(7, T)</code> (<code>8.24, 8.38</code>), and Cayley-Hamilton verification <code>q(A) = 0</code> (<code>8.29</code>)</p>
+  <pre class="listing" data-lang="python" data-src="code/ch08_examples.py#generalized-eigenspaces-and-cayley-hamilton-8ab">def generalized_eigenspace_and_block_demo() -&gt; dict[str, object]:
+    """Verify Examples 8.6/8.10/8.21, 8.15(b), and 8.24/8.27/8.38 plus Cayley-Hamilton (8.29)."""
+    # Example 8.15(b): nontrivial 3x3 nilpotent matrix with M^2 != 0 and M^3 == 0
+    M_nil = np.array([[-3, 9, 0], [-7, 9, 6], [4, 0, -6]], dtype=float)
+    assert not np.allclose(M_nil @ M_nil, 0.0)
+    assert np.allclose(M_nil @ M_nil @ M_nil, 0.0)
+
+    # Example 8.24 / 8.38: T(z1, z2, z3) = (6 z1 + 3 z2 + 4 z3, 6 z2 + 2 z3, 7 z3)
+    A = np.array([[6.0, 3.0, 4.0], [0.0, 6.0, 2.0], [0.0, 0.0, 7.0]])
+    # Basis of generalized eigenvectors: v1=(1,0,0), v2=(0,1,0) in G(6,T); v3=(10,2,1) in G(7,T)
+    P = np.column_stack([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [10.0, 2.0, 1.0]])
+    A_blk = np.linalg.inv(P) @ A @ P
+    expected_blk = np.array([[6.0, 3.0, 0.0], [0.0, 6.0, 0.0], [0.0, 0.0, 7.0]])
+    assert np.allclose(A_blk, expected_blk, atol=1e-12)
+
+    # Cayley-Hamilton (8.29): q(z) = (z - 6)^2 (z - 7) =&gt; q(A) == 0, whereas (A - 6I)(A - 7I) != 0
+    I3 = np.eye(3)
+    q_A = (A - 6.0 * I3) @ (A - 6.0 * I3) @ (A - 7.0 * I3)
+    p_deg2 = (A - 6.0 * I3) @ (A - 7.0 * I3)
+    assert np.allclose(q_A, 0.0, atol=1e-12)
+    assert not np.allclose(p_deg2, 0.0)
+
+    return {
+        "ex815b_norm_M2": round(float(np.linalg.norm(M_nil @ M_nil, ord="fro")), 4),
+        "ex815b_norm_M3": round(float(np.linalg.norm(M_nil @ M_nil @ M_nil, ord="fro")), 12),
+        "ex838_block_matrix": A_blk.tolist(),
+        "cayley_hamilton_norm": round(float(np.linalg.norm(q_A, ord="fro")), 14),
+    }</pre>
+  <p>Notice why numerical linear algebra prefers Schur's unitary upper-triangular form (<code>6.38</code>) over Jordan form (<code>8.46</code>) in floating point: an <code>O(10^{-16})</code> perturbation separates repeated eigenvalues and collapses a <code>2 x 2</code> Jordan block into two distinct eigenvectors, whereas <code>G(6, T)</code> and <code>G(7, T)</code> remain cleanly separated whenever distinct eigenvalue clusters have a positive spectral gap.</p>
+  <p class="listing-cap"><b>Listing 8.2</b>Exact <code>fractions.Fraction</code> nilpotent Taylor square root <code>R^2 = I + T</code> on <code>F^5</code> (<code>8.39</code> & Exercise <code>8C.2</code>), Jordan basis similarity for <code>T(w, z) = (-w - z, 9w + 5z)</code> (Exercise <code>8C.5</code>), and trace checks (<code>8.53</code> & Exercise <code>8D.7</code>)</p>
+  <pre class="listing" data-lang="python" data-src="code/ch08_examples.py#operator-sqrt-jordan-and-trace-8cd">def nilpotent_sqrt_jordan_and_trace_demo() -&gt; dict[str, object]:
+    """Verify Theorem 8.39 / Ex 8C.2 exact sqrt(I + T), Ex 8C.5 Jordan basis, and Ex 8.53 / 8D.7 traces."""
+    # Exact binomial Taylor coefficients for sqrt(1 + x) up to x^4: 1 + 1/2 x - 1/8 x^2 + 1/16 x^3 - 5/128 x^4
+    c = [Fraction(1, 1), Fraction(1, 2), Fraction(-1, 8), Fraction(1, 16), Fraction(-5, 128)]
+    # Ex 8C.2: T(x1,x2,x3,x4,x5) = (2 x2, 3 x3, -x4, 4 x5, 0) on F^5 =&gt; T^5 = 0
+    T5 = np.zeros((5, 5), dtype=object)
+    for r in range(5):
+        for col in range(5):
+            T5[r, col] = Fraction(0, 1)
+    T5[0, 1] = Fraction(2, 1)
+    T5[1, 2] = Fraction(3, 1)
+    T5[2, 3] = Fraction(-1, 1)
+    T5[3, 4] = Fraction(4, 1)
+
+    I5 = np.eye(5, dtype=object)
+    for r in range(5):
+        for col in range(5):
+            I5[r, col] = Fraction(1 if r == col else 0, 1)
+
+    R = I5.copy()
+    Tk = I5.copy()
+    for k in range(1, 5):
+        Tk = Tk @ T5
+        R = R + c[k] * Tk
+    assert np.array_equal(Tk @ T5, np.zeros_like(T5))  # T^5 == 0
+    assert np.array_equal(R @ R, I5 + T5)
+
+    # Ex 8C.5: T(w, z) = (-w - z, 9w + 5z) =&gt; M(T) = [[-1, -1], [9, 5]], double eig lam = 2
+    # Take v2 = (0, 1) (or (1, 0)): with v2 = (1, 0), (T - 2I)(1, 0) = (-3, 9), so Jordan basis v1 = (-3, 9), v2 = (1, 0)
+    M_8c5 = np.array([[-1.0, -1.0], [9.0, 5.0]])
+    J_basis = np.column_stack([[-3.0, 9.0], [1.0, 0.0]])
+    J_8c5 = np.linalg.inv(J_basis) @ M_8c5 @ J_basis
+    assert np.allclose(J_8c5, np.array([[2.0, 1.0], [0.0, 2.0]]), atol=1e-12)
+
+    # Example 8.53 &amp; Exercise 8D.7 trace checks
+    M_853 = np.array([[3.0, -1.0, -2.0], [3.0, 2.0, -3.0], [1.0, 2.0, 0.0]])
+    eigs_853 = np.linalg.eigvals(M_853)
+    assert abs(float(np.trace(M_853)) - 5.0) &lt; 1e-12
+    assert abs(complex(np.sum(eigs_853)) - 5.0) &lt; 1e-12
+
+    M_8d7 = np.array([[51.0, -12.0, -21.0], [60.0, -40.0, -28.0], [57.0, -68.0, 1.0]])
+    lam3_8d7 = float(np.trace(M_8d7)) - (-48.0 + 24.0)
+    assert abs(lam3_8d7 - 36.0) &lt; 1e-12
+    assert np.allclose(sorted(np.linalg.eigvals(M_8d7).real), [-48.0, 24.0, 36.0], atol=1e-10)
+
+    return {
+        "ex8c2_row0_sqrt": [str(x) for x in R[0]],
+        "ex8c5_jordan": J_8c5.tolist(),
+        "ex853_trace": 5,
+        "ex8d7_third_eig": int(round(lam3_8d7)),
+    }</pre>
+  <p>Because <code>T^5 = 0</code> in Exercise <code>8C.2</code>, the 4th-degree rational polynomial <code>R = I + T/2 - T^2/8 + T^3/16 - 5T^4/128</code> satisfies <code>R^2 == I + T</code> with zero rounding error (<code>row 0 = [1, 1, -3/4, -3/8, 15/16]</code>).</p>
+</section>
+
+<section id="ex-pages">
+  <h2><span class="sec">Exercises · Sections 8A-8D (75 Exercises)</span>Chapter Exercise Pages</h2>
+  <p>Complete worked proofs, official post-June-2026 errata notes, nilpotent counterexamples, Jordan-Chevalley and Schur inequality derivations, exact rational operator roots, Jordan block analyses, and trace characterizations for all 75 exercises in Chapter 8 appear across six dedicated pages:</p>
+  <ul class="book-list">
+    <li><a href="ch08x1.html"><b>Ch 8x1 · Exercises 8A.1-8A.13</b> · Null-chain jumps, Krylov independence, V = null T (+) range T <=> null T^2 = null T, subadditivity (with 8A.5 erratum), range chains, split min poly, and ST vs TS nilpotency.</a></li>
+    <li><a href="ch08x2.html"><b>Ch 8x2 · Exercises 8A.14-8A.25</b> · Nilpotent non-diagonalizability, commuting nilpotents, Neumann inverse, T^{1+rank}=0, normal+nilpotent=0, R^3 counterexample (with 8A.23 erratum), and strictly UT bases.</a></li>
+    <li><a href="ch08x3.html"><b>Ch 8x3 · Exercises 8B.1-8B.12</b> · G(1/lam, T^{-1}), similarity multiplicities, <=2-eigenvalue bounds, min-poly exponent, G(lam)=null(T-lam I)^d, Jordan-Chevalley T=D+N, and Schur's inequality.</a></li>
+    <li><a href="ch08x4.html"><b>Ch 8x4 · Exercises 8B.13-8B.23</b> · Prescribed char/min polynomials, idempotent char poly z^m(z-1)^n, 4 equal indices, unitary constant term, block products, and complexification conjugate symmetry.</a></li>
+    <li><a href="ch08x5.html"><b>Ch 8x5 · Exercises 8C.1-8C.14</b> · Shift without sqrt, exact 5D rational sqrt, complex cube roots, real sqrt(-I) <=> even dim, explicit Jordan bases, T^2 in Jordan basis, dim null T blocks, and indecomposability.</a></li>
+    <li><a href="ch08x6.html"><b>Ch 8x6 · Exercises 8D.1-8D.13</b> · Rank-1 & idempotent traces, T^5=T integer trace, tr(PQ)>=0, instant 3rd eigenvalue 36, uniqueness of trace from commutators, Frobenius inner product, and [D, M_z]=I on P(F).</a></li>
+  </ul>
+</section>
+
+<section id="since">
+  <h2><span class="sec">Matrix Functions, Schur-Parlett Algorithms & Lean 4 Formalization · 2024-2026</span>Since the book</h2>
+  <p class="src">Numerical linear-algebra references, LAPACK conventions, and Lean 4 mathlib identifiers cited below that were not executed locally are summarized from memory, not checked.</p>
+  <p><b>Schur-Parlett matrix functions vs Jordan Form (<code>8.37, 8.39-8.46</code>).</b> While Jordan Form (<code>8.46</code>) is indispensable for exact symbolic classification, ODE generalized modes <code>t^k e^{lambda t}</code>, and minimal-polynomial theory, floating-point libraries (<code>scipy.linalg.sqrtm</code>, <code>scipy.linalg.funm</code>, LAPACK <code>ZTRSYL</code>) compute <code>sqrt(A)</code> and <code>f(A)</code> using Theorem <code>6.38</code> + Theorem <code>8.37</code> + Lemma <code>8.39</code>: unitary Schur triangularization <code>A = Q U Q^*</code>, clustering nearby diagonal eigenvalues into separated blocks via the Bartels-Stewart / Sylvester equation (<code>U_{11} X - X U_{22} = -U_{12}</code>), and evaluating Taylor/Padé series on the quasi-nilpotent strictly upper-triangular within-cluster blocks.</p>
+  <p><b>Lean 4 mathlib formalization.</b> In Lean 4's <code>mathlib</code>, ascending kernel chains (<code>8.1-8.4</code>) and Fitting's lemma (<code>V = null T^n (+) range T^n</code>) live in <code>LinearMap.fittingComp</code> / <code>Module.End.generalizedEigenspace</code> (<code>maxGenEigenspace</code>), Cayley-Hamilton (<code>8.29</code>) is <code>Matrix.aeval_self_charpoly</code> (<code>LinearMap.aeval_self_charpoly</code>), and the basis-independent trace (<code>8.50-8.57</code>) is <code>LinearMap.trace</code> with <code>LinearMap.trace_comp_comm</code> (<code>tr(ST) = tr(TS)</code>).</p>
+</section>
+
+<footer class="end">
+  <p>Verified by <code>checks/ch08_checks.py</code> (<code>data/ch08-checks-2026-12-07.txt</code>). Throughout Axler 4e, <b>F</b> denotes <b>R</b> or <b>C</b>, lists are ordered tuples (not sets), inner products are linear in the first slot and conjugate-linear in the second, and PDF page = Book page + 14.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch08-data.js"></script>
+<script src="assets/ch08.js"></script>
+<script src="assets/ch08-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

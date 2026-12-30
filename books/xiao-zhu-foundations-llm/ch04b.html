@@ -1,0 +1,511 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Foundations of LLMs 4b</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+  .c-x { color: #58C4DD; } .c-y { color: #83C167; } .c-th { color: #5CD0B3; } .c-ref { color: #ECABC1; } .c-hh { color: #CAA3E8; }
+  .c-rw { color: #F0AC5F; } .c-v { color: #C78D46; } .c-loss { color: #FC6255; } .c-cur { color: #F4D345; }
+  .promptbox { font-family: var(--sans); font-size: 15px; line-height: 1.5; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; margin: 0 auto 1.05em; }
+  .promptbox .in { color: #58C4DD; } .promptbox .out { color: #83C167; } .promptbox .lab { color: #F0AC5F; text-decoration: underline; text-underline-offset: 3px; }
+  figcaption i { text-transform: none; }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>FoundLLM</b> · Chapter 4b</a>
+  <nav aria-label="Sections">
+    <a href="#s44"><span>4.4</span>Overview</a>
+    <a href="#s441"><span>4.4.1</span>Rewards</a>
+    <a href="#s442"><span>4.4.2</span>DPO</a>
+    <a href="#s443"><span>4.4.3</span>AI feedback</a>
+    <a href="#s444"><span>4.4.4</span>Step by step</a>
+    <a href="#s445"><span>4.4.5</span>Inference time</a>
+    <a href="#s45"><span>4.5</span>Summary</a>
+    <a href="#since"><span>+</span>Since the book</a>
+    <a href="#lines"><span>≡</span>Recap</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Xiao &amp; Zhu, Foundations of Large Language Models (arXiv:2501.09223v2) · Chapter 4, Sections 4.4–4.5 · book pp. 187–202 · PDF pp. 194–209</p>
+  <h1>Alignment: better rewards, DPO, and alignment at inference time</h1>
+  <p class="lede">The first half of the chapter built RLHF: learn a reward model from human comparisons, then push the policy toward high reward with PPO. This half takes that pipeline apart. Section 4.4.1 asks what the reward model should learn from and how to keep it honest. Section 4.4.2 removes it: DPO turns the RLHF objective into a classification loss on the preference data. Sections 4.4.3 to 4.4.5 change where the supervision comes from (another LLM), how fine it is (every reasoning step), and when it is applied (at inference, by picking the best of several samples).</p>
+  <p class="thesis">𝓛<sub>dpo</sub> = −log σ( β log <span class="fr"><span><span class="c-th">π<sub>θ</sub></span>(<span class="c-y"><b>y</b><sub><i>a</i></sub></span> | <span class="c-x"><b>x</b></span>)</span><span><span class="c-ref">π<sub>θref</sub></span>(<span class="c-y"><b>y</b><sub><i>a</i></sub></span> | <span class="c-x"><b>x</b></span>)</span></span> − β log <span class="fr"><span><span class="c-th">π<sub>θ</sub></span>(<span class="c-y"><b>y</b><sub><i>b</i></sub></span> | <span class="c-x"><b>x</b></span>)</span><span><span class="c-ref">π<sub>θref</sub></span>(<span class="c-y"><b>y</b><sub><i>b</i></sub></span> | <span class="c-x"><b>x</b></span>)</span></span> )
+    <small>(4.81)–(4.82): the policy’s own log-ratio plays the part of the reward, and the normaliser Z(<b>x</b>) that would make it a reward cancels between the two outputs.</small></p>
+  <p>Every scene can be played, stepped or scrubbed. <b>Play</b> runs it; <b>Next</b> and <b>Back</b> move one idea at a time, and the arrow keys do the same once a figure has focus. The colours are the book-wide key of this companion: <span class="c-x">the prompt <b>x</b> is blue</span>, <span class="c-y">outputs <b>y</b> are green</span>, <span class="c-th">the policy being trained, π<sub>θ</sub>, is teal</span>, <span class="c-ref">the frozen reference model π<sub>θref</sub>, and any other helper model such as an LLM judge, are rose</span>, <span class="c-rw">rewards, scores and preference labels are gold</span>, <span class="c-v">a value estimate <i>V</i>(<i>s</i>) is a darker gold</span>, <span class="c-loss">a loss, an error and anything rejected is red</span>, and <span class="c-cur">yellow marks the item being worked on</span>. “Measured” charts come from scripts in <code>checks/</code>, named under each chart, with logs in <code>data/</code>. Three of them use real models run for this page on one RTX 5080: three Qwen2.5 instruct models as judges, an open reward model, and a small policy.</p>
+  <ol class="roadmap">
+    <li><a href="#s44"><span class="n">4.4</span><span>Improved human preference alignment<small>What this half-chapter changes in the RLHF pipeline</small></span></a></li>
+    <li><a href="#s441"><span class="n">4.4.1</span><span>Better reward modeling<small>Lists, Plackett–Luce, ratings; dense and segment rewards; ensembles and Goodhart</small></span></a></li>
+    <li><a href="#s442"><span class="n">4.4.2</span><span>Direct preference optimization<small>The derivation on six outputs, one gradient step, and DPO from finite data</small></span></a></li>
+    <li><a href="#s443"><span class="n">4.4.3</span><span>Automatic preference data generation<small>An LLM as the labeller, and its position bias measured</small></span></a></li>
+    <li><a href="#s444"><span class="n">4.4.4</span><span>Step-by-step alignment<small>Outcome against process supervision on Fig. 4.11</small></span></a></li>
+    <li><a href="#s445"><span class="n">4.4.5</span><span>Inference-time alignment<small>Best-of-N with a real reward model, its KL, and rejection sampling</small></span></a></li>
+    <li><a href="#s45"><span class="n">4.5</span><span>Summary<small>The chapter’s close, and Wiener’s warning</small></span></a></li>
+    <li><a href="#since"><span class="n">+</span><span>Since the book<small>DPO’s descendants, online against offline, reward benchmarks, constitutions, verifiable rewards</small></span></a></li>
+  </ol>
+  <div class="note next"><span class="tag">The book has no exercises</span><p>Xiao and Zhu set no problems, so this page has no exercise section. Its checks are the book’s equations recomputed (<code>checks/ch04b_identities.py</code>), small simulations, and three runs with real models on the box (<code>checks/ch04b_box.py</code>).</p></div>
+</header>
+
+<!-- ============================================================ 4.4 -->
+<section id="s44">
+  <h2><span class="sec">4.4 · book p. 187 · PDF p. 194</span>Improved human preference alignment</h2>
+  <p>Section 4.3 (the previous page) gave the standard recipe: pairs of outputs compared by people, a reward model <span class="c-rw"><i>r</i><sub>φ</sub>(<b>x</b>, <b>y</b>)</span> fitted to them with the Bradley–Terry loss, and PPO to raise the policy’s expected reward while a KL penalty keeps it near the reference model. Each part of that recipe is a choice. This section revisits them one at a time: richer supervision for the reward model, no reward model at all, labels from an LLM instead of people, a reward for every reasoning step instead of one for the answer, and alignment by selection at inference time instead of by training.</p>
+</section>
+
+<!-- ============================================================ 4.4.1 -->
+<section id="s441">
+  <h2><span class="sec">4.4.1 · book pp. 187–193 · PDF pp. 194–200</span>Better reward modeling</h2>
+  <p>The discussion is general: a reward model is a component of many reinforcement learning systems, and the methods carry over. The book treats training a reward model as a <b>ranking</b> problem: the model learns to give outputs scores whose order matches the order people prefer.</p>
+
+  <h3>4.4.1.1 Supervision signals</h3>
+  <p><b>Lists.</b> Ask annotators to order several outputs instead of comparing two. The simplest use of the ordering is to break it into all its pairs and add up the pairwise losses:</p>
+  <p class="eq"><i>𝓛</i><sub>list</sub> = −𝔼<sub>(<b>x</b>, <i>Y</i>)∼𝒟<sub>r</sub></sub> [ <span class="fr"><span>1</span><span><i>N</i>(<i>N</i> − 1)</span></span> <span style="font-size:1.3em">Σ</span><sub><b>y</b><sub><i>a</i></sub> ranked above <b>y</b><sub><i>b</i></sub></sub> log Pr(<b>y</b><sub><i>a</i></sub> ≻ <b>y</b><sub><i>b</i></sub> | <b>x</b>) ]<span class="no">(4.57)</span></p>
+  <p>with Pr(<b>y</b><sub><i>a</i></sub> ≻ <b>y</b><sub><i>b</i></sub> | <b>x</b>) = Sigmoid(<span class="c-rw"><i>r</i>(<b>x</b>, <b>y</b><sub><i>a</i></sub>) − <i>r</i>(<b>x</b>, <b>y</b><sub><i>b</i></sub>)</span>), the Bradley–Terry model of Section 4.3.2. The sum is written here over the pairs the annotator ranked <i>a</i> above <i>b</i>; the note after the scene explains why that matters.</p>
+
+  <figure id="s-listwise" class="wide"><figcaption><b>Scene 1</b>(4.57): one ranking of four outputs becomes six comparisons</figcaption></figure>
+
+  <div class="note book">
+    <span class="tag">Checked against the book · p. 187, (4.57)</span>
+    <p>As printed, the sum in (4.57) runs over all <b>y</b><sub><i>a</i></sub> ∈ <i>Y</i>, <b>y</b><sub><i>b</i></sub> ∈ <i>Y</i> with <b>y</b><sub><i>a</i></sub> ≠ <b>y</b><sub><i>b</i></sub>, which is every ordered pair, the reversed ones included. That loss does not depend on the annotation: <code>checks/ch04b_identities.py</code> gets 0.9304 for all 24 orderings of the scene’s four outputs, and gradient descent on it drives all four rewards to the same value (loss log 2). The intended sum is over the <i>N</i>(<i>N</i> − 1)/2 pairs with <b>y</b><sub><i>a</i></sub> ranked above <b>y</b><sub><i>b</i></sub>. With that sum, the printed normaliser 1/(<i>N</i>(<i>N</i> − 1)) is half the mean over pairs: a constant factor, harmless.</p>
+  </div>
+
+  <p><b>Plackett–Luce.</b> A model of the whole ordering instead of its pairs. Give each output a worth α(<b>y</b>) = exp(<i>r</i>(<b>x</b>, <b>y</b>)) (4.58). Choose the first-ranked output from the list with probability proportional to its worth, a soft-max over the rewards (4.59); remove it and choose the next from what is left; continue to the end. The log-probability of the ordering is the sum over these stages (4.60), and the loss is its negative, <i>𝓛</i><sub>pl</sub> = −𝔼[log Pr(<i>Ŷ</i> | <b>x</b>)] (4.61).</p>
+
+  <figure id="s-pl" class="wide"><figcaption><b>Scene 2</b>(4.59)–(4.61): Plackett–Luce draws the ranking without replacement</figcaption></figure>
+
+  <p>Plackett–Luce and the accumulated pairwise loss of (4.57) agree for two outputs and differ for more: the pairwise version scores each comparison separately, Plackett–Luce scores who won each stage against everyone left. The book points to RankNet, ListNet and the learning-to-rank literature for the many other choices.</p>
+
+  <p><b>Ratings.</b> A pointwise method asks annotators for a score of each output on its own (a rating from 1 to 5, say) and regresses the reward on it with a squared error. The book warns that people use rating scales inconsistently, and that pairwise methods learn from relative differences, which are more robust. The figure measures that claim with simulated annotators who each have their own offset on the rating scale.</p>
+
+  <figure id="w-pointpair" class="widget wide"><figcaption><b>Measured</b>Ratings against comparisons when annotators use the scale differently</figcaption></figure>
+
+  <p>The result has two sides. When annotators agree on where the scale sits, a rating carries more information than a comparison (it says how good, not only which is better), and pointwise regression wins by 1.8 ± 0.1 points. Once the offsets between annotators are as large as the spread of true rewards, comparisons win, and by 11.6 points when they are four times as large, because a comparison by one person cancels that person’s offset. That is the book’s argument, with the condition under which it holds.</p>
+
+  <p><b>A regulariser.</b> The Bradley–Terry loss sees only reward differences. Add the same constant to every reward and the loss does not change, so many reward models fit the data equally well: the book’s footnote calls this <b>underdetermination</b>. Eisenstein et al. (2023) add the squared sum of the pair’s rewards, weighted by η, to pin the level (the book’s (4.63) omits η, setting it to 1):</p>
+  <p class="eq"><i>𝓛</i><sub>reg</sub> = <i>𝓛</i><sub>pair</sub> + η 𝔼<sub>(<b>x</b>, <b>y</b><sub><i>a</i></sub>, <b>y</b><sub><i>b</i></sub>)∼𝒟<sub>r</sub></sub>[ ( <i>r</i>(<b>x</b>, <b>y</b><sub><i>a</i></sub>) + <i>r</i>(<b>x</b>, <b>y</b><sub><i>b</i></sub>) )<sup>2</sup> ]<span class="no">(4.63), sign corrected, η restored</span></p>
+
+  <figure id="w-centre" class="widget wide"><figcaption><b>Explore</b>The pairwise loss cannot see a common shift; the squared sum can</figcaption></figure>
+
+  <div class="note book">
+    <span class="tag">Checked against the book · pp. 188–189 and 191, (4.62), (4.63), (4.70)</span>
+    <p>Three squared-error terms carry a minus sign. (4.62) prints <i>𝓛</i><sub>point</sub> = −𝔼[φ(<b>x</b>, <b>y</b>) − <i>r</i>(<b>x</b>, <b>y</b>)]<sup>2</sup> and (4.70) prints <i>𝓛</i><sub>rating</sub> = −𝔼[<i>s</i>(<b>ȳ</b><sub><i>k</i></sub>) − <i>r</i>(<b>x</b>, <b>y</b>, <b>ȳ</b><sub><i>k</i></sub>)]<sup>2</sup>. Both are called losses to be minimised, and minimising a negative squared error maximises the error. The losses are the squared errors with a plus sign.</p>
+    <p>(4.63) prints <i>𝓛</i><sub>reg</sub> = <i>𝓛</i><sub>pair</sub> + (−𝔼[<i>r</i>(<b>x</b>, <b>y</b><sub><i>a</i></sub>) + <i>r</i>(<b>x</b>, <b>y</b><sub><i>b</i></sub>)]<sup>2</sup>), omitting Eisenstein et al.’s weight η and subtracting the squared sum from a loss. The figure’s “sign as printed” setting shows the result: the loss is unbounded below, and minimising it drives the rewards away from zero, the opposite of the stated purpose. The sign comes from the source. Eisenstein et al. (2023), Eq. (2), add +η(<i>r</i><sub><i>a</i></sub> + <i>r</i><sub><i>b</i></sub>)<sup>2</sup> to a log-likelihood written to be maximised, while their text says the term regularises the sum “towards zero”; the book converted the log-likelihood to a loss and kept the sign. For the term to do what both texts say, it must be added to a loss with a plus sign, as above. (My reading of the paper’s HTML version, arXiv:2312.09244.)</p>
+  </div>
+
+  <h3>4.4.1.2 Sparse rewards against dense rewards</h3>
+  <p>RLHF’s reward is <b>sparse</b>: one number per output, after the last token. Robotics and games deal with sparse rewards by <b>reward shaping</b>, curricula, Monte Carlo methods and intrinsic motivation (the book points to Sutton and Barto). Ng et al. (1999) showed which shaping is safe. Add to the reward a term</p>
+  <p class="eq"><i>r</i>′(<i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>, <i>s</i><sub><i>t</i>+1</sub>) = <i>r</i>(<i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>, <i>s</i><sub><i>t</i>+1</sub>) + <i>f</i>(<i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>, <i>s</i><sub><i>t</i>+1</sub>), &nbsp;&nbsp; <i>f</i> = γΦ(<i>s</i><sub><i>t</i>+1</sub>) − Φ(<i>s<sub>t</sub></i>)<span class="no">(4.64)–(4.65)</span></p>
+  <p>for any <b>potential</b> Φ of the state, and the optimal policy does not change. With the value function as the potential,</p>
+  <p class="eq"><span class="c-rw"><i>r</i>′</span>(<i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>, <i>s</i><sub><i>t</i>+1</sub>) = <span class="c-rw"><i>r</i></span>(<i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>, <i>s</i><sub><i>t</i>+1</sub>) + γ<span class="c-v"><i>V</i>(<i>s</i><sub><i>t</i>+1</sub>)</span> − <span class="c-v"><i>V</i>(<i>s<sub>t</sub></i>)</span><span class="no">(4.66)</span></p>
+  <p>which is the quantity PPO already uses as its advantage estimate. The book’s reading: RLHF with a value model already turns its sparse reward into a dense one.</p>
+
+  <figure id="s-shaping" class="wide"><figcaption><b>Scene 3</b>(4.66): a value model spreads one end-of-reply reward over the tokens</figcaption></figure>
+
+  <div class="note box">
+    <span class="tag">Checked · exact, no sampling · 2026-11-29</span>
+    <p>On a random MDP with 6 states, 3 actions and γ = 0.9, five random potentials leave the optimal action unchanged in every state, and the shaped action values equal the original ones minus Φ(<i>s</i>) to 7 × 10⁻¹⁵ (<code>checks/ch04b_identities.py</code>, part D). One precision on the book’s “exactly the same as the advantage function”: <i>r</i>′ with Φ = <i>V</i><sup>π</sup> is the temporal-difference error of one transition. Its expectation over the next state is the advantage <i>A</i><sup>π</sup>(<i>s</i>, <i>a</i>), to 4 × 10⁻¹⁶ in the same check; a single sample of it is a noisy estimate of the advantage.</p>
+  </div>
+  <p>The book also asks why sparse rewards work as well as they do in RLHF. Its answer: a reply can only be judged as a whole, and a judgment of the whole, though rare, is informative and accurate. The value model does the spreading.</p>
+
+  <h3>4.4.1.3 Fine-grained rewards</h3>
+  <p>For some goals a single score is too coarse. Split the output into segments <b>ȳ</b><sub>1</sub>, …, <b>ȳ</b><sub><i>n<sub>s</sub></i></sub>, give each its own reward <i>r</i><sup><i>k</i></sup> = <i>r</i>(<b>x</b>, <b>y</b>, <b>ȳ</b><sub><i>k</i></sub>) (4.67), and sum them for the whole (4.68) (Wu et al., 2023). Segment-level human labels are scarce, so the book suggests deriving them: let a strong LLM rate the text after <i>k</i> − 1 and after <i>k</i> segments and take the difference, <i>s</i>(<b>ȳ</b><sub><i>k</i></sub>) = <i>s</i>(<b>ȳ</b><sub>1</sub>…<b>ȳ</b><sub><i>k</i></sub>) − <i>s</i>(<b>ȳ</b><sub>1</sub>…<b>ȳ</b><sub><i>k</i>−1</sub>) (4.69), then regress on it (4.70). When the question is a yes or no, the reward model becomes a classifier with the hinge loss max(0, 1 − <i>r</i> · <i>r̂</i>) (4.71).</p>
+
+  <figure id="s-segments" class="wide"><figcaption><b>Scene 4</b>(4.67)–(4.71): rewards per segment locate the error that one total hides</figcaption></figure>
+
+  <p>Where to cut is left open: fixed-length chunks, sentence or topic boundaries found by a segmenter or an LLM, or dynamic cuts where the reward changes sharply.</p>
+
+  <h3>4.4.1.4 Combination of reward models</h3>
+  <p>A reward model is a proxy for what people want. Optimise a proxy hard enough and the policy finds where it is wrong: the <b>overoptimization problem</b> (Stiennon et al., 2020; Gao et al., 2023), also called reward hacking, an instance of Goodhart’s law, “when a measure becomes a target, it ceases to be a good measure”. There is no complete fix. The book’s practical step is to combine several reward models,</p>
+  <p class="eq"><span class="c-rw"><i>r</i><sub>combine</sub></span> = <span class="fr"><span>1</span><span><i>K</i></span></span> <span style="font-size:1.3em">Σ</span><sub><i>k</i>=1</sub><sup><i>K</i></sup> <i>w<sub>k</sub></i> · <i>r<sub>k</sub></i>(<b>x</b>, <b>y</b>)<span class="no">(4.72)</span></p>
+  <p>trained on different data subsets or sources, or covering different aspects (factuality, completeness), or simply taken off the shelf from existing LLMs (Coste et al., 2024; Lambert et al., 2024). Fusion networks, Bayesian model averaging and multi-objective optimisation are the more elaborate options.</p>
+  <p>The figure is a toy model of overoptimization, built so the mechanism can be seen. Each prompt has <i>N</i> candidate outputs with true rewards drawn from N(0, 1); the proxy reward is the true reward plus an error; best-of-<i>N</i> keeps the candidate with the highest proxy. More candidates means harder optimisation of the proxy.</p>
+
+  <figure id="w-goodhart" class="widget wide"><figcaption><b>Measured</b>Optimising a proxy: one reward model or an average of four</figcaption></figure>
+
+  <p>Overoptimization in this toy needs a heavy-tailed error, where a few candidates are scored far too high. With Gaussian error, selecting harder never hurts. That matches Kwa et al. (2024), who show that a KL penalty cannot stop heavy-tailed reward errors from being exploited. An average of four independent proxies helps (the true reward at the peak rises from 0.91 to 1.32); in the shared-error run (weighted √0.5·own + √0.5·shared so the squared weights sum to 1 and match the Student-<i>t</i>(2) tail scale; because Student-<i>t</i>(2) is not stable, combining two draws slightly widens the bulk and shifts the <i>K</i> = 1 peak from 0.91 to 0.85), adding three more models moves the peak less (0.85 to 1.00, still at <i>N</i> = 16). Two cautions: these are assumptions about the error, not measurements of a real reward model, and selection by best-of-<i>N</i> is gentler than RL, which can move the policy to wherever the proxy is most wrong.</p>
+
+  <h3>Implementation example</h3>
+  <p>The two listwise losses, for one prompt. Production reward-model trainers (Hugging Face <code>trl</code>’s <code>RewardTrainer</code>, OpenRLHF) take pairs; a list is usually expanded into its pairs exactly as in the first function.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch04b_examples.py</code> · (4.57) and Plackett–Luce</p>
+  <pre class="listing" data-lang="py" data-src="code/ch04b_examples.py#listwise">def pairwise_listwise_loss(r, order):
+    """(4.57), with the sum over the pairs the human ranked a above b.
+
+    r: (N,) rewards r(x, y_1..y_N) for one prompt; order: (N,) indices, best first.
+    """
+    z = r[order]                                         # rewards in the human order
+    N = len(z)
+    i, j = torch.triu_indices(N, N, offset=1)            # i ranked above j: N(N-1)/2 pairs
+    return -F.logsigmoid(z[i] - z[j]).mean()             # Bradley-Terry on every such pair
+
+
+def plackett_luce_loss(r, order):
+    """(4.59)-(4.61): pick the best, then the best of the rest, ... each pick a soft-max
+    over the remaining.
+    """
+    z = r[order]
+    # log-sum-exp over the suffix z[k:], for every k at once: (N,)
+    suffix_lse = torch.logcumsumexp(z.flip(0), dim=0).flip(0)
+    return -(z - suffix_lse).sum()                       # -log Pr(ranking | x)</pre>
+  <p class="src">Self-test on Scene 1’s rewards: mean pairwise loss 0.2637 and Plackett–Luce loss 1.4321, as in <code>checks/ch04b_identities.py</code>; with two outputs Plackett–Luce equals Bradley–Terry to rounding. Log: <code>data/ch04b-examples-2026-11-29.txt</code>.</p>
+  <p>The pairwise loss with the centring term, and the pointwise loss, with the signs a minimiser needs:</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch04b_examples.py</code> · (4.62) and (4.63)</p>
+  <pre class="listing" data-lang="py" data-src="code/ch04b_examples.py#bt_reg">def reward_losses(r_a, r_b, ratings=None, r_rated=None, eta=0.01):
+    """Pairwise loss (4.36) with the centring term of (4.63), and the pointwise loss (4.62).
+
+    r_a, r_b: (B,) rewards of the preferred and the other output. The squared sum is
+    added with a + sign: the Bradley-Terry loss cannot see a shift common to r_a and
+    r_b, and this term pins it near 0.
+    """
+    pair = -F.logsigmoid(r_a - r_b).mean()
+    centre = ((r_a + r_b) ** 2).mean()
+    out = {"pair": pair, "pair_centred": pair + eta * centre}
+    # pointwise: regress the reward on a human score
+    if ratings is not None:
+        out["point"] = ((ratings - r_rated) ** 2).mean()
+    return out</pre>
+  <p class="src">Self-test: shifting both rewards by 3 leaves the pair loss at 0.341154 and raises the centred loss from 0.3701 to 0.9341.</p>
+  <p>Dense rewards from a value model. In a PPO trainer this is the first line of generalised advantage estimation: GAE is a discounted sum of exactly these terms.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch04b_examples.py</code> · (4.66)</p>
+  <pre class="listing" data-lang="py" data-src="code/ch04b_examples.py#shaping">def shaped_rewards(rewards, values, gamma=1.0):
+    """(4.66): r'_t = r_t + gamma V(s_{t+1}) - V(s_t), the temporal-difference error.
+
+    rewards: (B, T), usually zero except the reward model's score at the last token.
+    values:  (B, T) value-model estimates V(s_t) for each prefix;
+             V after the last token is 0.
+    """
+    next_v = torch.cat([values[:, 1:], torch.zeros_like(values[:, :1])], dim=1)
+    return rewards + gamma * next_v - values             # dense: a signal at every token</pre>
+  <p class="src">Self-test on Scene 3’s numbers: 0.15, −0.05, 0.30, 0.10, 0.10, summing to 0.60 = 1 − <i>V</i>(<i>s</i><sub>1</sub>).</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch04b_examples.py</code> · (4.69) and (4.71)</p>
+  <pre class="listing" data-lang="py" data-src="code/ch04b_examples.py#segments">def segment_rewards(prefix_scores):
+    """(4.69): a segment's score is how much it changed the score of the text so far.
+
+    prefix_scores: (n_s + 1,) s(empty), s(y1), s(y1 y2), ...
+                   from a strong LLM or a reward model.
+    """
+    # telescopes: the segments sum to s(all) - s(empty)
+    return prefix_scores[1:] - prefix_scores[:-1]
+
+
+def hinge_loss(r_seg, label):
+    """(4.71): label in {+1, -1} (unethical / ethical in the book's example); r_seg the
+    model's score.
+    """
+    return torch.clamp(1 - r_seg * label, min=0).mean()</pre>
+  <p class="src">Self-test on Scene 4: segment scores 0.8, −0.5, 0.1 summing to 0.4; hinge losses 0.8 and 0.3, mean 0.55.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch04b_examples.py</code> · (4.72), and a conservative variant</p>
+  <pre class="listing" data-lang="py" data-src="code/ch04b_examples.py#ensemble">def combine_rewards(R, w=None, penalty=0.0):
+    """(4.72): R is (K, B), K reward models scoring B outputs.
+
+    penalty &gt; 0 gives the conservative 'mean minus spread' combination (Coste et al., 2024):
+    outputs the models disagree about are trusted less.
+    """
+    K = R.shape[0]
+    w = torch.ones(K) if w is None else w
+    mean = (w[:, None] * R).sum(0) / K                   # the book's 1/K sum_k w_k r_k
+    return mean - penalty * R.std(0, unbiased=False)</pre>
+  <p class="src">Self-test: three reward models on two outputs. The mean prefers the second output (1.2 against 1.0); subtracting the spread prefers the first (0.837 against −0.375), because the models disagree about the second.</p>
+  <p>The code is short; the difficulty is elsewhere. Lists and ratings change what annotators are asked, so they change cost, speed and agreement, which no loss function controls. Segment rewards need segment labels, and an LLM rater’s prefix scores inherit its own errors. An ensemble multiplies the reward-model compute inside the RL loop by <i>K</i>, and its members are rarely independent when they start from the same pretrained model.</p>
+</section>
+
+<!-- ============================================================ 4.4.2 -->
+<section id="s442">
+  <h2><span class="sec">4.4.2 · book pp. 193–196 · PDF pp. 200–203</span>Direct preference optimization</h2>
+  <p>A reward model is a second model to train, store and trust, and a poor one damages everything after it. <b>Direct preference optimization</b> (DPO; Rafailov et al., 2024) removes it and trains the policy on the preference data directly, like supervised learning. The book’s Fig. 4.10 compares the two pipelines.</p>
+
+  <figure id="s-pipelines" class="wide"><figcaption><b>Scene 5</b>Fig. 4.10: RLHF with PPO, and DPO</figcaption></figure>
+
+  <p>The derivation starts from the RLHF policy objective with its KL penalty, and treats the reward model and the reference model as fixed:</p>
+  <p class="eq">θ̃ = arg min<sub>θ</sub> 𝔼<sub><b>x</b>∼𝒟</sub> 𝔼<sub><b>y</b>∼π<sub>θ</sub>(·|<b>x</b>)</sub> [ −<span class="c-rw"><i>r</i>(<b>x</b>, <b>y</b>)</span> + β ( log <span class="c-th">π<sub>θ</sub>(<b>y</b>|<b>x</b>)</span> − log <span class="c-ref">π<sub>θref</sub>(<b>y</b>|<b>x</b>)</span> ) ]<span class="no">(4.73)</span></p>
+  <p>Rearranged, the bracket is log π<sub>θ</sub>(<b>y</b>|<b>x</b>) − log π<sub>θref</sub>(<b>y</b>|<b>x</b>)exp(<i>r</i>(<b>x</b>, <b>y</b>)/β) (4.74), up to the factor β. The second term is an unnormalised distribution. Normalise it,</p>
+  <p class="eq">Z(<b>x</b>) = <span style="font-size:1.3em">Σ</span><sub><b>y</b></sub> π<sub>θref</sub>(<b>y</b>|<b>x</b>) exp(<i>r</i>(<b>x</b>, <b>y</b>)/β), &nbsp;&nbsp; π*(<b>y</b>|<b>x</b>) = π<sub>θref</sub>(<b>y</b>|<b>x</b>) exp(<i>r</i>(<b>x</b>, <b>y</b>)/β) / Z(<b>x</b>)<span class="no">(4.75)–(4.76)</span></p>
+  <p>and the objective becomes KL(π<sub>θ</sub>(·|<b>x</b>) ‖ π*(·|<b>x</b>)) − log Z(<b>x</b>) (4.77). Z does not depend on θ, so the minimum is at π<sub>θ</sub> = π* (4.78)–(4.79). Solve (4.79) for the reward:</p>
+  <p class="eq"><span class="c-rw"><i>r</i>(<b>x</b>, <b>y</b>)</span> = β ( log <span class="fr"><span><span class="c-th">π<sub>θ</sub>(<b>y</b>|<b>x</b>)</span></span><span><span class="c-ref">π<sub>θref</sub>(<b>y</b>|<b>x</b>)</span></span></span> + log Z(<b>x</b>) )<span class="no">(4.80)</span></p>
+  <p>and put it into Bradley–Terry. Z(<b>x</b>) is the same for both outputs of a pair and cancels, which gives the formula at the top of this page (4.81), and the loss 𝓛<sub>dpo</sub>(θ) = −𝔼[log Pr<sub>θ</sub>(<b>y</b><sub><i>a</i></sub> ≻ <b>y</b><sub><i>b</i></sub> | <b>x</b>)] (4.82): the reward-model loss of (4.36) with the policy’s parameters in place of the reward model’s.</p>
+
+  <figure id="s-dpoderiv" class="wide"><figcaption><b>Scene 6</b>(4.73)–(4.81) on six outputs: tilt, normalise, read the reward back, watch Z cancel</figcaption></figure>
+
+  <div class="note box">
+    <span class="tag">Checked · two routes for each step · 2026-11-29</span>
+    <p>On Scene 6’s toy (<code>checks/ch04b_identities.py</code>, part E): minimising (4.73) directly with L-BFGS over the policy’s logits lands on the closed form π* of (4.76) to 1.6 × 10⁻⁹, at the value −β log Z(<b>x</b>) exactly. (4.80) recovers the rewards to 1.7 × 10⁻¹⁶, and (4.81) holds for all 36 ordered pairs to 1.1 × 10⁻¹⁶. Minimising the expected DPO loss over every pair, with labels drawn from Bradley–Terry on the true rewards, also lands on π*, to 2.2 × 10⁻⁸: with complete data, DPO and the KL-regularised RLHF objective have the same answer.</p>
+  </div>
+
+  <p>β sets how far π* may move from the reference model. The figure lets you move it.</p>
+
+  <figure id="w-beta" class="widget wide"><figcaption><b>Explore</b>(4.76) as <i>β</i> changes: how much reward is worth how much distance from the reference model</figcaption></figure>
+
+  <p>What does one gradient step of DPO do? Differentiate (4.82): the gradient is −β · σ(−margin) · (∇log π<sub>θ</sub>(<b>y</b><sub><i>a</i></sub>|<b>x</b>) − ∇log π<sub>θ</sub>(<b>y</b><sub><i>b</i></sub>|<b>x</b>)), where the margin is the difference of the two implicit rewards. Raise the preferred output, lower the other, and weight the pair by how wrong the model still is about it.</p>
+
+  <figure id="s-dpostep" class="wide"><figcaption><b>Scene 7</b>One pair, many steps: the DPO gradient and its weight</figcaption></figure>
+
+  <figure id="w-dpodata" class="widget wide"><figcaption><b>Measured</b>DPO from a finite set of preference pairs</figcaption></figure>
+
+  <p>The book closes the section with the trade-off. DPO is simple and cheap: no reward model, no sampling, a fixed dataset. It is <b>offline</b> reinforcement learning: it never sees outputs of the policy it is training and never explores. Online methods such as PPO generate new outputs, score them, and can find strategies that are not in the data, which the book counts as an advantage for generalisation. Both scenes and the figure above show the offline side of that: DPO fits the pairs it is given, as hard as β lets it.</p>
+
+  <h3>Implementation example</h3>
+  <p>DPO needs one quantity from a language model: the log-probability of a whole response given its prompt, the sum over response tokens. This is the same masked sum as the instruction-tuning loss of Section 4.2, without the minus sign.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch04b_examples.py</code> · log π(<b>y</b>|<b>x</b>) for a batch</p>
+  <pre class="listing" data-lang="py" data-src="code/ch04b_examples.py#seq_logps">def sequence_logps(model, input_ids, response_mask):
+    """log pi(y | x) for each sequence: the sum of the log-probabilities of the response
+    tokens.
+
+    input_ids: (B, T) prompt and response concatenated; response_mask: (B, T), 1 on
+    response tokens.
+    """
+    # position t predicts token t+1: (B, T-1, V)
+    logits = model(input_ids)[:, :-1, :]
+    targets = input_ids[:, 1:]                           # (B, T-1)
+    logp = torch.log_softmax(logits, dim=-1).gather(-1, targets.unsqueeze(-1)).squeeze(-1)
+    # (B,): prompt tokens contribute nothing
+    return (logp * response_mask[:, 1:]).sum(-1)</pre>
+  <p class="listing-cap"><b>Code</b><code>code/ch04b_examples.py</code> · the DPO loss, (4.81)–(4.82)</p>
+  <pre class="listing" data-lang="py" data-src="code/ch04b_examples.py#dpo_loss">def dpo_loss(pi_a, pi_b, ref_a, ref_b, beta=0.1):
+    """(4.81)-(4.82). Arguments are (B,) sequence log-probs: policy and frozen
+    reference, on y_a (preferred) and y_b.
+
+    No reward model and no Z(x): the implicit reward is beta * log(pi / pi_ref), and Z
+    cancels in the difference.
+    """
+    # implicit rewards, up to + beta log Z(x)
+    reward_a = beta * (pi_a - ref_a)
+    reward_b = beta * (pi_b - ref_b)
+    margin = reward_a - reward_b
+    # Bradley-Terry with the implicit rewards
+    loss = -F.logsigmoid(margin).mean()
+    return loss, reward_a.detach(), reward_b.detach()</pre>
+  <p class="src">Self-test: the loss equals Bradley–Terry on the implicit rewards after adding an arbitrary β log Z(<b>x</b>) per prompt, to 10⁻¹²; on Scene 7’s pair at a uniform policy the weight σ(−margin) is 0.2629 and the loss 0.3051, as in the checks.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch04b_examples.py</code> · an offline DPO loop</p>
+  <pre class="listing" data-lang="py" data-src="code/ch04b_examples.py#dpo_step">def dpo_train(policy, reference, batches, beta=0.1, lr=0.05, steps=200):
+    """Offline DPO: a fixed set of preference pairs, a trainable policy and a frozen copy
+    of it.
+    """
+    reference.requires_grad_(False)
+    opt = torch.optim.Adam(policy.parameters(), lr=lr)
+    history = []
+    for step in range(steps):
+        ids_a, ids_b, mask_a, mask_b = batches[step % len(batches)]
+        with torch.no_grad():                            # the reference never changes
+            ref_a = sequence_logps(reference, ids_a, mask_a)
+            ref_b = sequence_logps(reference, ids_b, mask_b)
+        pi_a = sequence_logps(policy, ids_a, mask_a)
+        pi_b = sequence_logps(policy, ids_b, mask_b)
+        loss, ra, rb = dpo_loss(pi_a, pi_b, ref_a, ref_b, beta)
+        opt.zero_grad()
+        loss.backward()
+        opt.step()
+        margin, right = (ra - rb).mean().item(), (ra &gt; rb).double().mean().item()
+        history.append((loss.item(), margin, right))
+    return history</pre>
+  <p class="src">Self-test: a bigram model over six tokens, 10 batches of 16 pairs in which the preferred sequence contains more of token 1, β = 0.1, 200 Adam steps. The loss falls from 0.6931 to 0.2735, 94% of pairs are ranked correctly, and the average probability of token 1 goes from 0.198 under the reference to 0.912. That last number is the same over-fitting as in Scene 7, on a dataset with one simple pattern.</p>
+  <p>In practice the loss is the easy part; <code>trl</code>’s <code>DPOTrainer</code> computes the same four log-probabilities. The difficulty is in the data and in memory. Reference log-probabilities are usually precomputed once so that only the policy sits in memory during training. Chosen and rejected responses are batched together, padded to a common length, with masks that must exclude the prompt and the padding exactly. Summed log-probabilities favour short responses, which is one reason length-normalised variants exist (see “Since the book”). And β is the hyperparameter that matters: the DPO paper used 0.1 and 0.5, and the right one depends on how far the preference data is from the reference model’s own outputs.</p>
+</section>
+
+<!-- ============================================================ 4.4.3 -->
+<section id="s443">
+  <h2><span class="sec">4.4.3 · book pp. 196–197 · PDF pp. 203–204</span>Automatic preference data generation</h2>
+  <p>Human preference labels are slow, expensive and subjective. <b>AI feedback</b> replaces the annotator with an LLM: generate pairs of outputs, then prompt an LLM to say which is better. The book’s example prompt:</p>
+  <div class="promptbox">
+    <p class="in">Consider a customer service scenario where a customer poses a request. You will review two responses to this request. Please indicate which response is preferred. Note that a good response should be courteous, clear, and concise. It should address the customer’s concern directly, provide helpful information or a solution, and maintain a positive tone.</p>
+    <p class="in">Request: <i>Hello, I noticed that my order hasn’t arrived yet, though it was scheduled to arrive several days ago. Could you please update me on its status? Thank you</i></p>
+    <p class="out">Response A: <i>I’m very sorry for the delay and understand how disappointing this can be. We’re doing our best to sort this out quickly for you.</i></p>
+    <p class="out">Response B: <i>Hey, stuff happens. Your package will get there when it gets there, no need to stress.</i></p>
+    <p class="lab">Response A is preferred.</p>
+  </div>
+  <p>Demonstrations and chain-of-thought rationales improve the labels. Instead of the label alone, read the probability the LLM puts on the tokens “A” and “B” and renormalise them (Lee et al., 2023): a soft label, usable as a pointwise target for the reward model. Diversity matters as much as accuracy, so outputs and labels can come from several LLMs, prompts and demonstrations (Cui et al., 2024; Dubois et al., 2024). The book’s judgment: AI feedback scales and suits tasks with objective criteria; human feedback suits values and subtle context; the two combine.</p>
+
+  <figure id="s-judge" class="wide"><figcaption><b>Scene 8</b>The book’s prompt, read by three real judges, in both orders</figcaption></figure>
+
+  <figure id="w-judges" class="widget wide"><figcaption><b>Measured</b>Three LLM judges and one reward model against 200 human labels</figcaption></figure>
+
+  <div class="note box">
+    <span class="tag">Measured · hh-rlhf helpful-base test · 2026-11-29</span>
+    <p>The book calls learning from AI feedback “generally objective”. Small judges are not: the 0.5B model answers A on every pair whatever it says, so its accuracy is 100% or 0% depending only on where the preferred reply is placed. The 3B model leans the other way, toward B. Asking in both orders and averaging is the cheapest correction and is standard practice for LLM judges (Zheng et al., 2023, measured the same bias in GPT-4 and Claude). The trained reward model agreed with the human label on 75.0% of pairs (+5.5 points over the 3B judge; one single-proportion standard error on 200 pairs is about 3 points, and per-pair outputs were not saved for a paired test). These are 3B-and-smaller judges; frontier models used as judges are much stronger, and this run says nothing about them.</p>
+  </div>
+
+  <h3>Implementation example</h3>
+  <p class="listing-cap"><b>Code</b><code>code/ch04b_examples.py</code> · a soft label from a judge, and the loss that uses it</p>
+  <pre class="listing" data-lang="py" data-src="code/ch04b_examples.py#judge">def judge_soft_label(logit_A, logit_B):
+    """4.4.3: an LLM labels a pair; its next-token logits for "A" and "B", renormalised
+    over the two labels.
+    """
+    return torch.softmax(torch.stack([logit_A, logit_B], -1), -1)[..., 0]   # P(A preferred)
+
+
+def soft_bt_loss(r_a, r_b, p):
+    """Bradley-Terry with a soft target p = P(a preferred): cross-entropy, not a hard 0/1
+    label.
+    """
+    m = r_a - r_b
+    return -(p * F.logsigmoid(m) + (1 - p) * F.logsigmoid(-m)).mean()</pre>
+  <p class="src">Self-test: logits 2.1 for “A” and −0.4 for “B” give P(A) = 0.9241 = σ(2.5). The judge runs themselves are in <code>checks/ch04b_box.py</code>: chat template, one forward pass, the logits of the two label tokens at the last position.</p>
+  <p>The hard parts are not in these lines. Each label token must be a single token in the judge’s vocabulary, and checked (the box script asserts it); the probability mass on “A” and “B” together should be near 1, or the judge is answering something else (it was 1.00 for all three judges here). Position and length biases must be measured on a labelled sample before the judge is trusted, and the prompt (criteria, examples, whether to reason first) changes the labels more than most training choices.</p>
+</section>
+
+<!-- ============================================================ 4.4.4 -->
+<section id="s444">
+  <h2><span class="sec">4.4.4 · book pp. 198–200 · PDF pp. 205–207</span>Step-by-step alignment</h2>
+  <p>A reward for the final answer says whether a solution worked, not where it went wrong. For reasoning tasks with outputs <b>y</b> = {<b>ȳ</b><sub>1</sub>, …, <b>ȳ</b><sub><i>n<sub>s</sub></i></sub>}, Uesato et al. (2022) distinguish <b>outcome-based</b> supervision, which checks only the end result, from <b>process-based</b> supervision, which gives a signal at every step. The book’s Fig. 4.11 shows why the difference matters.</p>
+
+  <figure id="s-prm" class="wide"><figcaption><b>Scene 9</b>Fig. 4.11: same answer, different reasoning</figcaption></figure>
+
+  <p>Step-level labels are expensive to collect. Lightman et al. (2024) used a third label, <i>neutral</i>, for steps that are technically correct but unhelpful, and active learning to spend annotations on convincing wrong steps rather than obvious ones. A process reward model is a classifier: a Transformer decoder with a soft-max over {correct, incorrect} or {correct, incorrect, neutral}, reading the problem <b>x</b> and the steps so far <b>ȳ</b><sub>≤<i>k</i></sub>. Two ways to turn its outputs into one reward for the path:</p>
+  <p class="eq"><span class="c-rw"><i>r</i>(<b>x</b>, <b>y</b>)</span> = <span style="font-size:1.3em">Σ</span><sub><i>k</i>=1</sub><sup><i>n<sub>s</sub></i></sup> δ(correct, <i>C</i>(<b>x</b>, <b>ȳ</b><sub>≤<i>k</i></sub>))<span class="no">(4.83)</span></p>
+  <p class="eq"><span class="c-rw"><i>r</i>(<b>x</b>, <b>y</b>)</span> = <span style="font-size:1.3em">Σ</span><sub><i>k</i>=1</sub><sup><i>n<sub>s</sub></i></sup> log Pr(correct | <b>x</b>, <b>ȳ</b><sub>≤<i>k</i></sub>)<span class="no">(4.84)</span></p>
+  <p>The two behave differently with length: the count (4.83) grows with the number of steps, so it rewards long solutions; the sum of logs (4.84) is the log of the probability that every step is correct, so it can only fall as steps are added. Lightman et al. score a solution by that product; the minimum over steps is also common. The book relates process supervision to the segment rewards of Section 4.4.1.3: both split the output, but a process reward model judges a step in the light of the steps before it.</p>
+  <p>The section ends by pointing to reasoning models (OpenAI’s o1 and o3), whose long internal chains of thought make step-level supervision more valuable, and which could also learn to drop unnecessary steps.</p>
+
+  <h3>Implementation example</h3>
+  <p class="listing-cap"><b>Code</b><code>code/ch04b_examples.py</code> · (4.83), (4.84) and the minimum</p>
+  <pre class="listing" data-lang="py" data-src="code/ch04b_examples.py#prm">def path_reward(step_probs, how="count"):
+    """4.4.4. step_probs: (n_s, labels) the process reward model's distribution per step,
+    column 0 = correct.
+    """
+    p_correct = step_probs[:, 0]
+    # (4.83): number of steps whose top label is 'correct'
+    if how == "count":
+        return (step_probs.argmax(-1) == 0).sum().double()
+    # (4.84): log of the probability that every step is correct
+    if how == "logprob":
+        return torch.log(p_correct).sum()
+    # common in practice: the path is as good as its worst step
+    if how == "min":
+        return p_correct.min()
+    raise ValueError(how)</pre>
+  <p class="src">Self-test on Scene 9’s step probabilities: count 5 against 3, sum of logs −0.256 against −3.075, minimum 0.95 against 0.20. All three rank response 1 above response 2.</p>
+  <p>Aggregating is easy; the work is in getting a step model to trust. A step boundary must be defined (a line, a sentence, a delimiter the policy is trained to emit). Labels come from people (PRM800K) or from rollouts: estimate a step’s correctness by how often completions from it reach the right answer (Wang et al., 2024). And a policy optimised against a step model learns to write steps that look correct to it; see “Since the book” for how that played out.</p>
+</section>
+
+<!-- ============================================================ 4.4.5 -->
+<section id="s445">
+  <h2><span class="sec">4.4.5 · book pp. 200–201 · PDF pp. 207–208</span>Inference-time alignment</h2>
+  <p>Every method so far fine-tunes the LLM, which is expensive and can be unstable. The alternative is to leave the model alone and use the reward model at inference time. In <b>best-of-<i>N</i></b> (BoN) sampling, generate <i>N</i> outputs for the input,</p>
+  <p class="eq">{<b>ŷ</b><sub>1</sub>, …, <b>ŷ</b><sub><i>N</i></sub>} = argTopN<sub><b>y</b></sub> [ Pr(<b>y</b>|<b>x</b>) ]<span class="no">(4.85)</span></p>
+  <p>and keep the one the reward model scores highest,</p>
+  <p class="eq"><b>ŷ</b><sub>best</sub> = arg max<sub><b>ŷ</b> ∈ {<b>ŷ</b><sub>1</sub>, …, <b>ŷ</b><sub><i>N</i></sub>}</sub> <span class="c-rw"><i>r</i>(<b>x</b>, <b>ŷ</b>)</span><span class="no">(4.86), as intended</span></p>
+  <p>It is reranking, a long-standing tool of machine translation: a costly model is used only to choose among candidates, never to search.</p>
+
+  <figure id="s-bon" class="wide"><figcaption><b>Scene 10</b>Six replies to the book’s request, scored by a real reward model</figcaption></figure>
+
+  <div class="note book">
+    <span class="tag">Checked against the book · p. 201, (4.85)–(4.86)</span>
+    <p>(4.86) prints <b>ŷ</b><sub>best</sub> = max{<i>r</i>(<b>x</b>, <b>ŷ</b><sub>1</sub>), …, <i>r</i>(<b>x</b>, <b>ŷ</b><sub><i>N</i></sub>)}, which is the best score, a number; the output is the arg max. (4.85) writes the candidates as the <i>N</i> most probable outputs. The text adds that they can be produced by sampling or beam search, and in practice best-of-<i>N</i> samples them at temperature near 1: the <i>N</i> most probable outputs are typically near-copies of each other, which is the diversity problem the book describes next.</p>
+  </div>
+
+  <p>How much does best-of-<i>N</i> buy, and how far does it move from the policy? If one sample’s reward is roughly normal, the kept sample is the largest of <i>N</i> draws.</p>
+
+  <figure id="w-bon" class="widget wide"><figcaption><b>Explore</b>Best-of-<i>N</i> as a distribution: gain, KL and win rate</figcaption></figure>
+
+  <div class="note box">
+    <span class="tag">Checked · exact sums · 2026-11-29</span>
+    <p>The KL divergence of best-of-<i>N</i> from the policy is log <i>N</i> − (<i>N</i> − 1)/<i>N</i> when every output has a distinct reward. <code>checks/ch04b_identities.py</code>, part F, computes it exactly for a policy over 100,000 equally likely outputs and matches the formula to four decimals for every <i>N</i> from 2 to 1,024. With only 10 distinct outputs the true KL is smaller (1.73 against 1.84 nats at <i>N</i> = 16) and stops at log 10 = 2.303: the formula is an upper bound (Beirami et al., 2024).</p>
+  </div>
+
+  <figure id="w-bonreal" class="widget wide"><figcaption><b>Measured</b>Best-of-<i>N</i> with a real policy and a real reward model</figcaption></figure>
+
+  <p>The book adds two remarks. Diversity matters: <i>N</i> outputs that differ by a word or two give the reward model nothing to choose between, so temperatures, prompts or even different LLMs are varied to spread the candidates. And best-of-<i>N</i> can also train: <b>rejection sampling</b> keeps the best output for each prompt and fine-tunes on it, a far simpler pipeline than RLHF, used by WebGPT (Nakano et al., 2021) and Llama 2 (Touvron et al., 2023).</p>
+
+  <h3>Implementation example</h3>
+  <p class="listing-cap"><b>Code</b><code>code/ch04b_examples.py</code> · best-of-<i>N</i> and rejection-sampling data</p>
+  <pre class="listing" data-lang="py" data-src="code/ch04b_examples.py#best_of_n">def best_of_n(sample, reward, x, n):
+    """(4.85)-(4.86): draw n outputs, score each, keep the one with the highest reward (an
+    arg max, not a max).
+    """
+    ys = [sample(x) for _ in range(n)]
+    scores = torch.tensor([reward(x, y) for y in ys])
+    best = int(scores.argmax())
+    return ys[best], scores
+
+
+def rejection_sampling_data(prompts, sample, reward, n):
+    """4.4.5: best-of-n outputs become fine-tuning targets (the 'rejection sampling' of
+    Llama 2 and WebGPT).
+    """
+    return [(x, best_of_n(sample, reward, x, n)[0]) for x in prompts]</pre>
+  <p class="src">Self-test on a toy policy whose rewards are 0 to 9, equally likely: the mean reward of the kept output over 4,000 trials is 4.517, 7.458 and 8.775 for <i>N</i> = 1, 4, 16, against the exact 4.500, 7.467 and 8.783 from Σ<sub><i>k</i></sub>(1 − (<i>k</i>/10)<sup><i>N</i></sup>).</p>
+  <p>Written as a loop, best-of-<i>N</i> costs <i>N</i> generations; in a serving engine (vLLM, SGLang) the <i>N</i> samples share one prefill of the prompt and decode as a batch, so the cost is closer to <i>N</i> times the decode alone. The reward model then has to score <i>N</i> prompt-and-reply pairs, and for long replies that can cost as much as the generation. Its real risk is Scene 10’s: whatever the reward model over-rates, best-of-<i>N</i> finds more reliably as <i>N</i> grows.</p>
+</section>
+
+<!-- ============================================================ 4.5 -->
+<section id="s45">
+  <h2><span class="sec">4.5 · book pp. 201–202 · PDF pp. 208–209</span>Summary</h2>
+  <p>The chapter’s close reviews why fine-tuning is the right place for alignment (it is cheap next to pre-training and suits goals that pre-training cannot express, such as human values), then widens the view. <b>AI alignment</b> is older than LLMs: Wiener (1960) wrote that if we use a machine we cannot efficiently interfere with, “we had better be quite sure that the purpose put into the machine is the purpose which we really desire.” In robotics and autonomous driving alignment is a safety requirement. In current research it is done by building a surrogate objective and steering the system toward it, and the difficulty is the surrogate: values are diverse and change with context, and a capable system finds ways to satisfy an objective that its designers did not intend. The book ends with the warnings of Russell (2019) and Bengio et al. (2024) that this becomes more urgent as systems become more capable.</p>
+  <p>Every section of this page is an instance of that last point at small scale: the printed (4.57) that ignores the ranking, the regulariser whose sign sends rewards to infinity, the heavy-tailed proxy whose optimum is a fluke, the judge that answers by position, and the reward model that ranks a made-up status update second.</p>
+</section>
+
+<!-- ============================================================ since -->
+<section id="since">
+  <h2><span class="sec">Beyond the book · written 2026-11</span>Since the book</h2>
+  <p>The book is dated June 2025. Most of this half-chapter is current; what moved is the balance between methods and the scale at which they run. Where something is my reading of practice rather than a published result, I say so.</p>
+
+  <h3>DPO’s descendants</h3>
+  <p>DPO spawned a family of direct alignment losses, each changing one thing. <b>IPO</b> (Azar et al., 2024) regresses the log-ratio margin to a fixed target instead of pushing it to infinity, which addresses the over-fitting in Scene 7. <b>KTO</b> (Ethayarajh et al., 2024) needs only a thumbs-up or thumbs-down per output, not pairs. <b>ORPO</b> (Hong et al., 2024) adds an odds-ratio term to the supervised loss and drops the reference model. <b>SimPO</b> (Meng et al., 2024) uses the length-normalised log-probability with a target margin, also with no reference model. Tülu 3 (Lambert et al., 2024) used a length-normalised DPO in its released recipe.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch04b_examples.py</code> · two variants, beside <code>dpo_loss</code> above</p>
+  <pre class="listing" data-lang="py" data-src="code/ch04b_examples.py#dpo_variants">def ipo_loss(pi_a, pi_b, ref_a, ref_b, tau=0.1):
+    """IPO (Azar et al., 2024): regress the log-ratio margin to 1/(2 tau) instead of
+    pushing it to infinity.
+    """
+    h = (pi_a - ref_a) - (pi_b - ref_b)
+    return ((h - 1 / (2 * tau)) ** 2).mean()
+
+
+def simpo_loss(pi_a, pi_b, len_a, len_b, beta=2.0, gamma=1.0):
+    """SimPO (Meng et al., 2024): no reference model; length-normalised log-probs and a
+    target margin gamma.
+    """
+    m = beta * (pi_a / len_a - pi_b / len_b) - gamma
+    return -F.logsigmoid(m).mean()</pre>
+  <p class="src">Self-test at zero margin: IPO with τ = 0.1 costs (1/(2τ))² = 25.0; SimPO with γ = 1 costs −log σ(−1) = 1.3133.</p>
+
+  <h3>Online against offline</h3>
+  <p>Careful comparisons found PPO ahead of DPO when both are tuned (Xu et al., 2024; Ivison et al., 2024), and much of DPO’s gap closes when its preference pairs are generated by the current policy and relabelled during training, “online DPO” (Guo et al., 2024). The book’s offline/online distinction turned out to matter more than reward-model-or-not. My reading of published recipes: open post-training pipelines in 2025–26 typically combine supervised fine-tuning, a direct alignment loss on preference data, and online RL with verifiable rewards; Llama 3 used rejection sampling, SFT and DPO in rounds (Dubey et al., 2024).</p>
+
+  <h3>Reward models are benchmarked; judges are measured</h3>
+  <p>The book cites RewardBench (Lambert et al., 2024), the first common benchmark for reward models; RewardBench 2 (Malik et al., 2025) followed with harder, less contaminated prompts. Reward models trained on larger curated preference sets, such as the Skywork-Reward-V2 series (Liu et al., 2025) used on this page, are freely available. LLM judges are now studied as instruments with known biases: position, verbosity and self-preference (Zheng et al., 2023). The position bias measured in Scene 8 is the first of those. Generative reward models, which reason in text before giving a verdict, blur the line between a judge and a reward model (Zhang et al., 2024).</p>
+
+  <h3>AI feedback and published specifications</h3>
+  <p>The book’s Section 4.4.3 asks an LLM which response is better. Constitutional AI (Bai et al., 2022) made the criteria explicit as a written list of principles that an AI labeller applies, for both critiques and preference labels, and RLAIF (Lee et al., 2023, cited by the book) compared AI and human labels directly. Developers now publish the behaviour their models are trained toward: OpenAI’s Model Spec (first published May 2024, revised since) and Anthropic’s constitution for Claude. These documents are the “surrogate objective” of Section 4.5, made public.</p>
+
+  <h3>Process rewards gave way to verifiable rewards</h3>
+  <p>Process reward models improved verification of maths solutions (Lightman et al., 2024; Math-Shepherd, Wang et al., 2024), but the reasoning models of 2025 were mostly trained without them. DeepSeek-R1 (DeepSeek-AI, 2025) lists process rewards among its unsuccessful attempts, for three reasons: steps are hard to define, step labels are hard to get right, and a policy trained against a step model learns to exploit it. It used rule-based rewards instead: the final answer is checked by a program, and the output format by a pattern. This is reinforcement learning with verifiable rewards (Lambert et al., 2024), with GRPO (Shao et al., 2024) as the usual algorithm; page 4a covers both. Outcome supervision, the option the book presents as the weaker one, won where answers can be checked. Process rewards remain in use for search at inference time, which page 5b covers.</p>
+
+  <h3>Best-of-<i>N</i>, measured and distilled</h3>
+  <p>Gao et al. (2023), cited by the book, fitted how the true reward of best-of-<i>N</i> and of RL rises and then falls with KL from the policy, the real-model version of the toy in Section 4.4.1.4. Beirami et al. (2024) showed the KL formula above is an upper bound. BOND (Sessa et al., 2024) trains a policy to match the best-of-<i>N</i> distribution, so the gain is paid for once in training instead of <i>N</i> times per query. And sampling many answers and choosing one by a verifier became the core of inference-time scaling; Section 5.3 (page 5b) returns to it.</p>
+</section>
+
+<!-- ============================================================ recap -->
+<section id="lines">
+  <h2><span class="sec">Recap</span>Sections 4.4–4.5 in eight lines</h2>
+  <ol>
+    <li>A ranking of <i>N</i> outputs gives <i>N</i>(<i>N</i> − 1)/2 pairwise comparisons (4.57), or one Plackett–Luce likelihood of draws without replacement (4.59)–(4.61).</li>
+    <li>Comparisons cancel each annotator’s offset; ratings carry more information when annotators agree on the scale. Bradley–Terry cannot see a common shift, and a squared-sum term with a plus sign fixes it.</li>
+    <li>Potential-based shaping leaves the optimal policy alone; with the value function as potential it is the TD error, so a value model already makes RLHF’s sparse reward dense.</li>
+    <li>Segment rewards locate errors that one total hides; ensembles of reward models soften overoptimization, which in a toy needs heavy-tailed errors and survives averaging when errors are shared.</li>
+    <li>DPO: the KL-regularised optimum is π<sub>θref</sub>·exp(<i>r</i>/β)/Z, so the reward is β log(π/π<sub>θref</sub>) up to a constant that cancels in Bradley–Terry; train the policy as a classifier on the pairs.</li>
+    <li>DPO is offline: it needs the frozen reference model, fits its fixed pairs, and pushes a pair’s margin up without limit.</li>
+    <li>An LLM can label preferences, with soft labels from its “A”/“B” probabilities; ask in both orders, because small judges answer by position.</li>
+    <li>Process rewards score each reasoning step; best-of-<i>N</i> and rejection sampling align without RL, at KL ≤ log <i>N</i> − (<i>N</i> − 1)/<i>N</i>, and exactly as well as the reward model they trust.</li>
+  </ol>
+</section>
+
+<footer class="end">
+  <p>Companion to Sections 4.4–4.5 of Tong Xiao and Jingbo Zhu, <i>Foundations of Large Language Models</i>, arXiv:2501.09223v2 (June 2025, CC BY-NC 4.0). The text paraphrases the book; the customer-service prompt of p. 197 is quoted. Checks: <code>checks/ch04b_identities.py</code> (numpy, PyTorch, CPU), <code>checks/ch04b_box.py</code> and <code>checks/ch04b_box_scene.py</code> (PyTorch 2.15, transformers 5.24, one RTX 5080), merged by <code>checks/ch04b_data.py</code>; examples: <code>code/ch04b_examples.py</code>. Models: Qwen2.5-0.5B/1.5B/3B-Instruct, Skywork-Reward-V2-Qwen3-1.7B; data: Anthropic hh-rlhf, helpful-base test split. 2026-11-29.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/ch04b-data.js"></script>
+<script src="assets/ch04b.js"></script>
+<script src="assets/ch04b-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

@@ -1,0 +1,507 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Murphy RL Chapter 7a Companion: Exploration, Distributional RL and Intrinsic Motivation</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+  .k-state { color: #58C4DD; } .k-act { color: #FF862F; } .k-rew { color: #F0AC5F; } .k-val { color: #83C167; } .k-pol { color: #5CD0B3; }
+  .eq.parts { white-space: normal; } .eq.parts > span { display: inline-block; white-space: nowrap; margin: 0 0.12em; }   /* long equations break between parts on a narrow screen */
+  .k-adv { color: #E07BD2; } .k-model { color: #CAA3E8; } .k-off { color: #ECABC1; } .k-bad { color: #FC6255; }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>Murphy RL</b> · Chapter 7a</a>
+  <nav aria-label="Sections">
+    <a href="#s71"><span>7.1</span>Regret</a>
+    <a href="#s72"><span>7.2</span>Exploration</a>
+    <a href="#s73"><span>7.3</span>Distributional RL</a>
+    <a href="#s74"><span>7.4</span>Intrinsic motivation</a>
+    <a href="#since"><span>+</span>Since the book</a>
+    <a href="#recap"><span>+</span>Recap</a>
+    <a href="#exercises"><span>?</span>Self-checks</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Murphy, Reinforcement Learning: An Overview (arXiv 2412.05265v5, December 2025) · Sections 7.1 to 7.4 · pp. 173–183 (PDF pages are the same)</p>
+  <h1>Exploration, distributional RL and intrinsic motivation</h1>
+  <p class="lede">How much does it cost not to know the world, and what is the cheapest way to find out? This page measures that cost as regret, finds the best possible policy of a small bandit, and grades the practical rules against it. Then it looks at two additions to the plain agent: learning the whole distribution of the return, and rewarding itself for learning.</p>
+  <p class="thesis">regret = gap × number of wrong pulls<small>In a bandit this is the whole story. In an MDP a wrong step may show its price only much later, and that is why exploring needs planning.</small></p>
+  <p>Colours, as on the other pages: <span class="k-state">beliefs, counts and states</span>, <span class="k-act">actions</span>, <span class="k-rew">rewards and returns</span>, <span class="k-val">values</span>, <span class="k-pol">the policy</span>, <span class="k-adv">regret and other errors</span>, <span class="k-model">sampled or true models</span>. Yellow marks what a step is about.</p>
+  <ol class="roadmap">
+    <li><a href="#s71"><span class="n">7.1</span><span>Regret<small>One world, all worlds, average or worst case, MDPs, and worlds that change</small></span></a></li>
+    <li><a href="#s72"><span class="n">7.2</span><span>Exploring and exploiting<small>Planning over beliefs, Gittins, Thompson, UCB, an exact comparison, the deep sea</small></span></a></li>
+    <li><a href="#s73"><span class="n">7.3</span><span>Distributional RL<small>The Bellman equation for distributions, C51, quantiles, and what a mean-seeking agent gains</small></span></a></li>
+    <li><a href="#s74"><span class="n">7.4</span><span>Intrinsic motivation<small>Counts, surprise, information gain, a noisy screen, empowerment</small></span></a></li>
+    <li><a href="#exercises"><span class="n">?</span><span>Five self-checks<small>Explore then commit, a bug that shows in one run of eight, a door, an operator that expands, two bonuses</small></span></a></li>
+  </ol>
+</header>
+
+<!-- ============================================================ 7.1 -->
+<section id="s71">
+  <h2><span class="sec">7.1 · pp. 173–175</span>Regret minimization</h2>
+  <p>So far the agent maximised its expected return in a random world. Another tradition asks for a guarantee: whatever the world does, how far does the agent fall behind the best it could have done? In <b>online learning</b>, for example, one picks parameters θ<sub><i>t</i></sub> before each loss ℓ<sub><i>t</i></sub> arrives, and compares the total loss with that of the best fixed parameters in hindsight:</p>
+  <p class="eq parts"><span><span class="k-adv">Regret<sub><i>T</i></sub></span> = ∑<sub><i>t</i>=1..<i>T</i></sub> [ℓ<sub><i>t</i></sub>(θ<sub><i>t</i></sub>) − ℓ<sub><i>t</i></sub>(θ*)],</span> <span>θ* = argmin<sub>θ</sub> ∑<sub><i>t</i>=1..<i>T</i></sub> ℓ<sub><i>t</i></sub>(θ)</span> <span class="no">(7.1), (7.2)</span></p>
+  <p>The losses may be chosen by an adversary. The <a href="ch05a.html#s5211">no-regret learners of Chapter 5</a> are of this kind. For the rest of this section the world is random but fixed, and the comparison is with the best policy for that world.</p>
+
+  <h3>7.1.1 Regret in one world, and over all worlds</h3>
+  <p>In a bandit whose arms have mean rewards μ<sub><i>a</i></sub>, the best has mean μ*. Each pull of arm <i>a</i> loses the gap Δ<sub><i>a</i></sub> = μ* − μ<sub><i>a</i></sub> on average, so</p>
+  <p class="eq"><span class="k-adv">Regret<sub><i>T</i></sub></span> = ∑<sub><i>a</i></sub> Δ<sub><i>a</i></sub> E[<span class="k-state"><i>N<sub>T</sub></i>(<i>a</i>)</span>]</p>
+  <p>with <i>N<sub>T</sub></i>(<i>a</i>) the number of pulls. This is what the survey’s (7.3) becomes for a bandit.</p>
+  <figure id="s-regret" class="wide"><figcaption><b>Scene 1</b>One run, its luck, and three ways to count</figcaption></figure>
+  <p>Regret belongs to a policy and a world. The survey turns it into a property of the policy alone by taking the worst world of a class, the <b>maximum regret</b> (7.5), and calls the policy that makes this smallest <b>minimax optimal</b> (7.6). The alternative is to average over worlds with a prior, which gives the <b>Bayesian regret</b>.</p>
+  <figure id="s-worlds" class="wide"><figcaption><b>Scene 2</b>Every world at once: average against worst case</figcaption></figure>
+  <div class="tablewrap"><table class="data prose">
+    <thead><tr><th>Name</th><th>What is compared</th><th>Averaged or maximised over</th></tr></thead>
+    <tbody>
+      <tr><td>Cumulative regret (7.3)</td><td>all rewards collected on the way</td><td>rewards and the policy’s own chance, in one world</td></tr>
+      <tr><td>Simple regret (<a href="ch01.html#s12">Section 1.2.7</a>)</td><td>only the arm named at the end</td><td>the same, in one world</td></tr>
+      <tr><td>Bayesian regret</td><td>either</td><td>also over worlds, with a prior; minimising it is maximising (7.11)</td></tr>
+      <tr><td>Maximum regret (7.5)</td><td>either</td><td>the worst world of a class; minimised by the minimax policy (7.6), (7.12)</td></tr>
+      <tr><td>Dynamic regret (7.7)</td><td>all rewards, against the best policy of each moment</td><td>rewards, in one changing world</td></tr>
+    </tbody></table></div>
+  <p>How do we get exact numbers? A policy that looks only at counts can be pushed forward once. All orders of wins and losses that lead to the same counts are equally likely, whatever the world, so the world can be multiplied in at the end.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch07a_examples.py</code> · exact regret in every world from one forward pass</p>
+  <pre class="listing" data-lang="py" data-src="code/ch07a_examples.py#exact">def paths(policy, T, marks=()):
+    """Push a policy forward once. X[n1, w1, w2] = sum, over all orders of results that lead
+    to these counts, of the product of the policy's probabilities. The world does not
+    enter: every such order has the same likelihood m1^w1 (1-m1)^l1 m2^w2 (1-m2)^l2, so it can
+    be multiplied in afterwards."""
+    X, out = np.ones((1, 1, 1)), {}
+    for t in range(T):
+        p = policy(t)
+        A, B = X * p, X * (1 - p)
+        X = np.zeros((t + 2,) * 3)
+        X[1:, 1:, :-1] += A                                 # arm 1 wins
+        X[1:, :-1, :-1] += A                                # arm 1 loses
+        X[:-1, :-1, 1:] += B                                # arm 2 wins
+        X[:-1, :-1, :-1] += B                               # arm 2 loses
+        if t + 1 in marks or t + 1 == T:
+            out[t + 1] = X
+    return out
+
+
+def pulls_of_arm1(X, mu1, mu2):
+    """Expected pulls of arm 1 after T steps, for every pair of a grid mu1 x mu2."""
+    T, total = len(X) - 1, 0.0
+    like = lambda mu, n: np.array([mu ** w * (1 - mu) ** (n - w) if w &lt;= n else 0 * mu
+                                   for w in range(T + 1)]).T
+    for n1 in range(T + 1):
+        total = total + n1 * like(mu1, n1) @ X[n1] @ like(mu2, T - n1).T
+    return total
+
+
+def regret(X, mu1, mu2):
+    """(7.13) for the two-armed bandit: gap times the expected pulls of the worse arm."""
+    mu1, mu2 = np.atleast_1d(mu1).astype(float), np.atleast_1d(mu2).astype(float)
+    N1, gap = pulls_of_arm1(X, mu1, mu2), mu1[:, None] - mu2[None]
+    return np.where(gap &gt; 0, gap * (len(X) - 1 - N1), -gap * N1)</pre>
+  <p>For a tabular episodic MDP the survey quotes the best possible maximum regret as √(<i>HSAT</i>) up to logarithms, with <i>H</i> steps per episode, <i>S</i> states, <i>A</i> actions and <i>T</i> steps in all. In an MDP, though, one has to be careful about where the comparison is made.</p>
+  <figure id="s-mdp" class="wide"><figcaption><b>Scene 3</b>A mistake that (7.3) does not see</figcaption></figure>
+  <div class="note book">
+    <span class="tag">Equation (7.3) · p. 173</span>
+    <p>The text and footnote 1 define regret as the difference of two expected returns, which is the usual definition. Equation (7.3) subtracts rewards of π* and π <b>in the same states</b> <i>s<sub>t</sub></i>, the ones that π visits. In a bandit the two agree. In an MDP they do not: in Scene 3 the returns differ by 1 and (7.3) gives 0. The value form of the footnote is right. So is ∑<sub><i>t</i></sub> E<sub>π</sub>[<i>V</i>*(<i>s<sub>t</sub></i>) − <i>Q</i>*(<i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>)], with values for the steps that are left. The same applies to (7.7) and (7.13). Under the expectation sign, <i>s<sub>t</sub></i> ~ <i>M</i>(· | <i>s</i><sub><i>t</i>−1</sub>, <i>a<sub>t</sub></i>) should have <i>a</i><sub><i>t</i>−1</sub>, since <i>a<sub>t</sub></i> is drawn after <i>s<sub>t</sub></i>.</p>
+  </div>
+
+  <h3>7.1.2 When the world changes</h3>
+  <p>If the world drifts, no single policy is a good yardstick. The <b>dynamic regret</b> (7.7) compares with the optimal policy of each moment.</p>
+  <figure id="s-change" class="wide"><figcaption><b>Scene 4</b>Two arms trade places</figcaption></figure>
+  <div class="note book">
+    <span class="tag">“Dynamic regret (aka adaptive regret)” · p. 174</span>
+    <p>In the online learning literature these are two different quantities. Dynamic regret compares with the best <b>sequence</b> of decisions, as in (7.7). Adaptive regret is the largest regret against a <b>fixed</b> decision over any interval of time. This is how the abstract of Lu and Hazan, <a href="https://arxiv.org/abs/2207.00646">On the Computational Efficiency of Adaptive and Dynamic Regret Minimization</a>, defines them. (We read the abstract only.)</p>
+  </div>
+
+  <h3>7.1.3 Minimising regret or maximising expected utility?</h3>
+  <p>The Bayesian agent of (7.10) and (7.11) maximises its expected reward, averaged over a prior <i>P</i><sub>0</sub> on worlds. Scene 2 showed that this is the same as minimising the <b>average</b> regret. The regret minimiser of (7.12) protects itself against the <b>worst</b> world. Table 7.1 of the survey lists the consequences. The Bayesian needs a prior, and gets an exploration rule for free, together with fast adaptation when the prior is good. The minimax agent needs no prior, and can cope with adversaries. The survey adds that there is no automatic solution for it: one designs an algorithm by hand and proves a bound. That is true at any useful size. For 20 pulls of two arms, a linear program with 17,710 unknown weights found the policy in Scene 2.</p>
+  <p>The line between the camps is thin in practice. Thompson sampling, which the table lists under “no prior”, does use one. It is a Bayesian rule that is often judged by its frequentist regret.</p>
+  <div class="note book">
+    <span class="tag">“Uniquely determined by the prior” · p. 175</span>
+    <p>The survey notes that with exact inference the optimal algorithm is uniquely determined by <i>P</i><sub>0</sub>. The optimal <b>value</b> is. The policy need not be, because of ties. With a uniform prior on both arms, the first pull can go to either: both have the same <i>Q</i>* in (7.14). In the belief of Scene 5 the two arms also tie when three pulls are left. Our programs settle ties by a fair coin.</p>
+  </div>
+</section>
+
+<!-- ============================================================ 7.2 -->
+<section id="s72">
+  <h2><span class="sec">7.2 · pp. 175–180</span>The exploration-exploitation tradeoff</h2>
+  <p><a href="ch01.html#s13">Chapter 1</a> had two simple rules, ϵ-greedy and Boltzmann exploration. Here come the ones with reasons behind them, and first the best one.</p>
+
+  <h3>7.2.1 The optimal Bayesian approach</h3>
+  <p>In <a href="ch01.html#s-beta">Chapter 1</a> the belief about a bandit was the state of an MDP. For arms that pay 0 or 1 and a uniform prior, the belief is the list of wins <i>w<sub>a</sub></i> and losses <i>l<sub>a</sub></i>. Write <i>p<sub>a</sub></i> = (<i>w<sub>a</sub></i> + 1)/(<i>w<sub>a</sub></i> + <i>l<sub>a</sub></i> + 2). Then</p>
+  <p class="eq parts"><span><span class="k-val"><i>Q</i>*(<i>b</i>, <i>a</i>)</span> = <i>p<sub>a</sub></i> [1 + <span class="k-val"><i>V</i>*</span>(<i>b</i> and a win on <i>a</i>)]</span> <span>+ (1 − <i>p<sub>a</sub></i>) <span class="k-val"><i>V</i>*</span>(<i>b</i> and a loss on <i>a</i>)</span> <span class="no">(7.15), (7.16)</span></p>
+  <figure id="s-plan" class="wide"><figcaption><b>Scene 5</b>Why the arm with the lower mean can be the right one</figcaption></figure>
+  <p class="listing-cap"><b>Code</b><code>code/ch07a_examples.py</code> · the recursion of (7.14) to (7.16)</p>
+  <pre class="listing" data-lang="py" data-src="code/ch07a_examples.py#bayes">@lru_cache(None)
+def V(belief, h):
+    """(7.14): best expected number of wins in h more pulls. belief = ((w1, l1), (w2, l2), ...)."""
+    return max(Q(belief, a, h) for a in range(len(belief))) if h else 0.0
+
+
+def Q(belief, a, h):
+    """(7.15) and (7.16), with a uniform prior on every arm."""
+    w, l = belief[a]
+    p = (w + 1) / (w + l + 2)                               # chance that arm a wins now
+    after = lambda arm: belief[:a] + (arm,) + belief[a + 1:]
+    return p * (1 + V(after((w + 1, l)), h - 1)) + (1 - p) * V(after((w, l + 1)), h - 1)</pre>
+  <p>With discounting and no fixed end, an old theorem cuts the problem into one small problem per arm.</p>
+  <figure id="s-gittins" class="wide"><figcaption><b>Scene 6</b>One number per arm</figcaption></figure>
+  <p class="listing-cap"><b>Code</b><code>code/ch07a_examples.py</code> · the index by root finding</p>
+  <pre class="listing" data-lang="py" data-src="code/ch07a_examples.py#gittins">def arm_value(w, l, pay, gamma, depth=600):
+    """Best expected discounted sum of (reward - pay); the arm may be dropped at any time."""
+    v = np.zeros(depth + 1)
+    for d in reversed(range(depth)):                        # d more pulls seen, k of them wins
+        k = np.arange(d + 1)
+        p = (w + k + 1) / (w + l + d + 2)
+        gain = p - pay + gamma * (p * v[1:d + 2] + (1 - p) * v[:d + 1])
+        v = np.maximum(0, gain)
+    return gain[0]
+
+
+def gittins(w, l, gamma):
+    """The index: the pay per pull at which playing this arm and refusing it are equally good."""
+    return brentq(lambda pay: arm_value(w, l, pay, gamma), 0, 1, xtol=1e-9)</pre>
+  <p>For γ = 0.9 and an untried arm our program gives 0.7029, which is also the value in the published tables (from memory, not checked). The index grows with foresight: 0.559 at γ = 0.5 and 0.761 at γ = 0.95.</p>
+  <h4>Bayes-adaptive MDPs</h4>
+  <p>The same construction works for an MDP with unknown transitions. The state becomes a pair (<i>s</i>, <i>b</i>), a place and a belief about the model. A transition moves both, the belief by Bayes’ rule, and is drawn from the average model (7.18). This is a <b>Bayes-adaptive MDP</b>:</p>
+  <p class="eq parts"><span><span class="k-val"><i>V</i>*(<i>s</i>, <i>b</i>)</span> = max<sub><i>a</i></sub> { <span class="k-rew"><i>R</i>(<i>s</i>, <i>a</i>)</span></span> <span>+ γ ∑<sub><i>s</i>′</sub> <span class="k-model"><i>P</i>(<i>s</i>′ | <i>s</i>, <i>b</i>, <i>a</i>)</span> <span class="k-val"><i>V</i>*</span>(<i>s</i>′, BU(<i>s</i>, <i>b</i>, <i>a</i>, <i>s</i>′)) }</span> <span class="no">(7.19)</span></p>
+  <p>As written, the reward function is known and only the transitions are learned. A tiny case can be solved exactly. In a hall one can take a pay of 0.35, or try a door that opens with an unknown chance <i>p</i>. Behind it one collects 1 and is led back to the hall. If <i>p</i> were known to be 1/2, trying and collecting would earn 1 in three steps on average, less than the pay, and taking the pay is better at every horizon up to 200. If <i>p</i> is unknown with mean 1/2, trying the door is a best first action from four steps on (at five the two choices tie; we checked up to 40). <a href="#sc3">Self-check 3</a> does this by hand.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch07a_examples.py</code> · a place and a belief</p>
+  <pre class="listing" data-lang="py" data-src="code/ch07a_examples.py#bamdp">@lru_cache(None)
+def door_value(state, won, lost, h, pay):
+    """(7.19) with a belief in place of a model. In the hall: take `pay`, or try a door that opens
+    with unknown chance p ~ Beta(1 + won, 1 + lost). In the room: collect 1 and go back."""
+    if h == 0:
+        return 0.0
+    if state == 'room':
+        return 1 + door_value('hall', won, lost, h - 1, pay)
+    return max(door_choices(won, lost, h, pay))
+
+
+def door_choices(won, lost, h, pay):
+    p = (won + 1) / (won + lost + 2)                        # (7.18): p averaged over the belief
+    take = pay + door_value('hall', won, lost, h - 1, pay)
+    opened = door_value('room', won + 1, lost, h - 1, pay)
+    shut = door_value('hall', won, lost + 1, h - 1, pay)
+    return take, p * opened + (1 - p) * shut</pre>
+
+  <h3>7.2.2 Thompson sampling</h3>
+  <p>Planning over beliefs is out of reach in general. <b>Thompson sampling</b> is a cheap rule that keeps the belief and drops the planning:</p>
+  <p class="eq parts"><span>θ̃<sub><i>t</i></sub> ~ <span class="k-state"><i>p</i>(θ | <i>h<sub>t</sub></i>)</span>,</span> <span><span class="k-act"><i>a<sub>t</sub></i></span> = argmax<sub><i>a</i></sub> <span class="k-rew"><i>R</i>(<i>s<sub>t</sub></i>, <i>a</i>; θ̃<sub><i>t</i></sub>)</span></span> <span class="no">(7.21)</span></p>
+  <figure id="s-thompson" class="wide"><figcaption><b>Scene 7</b>Draw a world, act as if it were true</figcaption></figure>
+  <p>The survey illustrates the method on a <b>contextual</b> bandit with three arms. The context is (1, <i>t</i>, <i>t</i><sup>2</sup>), the mean rewards are linear in it, and which arm is best changes with <i>t</i>. We rebuilt the experiment with the weights it prints and a normal-gamma prior of our own choice (precision 0.25, shape and rate 6), since the survey does not give one. We took 500 steps because its cumulative rewards then come out right.</p>
+  <figure id="w-context" class="widget wide"><figcaption><b>Measured</b>Figure 7.1(c) again, 400 runs in place of one</figcaption></figure>
+  <div class="note book">
+    <span class="tag">Figure 7.1 · p. 177</span>
+    <p><b>The curve.</b> The text says that the regret “is close to the optimal lower bound in red”. The figure has an orange curve labelled <i>c</i>√<i>t</i>. Its constant is not given and its single run lies above it in places and below it in others. A curve scaled to fit is no lower bound. In our 400 runs the constant fitted run by run had an 80 percent range from 1.7 to 2.9. The final regret averaged 47.2 (standard error 0.5), and 48.0 in a second batch.</p>
+    <p><b>“Arm 1 is useless.”</b> Almost. Arm 1 always pays 0 on average. Arm 0 pays less than 0 before <i>t</i> = 1.742 and arm 2 less than 0 after <i>t</i> = 1.608, so in between, for 17 of our 500 steps, arm 1 is the best arm. At <i>t</i> = 5/3 both others pay −0.28.</p>
+  </div>
+
+  <h3>7.2.3 Upper confidence bounds</h3>
+  <p>The second cheap rule is <b>optimism in the face of uncertainty</b>. Give every arm the benefit of the doubt, as far as the data allow, and act greedily on that.</p>
+  <p class="eq parts"><span><span class="k-act"><i>a<sub>t</sub></i></span> = argmax<sub><i>a</i></sub> <i>R̃<sub>t</sub></i>(<i>a</i>),</span> <span><i>R̃<sub>t</sub></i>(<i>a</i>) = <span class="k-val">μ̂<sub><i>t</i></sub>(<i>a</i>)</span> + <i>c</i>/√<span class="k-state"><i>N<sub>t</sub></i>(<i>a</i>)</span></span> <span class="no">(7.23), (7.26)</span></p>
+  <figure id="s-ucb" class="wide"><figcaption><b>Scene 8</b>The highest upper end</figcaption></figure>
+  <p class="listing-cap"><b>Code</b><code>code/ch07a_examples.py</code> · the two rules side by side, for one decision</p>
+  <pre class="listing" data-lang="py" data-src="code/ch07a_examples.py#ucb">def thompson(wins, losses, rng):
+    """(7.21): what one runs in practice. Draw one value per arm, act greedily on the draws."""
+    return int(np.argmax(rng.beta(1 + wins, 1 + losses)))
+
+
+def ucb(wins, pulls, t, c=2 ** 0.5, bonus='log'):
+    """(7.26): mean plus c * sqrt(log t / N), or c / sqrt(N). Untried arms first."""
+    if pulls.min() == 0:
+        return int(np.argmin(pulls))
+    width = np.sqrt((np.log(t) if bonus == 'log' else 1.0) / pulls)
+    return int(np.argmax(wins / pulls + c * width))</pre>
+  <p>The Bayesian version (7.28) uses the posterior mean plus <i>c</i> posterior standard deviations, about √(μ̂(1 − μ̂)/<i>N</i>) for a success rate. It is more general, because it needs a posterior and no special inequality. Figure 7.2 shows the point of all these rules: the arm with the lowest mean of the three can have the highest upper end.</p>
+  <div class="note book">
+    <span class="tag">Two credits and an index · pp. 178–179</span>
+    <p><b>R-MAX.</b> The survey says that optimism is “optimal in the regret minimization sense, as proved in the R-Max paper”. The <a href="https://www.jmlr.org/papers/v3/brafman02a.html">abstract of that paper</a> says that the paper formally justifies optimism, but what it promises is near-optimal average reward in polynomial time and no regret bound. Regret bounds for optimism in MDPs belong to the UCRL line of work that the survey also cites.</p>
+    <p><b>UCB and Q-learning.</b> For the rule (7.29), <i>Q</i>(<i>s</i>, <i>a</i>) + <i>c</i>√(log <i>t</i>/<i>N<sub>t</sub></i>(<i>s</i>, <i>a</i>)), it cites Auer, Cesa-Bianchi and Fischer (2002). That is the UCB1 paper, <a href="https://cesa-bianchi.di.unimi.it/Pubblicazioni/ml-02.pdf">Finite-time Analysis of the Multiarmed Bandit Problem</a>. It has the bonus, for bandits. It proposes no Q-learning, and says that the authors do not know whether their techniques extend to more general problems whose arms have states.</p>
+    <p><b>(7.25)</b> counts ∑<sub><i>s</i></sub> 𝕀(<i>a<sub>t</sub></i> = <i>a</i>). The index inside should be the summation index, <i>a<sub>s</sub></i>.</p>
+  </div>
+
+  <h4>The rules against the optimum</h4>
+  <p>We compare them for two arms and a uniform prior, where the optimum is known. Everything here is exact, except for the last column of the table. Each family has one dial. We tried 15 values for each, on a logarithmic grid, and kept the one with the least Bayesian regret after 100 pulls. A finer search near the best values changes no regret by more than 0.01. To give Thompson sampling a dial as well, we multiply the counts in its posterior by a factor. The factor 1 is the ordinary method.</p>
+  <figure id="w-tune" class="widget wide"><figcaption><b>Exact</b>What tuning buys, for a horizon of 100 pulls</figcaption></figure>
+  <p>In the table, “average” and “worst” are the exact regret after 100 pulls, averaged over all worlds and in the worst one. “Long run” is the regret after 100,000 pulls in the world (0.6, 0.5).</p>
+  <div class="tablewrap"><table class="data">
+    <thead><tr><th>Method</th><th>Dial</th><th>Average</th><th>Worst</th><th>Long run</th></tr></thead>
+    <tbody>
+      <tr><td>Bayes-optimal</td><td>none</td><td>1.75</td><td>3.14</td><td>not computed</td></tr>
+      <tr><td>UCB, <i>c</i>/√<i>N</i></td><td>0.707</td><td>1.95</td><td>3.56</td><td>1,215 ± 102</td></tr>
+      <tr><td>UCB, <i>c</i>√(log <i>t</i>/<i>N</i>)</td><td>0.387</td><td>2.04</td><td>3.59</td><td>64 ± 14</td></tr>
+      <tr><td>Thompson, sharpened</td><td>2.69</td><td>2.18</td><td>3.75</td><td>151 ± 31</td></tr>
+      <tr><td>ϵ-greedy, ϵ = <i>c</i>/<i>t</i></td><td>0.484</td><td>2.62</td><td>5.50</td><td>2,674 ± 139</td></tr>
+      <tr><td>Greedy</td><td>none</td><td>2.69</td><td>7.32</td><td>3,362 ± 149</td></tr>
+      <tr><td>Thompson</td><td>none</td><td>2.79</td><td>4.10</td><td>28 ± 1</td></tr>
+      <tr><td>UCB1, <i>c</i> = √2</td><td>none</td><td>5.59</td><td>7.21</td><td>170 ± 1</td></tr>
+    </tbody></table></div>
+  <p>The long run is a simulation: mean of 1,000 runs with its standard error, with the dials of the short horizon left as they were. A second batch of 1,000 runs gave 1,237, 74, 112, 2,643, 3,341, 28 and 173, the same order. The place of sharpened Thompson sampling is the least certain: in each batch one of its two neighbours is less than two standard errors away. Read the columns against each other.</p>
+  <ul>
+    <li><b>At 100 pulls</b>, plain greedy with a uniform prior is slightly better on average than Thompson sampling (2.69 against 2.79), and UCB1 as published is the worst of the eight. A constant ϵ only hurts: of 15 values the smallest was best, and ϵ = 0 is better still.</li>
+    <li><b>At 100,000 pulls</b> in a world with a small gap, plain Thompson sampling has the least mean regret, and the best simple rule of the short horizon has lost more than 40 times as much. In 12 percent of its runs the better arm was shut out, as in the last step of Scene 8.</li>
+    <li><b>Means hide this.</b> The tuned UCB with the log has a lower median than Thompson sampling, 13 against 25. Its mean is higher because of the worst one or two runs in a hundred, which stay on the wrong arm for thousands of pulls. Without the worst 10 of 1,000 runs it falls from 64 to 28 (second batch: 74 to 24), without the worst 20 to 20 (18).</li>
+  </ul>
+  <figure id="w-world" class="widget wide"><figcaption><b>Explore</b>Exact regret in the world of your choice, 100 pulls</figcaption></figure>
+  <figure id="s-growth" class="wide"><figcaption><b>Scene 9</b>One policy, two rates</figcaption></figure>
+  <p>For a fixed world there is a floor. Lai and Robbins (1985; from memory, not checked) showed that any policy that does well in all worlds has a regret of at least about ∑<sub><i>a</i></sub> Δ<sub><i>a</i></sub>/KL(μ<sub><i>a</i></sub>, μ*) · log <i>T</i> for large <i>T</i>. For the world (0.6, 0.5) that is 4.9 per unit of log <i>T</i>. Between 10,000 and 100,000 pulls, plain Thompson sampling added 3.7 per unit. It does not beat the bound. The bound is about the limit, and 100,000 pulls are still too few to see it.</p>
+  <figure id="w-growth" class="widget wide"><figcaption><b>Measured</b>The same methods over three horizons, world (0.6, 0.5)</figcaption></figure>
+
+  <h3>7.2.2.2 and 7.2.3.4 Exploring an MDP</h3>
+  <p>In an MDP it is not enough to try every action often in the states one happens to visit. Some states are hard to reach at all, and the uncertainty about them has to influence decisions made long before.</p>
+  <figure id="s-sea" class="wide"><figcaption><b>Scene 10</b>The same bonus in two places</figcaption></figure>
+  <p class="listing-cap"><b>Code</b><code>code/ch07a_examples.py</code> · four agents that differ only here</p>
+  <pre class="listing" data-lang="py" data-src="code/ch07a_examples.py#scores">def scores(kind, D, dial, rng):
+    """One table of scores per episode; the diver takes the button with the larger score."""
+    P = (D.r + 0.5) / (D.n + 1)                             # posterior mean, prior Beta(1/2, 1/2)
+    R = D.g / np.maximum(D.n, 1)
+    bonus = dial * np.sqrt(np.log(1 + D.steps) / (D.n + 1))
+    if kind == 'bonus on the choice':                       # (7.29): plan, then add the bonus
+        return plan(P, R) + bonus
+    if kind == 'bonus in the reward':                       # add the bonus, then plan
+        return plan(P, R + bonus)
+    if kind == 'posterior sampling':                        # Algorithm 21, lines 4 and 5
+        P = rng.beta(D.r + 0.5, D.n - D.r + 0.5)
+        return plan(P, rng.normal(D.g / (D.n + 1), dial / np.sqrt(D.n + 1)))
+    return plan(P, R)                                       # greedy, used by epsilon-greedy</pre>
+  <p>For the bonus on the choice the law can be worked out. When the bonus is large, only counts matter, and every cell sends half of its visitors astray. The first success then comes in dive 2<sup><i>N</i></sup> in half of all runs, in dive 2<sup><i>N</i>−1</sup> in a quarter, and so on, about (2/3) 2<sup><i>N</i></sup> on average. Random play needs 2<sup><i>N</i></sup> on average. For <i>N</i> = 7 the formula gives 85.3, and 400 runs had a mean of 85.4 (standard error 2.3).</p>
+  <figure id="w-sea" class="widget wide"><figcaption><b>Measured</b>Dives until the prize is found, two batches of 40 runs</figcaption></figure>
+  <div class="note box">
+    <span class="tag">Measured · how the comparison was made</span>
+    <p>All four agents see the same data and use the same kind of model. Each got 8 values of its dial (ϵ-greedy 12, from 0.001 to 1), compared by the mean number of dives at 8 rows on 40 runs that are not used again. For 12 rows the two batches gave 4,495 and 3,922 dives for random buttons, 2,715 and 2,327 for the bonus on the choice, 154 and 155 for posterior sampling, and 50 and 50 for the bonus in the reward. Equal scores are settled by a coin. That matters. For the two bonus agents every button scores the same at the start, and a fixed tie rule could walk straight to the prize if the buttons were not scrambled.</p>
+    <p>Finding the prize is one thing, using it another. Over 1,000 dives with 8 rows, with dials tuned again for total reward, the regrets were 25 and 22 for the bonus in the reward, 50 and 52 for posterior sampling, 194 and 169 for the bonus on the choice, and 990 in both batches for ϵ-greedy (tuned ϵ = 0.01), which earned next to nothing. Its tuning runs hardly separate the small values. In 400 other runs for each, ϵ = 0.001, 0.01, 0.05 and 0.1 all gave a mean regret between 979 and 988, and at most 5 of the 400 runs had less than 500.</p>
+  </div>
+  <p>The bonus in the reward is the idea behind <b>UCRL2</b>, which the survey names. That algorithm keeps confidence intervals for all parts of the model and plans in the most favourable model they allow. The other route is <b>posterior sampling RL</b>, Algorithm 21.</p>
+  <figure id="s-psrl" class="wide"><figcaption><b>Scene 11</b>Algorithm 21: one sampled world per episode</figcaption></figure>
+  <p>Keeping a posterior over models is expensive for large problems. The survey lists substitutes that keep one over value functions: an ensemble in <b>bootstrapped DQN</b>, <b>epistemic neural networks</b>, a Laplace approximation, or a Gaussian over the reward weights of <a href="ch04b.html">successor features</a>. A footnote reports an experiment in which an LLM was prompted to do the sampling, planning and updating. In the survey’s account it worked well for a problem with three states and failed with four.</p>
+</section>
+
+<!-- ============================================================ 7.3 -->
+<section id="s73">
+  <h2><span class="sec">7.3 · pp. 180–181</span>Distributional RL</h2>
+  <p>The value <i>V</i><sub>π</sub>(<i>s</i>) is the mean of a random number, the return. <b>Distributional RL</b> learns its whole distribution. Write <i>Z</i>(<i>s</i>) for the return from <i>s</i>. It obeys a Bellman equation of its own,</p>
+  <p class="eq"><span class="k-val"><i>Z</i>(<i>s</i>)</span> = <span class="k-rew"><i>R</i></span> + γ <span class="k-val"><i>Z</i>(<i>S</i>′)</span> &nbsp; in distribution,</p>
+  <p>where <i>R</i> and <i>S</i>′ are the random reward and next state under π.</p>
+  <figure id="s-coin" class="wide"><figcaption><b>Scene 12</b>A return whose distribution is known</figcaption></figure>
+  <p>Two facts hold for a fixed policy and γ &lt; 1. The backup shrinks the Wasserstein distance by γ, taking the largest over states, and the Cramér distance by √γ. We tested both on 300 random pairs of distributions and found no violation. Bellemare, Dabney and Munos (<a href="https://arxiv.org/abs/1707.06887">2017</a>), who introduced C51, prove the first and also show that the backup is no contraction in total variation. For <b>control</b>, where the next action is the greedy one, the means still converge but the distributions need not: <a href="#sc4">Self-check 4</a> has their counterexample.</p>
+
+  <h3>7.3.1 and 7.3.2 Two ways to store a distribution</h3>
+  <p>An agent needs a finite description. <b>C51</b>, the categorical method, fixes the places and learns the probabilities. <b>Quantile regression</b> (QR-DQN, and QR-SAC in the racing agent GT Sophy) fixes the probabilities and learns the places.</p>
+  <figure id="s-c51" class="wide"><figcaption><b>Scene 13</b>Fixed places: the categorical projection</figcaption></figure>
+  <p class="listing-cap"><b>Code</b><code>code/ch07a_examples.py</code> · one backup and the projection</p>
+  <pre class="listing" data-lang="py" data-src="code/ch07a_examples.py#c51">def project(values, probs, atoms):
+    """C51: share the mass of each value between the two nearest atoms, more to the nearer one."""
+    step, p = atoms[1] - atoms[0], np.zeros(len(atoms))
+    b = (np.clip(values, atoms[0], atoms[-1]) - atoms[0]) / step
+    low = np.minimum(np.floor(b).astype(int), len(atoms) - 2)
+    np.add.at(p, low, probs * (low + 1 - b))
+    np.add.at(p, low + 1, probs * (b - low))
+    return p</pre>
+  <figure id="s-quant" class="wide"><figcaption><b>Scene 14</b>Fixed probabilities: quantile regression</figcaption></figure>
+  <p class="listing-cap"><b>Code</b><code>code/ch07a_examples.py</code> · one step of quantile regression</p>
+  <pre class="listing" data-lang="py" data-src="code/ch07a_examples.py#quantile">def quantile_step(q, target, lr):
+    """Quantile regression, one sampled target. q[i] aims at the level tau_i = (i + 1/2) / N. It
+    moves up by lr * tau_i if the target is above it, and down by lr * (1 - tau_i) if it is below."""
+    tau = (np.arange(len(q)) + 0.5) / len(q)
+    return q + lr * (tau - (target &lt; q))
+
+
+def quantiles(values, probs, N):
+    """The N midpoint quantiles of a list of atoms: the best N equal atoms in Wasserstein-1."""
+    order = np.argsort(values)
+    v, c = np.asarray(values, float)[order], np.cumsum(np.asarray(probs, float)[order])
+    tau = (np.arange(N) + 0.5) / N
+    lo, hi = np.searchsorted(c, tau - 1e-12), np.searchsorted(c, tau + 1e-12)
+    return (v[lo] + v[np.minimum(hi, len(v) - 1)]) / 2  # middle of a flat piece</pre>
+  <p>Both projected backups have a fixed point. The categorical one is a contraction in the Cramér distance with factor √γ (Rowland and co-authors, <a href="https://arxiv.org/abs/1802.08163">2018</a>, Proposition 2). The quantile one is a contraction in the maximal form of the Wasserstein distance, <i>p</i> = ∞, with factor γ, and not directly for smaller <i>p</i> (Dabney and co-authors, <a href="https://arxiv.org/abs/1710.10044">2017</a>, Proposition 2). We read those statements in the papers and not their proofs.</p>
+  <figure id="s-roads" class="wide"><figcaption><b>Scene 15</b>What the distribution changes for an agent that wants the mean</figcaption></figure>
+  <figure id="w-quant" class="widget wide"><figcaption><b>Explore</b>How many quantiles does the bridge need?</figcaption></figure>
+  <div class="note box">
+    <span class="tag">Measured · the same samples, three learners</span>
+    <p>On a chain of three states with γ = 0.8, plain TD(0) and the categorical version were fed the same 20,000 transitions with the same step sizes. The mean of the learned distribution and the TD value never differed by more than 3 · 10<sup>−15</sup>. So in a table the distribution adds <b>nothing</b> to the mean, provided that both start from the same mean, the update mixes probabilities linearly and no target <i>r</i> + γ<i>z</i> falls outside the atoms. A range that contains 0, <i>r</i><sub>min</sub>/(1 − γ) and <i>r</i><sub>max</sub>/(1 − γ) is always enough. To cover the returns is not: if <i>x</i> pays −1 and leads to <i>y</i>, and <i>y</i> pays 0 and ends, all returns lie in [−1, 0], but with four even atoms on [−1, 1] the value of <i>x</i> comes out as −0.87. With atoms from −1 to 1 only, the two differed by up to 0.83. The means of 21 learned quantiles ended elsewhere, at −0.16, 0.41 and −1.39 where TD had −0.22, 0.35 and −1.44, and the exact values are −0.17, 0.37 and −1.40. This is one stream of samples, so it says that they differ and not which is better.</p>
+    <p>Lyle, Castro and Bellemare (<a href="https://arxiv.org/abs/1901.11084">2019</a>, abstract) prove that in many tabular and linear cases the two are exactly the same. That suggests looking elsewhere for the gains reported with deep networks. For example, a cross-entropy loss on 51 outputs trains the shared features differently from a squared error on one. This page measures nothing about that.</p>
+  </div>
+
+  <h4>Classification in place of regression</h4>
+  <p>If the gain comes from the loss, one may keep it and drop the distribution of returns. Take the ordinary scalar target <i>y</i>, turn it into a histogram, train with cross-entropy, and read off the mean ŷ = ∑<sub><i>k</i></sub> <i>p<sub>k</sub></i> <i>b<sub>k</sub></i>. Rounding to the nearest bin loses information. <b>Two-hot</b> splits <i>y</i> between its two neighbours, exactly as in Scene 13. <b>HL-Gauss</b> smears it with a Gaussian first.</p>
+  <figure id="w-encode" class="widget wide"><figcaption><b>Explore</b>Three encodings of one number (after Figure 7.3)</figcaption></figure>
+  <p>Two-hot returns the target exactly for every <i>y</i> within the range. HL-Gauss does so only nearly: with σ = 0.75 bin widths the error is below 0.01 in the middle of our range and reaches 0.37 at its ends. A wide enough range removes the second kind of error. The survey reports that HL-Gauss nevertheless beats mean squared error, two-hot and C51 on a variety of problems (Farebrother and co-authors, 2024), above all with large networks. The reasons it gives are marked as conjectures: robustness to noisy and moving targets, and softer targets that overfit less. It also mentions the <b>Fourier head</b> (Gillman and co-authors), which puts a Fourier transform in place of the last linear layer, and reports better results for continuous outputs.
+</section>
+
+<!-- ============================================================ 7.4 -->
+<section id="s74">
+  <h2><span class="sec">7.4 · pp. 181–183</span>Intrinsic motivation</h2>
+  <p>Sometimes the outside reward is rare, or there is none. Then the agent can reward itself for something that is useful in general. The survey sorts the methods into two groups. <b>Knowledge-based</b> ones reward learning about the world. <b>Competence-based</b> ones reward being able to bring things about.</p>
+
+  <h3>7.4.1 Knowledge: counts, surprise, information gain</h3>
+  <figure id="s-bonus" class="wide"><figcaption><b>Scene 16</b>Four rewards for looking at one cell</figcaption></figure>
+  <p class="listing-cap"><b>Code</b><code>code/ch07a_examples.py</code> · three of them, for a model that counts</p>
+  <pre class="listing" data-lang="py" data-src="code/ch07a_examples.py#bonuses">def bonuses(counts, k):
+    """What one visit pays under three intrinsic rewards. counts[j]: how often outcome j was seen
+    before, k: what is seen now. Dirichlet model: q = (counts + 1) / (total + outcomes)."""
+    q = (counts + 1) / (counts + 1).sum()
+    after = counts + np.eye(len(counts))[k]
+    q2 = (after + 1) / (after + 1).sum()
+    count = 1 / np.sqrt(after.sum())                        # 1 / sqrt(N), this visit included
+    surprise = -np.log(q[k])                                # (7.30)
+    gain = (q2 * np.log(q2 / q)).sum()                      # information gain, p. 182
+    return count, surprise, gain
+
+
+def model_error(counts, p):
+    """KL(p || q): needs the true distribution p, which the agent does not have."""
+    q, on = (counts + 1) / (counts + 1).sum(), p &gt; 0
+    return float((p[on] * np.log(p[on] / q[on])).sum())</pre>
+  <p>The simplest is a <b>count bonus</b>, 1/<i>N</i>(<i>s</i>) or 1/√<i>N</i>(<i>s</i>). It is the bonus of UCB, paid as a reward, and Scene 10 showed why that is the right place for it. With images no state is ever seen twice, so counts are replaced by a density model or by the norm of the successor features. The survey adds that a later variant combines these with <b>predecessor</b> representations, which look back at the previous state, and that this favours bottleneck states. The other candidates are</p>
+  <p class="eq parts"><span><span class="k-bad">surprise</span>: −log <i>q</i>(<i>s</i>′ | <i>s</i>, <i>a</i>),</span> <span>on average H<sub>ce</sub>(<i>p</i>*, <i>q</i>)</span> <span class="no">(7.30), (7.31)</span></p>
+  <p class="eq parts"><span><span class="k-model">model error</span>: D<sub>KL</sub>(<i>p</i>* || <i>q</i>)</span> <span>= H<sub>ce</sub>(<i>p</i>*, <i>q</i>) − H(<i>p</i>*)</span></p>
+  <p class="eq"><span class="k-pol">information gain</span>: D<sub>KL</sub>(<i>q</i> after || <i>q</i> before)</p>
+  <figure id="s-grid" class="wide"><figcaption><b>Scene 17</b>Four agents and a noisy screen</figcaption></figure>
+  <div class="note box">
+    <span class="tag">Measured · two batches of 100 runs</span>
+    <p>Moves until all 36 cells were seen, median: 44.5 and 45 for the count bonus, 45 and 45 for surprise, 44.5 and 45 for information gain, 514.5 and 584.5 for the random walk. On this measure the three bonuses cannot be told apart. Share of moves 901 to 1,000 spent at the screen: 0.405 and 0.393 for surprise, with standard errors of 0.01, against 0.027 and 0.028 for counts and 0.032 and 0.030 for information gain. One cell in 36 is 0.028. The agents know the walls, so this isolates the bonus from the problem of learning the map.</p>
+    <p>The count is of visits to the <b>cell</b>. With the picture as part of the counted state, the count bonus spends 0.12 and 0.13 of those moves at the screen in the two batches. If every picture is new, it spends 0.50 in both, the most possible, since every move from the screen leads to another cell.</p>
+  </div>
+  <p><a href="ch04b.html#s-screen">Section 4.4.5</a> has a relative of information gain, the disagreement of an ensemble. The <b>Intrinsic Curiosity Module</b> takes another way out, equation (7.32): it learns features from which the agent’s own action can be guessed, and measures surprise in those features only, so that noise which has nothing to do with the actions should drop out.</p>
+  <p><b>Random network distillation</b> avoids predicting the world at all. A fixed random network maps each state to a target. A second network is trained to imitate it on the states visited. Where the imitation is bad, the agent has probably not been. The target is a deterministic function of the state, so the error can in principle go to 0 for every state that keeps coming back.</p>
+  <figure id="w-rnd" class="widget wide"><figcaption><b>Measured</b>An error that works like a count, mean of 100 random networks</figcaption></figure>
+  <p>Only the states left of the line were visited. After 1,000 steps the error at 0.2 was 0.0003 and at the far end 0.22 (standard error 0.02), where both had been about 1 before training. It also fell a good deal in the region that was never visited, because the network generalises. (Ours is small, and only its last layer is trained.) So the error is a guide to novelty and no exact count. <b>BYOL-Explore</b> replaces the random target by a learned one. <b>BYOL-Hindsight</b>, in the survey’s account, tries to reward the model error D<sub>KL</sub>(<i>p</i>* || <i>q</i>) itself, which is hard to compute.</p>
+
+  <h3>7.4.2 Competence: goals of one’s own</h3>
+  <p>An agent that sets its own goals is called <b>autotelic</b>. Which goals are worth setting?</p>
+  <figure id="s-emp" class="wide"><figcaption><b>Scene 18</b>How much can be decided from here?</figcaption></figure>
+  <p>The survey defines empowerment as the mutual information between the goal (or past action) and the future state, equation (7.33). For the action version, Klyubin, Polani and Nehaniv (2005) take the <b>largest</b> such value over all ways to choose actions, the capacity of a channel (we know their definition from the summaries of later papers). The two can differ. From the marked cell of Scene 18, two moves reach nine cells. Uniform choice of moves gives 3.00 bits, and the capacity is log<sub>2</sub> 9 = 3.17.</p>
+  <div class="tablewrap"><table class="data prose">
+    <thead><tr><th>Way to choose goals</th><th>Idea</th></tr></thead>
+    <tbody>
+      <tr><td>Learning progress, automatic curriculum</td><td>goals that are neither too easy nor too hard, where the agent improves fastest; also used to design whole environments. One agent may set tasks for another (asymmetric self-play), a <a href="ch05a.html#s5212">leader and follower</a> game.</td></tr>
+      <tr><td>A language model</td><td>proposes goals that people would find plausible or useful</td></tr>
+      <tr><td>Go-Explore</td><td>keep an archive of states reached; return to an interesting one, for example one seldom visited, and explore from there</td></tr>
+      <tr><td>Intelligent Go-Explore</td><td>in the survey’s account, a language model decides which state to return to, what to try there, and which new states to keep</td></tr>
+      <tr><td>Goal by expected value</td><td>use a world model to predict where one would end up after going to the goal and exploring from there</td></tr>
+    </tbody></table></div>
+  <p>Go-Explore attacks the difficulty of the deep sea directly. Random buttons fail there because every dive starts from the top. An agent that can return to the deepest cell on the edge risks only one new decision at a time. The next page, <a href="ch07b.html">7b</a>, turns to hierarchies, where whole courses of action become single choices.</p>
+</section>
+
+<!-- ============================================================ since -->
+<section id="since">
+  <h2><span class="sec">Since the book · written 22 December 2026</span>What has changed</h2>
+  <p>The survey’s fifth version is a year old. We looked for work from 2026 on its topics and read the abstracts of three papers, no more.</p>
+  <ul>
+    <li><b>Posterior sampling without a model.</b> Agrawal, Agrawal and Azati, <a href="https://proceedings.iclr.cc/paper_files/paper/2026/hash/9ecca44ee9150cfe350bcb3660d18c98-Abstract-Conference.html">Q-learning with Posterior Sampling</a> (ICLR 2026), put Gaussian posteriors on <i>Q</i>-values in tabular episodic MDPs. Their regret bound is of order <i>H</i><sup>2</sup>√(<i>SAT</i>) up to logarithms, a factor <i>H</i> above the lower bound they quote.</li>
+    <li><b>The range of the atoms.</b> Chang, Osa and Harada, <a href="https://arxiv.org/abs/2607.01880">Learning the Supports for Categorical Critic in Reinforcement Learning</a> (July 2026), learn the two ends of the range during training for HL-Gauss critics. Scene 15 shows what a wrong range can do. They report matching HL-Gauss with a fixed range on most continuous-control tasks and improving on some.</li>
+    <li><b>Categorical critics for language models.</b> Zhou and co-authors, <a href="https://arxiv.org/abs/2608.02181">Start Classifying</a> (August 2026), replace the squared error of the PPO critic by HL-Gauss when training LLMs on reasoning tasks, and report better results than strong PPO baselines. The policy update is unchanged. See <a href="ch06a.html">Chapter 6</a> for that setting.</li>
+  </ul>
+</section>
+
+<section id="recap">
+  <h2><span class="sec">Recap</span>What to carry into the next page</h2>
+  <ul>
+    <li>Expected regret in a bandit is gap times wrong pulls, summed over arms. Say in which world, or how worlds are combined: average (Bayesian) or worst case (minimax).</li>
+    <li>Maximising expected utility under a prior is the same as minimising Bayesian regret.</li>
+    <li>In an MDP, regret is a difference of returns. Comparing rewards in the states that the agent visits can miss it.</li>
+    <li>Planning over beliefs is optimal and explores without being told to. It is feasible for two arms and a few hundred pulls. For independent arms and geometric discounting, the Gittins index is optimal too.</li>
+    <li>Thompson sampling pulls an arm as often as it is believed best. UCB pulls the arm with the highest upper end, and its width needs the log <i>t</i> and a large enough constant. For rewards between 0 and 1, √2 is proved to be enough.</li>
+    <li>In a fixed world good methods have regret of order log <i>T</i>, in the worst world for each horizon of order √<i>T</i>. A method that can lock onto a wrong arm has linear regret. The order at 100 pulls says little about 100,000.</li>
+    <li>In an MDP the bonus must pass through the Bellman backup, or the plan must be made in one sampled model per episode. A bonus on the choice alone left the deep sea exponentially hard.</li>
+    <li>The distributional backup of a fixed policy contracts in Wasserstein and Cramér distance, not in total variation. The greedy one is no contraction.</li>
+    <li>C51’s projection keeps the mean as long as no target <i>r</i> + γ<i>z</i> falls outside the atoms, and then the distribution adds nothing to the mean in a table. Averages of quantiles need not equal the mean.</li>
+    <li>Surprise pays for noise for ever. Information gain and counts of cells did not, on a screen with 8 pictures. A count of whole images is fooled when the pictures are always new.</li>
+  </ul>
+</section>
+
+<!-- ============================================================ self-checks -->
+<section id="exercises">
+  <h2><span class="sec">Self-checks</span>Five questions to test yourself</h2>
+  <p>The survey has no exercises; these are the companion’s own. Try each with pencil and paper before you open the answer.</p>
+
+  <article class="ex" id="sc1">
+    <h3><span class="num">Self-check 1</span>Explore, then commit<span class="where">Section 7.1, p. 174</span></h3>
+    <p class="q">Two arms pay 0 or 1. The gap between their success rates is Δ. You pull each arm <i>m</i> times and then play the better-looking one for the remaining <i>T</i> − 2<i>m</i> pulls. (a) Write down the expected regret. (b) Hoeffding’s inequality says that the wrong arm looks at least as good with chance at most exp(−<i>m</i>Δ<sup>2</sup>). If you know Δ, how should <i>m</i> grow with <i>T</i>, and how does the regret grow? (c) If you do not know Δ, how do you choose <i>m</i> to protect yourself against the worst gap?</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>(a)</b> Exploring costs exactly <i>m</i> wrong pulls. After that every pull is wrong if we committed to the wrong arm, which happens with some probability <i>P</i><sub>wrong</sub>:</p>
+      <p class="eq parts"><span>Regret = <i>m</i>Δ + (<i>T</i> − 2<i>m</i>) Δ <i>P</i><sub>wrong</sub></span> <span>≤ <i>m</i>Δ + <i>T</i>Δ exp(−<i>m</i>Δ<sup>2</sup>)</span></p>
+      <p><b>(b)</b> The first term grows with <i>m</i> and the second falls. Setting the derivative of the bound to zero gives exp(−<i>m</i>Δ<sup>2</sup>) = 1/(<i>T</i>Δ<sup>2</sup>), so <i>m</i> = log(<i>T</i>Δ<sup>2</sup>)/Δ<sup>2</sup>. Put this back:</p>
+      <p class="eq">Regret ≤ [log(<i>T</i>Δ<sup>2</sup>) + 1]/Δ</p>
+      <p>That is logarithmic in <i>T</i>. An exact computation for Δ = 0.2 (rates 0.6 and 0.4) agrees with the shape. For <i>T</i> = 1,000, 10,000 and 100,000 the best <i>m</i> is 50, 99 and 151, and the regret 14.0, 24.2 and 34.7. Each factor of ten adds about the same amount.</p>
+      <p>But look at what the rule needs: the gap and the horizon. If we keep <i>m</i> = 50 at <i>T</i> = 100,000 the regret is 448, because a chance of 0.022 to be wrong is now multiplied by 100,000 pulls. For any <i>m</i> that does not grow, the regret is linear.</p>
+      <p><b>(c)</b> With <i>m</i> fixed in advance, let the gap be chosen against us. A large gap makes the exploring expensive, up to <i>m</i>. A small gap makes the commitment unreliable: the term <i>T</i>Δ exp(−<i>m</i>Δ<sup>2</sup>) is largest at Δ = 1/√(2<i>m</i>), where it is about 0.43 <i>T</i>/√<i>m</i>. The sum <i>m</i> + 0.43 <i>T</i>/√<i>m</i> is smallest when both terms have the same order, that is for <i>m</i> of order <i>T</i><sup>2/3</sup>, and then the worst regret is at most of order <i>T</i><sup>2/3</sup> as well. Exact values for <i>m</i> = <i>T</i><sup>2/3</sup>/2 agree: 45, 180 and 720 for <i>T</i> = 1,000, 8,000 and 64,000, four times as much for eight times the horizon (gaps up to 0.9 tried).</p>
+      <p><b>What it means.</b> This is worse than the √<i>T</i> of Scene 9. The difference is adaptivity. UCB and Thompson sampling stop exploring early when the gap turns out to be large and go on when it is small. A schedule fixed in advance cannot do that, whatever its length.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="sc2">
+    <h3><span class="num">Self-check 2</span>Most runs are fine<span class="where">Section 7.2.3, p. 179</span></h3>
+    <p class="q">A colleague implements (7.26) as printed, with <code>width = 0.707 / sqrt(N)</code>, and tests it on two arms with success rates 0.6 and 0.5. The median regret after 100,000 pulls is 2.8, against 25 for Thompson sampling. The mean over 1,000 runs is 1,215. What is going on? Find one way in which a run can go wrong for ever, bound its probability from below, and suggest a repair and a better report.</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>Reading the numbers.</b> A mean 400 times the median says that a minority of runs carries almost all the regret. If a run pulled the worse arm all the time it would have regret 0.1 · 100,000 = 10,000. A mean of 1,215 corresponds to about 12 percent of such runs, and 11.9 percent of the runs did spend most of their pulls after step 10,000 on the worse arm.</p>
+      <p><b>The mechanism.</b> The upper end of an arm changes only when that arm is pulled, because the width depends on <i>N</i> alone. Suppose the better arm loses its first three pulls. Its upper end is then 0 + 0.707/√3 = 0.408. The other arm has a true rate of 0.5. As long as its own upper end, mean plus width, stays above 0.408, it is chosen, and the better arm is frozen at 0.408 for ever. No later evidence can free it.</p>
+      <p><b>A lower bound.</b> Three losses in the first three pulls have probability 0.4<sup>3</sup> = 0.064. Independently of that, the rewards of the other arm are such that its upper end never falls below 0.408 with a chance of 0.885, computed by following its count of wins for 4,000 pulls (nothing is added between 1,000 and 4,000). If both happen, the better arm is shut out no later than after its third pull. The product is 0.057. (The runs in which the better arm gets fewer than three pulls are shut out too, and are included.) Other bad starts, such as one win in eight, make up the rest.</p>
+      <p><b>The repair</b> is the factor √log <i>t</i> with a large enough constant. The upper end of a neglected arm then rises slowly and without limit, so every arm is tried again at some time. The log alone is not enough. With the constant 0.387, an arm that loses its first <i>n</i> pulls is ignored until about pull exp(1.67<i>n</i>), where 0.387√(log <i>t</i>/<i>n</i>) reaches 0.5. The better arm has such a start with chance 0.4<sup><i>n</i></sup>, and so the mean regret grows at least about like <i>T</i><sup>0.45</sup>. With √2 the regret has a proven logarithmic bound in every world (Auer and co-authors, Theorem 1). Its mean here was 170.</p>
+      <p><b>The report.</b> Give the mean with its standard error, since regret is defined as an expectation, and next to it the share of runs that ended on the wrong arm. A median alone hides exactly the runs that matter here. And test at more than one horizon: after 100 pulls, averaged over the uniform prior and with every dial tuned for exactly that, this rule was the best of the simple ones.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="sc3">
+    <h3><span class="num">Self-check 3</span>A door with unknown chances<span class="where">Section 7.2.1.2, p. 176</span></h3>
+    <p class="q">In the hall you may take 0.35, or try the door. It opens with an unknown but fixed chance <i>p</i>, with uniform prior. If it opens you are in a room, where the next step collects 1 and brings you back to the hall. Trying pays nothing. Nothing is discounted. What is the best first action with three steps left, and with four? Compare with an agent that takes <i>p</i> = 1/2 as a known fact.</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>State.</b> The place, the counts (opened, stayed shut), and the steps left. After one opening the chance is (1 + 1)/(1 + 2) = 2/3, after one failure 1/3. Write <i>V</i>(<i>h</i>) for the hall with <i>h</i> steps left and the counts as an index.</p>
+      <p><b>One step left.</b> Take the pay: 0.35, whatever the counts. <b>Two left.</b> Trying gives <i>p̂</i> · 1 + (1 − <i>p̂</i>) · 0.35, where <i>p̂</i> is the current mean. Taking twice gives 0.70. For the counts (0, 0): 0.675 against 0.70, take. For (0, 1): 0.567 against 0.70, take. For (1, 0): 0.783 against 0.70, try.</p>
+      <p><b>Three left, first visit.</b> Take: 0.35 + 0.70 = 1.05. Try: with chance 1/2 the door opens, the room pays 1, and one step remains, worth 0.35, together 1.35. With chance 1/2 it stays shut and two steps are left with counts (0, 1), worth 0.70. The average is 1.025. <b>Take.</b></p>
+      <p><b>Four left.</b> Take: 0.35 + 1.05 = 1.40. Try: if it opens, 1 + <i>V</i>(2) with counts (1, 0) = 1.783. If it stays shut, <i>V</i>(3) with counts (0, 1). There the door looks worse than before, so take three times: 1.05. The average is 1.4167. <b>Try.</b></p>
+      <p><b>The agent that “knows” <i>p</i> = 1/2</b> computes, with four left, 0.5 · (1 + 0.70) + 0.5 · 1.05 = 1.375, less than 1.40, and takes the pay. It does so at every horizon that we checked, up to 200.</p>
+      <p><b>What it means.</b> Both agents use the same average model (7.18) for the first step. They differ in what happens after it. The Bayesian agent plans to come back to the door after a success and to leave it alone after a failure. The value 0.783 in place of 0.70 is that plan. Replacing a belief by its mean deletes the value of information, and with it the reason to explore. Knowing the horizon matters as well: with three steps there is too little time to use what one learns.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="sc4">
+    <h3><span class="num">Self-check 4</span>A backup that pulls distributions apart<span class="where">Section 7.3, p. 180</span></h3>
+    <p class="q">From state <i>x</i> the only move leads to state <i>y</i>, with reward 0. In <i>y</i> action 1 ends with reward 0, and action 2 ends with reward 0.1 + 1 or 0.1 − 1, chance 1/2 each. Take γ = 1 first. Let <i>Z</i>* be the true return distributions. Let <i>Z</i> agree with <i>Z</i>* everywhere, except that for action 2 it has −0.1 + 1 and −0.1 − 1. Apply one distributional backup with the greedy next action to both. Is the largest Wasserstein distance between them smaller afterwards? What about the means?</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>Before.</b> For action 2 the two distributions are the same shape shifted by 0.2, so their Wasserstein distance is 0.2. The entry for <i>x</i> agrees by assumption. The largest distance is 0.2.</p>
+      <p><b>The backup at <i>y</i></b> replaces both entries by the true reward distributions, so the distance there is 0 afterwards. <b>The backup at <i>x</i></b> copies the distribution of the greedy action at <i>y</i>. Under <i>Z</i>* action 2 has mean 0.1 and beats action 1 with mean 0, so <i>x</i> gets the values 1.1 and −0.9, chance 1/2 each. Under <i>Z</i> action 2 has mean −0.1, action 1 is greedy, and <i>x</i> gets 0 for certain.</p>
+      <p><b>After.</b> The distance at <i>x</i> is the cost of moving all mass from {1.1, −0.9} to 0, that is (1.1 + 0.9)/2 = 1. The largest distance went from 0.2 to 1, up by a factor of 5. With a smaller number in place of 0.1 the factor grows without limit. With γ = 0.9 the result at <i>x</i> is multiplied by 0.9, and the factor is still 4.5. So the greedy distributional backup is not a contraction, and discounting does not help.</p>
+      <p><b>The means</b> behave as always. At <i>x</i> they are 0.1 and 0, which differ by 0.1, less than the 0.2 before. The ordinary Bellman optimality operator is a contraction in the largest difference of means whenever γ &lt; 1, and for γ = 1 it does not expand.</p>
+      <p><b>Why.</b> A maximum of two numbers changes little when the numbers change little. The <b>identity</b> of the better action can flip, and with it the whole shape. When two actions are nearly tied in the mean, the learned distribution may jump between two very different ones, or depend on how ties are settled, while the value hardly moves. For an agent that uses only the mean this is harmless. One that reads risk off the distribution should expect it. The example follows Bellemare, Dabney and Munos (2017), Proposition 1. We recomputed all numbers.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="sc5">
+    <h3><span class="num">Self-check 5</span>How fast does curiosity fade?<span class="where">Section 7.4.1.3, p. 182</span></h3>
+    <p class="q">A screen shows one of <i>K</i> pictures, all equally likely. The agent’s model after <i>n</i> visits is <i>q<sub>k</sub></i> = (<i>n<sub>k</sub></i> + 1)/(<i>n</i> + <i>K</i>). For large <i>n</i>, how do these three rewards behave: the surprise, the model error D<sub>KL</sub>(<i>p</i> || <i>q</i>), and the information gain of one more visit? (Use D<sub>KL</sub>(<i>p</i> || <i>q</i>) ≈ ½ ∑ (<i>p<sub>k</sub></i> − <i>q<sub>k</sub></i>)<sup>2</sup>/<i>q<sub>k</sub></i> for nearby distributions.) What do the answers mean for an agent with a fixed outside reward of 0.01 per step elsewhere?</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>Model error.</b> For large <i>n</i>, <i>q<sub>k</sub></i> is close to the observed share <i>n<sub>k</sub></i>/<i>n</i>. That share has mean <i>p</i> = 1/<i>K</i> and variance <i>p</i>(1 − <i>p</i>)/<i>n</i>. Insert this into the approximation, with <i>q<sub>k</sub></i> ≈ <i>p</i> in the denominator:</p>
+      <p class="eq">E[D<sub>KL</sub>(<i>p</i> || <i>q</i>)] ≈ ½ · <i>K</i> · <i>p</i>(1 − <i>p</i>)/(<i>np</i>) = (<i>K</i> − 1)/(2<i>n</i>)</p>
+      <p><b>Surprise</b> is this plus the entropy: log <i>K</i> + (<i>K</i> − 1)/(2<i>n</i>). It tends to log <i>K</i> and never to 0.</p>
+      <p><b>Information gain.</b> One more visit with picture <i>k</i> moves the model by (𝕀(<i>j</i> = <i>k</i>) − <i>q<sub>j</sub></i>)/(<i>n</i> + <i>K</i> + 1) in each entry <i>j</i>. The KL between the new and the old model is therefore about</p>
+      <p class="eq">1/(2<i>n</i><sup>2</sup>) · ∑<sub><i>j</i></sub> (𝕀(<i>j</i> = <i>k</i>) − <i>q<sub>j</sub></i>)<sup>2</sup>/<i>q<sub>j</sub></i> = (1/<i>q<sub>k</sub></i> − 1)/(2<i>n</i><sup>2</sup>)</p>
+      <p>Average over the picture <i>k</i>, which has chance about <i>q<sub>k</sub></i>: ∑<sub><i>k</i></sub> <i>q<sub>k</sub></i>(1/<i>q<sub>k</sub></i> − 1) = <i>K</i> − 1. So the gain is about (<i>K</i> − 1)/(2<i>n</i><sup>2</sup>). For <i>K</i> = 8 and <i>n</i> = 1,000 the exact expectations are 0.991 and 0.988 of these two formulas.</p>
+      <p><b>Against an outside reward of 0.01.</b> With <i>K</i> = 8 the surprise stays above 2.07, so this agent never leaves the screen for the outside reward. The model error falls below 0.01 after about 350 visits, and the information gain already after about 19 by the formula (exactly: 0.0108 after 10 visits and 0.0048 after 20, so a little earlier). The count bonus 1/√<i>N</i> needs 10,000 visits.</p>
+      <p><b>What it means.</b> The size of a bonus and the speed at which it fades decide how long an agent is distracted, and they differ by orders of magnitude between rules that all sound like “reward novelty”. A weight in front of the bonus changes the size and not the speed. Information gain fades fast even where the model is still visibly wrong, since single visits teach little by then. That suits an agent that has other work to do, and it may be too little for one that needs a precise model.</p>
+    </div></details>
+  </article>
+</section>
+
+<footer class="end">
+  <p>Companion to Sections 7.1 to 7.4 of Kevin P. Murphy, <i>Reinforcement Learning: An Overview</i>, arXiv 2412.05265v5 (December 2025), pp. 173–183. The text paraphrases the survey. The contextual bandit of Figure 7.1 is the survey’s. The deep sea follows a well-known test problem of Osband and co-authors (from memory, not checked). The other examples are ours, except where a paper is named. Every number comes from <code>checks/ch07a_checks.py</code> (log: <code>data/ch07a-checks-2026-12-22.txt</code>), <code>code/ch07a_examples.py</code> (log: <code>data/ch07a-examples-2026-12-22.txt</code>) or the longer runs of <code>checks/ch07a_train.py</code>. See also Sutton and Barto, Chapter 2 on bandits and PML 2, Chapter 34 for an earlier treatment by the same author.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch07a-data.js"></script>
+<script src="assets/ch07a.js"></script>
+<script src="assets/ch07a-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

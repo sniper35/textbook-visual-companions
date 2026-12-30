@@ -1,0 +1,14 @@
+# ch02b implementation examples, torch 2.15.0
+merge of 3 nodes vs one softmax (largest score 58): max |diff| 8.9e-16
+linear attention, 40 recurrent steps vs parallel form: max |diff| 5.6e-16; state 272 numbers per head
+sink+window cache (2 + 6) over 30 steps vs masked full attention: max |diff| 4.4e-16; holds positions [0, 1, 24, 25, 26, 27, 28, 29]
+k-NN LM, lambda 0.25: cat 0.038  dog 0.091  mat 0.415  sat 0.231  the 0.150  on 0.075
+GQA n_heads=8 n_kv=8: vs per-head loop max |diff| 1.1e-15; cache 8/8 of MHA's
+GQA n_heads=8 n_kv=2: vs per-head loop max |diff| 8.9e-16; cache 2/8 of MHA's
+GQA n_heads=8 n_kv=1: vs per-head loop max |diff| 1.1e-15; cache 1/8 of MHA's
+KV cache, 32 layers x 8 KV heads x 128 x 131,072 tokens in bf16: 16.0 GiB (32 KV heads: 64 GiB)
+T5 buckets (n_b=32, dist_max=128): first offset of buckets 16..20: [16, 19, 21, 24, 27]; bucket 32 from 128
+ALiBi slopes, 8 heads: [0.5, 0.25, 0.125, 0.0625, 0.0312, 0.0156, 0.0078, 0.0039]
+RoPE q.k at offset 5 for i = 5, 50, 500, 5000, angles in torch.float64: [2.633074, 2.633074, 2.633074, 2.633074]  spread 2.5e-13
+RoPE q.k at offset 5 for i = 5, 50, 500, 5000, angles in torch.float32: [2.633074, 2.633074, 2.633059, 2.633313]  spread 2.5e-04
+base scaling for m/m_l = 4, d = 128: lambda = 4.0890

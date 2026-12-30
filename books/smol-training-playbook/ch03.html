@@ -1,0 +1,520 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>Ch 3 · Sparse MoE, Hybrid Models and Tokenizers · Smol Playbook</title>
+  <meta name="claude:viewport-fit-sides" content="cover">
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+  <link rel="stylesheet" href="../../engine/companion.css">
+  <style>
+    .tablewrap.mid { max-width: 60rem; margin-inline: auto; }
+    .widget label { flex: 1 1 165px; min-width: 0; }
+    .widget label > span { white-space: nowrap; }
+    .widget input[type="range"] { width: auto; min-width: 0; flex: 1; }
+    .widget .seg button[aria-pressed="true"],
+    .widget .seg button.on { background: var(--blue); border-color: var(--blue); color: #04222b; font-weight: 600; }
+    p.eq { font-family: var(--serif); font-size: 1.06rem; text-align: center; margin-block: 0.6em; white-space: nowrap; overflow-x: auto; color: #f4f1e8; }
+    p.listing-cap { font-family: var(--sans); font-size: 12.5px; color: var(--muted); margin-block: 22px 6px; max-width: 52rem; margin-inline: auto; }
+    .c-base { color: var(--blue); }
+    .c-cand { color: var(--teal); }
+    .c-lr { color: var(--gold); }
+    .c-loss { color: #FF862F; }
+    .c-spike { color: var(--red); }
+    .c-ok { color: var(--green); }
+    .c-data { color: var(--purple); }
+    .c-hi { color: var(--yellow); }
+    .c-mem { color: var(--maroon); }
+    table.data.prose td { white-space: normal; vertical-align: top; }
+    table.data.prose th { white-space: normal; }
+    td.num-slip { color: var(--red); font-weight: 600; }
+  </style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>Smol Playbook</b> · Ch 3</a>
+  <nav aria-label="Sections">
+    <a href="#s1"><span>1</span>MoE &amp; EL</a>
+    <a href="#s2"><span>2</span>Sparsity &amp; Balance</a>
+    <a href="#s3"><span>3</span>Hybrids</a>
+    <a href="#s4"><span>4</span>Deployment</a>
+    <a href="#s5"><span>5</span>Tokenizers</a>
+    <a href="#s6"><span>6</span>SmolLM3</a>
+    <a href="#since">Since</a>
+    <a href="#selfchecks">Checks</a>
+  </nav>
+</div></div>
+
+<main id="top">
+  <header class="hero">
+    <p class="eyebrow">Allal et al. · <a href="index.html">The Smol Training Playbook</a> (Hugging Face, Oct. 2025) · Ch 3 · pp. 54–79 (PDF pp. 54–79)</p>
+    <h1>Sparse MoE, Hybrid Models and Tokenizers</h1>
+    <p class="lede">After tuning dense attention, position, and stability inside one transformer block, the remaining leverage lives at the macro level: activating only a slice of parameters per token with Mixture-of-Experts, trading quadratic attention for linear recurrent state in hybrid layers, and compressing raw text efficiently across languages and digits before a single weight multiplies.</p>
+    <p class="thesis">EL = <i>C</i><sub>Dense</sub> / <i>C</i><sub>MoE</sub> &nbsp;·&nbsp; (<i>QK</i><sup>⊤</sup>)<i>V</i> = <i>Q</i>(<i>K</i><sup>⊤</sup><i>V</i>) &nbsp;·&nbsp; <i>F</i> = <i>T</i> / <i>W</i><small>Decouple compute from capacity, reorder attention from <i>n</i><sup>2</sup> to <i>n</i>, and measure tokenizers by tokens per word.</small></p>
+    <p>Chapter colour key: <span class="c-base">dense baselines and softmax attention are blue</span>, <span class="c-cand">MoE, linear attention, and bias balancing are teal</span>, <span class="c-lr">compute budgets and router loss are gold</span>, <span class="c-loss">loss drift and latency are orange</span>, <span class="c-spike">collapse, quadratic growth, and source slips are red</span>, <span class="c-ok">balanced load and verified wins are green</span>, <span class="c-data">tokenizers and BPE merges are purple</span>, <span class="c-hi">iso-loss brackets and active markers are yellow</span>, and <span class="c-mem">memory, KV-cache, and embedding share are maroon</span>.</p>
+    <ol class="roadmap">
+      <li><a href="#s1"><span class="n">1</span><span>Going sparse: MoE and Efficiency Leverage<small>pp. 54–58 · active vs total parameters and iso-loss compute ratios</small></span></a></li>
+      <li><a href="#s2"><span class="n">2</span><span>Sparsity, granularity, shared experts, and load balancing<small>pp. 58–63 · 15-model survey, Switch loss normalization, and DeepSeek-V3 bias updates</small></span></a></li>
+      <li><a href="#s3"><span class="n">3</span><span>Excursion: hybrid models and linear attention<small>pp. 63–68 · associativity, gated recurrences, and 410M to 7B benchmark curves</small></span></a></li>
+      <li><a href="#s4"><span class="n">4</span><span>Choosing dense vs MoE vs hybrid for deployment<small>pp. 68–70 · VRAM footprint, distributed risk, and the p. 70 decision tree</small></span></a></li>
+      <li><a href="#s5"><span class="n">5</span><span>The tokenizer: BPE, vocabulary size, and fertility<small>pp. 71–78 · FineWeb2 7-language table, cached tokenizers, and digit splitting</small></span></a></li>
+      <li><a href="#s6"><span class="n">6</span><span>SmolLM3 ablation order and rules of engagement<small>pp. 78–79 · incremental stacking at 3B/100B and deployment-driven rules</small></span></a></li>
+      <li><a href="#selfchecks"><span class="n">Ex</span><span>Companion self-checks<small>3 worked problems on EL, linear attention crossover, and vocab break-even</small></span></a></li>
+    </ol>
+  </header>
+
+  <section id="s1">
+    <h2><span class="sec">1 · pp. 54–58 (PDF pp. 54–58)</span>Going Sparse: MoE and Efficiency Leverage</h2>
+    <p>Page 54 closes the dense-block discussion with three quick choices: SmolLM3 skips QK-norm (citing B. Yang et al., 2025, who found it flattens needle-retrieval attention mass at long context), adopts SwiGLU like most 2025 releases, and weighs deep-and-thin layouts against wider ones that parallelize faster at inference. From there the chapter moves beyond dense transformers to <strong>Mixture-of-Experts (MoE)</strong>.</p>
+    <p>In a standard dense block, every token multiplies through the entire SwiGLU feed-forward network. An MoE layer replaces that single MLP with <i>N</i><sub>r</sub> smaller routed experts plus a lightweight linear router (and optionally <i>n</i><sub>s</sub> always-on shared experts). Each token activates only <i>k</i> routed experts, so <strong>total parameters</strong> set stored memory capacity while <strong>active parameters</strong> govern FLOPs per token.</p>
+    <figure id="s-moe-arch" class="wide"><figcaption><b>Scene 1</b>Dense SwiGLU MLP compared against a sparse MoE layer with 8 routed experts, top-2 dispatch, and 1 shared expert (pp. 55–56).</figcaption></figure>
+    <div class="note box">
+      <span class="tag">Execution environment and PDF gaps</span>
+      <p>All SmolLM3 ablations in this chapter ran on NVIDIA H100 GPUs. No multi-GPU cluster or remote Linux <code>box</code> runs were executed for this companion; every router simulation, PyTorch associativity test, CPU timing sweep, and cached tokenizer benchmark runs locally on Apple M3 Max arm64 CPU in <code>.venv/bin/python</code> (Python 3.13.9, NumPy 2.5.5, SciPy 1.18.1, PyTorch 2.15.0 CPU, <code>tokenizers</code> 0.23.3). Also note that in the source Chromium PDF export, embedded web diagrams on pp. 55, 58, 60, 61, and 62 render as blank white gaps; Scene 1 draws the MoE layer directly from the prose, and Scene 2 marks its scaling curves explicitly as illustrative.</p>
+    </div>
+    <h3>Efficiency Leverage (p. 56)</h3>
+    <p>Following Ant Group’s MoE scaling analysis (Tian et al., 2025), the playbook evaluates MoE architectures using <strong>Efficiency Leverage (EL)</strong>: the ratio of dense compute to MoE compute needed to reach the exact same validation loss <i>L</i>*.</p>
+    <p class="eq">EL(<i>M</i><sub>MoE</sub> | <i>M</i><sub>Dense</sub>) = <i>C</i><sub>Dense</sub>(<i>L</i>*) / <i>C</i><sub>MoE</sub>(<i>L</i>*)</p>
+    <p class="eq"><i>L</i>(<i>C</i>) = <i>L</i><sub>0</sub> + <i>A</i> · <i>C</i><sup>−α</sup></p>
+    <p class="eq">EL = (<i>A</i><sub>Dense</sub> / <i>A</i><sub>MoE</sub>)<sup>1/α</sup> &nbsp; (equal α)</p>
+    <p>Reading the chart vertically can trick you: at the compute where the sparse curve reaches <i>L</i>* = 1.60, the dense curve sits only 0.22 higher. Reading it horizontally on logarithmic FLOP axes reveals how steep compute scaling actually is: under the illustrative power-law curves in Scene 2 (shared exponent α = 0.115, asymptote <i>L</i><sub>0</sub> = 0.85, <i>A</i><sub>Dense</sub> = 2.65, <i>A</i><sub>MoE</sub> = 2.04), reaching <i>L</i>* = 1.60 takes 5.85×10<sup>24</sup> FLOPs dense versus 6.01×10<sup>23</sup> FLOPs sparse, giving EL = 9.73× regardless of target loss <i>L</i>*. Note the hypothesis: if MoE carries a steeper exponent α<sub>MoE</sub> &gt; α<sub>Dense</sub>, EL grows with compute instead of staying constant. That is what the book’s own drawing shows. Read off the p. 56 image, its curves give <i>C</i><sub>MoE</sub> ≈ 1.0×10<sup>22</sup> and <i>C</i><sub>Dense</sub> ≈ 5.0×10<sup>22</sup> at <i>L</i>* = 1.6, so EL ≈ 5×, rising from about 3× near <i>L</i>* = 2.4 to about 10× near <i>L</i>* = 1.17.</p>
+    <figure id="s-el-scaling" class="wide"><figcaption><b>Scene 2</b>Horizontal iso-loss Efficiency Leverage slice on illustrative Chinchilla-shaped scaling curves with one shared exponent (invented constants, not traced from the Ling 1.5 diagram on p. 56).</figcaption></figure>
+    <p>Pages 57–58 define the two inverse knobs controlling active compute fraction (counting shared experts in both numerator and denominator, matching the p. 59 table):</p>
+    <p class="eq">activation ratio = <i>k</i><sub>act</sub> / <i>N</i><sub>tot</sub></p>
+    <p class="eq">sparsity <i>S</i> = <i>N</i><sub>tot</sub> / <i>k</i><sub>act</sub> = 1 / activation ratio</p>
+    <p>Empirically, both Kimi K2 and Ant Group report the same trend: holding active expert count and width fixed while growing total experts lowers validation loss, with diminishing returns at extreme sparsity and larger compute budgets rewarding higher sparsity.</p>
+  </section>
+
+  <section id="s2">
+    <h2><span class="sec">2 · pp. 58–63 (PDF pp. 58–63)</span>Sparsity, Granularity, Shared Experts, and Load Balancing</h2>
+    <p>Sparsity answers how many experts run; <strong>granularity</strong> (p. 59) answers how thin each expert is relative to model width <i>d</i><sub>model</sub>. Following Ant Group’s normalization α = 2 (Krajewski et al., 2024 uses α = 4 to match a single dense 4<i>d</i><sub>model</sub> FFN):</p>
+    <p class="eq"><i>G</i> = (α · <i>d</i><sub>model</sub>) / <i>d</i><sub>expert</sub>, &nbsp; α ∈ {2, 4}</p>
+    <p>Tables 1 and 2 reproduce all 15 sparsity rows from p. 59 and all 14 granularity rows from p. 60, checked directly by <code>checks/ch03_checks.py</code>.</p>
+    <div class="tablewrap mid">
+      <table class="data">
+        <thead>
+          <tr><th>Model (p. 59)</th><th>Total experts</th><th>Active / token</th><th>Printed <i>S</i></th><th>Exact <i>S</i></th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Mixtral-8×7B</td><td>8</td><td>2</td><td>4.0</td><td>4.00</td></tr>
+          <tr><td>Grok-1</td><td>8</td><td>2</td><td>4.0</td><td>4.00</td></tr>
+          <tr><td>Grok-2</td><td>8</td><td>2</td><td>4.0</td><td>4.00</td></tr>
+          <tr><td>OLMoE-1B-7B-0924</td><td>64</td><td>8</td><td>8.0</td><td>8.00</td></tr>
+          <tr><td>gpt-oss 20b</td><td>32</td><td>4</td><td>8</td><td>8.00</td></tr>
+          <tr><td>Step-3</td><td>48 + 1 shared = 49</td><td>3 + 1 shared = 4</td><td>12.25</td><td>12.25</td></tr>
+          <tr><td>GLM-4.5-Air</td><td>128 + 1 shared = 129</td><td>8 + 1 shared = 9</td><td>14.3</td><td>14.33</td></tr>
+          <tr><td>Qwen3-30B-A3B</td><td>128</td><td>8</td><td>16.0</td><td>16.00</td></tr>
+          <tr><td>Qwen3-235B-A22B</td><td>128</td><td>8</td><td>16.0</td><td>16.00</td></tr>
+          <tr><td>GLM-4.5</td><td>160 + 1 shared = 161</td><td>8 + 1 shared = 9</td><td class="num-slip">17.8</td><td>17.89</td></tr>
+          <tr><td>DeepSeek-V2</td><td>160 + 2 shared = 162</td><td>6 + 2 shared = 8</td><td>20.25</td><td>20.25</td></tr>
+          <tr><td>DeepSeek-V3</td><td>256 + 1 shared = 257</td><td>8 + 1 shared = 9</td><td>28.6</td><td>28.56</td></tr>
+          <tr><td>gpt-oss 120b</td><td>128</td><td>4</td><td>32</td><td>32.00</td></tr>
+          <tr><td>Kimi K2</td><td>384 + 1 shared = 385</td><td>8 + 1 shared = 9</td><td>42.8</td><td>42.78</td></tr>
+          <tr><td>Qwen3-Next-80B-A3B</td><td>512 + 1 shared = 513</td><td>10 + 1 shared = 11</td><td>46.6</td><td>46.64</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="src">Source: Allal et al. (2025), p. 59 table. Exact <i>S</i> computed by <code>checks/ch03_checks.py</code>.</p>
+    <div class="tablewrap mid">
+      <table class="data">
+        <thead>
+          <tr><th>Model (p. 60)</th><th><i>d</i><sub>model</sub></th><th><i>d</i><sub>expert</sub></th><th>Printed <i>G</i></th><th>Exact <i>G</i> (α=2)</th><th>Year</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Mixtral-8×7B</td><td>4,096</td><td>14,336</td><td>0.571</td><td>0.571</td><td>2023</td></tr>
+          <tr><td>gpt-oss-120b</td><td>2,880</td><td>2,880</td><td class="num-slip">0.5</td><td>2.000</td><td>2025</td></tr>
+          <tr><td>gpt-oss-20b</td><td>2,880</td><td>2,880</td><td class="num-slip">0.5</td><td>2.000</td><td>2025</td></tr>
+          <tr><td>Grok 2</td><td>8,192</td><td>16,384</td><td>1.0</td><td>1.000</td><td>2024</td></tr>
+          <tr><td>StepFun Step-3</td><td>7,168</td><td>5,120</td><td>2.8</td><td>2.800</td><td>2025</td></tr>
+          <tr><td>OLMoE-1B-7B</td><td>2,048</td><td>1,024</td><td>4.0</td><td>4.000</td><td>2025</td></tr>
+          <tr><td>Qwen3-30B-A3B</td><td>2,048</td><td>768</td><td>5.3</td><td>5.333</td><td>2025</td></tr>
+          <tr><td>Qwen3-235B-A22B</td><td>4,096</td><td>1,536</td><td>5.3</td><td>5.333</td><td>2025</td></tr>
+          <tr><td>GLM-4.5-Air</td><td>4,096</td><td>1,408</td><td>5.8</td><td>5.818</td><td>2025</td></tr>
+          <tr><td>DeepSeek V2</td><td>5,120</td><td>1,536</td><td class="num-slip">6.6</td><td>6.667</td><td>2024</td></tr>
+          <tr><td>GLM-4.5</td><td>5,120</td><td>1,536</td><td class="num-slip">6.6</td><td>6.667</td><td>2025</td></tr>
+          <tr><td>Kimi K2</td><td>7,168</td><td>2,048</td><td>7.0</td><td>7.000</td><td>2025</td></tr>
+          <tr><td>DeepSeek V3</td><td>7,168</td><td>2,048</td><td>7.0</td><td>7.000</td><td>2024</td></tr>
+          <tr><td>Qwen3-Next-80B-A3B</td><td>2,048</td><td>512</td><td>8.0</td><td>8.000</td><td>2025</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="src">Source: Allal et al. (2025), p. 60 table. Verified against exact ratios in <code>checks/ch03_checks.py</code>.</p>
+    <div class="note book">
+      <span class="tag">Source check · pp. 59–60</span>
+      <p>The granularity table on p. 60 labels its column <i>G</i> = 2<i>d</i><sub>model</sub> / <i>d</i><sub>expert</sub>, yet prints <code>0.5</code> for both <strong>gpt-oss-120b</strong> and <strong>gpt-oss-20b</strong> (both with <i>d</i><sub>model</sub> = <i>d</i><sub>expert</sub> = 2,880). Plugging 2,880 into the formula gives <i>G</i> = 2 × 2880 / 2880 = <strong>2.0</strong>, a factor-of-4 discrepancy (0.5 equals <i>d</i><sub>expert</sub> / (2<i>d</i><sub>model</sub>)). We also confirmed <code>hidden_size = 2880</code>, <code>intermediate_size = 2880</code>, <code>num_local_experts = 32</code>, and <code>num_experts_per_tok = 4</code> directly in the locally cached <code>openai/gpt-oss-20b/config.json</code>. Separately, three values are truncated down rather than rounded: GLM-4.5 sparsity (161/9 = 17.889, printed 17.8), and DeepSeek V2 and GLM-4.5 granularity (2 × 5120 / 1536 = 6.667, printed 6.6).</p>
+    </div>
+    <figure id="s-sparsity-gran" class="wide"><figcaption><b>Scene 3</b>Release trajectory across all 14 MoE models from 2023 to 2025, plotting sparsity <i>S</i> against granularity <i>G</i> (pp. 59–60).</figcaption></figure>
+    <h3>Shared experts and load balancing (pp. 61–62)</h3>
+    <p>Shared experts run on every token so routed experts can stop duplicating common syntax and focus on specialized niches. Across DeepSeek-V3, Kimi K2, and Qwen3-Next, one shared expert is the simple rule of thumb (p. 61). Far more critical is <strong>load balancing</strong>: if a router collapses and pushes all tokens to one expert on a 4-GPU cluster, three GPUs sit idle while capacity collapses.</p>
+    <p>The classical fix adds an auxiliary balance loss over traffic fraction <i>f</i><sub>i</sub> (non-differentiable share of top-<i>k</i> slots routed to expert <i>i</i>) and mean routing probability <i>P</i><sub>i</sub> (smooth and differentiable):</p>
+    <p class="eq"><i>L</i><sub>Bal</sub> = α · <i>N</i><sub>r</sub> · Σ<sub><i>i</i>=1</sub><sup><i>N</i><sub>r</sub></sup> <i>f</i><sub>i</sub> <i>P</i><sub>i</sub></p>
+    <p class="eq">uniform <i>f</i><sub>i</sub> = <i>P</i><sub>i</sub> = 1/<i>N</i><sub>r</sub> &nbsp;⇒&nbsp; <i>L</i><sub>Bal</sub> = α</p>
+    <div class="note book">
+      <span class="tag">Source check · p. 61</span>
+      <p>The printed formula on p. 61 omits the leading expert-count factor <i>N</i><sub>r</sub>, writing <i>L</i><sub>Bal</sub> = α Σ<sub><i>i</i>=1</sub><sup><i>N</i><sub>r</sub></sup> <i>f</i><sub>i</sub> <i>P</i><sub>i</sub>. In the Switch Transformer formulation (Fedus et al., 2021), multiplying by <i>N</i><sub>r</sub> keeps the uniform-routing value fixed at α regardless of how many experts you add. Without <i>N</i><sub>r</sub>, uniform loss shrinks as α / <i>N</i><sub>r</sub>: at α = 0.01 it falls from 0.00125 (<i>N</i><sub>r</sub> = 8) to 0.000020 (<i>N</i><sub>r</sub> = 512), silently weakening gradient pressure as models become sparser.</p>
+    </div>
+    <p>DeepSeek-V3 (p. 62) relies mainly on a rule without a loss gradient (its report keeps only a small backup balance loss within each sequence, weight 0.0001), maintaining a per-expert selection bias <i>b</i><sub>i</sub> updated by −γ when overloaded and +γ when underutilized. Crucially, <i>b</i><sub>i</sub> shifts only the scores used for top-<i>k</i> selection, leaving the gate weights untouched. (Page 62 says the bias is added to scores “that go into the routing softmax”, which hides this point; the V3 report says the gating value still comes from the original affinity.) In our 240-step 8-expert NumPy simulation (4 balanced domains, skewed initial router logits, no language-modeling loss), unregularized routing collapses to 3.68× peak/mean load (5/8 active); heavy auxiliary loss (α = 0.80) restores 1.13× balance but flattens unbiased gate-weight entropy from 1.202 to 1.464 nats; logit-space bias updates (γ = 0.04) match 1.13× balance and 97.9% domain specialization and leave entropy at 1.202 nats. That last equality holds by construction, because the simulation never trains the gate logits in bias mode. Equally important, Qwen’s analysis (Qiu et al., 2025, p. 62) warns against local micro-batch statistics: across 8 Dirichlet-skewed micro-batches of 32 tokens, local traffic dispersion is 3.00× noisier (std 0.1367 vs 0.0456) than the global 256-token batch.</p>
+    <figure id="s-load-balance" class="wide"><figcaption><b>Scene 4</b>Real 240-step 8-expert top-2 router simulation comparing collapse, auxiliary loss, loss-free bias updates, and batch scope (pp. 61–62).</figcaption></figure>
+    <figure id="w-moe-el" class="widget wide"><figcaption><b>Explore</b>MoE Efficiency Leverage, active vs total parameters, granularity, and 8-expert load-balancing simulator.</figcaption></figure>
+    <h3>Implementation example</h3>
+    <p class="listing-cap"><b>Listing 3.1</b>SwiGLU MoE layer accounting and top-<i>k</i> router with optional auxiliary loss or selection-only bias update (<code>code/ch03_examples.py#moe_router</code>).</p>
+    <pre class="listing" data-lang="py" data-src="code/ch03_examples.py#moe_router">def moe_swiglu_params(
+    d_model: int,
+    d_expert: int,
+    n_routed: int,
+    top_k: int,
+    n_shared: int = 0,
+) -&gt; dict[str, int | float]:
+    """Count parameters in one SwiGLU MoE FFN layer (gate, up, down; no bias)."""
+    per_expert = 3 * d_model * d_expert
+    router = d_model * n_routed
+    total = router + (n_routed + n_shared) * per_expert
+    active = router + (top_k + n_shared) * per_expert
+    n_tot_experts = n_routed + n_shared
+    n_act_experts = top_k + n_shared
+    return {
+        "per_expert": per_expert,
+        "router": router,
+        "total": total,
+        "active": active,
+        "sparsity": n_tot_experts / n_act_experts,
+        "granularity_a2": 2.0 * d_model / d_expert,
+    }
+
+
+def route_and_balance(
+    logits: torch.Tensor,
+    top_k: int,
+    bias: torch.Tensor | None = None,
+    alpha: float = 0.01,
+    gamma: float = 0.0,
+) -&gt; dict[str, torch.Tensor]:
+    """Top-k routing with optional auxiliary loss or DeepSeek-V3 bias update.
+
+    logits: shape [T, N_r] raw router affinities for T tokens and N_r routed experts.
+    bias:   shape [N_r] selection-only bias (added for top-k pick, excluded from weights).
+    """
+    n_tokens, n_routed = logits.shape
+    probs = F.softmax(logits, dim=-1)  # [T, N_r], smooth probabilities
+
+    # Selection adds bias to affinity logits; gate weights stay strictly unbiased.
+    scores = logits if bias is None else logits + bias.unsqueeze(0)
+    _, top_idx = torch.topk(scores, k=top_k, dim=-1)  # [T, top_k]
+
+    # Gather unbiased probabilities for the chosen experts and renormalize.
+    gate_w = torch.gather(probs, dim=-1, index=top_idx)
+    gate_w = gate_w / gate_w.sum(dim=-1, keepdim=True).clamp_min(1e-12)
+
+    # Traffic fraction f_i (share of top-k slots assigned to expert i; sums to 1).
+    one_hot = F.one_hot(top_idx, num_classes=n_routed).to(logits.dtype)  # [T, k, N_r]
+    counts = one_hot.sum(dim=(0, 1))  # [N_r], sums to T * top_k
+    f_i = counts / (n_tokens * top_k)
+    p_i = probs.mean(dim=0)  # [N_r], sums to 1
+
+    # Switch Transformer scaling includes N_r so uniform routing yields L_bal = alpha.
+    l_bal = alpha * n_routed * torch.sum(f_i * p_i)
+    l_bal_no_nr = alpha * torch.sum(f_i * p_i)
+
+    new_bias = bias
+    if bias is not None and gamma &gt; 0.0:
+        target = torch.full_like(f_i, 1.0 / n_routed)
+        load_err = target - f_i  # positive if underutilized, negative if overloaded
+        new_bias = bias + gamma * torch.sign(load_err)
+
+    return {
+        "top_idx": top_idx,
+        "gate_w": gate_w,
+        "f_i": f_i,
+        "p_i": p_i,
+        "l_bal": l_bal,
+        "l_bal_no_nr": l_bal_no_nr,
+        "new_bias": new_bias,
+    }</pre>
+    <p>In production MoE training, the Python indexing above is the easy part. Real complexity hides in token-to-expert dispatch: all-to-all collective communication across devices, capacity-factor token dropping vs dropless block-sparse kernels, keeping FP32 precision on router logits to avoid silent NaN saturation, and reducing traffic counts <i>f</i><sub>i</sub> globally across data-parallel ranks without stalling the critical path.</p>
+  </section>
+
+  <section id="s3">
+    <h2><span class="sec">3 · pp. 63–68 (PDF pp. 63–68)</span>Excursion: Hybrid Models and Linear Attention</h2>
+    <p>Standard softmax attention costs <i>O</i>(<i>n</i><sup>2</sup><i>d</i>) work over sequence length <i>n</i> and head width <i>d</i>, and stores a growing KV-cache at inference. Pure state-space models (SSMs) such as Mamba compress context into constant-size state, yet Waleffe et al. (2024, p. 63) found that Mamba models trail transformers on MMLU and suspect weak in-context learning as the cause. <strong>Hybrid models</strong> interleave linear-attention or SSM blocks with a minority of full softmax layers.</p>
+    <p>Dropping the softmax exposes matrix associativity. For row-stacked matrices <i>Q</i>, <i>K</i>, <i>V</i> ∈ ℝ<sup><i>n</i>×<i>d</i></sup> in unmasked attention:</p>
+    <p class="eq">(<i>Q K</i><sup>⊤</sup>) <i>V</i> = <i>Q</i> (<i>K</i><sup>⊤</sup> <i>V</i>)</p>
+    <p class="eq"><i>S</i><sub>t</sub> = <i>S</i><sub>t−1</sub> + <i>v</i><sub>t</sub> <i>k</i><sub>t</sub><sup>⊤</sup>, &nbsp; <i>o</i><sub>t</sub> = <i>S</i><sub>t</sub> <i>q</i><sub>t</sub></p>
+    <p>On the left, <i>QK</i><sup>⊤</sup> builds an <i>n</i> × <i>n</i> matrix (4<i>n</i><sup>2</sup><i>d</i> FLOPs total including the second matmul). On the right, <i>K</i><sup>⊤</sup><i>V</i> builds a fixed <i>d</i> × <i>d</i> matrix (4<i>nd</i><sup>2</sup> FLOPs). Setting 4<i>n</i><sup>2</sup><i>d</i> = 4<i>nd</i><sup>2</sup> puts the exact FLOP crossover at <strong><i>n</i> = <i>d</i></strong>. Crucially, the single global product <i>K</i><sup>⊤</sup><i>V</i> only equals <em>unmasked</em> bidirectional attention; causal autoregressive models must accumulate running prefix states <i>S</i><sub>t</sub> (or use chunkwise parallel scans during training).</p>
+    <div class="note book">
+      <span class="tag">Source check · pp. 63, 64, and 68</span>
+      <p>Three formula errors appear in the hybrid excursion. First, on p. 63 the displayed state defines <i>S</i><sub>t</sub> = Σ<sub><i>j</i>=1</sub><sup><i>t</i></sup> <i>k</i><sub>j</sub> <i>v</i><sub>j</sub><sup>⊤</sup> and then writes <i>o</i><sub>t</sub> = <i>S</i><sub>t</sub> <i>q</i><sub>t</sub>, contradicting the line directly above it, (Σ <i>v</i><sub>j</sub> <i>k</i><sub>j</sub><sup>⊤</sup>)<i>q</i><sub>t</sub>. With <i>S</i><sub>t</sub> = Σ <i>k</i><sub>j</sub> <i>v</i><sub>j</sub><sup>⊤</sup>, the exact contraction is <i>S</i><sub>t</sub><sup>⊤</sup><i>q</i><sub>t</sub>; in PyTorch (<code>checks/ch03_checks.py</code>) |<i>S</i><sup>⊤</sup><i>q</i> − <i>o</i><sub>t</sub>| = 2.97×10<sup>−15</sup> whereas |<i>Sq</i> − <i>o</i><sub>t</sub>| = 19.03. Second, p. 64 writes LightningAttention as <i>O</i> = SRMSNorm(<i>Q</i>(<i>KV</i><sup>⊤</sup>)): for <i>n</i> × <i>d</i> inputs, <i>KV</i><sup>⊤</sup> is <i>n</i> × <i>n</i> and raises a <code>RuntimeError</code> whenever <i>n</i> ≠ <i>d</i>; it must read <i>Q</i>(<i>K</i><sup>⊤</sup><i>V</i>) (matching NormAttention right above it). Third, p. 68 leaves raw <code>\mathbf{G}_t</code> unrendered in the table caption and drops the subscripts in Mamba’s <code>αt</code> and <code>xt</code>. (The <code>i</code> inside GateLoop’s exponential is not a slip: it is the imaginary unit, because GateLoop’s state transition is complex.)</p>
+    </div>
+    <figure id="s-lin-attn" class="wide"><figcaption><b>Scene 5</b>Matrix-shape associativity, causal gated state update, Apple M3 Max CPU timing sweep, and NormAttention norm stabilization (pp. 63–64).</figcaption></figure>
+    <p>Without softmax’s denominator, raw linear attention outputs grow unchecked with sequence length (in our 512-token float32 test, ||<i>o</i><sub>t</sub>||<sub>2</sub> rises from 3.28 at <i>t</i> = 16 to a peak of 31.75 at <i>t</i> = 510, ending at 14.83 at <i>t</i> = 512). Applying RMSNorm (NormAttention, Qin et al., 2022) or applying SiLU separately to <i>Q</i>, <i>K</i>, and <i>V</i> before SRMSNorm(<i>Q</i>(<i>K</i><sup>⊤</sup><i>V</i>)) (LightningAttention, MiniMax-01, 2025; p. 64 does not define the <i>S</i> prefix) clamps output norm right at √<i>d</i> = 8.00. Scene 6 shows all 36 exact printed <strong>Hybrid-lightning</strong> bar tops from pp. 65–67 (note: Softmax and pure Lightning bars carry no printed digits in the source charts, so only the printed Hybrid-lightning figures are tabulated numerically).</p>
+    <figure id="s-hybrid-bench" class="wide"><figcaption><b>Scene 6</b>Exact published Hybrid-lightning benchmark scores from 410M to 7B scale (pp. 65–67), highlighting NIAH retrieval and the MiniMax M2 caveat.</figcaption></figure>
+    <h3>Gated linear attention unification (pp. 67–68)</h3>
+    <p>Modern recurrent/linear layers add a forget gate <strong><i>G</i></strong><sub>t</sub> so stale context decays rather than saturating the fixed <i>d</i> × <i>d</i> state:</p>
+    <p class="eq"><strong><i>S</i></strong><sub>t</sub> = <strong><i>G</i></strong><sub>t</sub> ⊙ <strong><i>S</i></strong><sub>t−1</sub> + <strong><i>v</i></strong><sub>t</sub> <strong><i>k</i></strong><sub>t</sub><sup>⊤</sup></p>
+    <div class="tablewrap mid">
+      <table class="data prose">
+        <thead>
+          <tr><th>Model (p. 68)</th><th>Gate matrix <strong><i>G</i></strong><sub>t</sub> parameterization</th><th>Key note</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Mamba (Gu &amp; Dao, 2024)</td><td>exp(−(<b>1</b><sup>⊤</sup><b>α</b><sub>t</sub>) ⊙ exp(<b>A</b>)), <b>α</b><sub>t</sub> = softplus(<b>x</b><sub>t</sub><b>W</b><sub>α1</sub><b>W</b><sub>α2</sub>)</td><td>Channel-specific decay (subscript fixed from p. 68)</td></tr>
+          <tr><td>Mamba-2 (Dao &amp; Gu, 2024)</td><td>γ<sub>t</sub><b>1</b><sup>⊤</sup><b>1</b>, γ<sub>t</sub> = exp(−softplus(<b>x</b><sub>t</sub><b>W</b><sub>γ</sub>) exp(<i>a</i>))</td><td>Scalar decay; used in Nemotron-H, Falcon-H1, Granite-4.0-h</td></tr>
+          <tr><td>mLSTM (Beck et al., 2025)</td><td>γ<sub>t</sub><b>1</b><sup>⊤</sup><b>1</b>, γ<sub>t</sub> = σ(<b>x</b><sub>t</sub><b>W</b><sub>γ</sub>)</td><td>Matrix memory cell from xLSTM</td></tr>
+          <tr><td>Gated Retention (Sun et al., 2024)</td><td>γ<sub>t</sub><b>1</b><sup>⊤</sup><b>1</b>, γ<sub>t</sub> = σ(<b>x</b><sub>t</sub><b>W</b><sub>γ</sub>)<sup>1/τ</sup></td><td>Temperature-scaled scalar decay</td></tr>
+          <tr><td>DFW (Mao, 2022)</td><td><b>α</b><sub>t</sub><sup>⊤</sup><b>β</b><sub>t</sub>, <b>α</b><sub>t</sub> = σ(<b>x</b><sub>t</sub><b>W</b><sub>α</sub>), <b>β</b><sub>t</sub> = σ(<b>x</b><sub>t</sub><b>W</b><sub>β</sub>)</td><td>Rank-1 outer-product gate</td></tr>
+          <tr><td>GateLoop (Katsch, 2024)</td><td><b>α</b><sub>t</sub><sup>⊤</sup><b>1</b>, <b>α</b><sub>t</sub> = σ(<b>x</b><sub>t</sub><b>W</b><sub>α1</sub>) exp(<b>x</b><sub>t</sub><b>W</b><sub>α2</sub> <i>i</i>)</td><td>Complex gate: a sigmoid magnitude times a phase (<i>i</i> is the imaginary unit)</td></tr>
+          <tr><td>HGRN-2 (Qin et al., 2024)</td><td><b>α</b><sub>t</sub><sup>⊤</sup><b>1</b>, <b>α</b><sub>t</sub> = γ + (1 − γ)σ(<b>x</b><sub>t</sub><b>W</b><sub>α</sub>)</td><td>Lower-bounded forget gate</td></tr>
+          <tr><td>RWKV-6 (Peng et al., 2024)</td><td><b>α</b><sub>t</sub><sup>⊤</sup><b>1</b>, <b>α</b><sub>t</sub> = exp(−exp(<b>x</b><sub>t</sub><b>W</b><sub>α</sub>))</td><td>Data-dependent exponential decay</td></tr>
+          <tr><td>GLA (Yang et al., 2024)</td><td><b>α</b><sub>t</sub><sup>⊤</sup><b>1</b>, <b>α</b><sub>t</sub> = σ(<b>x</b><sub>t</sub><b>W</b><sub>α1</sub><b>W</b><sub>α2</sub>)<sup>1/τ</sup></td><td>Hardware-efficient chunkwise gated linear attention</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="src">Source: Allal et al. (2025), p. 68 (bias terms omitted). Alternative sparse-attention paths cited on p. 68 include NSA (Yuan et al., 2025), DeepSeek Sparse Attention, and InfLLM v2, plus Qwen3-Next’s Gated DeltaNet hybrid.</p>
+    <h3>Implementation example</h3>
+    <p class="listing-cap"><b>Listing 3.2</b>PyTorch associativity verification, causal gated recurrence, and NormAttention stabilization (<code>code/ch03_examples.py#linear_attention</code>).</p>
+    <pre class="listing" data-lang="py" data-src="code/ch03_examples.py#linear_attention">def linear_attention_compare(
+    q: torch.Tensor,
+    k: torch.Tensor,
+    v: torch.Tensor,
+    gate: torch.Tensor | None = None,
+) -&gt; dict[str, torch.Tensor]:
+    """Verify associativity and causal gated recurrence on [n, d] tensors.
+
+    q, k, v: shape [n, d] for one head.
+    gate:    optional shape [n] scalar per-step retention factor in (0, 1].
+    """
+    n, d = q.shape
+    # Unmasked (bidirectional) associativity: (Q K^T) V == Q (K^T V)
+    out_quad = (q @ k.T) @ v          # [n, n] @ [n, d] -&gt; O(n^2 d)
+    kv_state = k.T @ v                # [d, n] @ [n, d] -&gt; [d, d]
+    out_lin = q @ kv_state            # [n, d] @ [d, d] -&gt; O(n d^2)
+
+    # Causal explicit matrix form vs recurrent state S_t = g_t S_{t-1} + v_t k_t^T
+    if gate is None:
+        g = torch.ones(n, dtype=q.dtype, device=q.device)
+    else:
+        g = gate
+
+    # Build explicit lower-triangular decay weights D[t, j] = prod_{m=j+1}^{t} g[m].
+    log_g = torch.log(g.clamp_min(1e-12))
+    cs = torch.cumsum(log_g, dim=0)
+    decay = torch.exp(cs[:, None] - cs[None, :])
+    causal_mask = torch.tril(torch.ones(n, n, dtype=torch.bool, device=q.device))
+    scores = (q @ k.T) * decay.masked_fill(~causal_mask, 0.0)
+    out_causal_mat = scores @ v       # [n, d]
+
+    # Recurrent state loop (row-vector convention: o_t = (S_t q_t)^T = q_t^T S_t^T).
+    state = torch.zeros(d, d, dtype=q.dtype, device=q.device)
+    rows = []
+    for t in range(n):
+        state = g[t] * state + torch.outer(v[t], k[t])
+        rows.append(state @ q[t])
+    out_causal_rec = torch.stack(rows, dim=0)
+
+    # NormAttention stabilization: RMSNorm over the feature dimension d.
+    norm_fn = nn.RMSNorm(d, dtype=q.dtype, device=q.device)
+    out_norm = norm_fn(out_causal_rec)
+
+    return {
+        "out_quad": out_quad,
+        "out_lin": out_lin,
+        "out_causal_mat": out_causal_mat,
+        "out_causal_rec": out_causal_rec,
+        "out_norm": out_norm,
+    }</pre>
+    <p>That Python loop over <i>t</i> makes the recurrence obvious, yet it launches <i>n</i> sequential matmuls and cannot saturate tensor cores. Production kernels (FlashLinearAttention, Mamba-2 SSD) split sequences into chunks of size <i>C</i> (say 64 or 256), run intra-chunk parallel matmuls, and pass only the chunk-boundary <i>d</i> × <i>d</i> states sequentially. That recovers GPU throughput while staying <i>O</i>(<i>nd</i><sup>2</sup>).</p>
+  </section>
+
+  <section id="s4">
+    <h2><span class="sec">4 · pp. 68–70 (PDF pp. 68–70)</span>Choosing Dense vs MoE vs Hybrid for Deployment</h2>
+    <p>Architecture papers optimize validation loss per training FLOP, yet real projects start with deployment hardware, team expertise, and schedule (pp. 68–70). Even when an MoE executes only 3.2% of its parameters per token (Kimi K2: 32B active out of 1T total), <em>all</em> expert weights must still sit in memory. On a phone or memory-bound workstation, that total parameter tax dominates.</p>
+    <figure id="s-deploy-tree" class="wide"><figcaption><b>Scene 7</b>Total vs active parameter plane overlaid with the p. 70 architecture decision tree, showing why SmolLM3 stayed dense 3B.</figcaption></figure>
+    <div class="tablewrap mid">
+      <table class="data prose">
+        <thead>
+          <tr><th>Architecture</th><th>Memory footprint</th><th>Compute / token</th><th>Long-context state</th><th>Maturity &amp; risk</th><th>Best fit (pp. 68–70)</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Dense</td><td>Low (equals active)</td><td>Linear in total <i>N</i> (70B ≈ 23× 3B)</td><td>KV-cache grows ∝ <i>n</i></td><td>Battle-tested, easiest to debug</td><td>Edge/phones, tight schedules, new LLM teams</td></tr>
+          <tr><td>Sparse MoE</td><td>High (all experts in RAM)</td><td>Low (active <i>k</i> only)</td><td>KV-cache grows ∝ <i>n</i></td><td>Complex all-to-all comms &amp; balancing</td><td>Cloud serving with ample VRAM, max perf/FLOP</td></tr>
+          <tr><td>Hybrid (SSM / Linear)</td><td>Low to moderate</td><td>Linear in <i>n</i> for SSM layers</td><td>Constant <i>d</i>×<i>d</i> state in linear layers</td><td>Fewer proven recipes; RL caveats (MiniMax M2)</td><td>Very long contexts with experienced teams</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="src">Source: synthesized from pp. 68–70 of Allal et al. (2025). SmolLM3 combined on-device memory limits, a 3-month schedule, and dense nanotron maturity to choose a 3B dense architecture targeting 128k context.</p>
+  </section>
+
+  <section id="s5">
+    <h2><span class="sec">5 · pp. 71–78 (PDF pp. 71–78)</span>The Tokenizer: BPE, Vocabulary Size, and Multilingual Fertility</h2>
+    <p>The tokenizer translates human scripts, source code, and equations into integer IDs. Every architectural choice downstream inherits its compression ratio. Two competing forces govern vocabulary size <i>V</i> (p. 71): larger <i>V</i> produces fewer tokens per sentence (saving sequence length, attention cost, and KV-cache), while expanding the input and output embedding matrices by <i>V</i> × <i>h</i> each (untied: 2<i>Vh</i>; tied: <i>Vh</i>).</p>
+    <p><strong>Byte-Pair Encoding (BPE)</strong> (Sennrich et al., 2016) remains the dominant algorithm. Starting from base symbols (256 UTF-8 bytes in modern byte-level BPE), it repeatedly merges the most frequent adjacent pair into a new vocabulary entry. Scene 8 steps through 8 deterministic merges on the classic toy corpus <code>low (5×), lower (2×), newest (6×), widest (3×)</code>, compressing 95 symbols down to 36 (2.64× shorter).</p>
+    <figure id="s-bpe-merges" class="wide"><figcaption><b>Scene 8</b>Step-by-step greedy BPE merge loop from 95 character tokens down to 36 subword tokens (generated by <code>checks/ch03_checks.py</code>).</figcaption></figure>
+    <h3>Measuring fertility and continued words (pp. 74–77)</h3>
+    <p>Following FineWeb2 (Penedo et al., 2025), the playbook compares tokenizers across languages using two word-level metrics so UTF-8 byte differences (Chinese uses 3 bytes/char vs 1–2 for Latin) do not skew cross-script comparisons:</p>
+    <p class="eq">fertility <i>F</i> = (1/<i>W</i>) Σ<sub><i>w</i>=1</sub><sup><i>W</i></sup> |tok(<i>w</i>)| = <i>T</i> / <i>W</i></p>
+    <p class="eq">PCW = (1/<i>W</i>) Σ<sub><i>w</i>=1</sub><sup><i>W</i></sup> <b>1</b>[|tok(<i>w</i>)| ≥ 2]</p>
+    <p>Lower is better on both: <i>F</i> = 1.0 means every word stays one whole token, and PCW measures the fraction of words broken into two or more pieces.</p>
+    <div class="note book">
+      <span class="tag">Source check · pp. 74, 75, 77, and 78</span>
+      <p>Four minor slips appear in the tokenizer section. (1) On p. 74, prose writes “words-to-tokens ratio (word fertility)”, which inverts the actual quantity (tokens per word, <i>T</i>/<i>W</i>, matching p. 74’s own next clause, p. 75 code, and p. 77 table header). (2) On p. 75, <code>compute_tokenizer_metrics</code> passes isolated word strings to <code>batch_encode_plus</code> without leading spaces, stripping the BPE space prefix present inside running text; its docstring also labels <code>pcw</code> a “percentage” while returning a [0, 1] fraction. (3) On p. 77, the raw dataframe prints 7 languages while the p. 75 snippet and summary tables show 4 (omitting ES, PT, IT), and the Chromium print clips the leading <code>f</code> of <code>fertility</code>. (4) On p. 78, prose credits “Qwen 2.5” for Chinese efficiency even though the table directly above evaluates <code>Qwen3</code> (<code>Qwen/Qwen3-4B</code>).</p>
+    </div>
+    <p>Table 3 reproduces all 28 exact rows from the FineWeb2 Wikipedia dataframe printed on p. 77 (all 16 summary-table rounded cells match exactly). Below it, Table 4 shows our own local offline benchmark across 5 cached production tokenizers on <strong>real WikiText-2 validation English text</strong> (11,457 words) and a compact parallel 7-language + Python + Math probe (disclosed as an offline stand-in because Hugging Face’s streaming Wikipedia loader requires network).</p>
+    <div class="tablewrap mid">
+      <table class="data">
+        <thead>
+          <tr><th>Language (p. 77)</th><th>Llama3 (128k) <i>F</i> / PCW</th><th>Mistral S (131k) <i>F</i> / PCW</th><th>Qwen3 (151k) <i>F</i> / PCW</th><th>Gemma3 (262k) <i>F</i> / PCW</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>English</td><td>1.482 / 32.2%</td><td>1.591 / 36.8%</td><td>1.544 / 32.8%</td><td>1.413 / 26.0%</td></tr>
+          <tr><td>Chinese</td><td>1.602 / 42.6%</td><td>1.782 / 47.1%</td><td>1.454 / 30.7%</td><td>1.471 / 33.1%</td></tr>
+          <tr><td>French</td><td>1.728 / 48.2%</td><td>1.686 / 46.5%</td><td>1.749 / 47.8%</td><td>1.563 / 39.9%</td></tr>
+          <tr><td>Spanish</td><td>1.721 / 46.3%</td><td>1.703 / 45.7%</td><td>1.758 / 46.9%</td><td>1.586 / 40.7%</td></tr>
+          <tr><td>Portuguese</td><td>1.865 / 49.2%</td><td>2.014 / 49.6%</td><td>2.064 / 50.1%</td><td>1.905 / 46.1%</td></tr>
+          <tr><td>Italian</td><td>1.812 / 54.1%</td><td>1.816 / 53.4%</td><td>1.883 / 54.9%</td><td>1.696 / 48.4%</td></tr>
+          <tr><td>Arabic</td><td>2.350 / 71.8%</td><td>2.149 / 66.0%</td><td>2.255 / 66.0%</td><td>2.254 / 70.1%</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="src">Source: Allal et al. (2025), raw dataframe printed on p. 77 (28 rows). Summary tables on p. 77 match these figures rounded to 2 and 1 decimals.</p>
+    <div class="tablewrap mid">
+      <table class="data">
+        <thead>
+          <tr><th>Cached tokenizer</th><th>Vocab <i>V</i></th><th>WT-2 run / iso / sp</th><th>Probe EN / FR / ZH / AR</th><th>Py / Math</th><th><code>"123456"</code></th></tr>
+        </thead>
+        <tbody>
+          <tr><td>GPT-2</td><td>50,257</td><td>1.373 / 1.380 / 1.111</td><td>48 / 74 / 168 / 122</td><td>103 / 53</td><td><code>['123', '456']</code></td></tr>
+          <tr><td>Llama-3.2</td><td>128,256</td><td>1.432 / 1.335 / 1.122</td><td>43 / 54 / 59 / 49</td><td>68 / 51</td><td><code>['123', '456']</code></td></tr>
+          <tr><td>Qwen3</td><td>151,665</td><td>1.519 / 1.337 / 1.122</td><td>43 / 54 / 40 / 48</td><td>68 / 99</td><td><code>['1','2','3','4','5','6']</code></td></tr>
+          <tr><td>gpt-oss-20b</td><td>200,019</td><td>1.416 / 1.312 / 1.104</td><td>44 / 47 / 53 / 37</td><td>68 / 51</td><td><code>['123', '456']</code></td></tr>
+          <tr><td>XLM-R (MiniLM)</td><td>250,002</td><td>1.540 / 1.303 / 1.303</td><td>56 / 52 / 47 / 38</td><td>95 / 51</td><td><code>['▁123', '456']</code></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="src">Measured locally in <code>checks/ch03_checks.py</code> (<code>HF_HUB_OFFLINE=1</code>) using cached checkpoints <code>openai-community/gpt2</code>, <code>mlx-community/Llama-3.2-1B-Instruct-4bit</code>, <code>Qwen/Qwen3-0.6B-Base</code> (<i>V</i> = 151,665; p. 77 evaluates <code>Qwen/Qwen3-4B</code> with 151,669), <code>openai/gpt-oss-20b</code>, and <code>sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2</code>. WikiText-2 validation prose uses 11,457 regex words (<code>run</code> includes punctuation/newlines; <code>iso</code> encodes bare words; <code>sp</code> prepends a space). XLM-R reports <code>iso == sp</code> because its SentencePiece normalizer prepends the leading <code>▁</code> marker to every encoded word even without an ASCII space, and its <code>tokenizer.json</code> ships with 512-token truncation enabled by default (calling <code>no_truncation()</code> avoids silent truncation). GPT-2 reproduces p. 73’s exact 20 English tokens and 122 Arabic tokens on the parallel sentence.</p>
+    <figure id="s-tok-fertility" class="wide"><figcaption><b>Scene 9</b>Playbook 7-language fertility (p. 77), local cached-tokenizer Arabic/Math probe, and 3B Qwen2.5-layout embedding overhead.</figcaption></figure>
+    <figure id="w-tokenizer-hybrid" class="widget wide"><figcaption><b>Explore</b>Switch between Linear vs Softmax attention scaling and Vocabulary size / Multilingual fertility trade-offs.</figcaption></figure>
+    <h3>Implementation example</h3>
+    <p class="listing-cap"><b>Listing 3.3</b>Deterministic toy BPE trainer and fertility / PCW evaluator (<code>code/ch03_examples.py#bpe_and_fertility</code>).</p>
+    <pre class="listing" data-lang="py" data-src="code/ch03_examples.py#bpe_and_fertility">def train_toy_bpe(corpus: list[str], num_merges: int) -&gt; tuple[list[tuple[str, str]], dict[str, list[str]]]:
+    """Deterministic word-level character BPE trainer for small educational corpora."""
+    # Represent each word as a tuple of symbols ending with end-of-word marker &lt;/w&gt;.
+    vocab: dict[tuple[str, ...], int] = Counter()
+    for line in corpus:
+        for word in line.split():
+            syms = tuple(list(word) + ["&lt;/w&gt;"])
+            vocab[syms] += 1
+
+    merges: list[tuple[str, str]] = []
+    for _ in range(num_merges):
+        pair_counts: Counter[tuple[str, str]] = Counter()
+        for syms, freq in vocab.items():
+            for i in range(len(syms) - 1):
+                pair_counts[(syms[i], syms[i + 1])] += freq
+        if not pair_counts:
+            break
+        # Tie-break lexicographically for full determinism across Python versions.
+        best_pair = min(pair_counts.keys(), key=lambda p: (-pair_counts[p], p))
+        if pair_counts[best_pair] &lt; 2:
+            break
+        merges.append(best_pair)
+        a, b = best_pair
+        new_vocab: dict[tuple[str, ...], int] = {}
+        for syms, freq in vocab.items():
+            merged: list[str] = []
+            i = 0
+            while i &lt; len(syms):
+                if i &lt; len(syms) - 1 and syms[i] == a and syms[i + 1] == b:
+                    merged.append(a + b)
+                    i += 2
+                else:
+                    merged.append(syms[i])
+                    i += 1
+            new_vocab[tuple(merged)] = freq
+        vocab = new_vocab
+
+    rendered = {
+        "".join(syms).replace("&lt;/w&gt;", ""): list(syms)
+        for syms in sorted(vocab.keys(), key=lambda k: "".join(k))
+    }
+    return merges, rendered
+
+
+def fertility_and_pcw(token_counts_per_word: list[int]) -&gt; tuple[float, float]:
+    """Return (fertility = tokens/word, pcw = fraction of words split into 2+ tokens)."""
+    arr = np.asarray(token_counts_per_word, dtype=np.float64)
+    if arr.size == 0:
+        raise ValueError("token_counts_per_word must be non-empty")
+    fertility = float(arr.mean())
+    pcw = float((arr &gt;= 2).mean())
+    return fertility, pcw</pre>
+    <p>When evaluating real tokenizers, subtle pre-processing choices shift numbers more than vocabulary tweaks do: pre-tokenization regexes (digit splitting in Qwen3 nearly doubles token count on numeric text, 99 vs 51, while helping arithmetic composition), leading-space attachment (1.380 isolated vs 1.111 spaced on GPT-2 WikiText-2), and default truncation flags baked into shipped <code>tokenizer.json</code> configs.</p>
+  </section>
+
+  <section id="s6">
+    <h2><span class="sec">6 · pp. 78–79 (PDF pp. 78–79)</span>SmolLM3 Ablation Order and Rules of Engagement</h2>
+    <p>Pages 78–79 bring the architecture chapters together in SmolLM3’s actual 3B/100B ablation recipe. Starting from SmolLM2-1.7B’s setup scaled onto the Qwen2.5-3B depth-first layout (<i>L</i> = 36, <i>h</i> = 2,048, <i>d</i><sub>ff</sub> = 11,008, <i>H</i><sub>q</sub> = 16; Qwen2.5-3B itself uses 2 KV heads, SmolLM3 settled on 4), the team tested one change at a time, promoting each winner into the new baseline in order of maturity:</p>
+    <figure id="s-smollm3-stack" class="wide"><figcaption><b>Scene 10</b>Incremental SmolLM3 ablation ladder from 3B Qwen2.5 layout through RNoPE and zero embedding weight decay (pp. 78–79).</figcaption></figure>
+    <p>Checking exact parameter counts in <code>checks/ch03_checks.py</code> confirms why Llama 3.2’s 128k tokenizer paired with tied embeddings hits the sweet spot at 3B: total weights come out to <strong>3,075,098,624 (3.075B)</strong> with <strong>262.7M (8.54%)</strong> in embeddings. Switching to Gemma3’s 262k vocabulary would raise embedding share to 16.0% tied (27.6% untied, pushing total to 3.886B), while Llama 3.2’s 128k handles English, French, Spanish, Portuguese, and Italian competitively. Five closing rules of engagement (p. 79) summarize the chapter: let deployment drive choices, balance innovation with pragmatism, test changes one at a time, re-ablate at target size when possible, and measure fertility on your actual target domains.</p>
+  </section>
+
+  <section id="since">
+    <h2><span class="sec">Beyond the book · reviewed Dec. 21, 2026</span>Since the book</h2>
+    <p>Because Allal et al. published on October 30, 2025, this chapter’s taxonomy (fine-grained MoE with 1 shared expert and loss-free bias balancing, chunkwise gated linear hybrids, and 128k to 262k byte-level BPE tokenizers) already reflects late-2025 open-weight practice. Any further frontier releases after October 2025 were not opened or checked in this session (from memory, not checked, sparse MoE routing with loss-free balancing and hybrid linear/sparse-attention long-context blocks remain active areas of experimentation rather than settled consensus at every scale).</p>
+  </section>
+
+  <section id="recap">
+    <h2><span class="sec">Recap</span>What the chapter establishes</h2>
+    <p><strong>MoE and Efficiency Leverage (pp. 54–62):</strong> Sparse layers decouple total memory capacity from per-token FLOPs. Under shared power-law exponents, EL = <i>C</i><sub>Dense</sub>/<i>C</i><sub>MoE</sub> stays constant across iso-loss levels; if exponents differ, EL shifts with scale. Switch load-balancing loss requires the <i>N</i><sub>r</sub> multiplier so uniform routing equals α independently of expert count; DeepSeek-V3’s selection-only logit bias achieves balance without inflating softmax gate-weight entropy, and global batch statistics avoid narrow micro-batch noise.</p>
+    <p><strong>Hybrid models (pp. 63–68):</strong> Reordering unmasked linear attention from (<i>QK</i><sup>⊤</sup>)<i>V</i> to <i>Q</i>(<i>K</i><sup>⊤</sup><i>V</i>) cuts FLOPs from 4<i>n</i><sup>2</sup><i>d</i> to 4<i>nd</i><sup>2</sup> with crossover at <i>n</i> = <i>d</i>; causal models require cumulative gated state <i>S</i><sub>t</sub> = <i>G</i><sub>t</sub> ⊙ <i>S</i><sub>t−1</sub> + <i>v</i><sub>t</sub><i>k</i><sub>t</sub><sup>⊤</sup> with output normalization (RMSNorm/SRMSNorm) to bound norm growth. Published Hybrid-lightning scores reach 97.7% NIAH at 7B, though MiniMax M2 cautions that small-scale wins do not guarantee RL or multi-hop transfer at frontier scale.</p>
+    <p><strong>Deployment and tokenizers (pp. 68–79):</strong> All MoE weights remain resident in memory, so edge targets often stay dense. Fertility <i>T</i>/<i>W</i> (lower is better) depends on leading-space context, pre-tokenization digit rules, and vocabulary size; at 3B scale, tying embeddings cuts a 128k vocabulary from 15.7% to 8.5% of parameters. Local timings reported here were measured on Apple M3 Max arm64 CPU, not H100 GPUs.</p>
+  </section>
+
+  <section id="selfchecks">
+    <h2><span class="sec">Companion Self-Checks</span>Work the numbers before opening the fold</h2>
+    <p><em>The Smol Training Playbook</em> contains no numbered exercise sets (<code>exerciseCount = 0</code>). The three self-checks below mirror every core calculation in this chapter. Work each part on paper before expanding its solution.</p>
+
+    <article class="ex" id="ex1">
+      <h3><span class="num">Self-Check 1</span><span>Efficiency Leverage, active expert budget, and <i>N</i><sub>r</sub> scaling</span><span class="where">Covers pp. 56–62</span></h3>
+      <p class="q">Refer to the iso-loss slice in <a href="#s-el-scaling">Scene 2</a> and the <a href="#w-moe-el">MoE explorer</a>. Suppose an illustrative dense scaling law follows <i>L</i><sub>D</sub>(<i>C</i>) = 1.10 + 2.40 <i>C</i><sup>−0.11</sup> and an MoE law follows <i>L</i><sub>M</sub>(<i>C</i>) = 1.10 + 2.02 <i>C</i><sup>−0.11</sup>, with <i>C</i> measured in units of 10<sup>20</sup> FLOPs. (a) Derive EL(<i>M</i><sub>MoE</sub> | <i>M</i><sub>Dense</sub>) analytically and compute the exact FLOPs each model needs to hit validation loss <i>L</i>* = 1.85. (b) Consider one SwiGLU MoE layer with <i>d</i><sub>model</sub> = 3,072, <i>d</i><sub>expert</sub> = 1,024, <i>N</i><sub>r</sub> = 64 routed experts, top-<i>k</i> = 4 active, and <i>n</i><sub>s</sub> = 1 shared expert (no bias terms). Compute sparsity <i>S</i>, activation ratio, granularity <i>G</i> for both α = 2 and α = 4, router parameters, total layer parameters, active layer parameters, and active fraction. (c) Show what happens at uniform routing (<i>f</i><sub>i</sub> = <i>P</i><sub>i</sub> = 1/<i>N</i><sub>r</sub>) with α = 0.01 when comparing <i>N</i><sub>r</sub> = 8 against <i>N</i><sub>r</sub> = 64 if the leading <i>N</i><sub>r</sub> factor in <i>L</i><sub>Bal</sub> is omitted.</p>
+      <details class="answer"><summary>Show the worked answer</summary><div>
+        <p><strong>Part (a): Analytic Efficiency Leverage and FLOP budgets.</strong> Start from the equal-loss condition <i>L</i><sub>D</sub>(<i>C</i><sub>D</sub>) = <i>L</i><sub>M</sub>(<i>C</i><sub>M</sub>) = <i>L</i>*. Subtract the shared asymptote <i>L</i><sub>0</sub> = 1.10 from both expressions: 2.40 <i>C</i><sub>D</sub><sup>−0.11</sup> = 2.02 <i>C</i><sub>M</sub><sup>−0.11</sup> = <i>L</i>* − 1.10. Because both models share the exact same slope exponent α = 0.11, rearranging gives <i>C</i><sub>D</sub> / <i>C</i><sub>M</sub> = (2.40 / 2.02)<sup>1/0.11</sup>. Evaluating the ratio inside the parenthesis gives 2.40 / 2.02 ≈ 1.1881188. Raising to the power 1 / 0.11 = 9.090909 gives ln(1.1881188) / 0.11 = 0.1723713 / 0.11 = 1.567012, and exp(1.567012) = <strong>4.7923×</strong>. That ratio is strictly invariant to <i>L</i>* under the equal-α hypothesis; if α<sub>M</sub> differed from α<sub>D</sub>, EL would depend on <i>L</i>*. Now plug in <i>L</i>* = 1.85 so <i>L</i>* − <i>L</i><sub>0</sub> = 0.75. For dense: <i>C</i><sub>D</sub> = (2.40 / 0.75)<sup>1/0.11</sup> = 3.2<sup>9.0909</sup> = 39,110 units of 10<sup>20</sup>, which equals <strong>3.911×10<sup>24</sup> FLOPs</strong>. For MoE: <i>C</i><sub>M</sub> = (2.02 / 0.75)<sup>1/0.11</sup> = 2.6933<sup>9.0909</sup> = 8,161 units of 10<sup>20</sup>, which equals <strong>8.161×10<sup>23</sup> FLOPs</strong>. Checking the quotient confirms 3.911×10<sup>24</sup> / 8.161×10<sup>23</sup> = 4.7923×, matching the analytic derivation directly.</p>
+        <p><strong>Part (b): Sparsity, granularity, and SwiGLU layer parameter accounting.</strong> Counting the shared expert in both total and active counts (matching the p. 59 playbook convention), <i>N</i><sub>tot</sub> = 64 + 1 = 65 and <i>k</i><sub>act</sub> = 4 + 1 = 5. Therefore activation ratio = 5 / 65 = 1 / 13 ≈ <strong>0.0769 (7.69%)</strong>, and sparsity <i>S</i> = 65 / 5 = <strong>13.00</strong>. For granularity, Ant Group’s normalization (α = 2) gives <i>G</i> = 2 × 3,072 / 1,024 = <strong>6.0</strong>; Krajewski et al.’s dense-4× normalization (α = 4) gives <i>G</i> = 4 × 3,072 / 1,024 = <strong>12.0</strong>. A single SwiGLU expert has three matrices (gate, up, down) of shape 3,072 × 1,024, giving 3 × 3,072 × 1,024 = <strong>9,437,184</strong> parameters per expert. The router maps <i>d</i><sub>model</sub> to <i>N</i><sub>r</sub> = 64 routed experts only (the shared expert needs no router gate), so router weights total 3,072 × 64 = <strong>196,608</strong> parameters. Total layer parameters equal router + 65 experts = 196,608 + 65 × 9,437,184 = 196,608 + 613,416,960 = <strong>613,613,568</strong>. Active layer parameters equal router + 5 experts = 196,608 + 5 × 9,437,184 = 196,608 + 47,185,920 = <strong>47,382,528</strong>. The exact active parameter fraction is 47,382,528 / 613,613,568 = <strong>7.72%</strong> (slightly above 1/13 = 7.69% because the router matrix runs on every token).</p>
+        <p><strong>Part (c): Why omitting <i>N</i><sub>r</sub> breaks scaling across expert counts.</strong> At uniform routing, every expert receives traffic <i>f</i><sub>i</sub> = 1/<i>N</i><sub>r</sub> and mean probability <i>P</i><sub>i</sub> = 1/<i>N</i><sub>r</sub>. Summing the product across <i>N</i><sub>r</sub> experts yields Σ<sub><i>i</i>=1</sub><sup><i>N</i><sub>r</sub></sup> (1/<i>N</i><sub>r</sub>)<sup>2</sup> = <i>N</i><sub>r</sub> / <i>N</i><sub>r</sub><sup>2</sup> = 1/<i>N</i><sub>r</sub>. With the Switch Transformer factor <i>N</i><sub>r</sub> included, <i>L</i><sub>Bal</sub> = α <i>N</i><sub>r</sub> (1/<i>N</i><sub>r</sub>) = α = 0.01 at both <i>N</i><sub>r</sub> = 8 and <i>N</i><sub>r</sub> = 64. Omitting <i>N</i><sub>r</sub> yields 0.01 / 8 = <strong>0.00125</strong> at <i>N</i><sub>r</sub> = 8 and 0.01 / 64 = <strong>0.000156</strong> at <i>N</i><sub>r</sub> = 64, an exact <strong>8.0×</strong> shrinkage in the objective value (and matching attenuation of the balance gradient magnitude relative to the cross-entropy loss). All values agree with <code>checks/ch03_checks.py</code> (section 7, EX1).</p>
+      </div></details>
+    </article>
+
+    <article class="ex" id="ex2">
+      <h3><span class="num">Self-Check 2</span><span>Linear attention FLOP crossover, GQA state memory, and transpose identity</span><span class="where">Covers pp. 63–65</span></h3>
+      <p class="q">Refer to the matrix-factorization view in <a href="#s-lin-attn">Scene 5</a> and the <a href="#w-tokenizer-hybrid">attention scaling explorer</a>. Consider one decoder configuration with batch size <i>B</i> = 1, head dimension <i>d</i> = 96, <i>H</i><sub>q</sub> = 24 query heads (grouped into <i>g</i> = 6 KV groups for GQA softmax), <i>L</i> = 32 layers, and BF16 storage (2 bytes per element). (a) Counting 2 FLOPs per multiply-add for both standard matrix multiplies, find the sequence length <i>n</i>* where unmasked <i>Q</i>(<i>K</i><sup>⊤</sup><i>V</i>) equals (<i>QK</i><sup>⊤</sup>)<i>V</i> in FLOPs. (b) Compare the BF16 GQA KV-cache size at <i>n</i> = 16,384 and <i>n</i> = 131,072 against the constant BF16 recurrent matrix state <i>S</i><sub>t</sub> ∈ ℝ<sup><i>d</i>×<i>d</i></sup> maintained per query head across all 32 layers, and derive the exact memory crossover <i>n</i><sub>mem</sub>. (c) Given column vectors <i>q</i><sub>t</sub>, <i>k</i><sub>j</sub>, <i>v</i><sub>j</sub> ∈ ℝ<sup><i>d</i></sup> and state <i>S</i><sub>t</sub> = Σ<sub><i>j</i>=1</sub><sup><i>t</i></sup> <i>k</i><sub>j</sub> <i>v</i><sub>j</sub><sup>⊤</sup>, prove algebraically why <i>o</i><sub>t</sub> = <i>S</i><sub>t</sub><sup>⊤</sup> <i>q</i><sub>t</sub> (not <i>S</i><sub>t</sub> <i>q</i><sub>t</sub>), and explain the exact matrix-shape failure of p. 64’s <i>Q</i>(<i>KV</i><sup>⊤</sup>) when <i>n</i> = 512 and <i>d</i> = 96.</p>
+      <details class="answer"><summary>Show the worked answer</summary><div>
+        <p><strong>Part (a): Exact FLOP crossover.</strong> Each matrix multiplication [<i>m</i>, <i>k</i>] × [<i>k</i>, <i>p</i>] performs <i>mkp</i> multiply-adds, or 2<i>mkp</i> FLOPs. For the quadratic association (<i>QK</i><sup>⊤</sup>)<i>V</i> with <i>Q</i>, <i>K</i>, <i>V</i> ∈ ℝ<sup><i>n</i>×<i>d</i></sup>: computing <i>QK</i><sup>⊤</sup> ([<i>n</i>, <i>d</i>] × [<i>d</i>, <i>n</i>]) costs 2<i>n</i><sup>2</sup><i>d</i> FLOPs, and multiplying the [<i>n</i>, <i>n</i>] result by <i>V</i> ([<i>n</i>, <i>d</i>]) costs another 2<i>n</i><sup>2</sup><i>d</i> FLOPs, totaling 4<i>n</i><sup>2</sup><i>d</i> FLOPs per head. For the linear association <i>Q</i>(<i>K</i><sup>⊤</sup><i>V</i>): computing <i>K</i><sup>⊤</sup><i>V</i> ([<i>d</i>, <i>n</i>] × [<i>n</i>, <i>d</i>]) costs 2<i>nd</i><sup>2</sup> FLOPs, and multiplying <i>Q</i> ([<i>n</i>, <i>d</i>]) by that [<i>d</i>, <i>d</i>] matrix costs 2<i>nd</i><sup>2</sup> FLOPs, totaling 4<i>nd</i><sup>2</sup> FLOPs per head. Equating 4<i>n</i><sup>2</sup><i>d</i> = 4<i>nd</i><sup>2</sup> and dividing by 4<i>nd</i> (for <i>n</i>, <i>d</i> &gt; 0) gives <strong><i>n</i>* = <i>d</i> = 96 tokens</strong>. Note that this counts raw matmuls only, omitting softmax exponentiation and causal chunking overhead; in practice, real wall-clock crossover also depends on kernel memory bandwidth and hardware occupancy.</p>
+        <p><strong>Part (b): BF16 KV-cache vs fixed recurrent state memory.</strong> Under GQA with <i>g</i> = 6 KV groups, each token stores one key vector and one value vector per group per layer in BF16 (2 bytes): 2 × <i>g</i> × <i>L</i> × <i>d</i> × 2 = 2 × 6 × 32 × 96 × 2 = <strong>73,728 bytes per token</strong>. At <i>n</i> = 16,384 tokens, total KV-cache is 73,728 × 16,384 = 1,207,959,552 bytes ≈ <strong>1,207.96 MB</strong> (decimal MB; 1,152.00 MiB). At <i>n</i> = 131,072 tokens, it grows linearly by 8× to 9,663,676,416 bytes ≈ <strong>9,663.68 MB</strong> (9,216.00 MiB). By contrast, a linear-attention model maintaining one <i>d</i> × <i>d</i> state matrix per query head across all 32 layers uses <i>H</i><sub>q</sub> × <i>L</i> × <i>d</i><sup>2</sup> × 2 = 24 × 32 × 96<sup>2</sup> × 2 = 14,155,776 bytes ≈ <strong>14.16 MB</strong> (13.50 MiB), completely independent of <i>n</i>. Setting KV memory equal to state memory gives 2<i>gLd</i>(2)<i>n</i><sub>mem</sub> = <i>H</i><sub>q</sub><i>Ld</i><sup>2</sup>(2). Canceling 2<i>Ld</i> leaves <i>n</i><sub>mem</sub> = (<i>H</i><sub>q</sub> · <i>d</i>) / (2<i>g</i>) = (24 × 96) / (2 × 6) = 2,304 / 12 = <strong>192 tokens</strong>. At 128k context (131,072 tokens), the GQA KV-cache is 131,072 / 192 = <strong>682.67× larger</strong> than the fixed recurrent state (note that if state were kept per KV group instead of per query head, the state would drop another 4×).</p>
+        <p><strong>Part (c): Transpose proof and shape check.</strong> Start from the unnormalized causal output definition <i>o</i><sub>t</sub> = Σ<sub><i>j</i>=1</sub><sup><i>t</i></sup> (<i>q</i><sub>t</sub><sup>⊤</sup> <i>k</i><sub>j</sub>) <i>v</i><sub>j</sub>. Because <i>q</i><sub>t</sub><sup>⊤</sup> <i>k</i><sub>j</sub> = <i>k</i><sub>j</sub><sup>⊤</sup> <i>q</i><sub>t</sub> is a scalar, move it to the right of the column vector <i>v</i><sub>j</sub>: <i>o</i><sub>t</sub> = Σ<sub><i>j</i>=1</sub><sup><i>t</i></sup> <i>v</i><sub>j</sub> (<i>k</i><sub>j</sub><sup>⊤</sup> <i>q</i><sub>t</sub>) = (Σ<sub><i>j</i>=1</sub><sup><i>t</i></sup> <i>v</i><sub>j</sub> <i>k</i><sub>j</sub><sup>⊤</sup>) <i>q</i><sub>t</sub>. Now take the transpose of <i>S</i><sub>t</sub> = Σ<sub><i>j</i>=1</sub><sup><i>t</i></sup> <i>k</i><sub>j</sub> <i>v</i><sub>j</sub><sup>⊤</sup>: using (<i>ab</i><sup>⊤</sup>)<sup>⊤</sup> = <i>ba</i><sup>⊤</sup>, we get <i>S</i><sub>t</sub><sup>⊤</sup> = Σ<sub><i>j</i>=1</sub><sup><i>t</i></sup> <i>v</i><sub>j</sub> <i>k</i><sub>j</sub><sup>⊤</sup>, hence <strong><i>o</i><sub>t</sub> = <i>S</i><sub>t</sub><sup>⊤</sup> <i>q</i><sub>t</sub></strong>. Multiplying <i>S</i><sub>t</sub> <i>q</i><sub>t</sub> instead contracts <i>v</i><sub>j</sub> against <i>q</i><sub>t</sub> and returns a combination of keys <i>k</i><sub>j</sub>, producing the wrong vector whenever keys and values differ. Finally, for <i>Q</i>, <i>K</i>, <i>V</i> ∈ ℝ<sup>512×96</sup>, forming <i>KV</i><sup>⊤</sup> yields shape [512, 96] × [96, 512] = <strong>[512, 512]</strong>. Left-multiplying by <i>Q</i> of shape [512, 96] attempts [512, 96] × [512, 512], whose inner dimensions (96 vs 512) do not match and immediately raise a runtime shape error. The valid linear product is <i>Q</i>(<i>K</i><sup>⊤</sup><i>V</i>): [512, 96] × ([96, 512] × [512, 96]) = [512, 96] × [96, 96] = [512, 96].</p>
+      </div></details>
+    </article>
+
+    <article class="ex" id="ex3">
+      <h3><span class="num">Self-Check 3</span><span>Vocabulary size, tied embeddings, and 6<i>ND</i> compute break-even</span><span class="where">Covers pp. 71–78</span></h3>
+      <p class="q">Refer to the embedding-share plot in <a href="#s-tok-fertility">Scene 9</a> and the <a href="#w-tokenizer-hybrid">tokenizer trade-off explorer</a>. A decoder-only model has <i>N</i><sub>body</sub> = 2.40×10<sup>9</sup> non-embedding parameters and hidden width <i>h</i> = 2,560. You plan to train over a fixed corpus of <i>W</i> = 4.0×10<sup>12</sup> words and must pick between Tokenizer A (<i>V</i><sub>A</sub> = 50,000, mean fertility <i>F</i><sub>A</sub> = 1.65 tokens/word) and Tokenizer B (<i>V</i><sub>B</sub> = 192,000, mean fertility <i>F</i><sub>B</sub> = 1.38 tokens/word). Evaluate both <strong>tied</strong> (<i>Vh</i>) and <strong>untied</strong> (2<i>Vh</i>) embeddings. (a) Compute embedding parameters, total parameters <i>N</i><sub>tot</sub>, and embedding fraction for all four combinations. (b) Compute training tokens <i>D</i> = <i>W</i> · <i>F</i> and approximate FLOPs <i>C</i> = 6 <i>N</i><sub>tot</sub> <i>D</i> for each case. (c) Derive the critical fertility <i>F</i><sub>B</sub><sup>crit</sup> at which Tokenizer B breaks even with Tokenizer A on 6<i>ND</i> compute under both tied and untied embeddings, and note what 6<i>ND</i> omits.</p>
+      <details class="answer"><summary>Show the worked answer</summary><div>
+        <p><strong>Part (a): Embedding and total parameter budgets.</strong> Input embedding parameters equal <i>V</i> · <i>h</i>; untied models double that count to 2<i>Vh</i> for the separate LM head. Computing each case exactly: (1) <strong>A, tied</strong>: 50,000 × 2,560 = <strong>128.0M</strong>, so <i>N</i><sub>tot</sub> = 2.4000B + 0.1280B = <strong>2.5280B</strong> (embedding share 128 / 2,528 = <strong>5.06%</strong>). (2) <strong>A, untied</strong>: 2 × 128.0M = <strong>256.0M</strong>, so <i>N</i><sub>tot</sub> = <strong>2.6560B</strong> (share <strong>9.64%</strong>). (3) <strong>B, tied</strong>: 192,000 × 2,560 = <strong>491.52M</strong>, so <i>N</i><sub>tot</sub> = <strong>2.8915B</strong> (share 491.52 / 2,891.52 = <strong>17.00%</strong>). (4) <strong>B, untied</strong>: 2 × 491.52M = <strong>983.04M</strong>, so <i>N</i><sub>tot</sub> = <strong>3.3830B</strong> (share 983.04 / 3,383.04 = <strong>29.06%</strong>). Notice how heavily a 192k vocabulary bloats a 2.4B body when untied, consuming nearly three tenths of all parameters.</p>
+        <p><strong>Part (b): Total tokens and 6<i>ND</i> training FLOPs.</strong> Both tied and untied runs see the same token counts: Tokenizer A encodes <i>D</i><sub>A</sub> = 4.0×10<sup>12</sup> × 1.65 = <strong>6.60×10<sup>12</sup> tokens</strong>, while Tokenizer B compresses the corpus by 16.4% to <i>D</i><sub>B</sub> = 4.0×10<sup>12</sup> × 1.38 = <strong>5.52×10<sup>12</sup> tokens</strong>. Applying <i>C</i> = 6<i>N</i><sub>tot</sub><i>D</i>: for <strong>A, tied</strong>, 6 × 2.5280×10<sup>9</sup> × 6.60×10<sup>12</sup> = <strong>1.0011×10<sup>23</sup> FLOPs</strong>; for <strong>B, tied</strong>, 6 × 2.8915×10<sup>9</sup> × 5.52×10<sup>12</sup> = <strong>9.5767×10<sup>22</sup> FLOPs</strong> (B is <strong>4.34% cheaper</strong>). For <strong>A, untied</strong>, 6 × 2.6560×10<sup>9</sup> × 6.60×10<sup>12</sup> = <strong>1.0518×10<sup>23</sup> FLOPs</strong>; for <strong>B, untied</strong>, 6 × 3.3830×10<sup>9</sup> × 5.52×10<sup>12</sup> = <strong>1.1205×10<sup>23</sup> FLOPs</strong> (B is <strong>6.53% more expensive</strong>).</p>
+        <p><strong>Part (c): Break-even fertility and what 6<i>ND</i> leaves out.</strong> Setting 6 <i>N</i><sub>B</sub> (<i>W F</i><sub>B</sub><sup>crit</sup>) = 6 <i>N</i><sub>A</sub> (<i>W F</i><sub>A</sub>) cancels 6<i>W</i> and gives <i>F</i><sub>B</sub><sup>crit</sup> = <i>F</i><sub>A</sub> · (<i>N</i><sub>A</sub> / <i>N</i><sub>B</sub>). Under <strong>tied</strong> embeddings: <i>F</i><sub>B</sub><sup>crit</sup> = 1.65 × (2.5280 / 2.8915) = <strong>1.4426 tokens/word</strong>. Because 1.38 &lt; 1.4426, Tokenizer B wins. Under <strong>untied</strong> embeddings: <i>F</i><sub>B</sub><sup>crit</sup> = 1.65 × (2.6560 / 3.3830) = <strong>1.2954 tokens/word</strong>. Because 1.38 &gt; 1.2954, Tokenizer A wins. So under 6<i>ND</i> tying flips the ranking on the same corpus. That flip is an artifact of the formula, not a saving in hardware. The input embedding is a table lookup with almost no FLOPs, while the output head multiplies by a full <i>V</i> × <i>h</i> matrix whether or not it is tied. Counting only <i>N</i><sub>body</sub> + <i>Vh</i> gives both variants the tied totals from part (b), so Tokenizer B is 4.34% cheaper to train in either case. What untying really costs is memory: another 491.5M parameters plus their gradients and optimizer state for B, against 128.0M for A. Second, fewer tokens reduce attention cost quadratically (∝ <i>F</i><sup>2</sup> at long context) and cut inference KV-cache linearly (∝ <i>F</i>), which favors larger vocabularies for long-context multilingual serving even past the 6<i>ND</i> break-even point. Every digit matches <code>checks/ch03_checks.py</code> (section 7, EX3).</p>
+      </div></details>
+    </article>
+  </section>
+
+  <footer class="end">
+    <p>Source: Loubna Ben Allal et al., <em>The Smol Training Playbook: The Secrets to Building World-Class LLMs</em>, Hugging Face (Oct. 30, 2025), pp. 54–79 (PDF pp. 54–79, offset 0). Scripts and logs: <code>code/ch03_examples.py</code> (<code>data/ch03-examples-2026-12-21.txt</code>) and <code>checks/ch03_checks.py</code> (<code>data/ch03-checks-2026-12-21.txt</code>, generating <code>assets/ch03-data.js</code>). Executed locally on Apple M3 Max arm64 CPU with <code>HF_HUB_OFFLINE=1</code>; no H100 cluster or remote <code>box</code> jobs were run. Cross-links: Bishop Deep Learning (transformers) and <a href="ch01.html">Chapter 1</a> (parameter accounting and ablation discipline).</p>
+  </footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch03-data.js"></script>
+<script src="assets/ch03.js"></script>
+<script src="assets/ch03-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

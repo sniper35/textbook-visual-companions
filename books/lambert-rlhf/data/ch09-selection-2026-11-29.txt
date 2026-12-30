@@ -1,0 +1,88 @@
+# checks/ch09_selection.py  (numpy 2.0.0)
+## 1. Worked example, eqs. (132)-(138)
+top per prompt, 0-based [0, 1, 0, 2, 3], 1-based [1, 2, 1, 3, 4]; rewards [0.7, 0.8, 0.9, 0.8, 0.6]
+top 5 overall (highest first, ties by position): [8, 5, 14, 0, 11] -> (prompt, completion) 1-based [(3, 1), (2, 2), (4, 3), (1, 1), (3, 4)], rewards [0.9, 0.8, 0.8, 0.7, 0.7]
+eq. (131) taken literally, argsort(R_flat)[-5:]: {'quicksort': [11, 0, 14, 5, 8], 'stable': [0, 11, 5, 14, 8]} (ascending: lowest of the five first)
+mean reward kept: per prompt 0.760, top-5 overall 0.780; per prompt keeps one completion of every prompt, top-5 overall keeps prompts [1, 2, 3, 4] (prompt 3 twice, prompt 5 never)
+
+## 2. The p. 129 listing on 10,000 random arrays
+arrays where either recovery failed, or i_rev != argsort(sorted_indices): 0
+
+## 3. Keep the best of N by a reward with correlation rho to the true quality q (both standard normal)
+e_N = E[max of N standard normals]: N=1: 0.0000, N=2: 0.5642, N=4: 1.0294, N=8: 1.4236, N=16: 1.7660, N=32: 2.0697, N=64: 2.3437
+rho=0.3 N= 1: formula rho*e_N = 0.0000   Monte Carlo -0.0053 +- 0.0032
+rho=0.3 N= 2: formula rho*e_N = 0.1693   Monte Carlo 0.1729 +- 0.0031
+rho=0.3 N= 4: formula rho*e_N = 0.3088   Monte Carlo 0.3042 +- 0.0031
+rho=0.3 N= 8: formula rho*e_N = 0.4271   Monte Carlo 0.4268 +- 0.0031
+rho=0.3 N=16: formula rho*e_N = 0.5298   Monte Carlo 0.5260 +- 0.0031
+rho=0.3 N=32: formula rho*e_N = 0.6209   Monte Carlo 0.6203 +- 0.0031
+rho=0.3 N=64: formula rho*e_N = 0.7031   Monte Carlo 0.7112 +- 0.0030
+rho=0.6 N= 1: formula rho*e_N = 0.0000   Monte Carlo -0.0045 +- 0.0032
+rho=0.6 N= 2: formula rho*e_N = 0.3385   Monte Carlo 0.3359 +- 0.0030
+rho=0.6 N= 4: formula rho*e_N = 0.6176   Monte Carlo 0.6130 +- 0.0029
+rho=0.6 N= 8: formula rho*e_N = 0.8542   Monte Carlo 0.8573 +- 0.0028
+rho=0.6 N=16: formula rho*e_N = 1.0596   Monte Carlo 1.0584 +- 0.0027
+rho=0.6 N=32: formula rho*e_N = 1.2418   Monte Carlo 1.2383 +- 0.0027
+rho=0.6 N=64: formula rho*e_N = 1.4062   Monte Carlo 1.4068 +- 0.0027
+rho=0.9 N= 1: formula rho*e_N = 0.0000   Monte Carlo -0.0059 +- 0.0032
+rho=0.9 N= 2: formula rho*e_N = 0.5078   Monte Carlo 0.5081 +- 0.0027
+rho=0.9 N= 4: formula rho*e_N = 0.9264   Monte Carlo 0.9266 +- 0.0024
+rho=0.9 N= 8: formula rho*e_N = 1.2812   Monte Carlo 1.2826 +- 0.0022
+rho=0.9 N=16: formula rho*e_N = 1.5894   Monte Carlo 1.5907 +- 0.0021
+rho=0.9 N=32: formula rho*e_N = 1.8627   Monte Carlo 1.8648 +- 0.0020
+rho=0.9 N=64: formula rho*e_N = 2.1094   Monte Carlo 2.1108 +- 0.0019
+rho=1.0 N= 1: formula rho*e_N = 0.0000   Monte Carlo 0.0009 +- 0.0032
+rho=1.0 N= 2: formula rho*e_N = 0.5642   Monte Carlo 0.5628 +- 0.0026
+rho=1.0 N= 4: formula rho*e_N = 1.0294   Monte Carlo 1.0286 +- 0.0022
+rho=1.0 N= 8: formula rho*e_N = 1.4236   Monte Carlo 1.4234 +- 0.0019
+rho=1.0 N=16: formula rho*e_N = 1.7660   Monte Carlo 1.7645 +- 0.0017
+rho=1.0 N=32: formula rho*e_N = 2.0697   Monte Carlo 2.0704 +- 0.0016
+rho=1.0 N=64: formula rho*e_N = 2.3437   Monte Carlo 2.3440 +- 0.0014
+largest |formula - Monte Carlo| in standard errors: 2.66
+
+## 4. Best-of-N against the base policy: exact KL and the formula log N - (N-1)/N
+10,000 equally likely outcomes   N= 2: exact 0.1931  formula 0.1931  ratio 1.000
+10,000 equally likely outcomes   N= 4: exact 0.6363  formula 0.6363  ratio 1.000
+10,000 equally likely outcomes   N= 8: exact 1.2044  formula 1.2044  ratio 1.000
+10,000 equally likely outcomes   N=16: exact 1.8351  formula 1.8351  ratio 1.000
+10,000 equally likely outcomes   N=64: exact 3.1745  formula 3.1745  ratio 1.000
+4 equally likely outcomes        N= 2: exact 0.1740  formula 0.1931  ratio 0.901
+4 equally likely outcomes        N= 4: exact 0.5903  formula 0.6363  ratio 0.928
+4 equally likely outcomes        N= 8: exact 1.0444  formula 1.2044  ratio 0.867
+4 equally likely outcomes        N=16: exact 1.3301  formula 1.8351  ratio 0.725
+4 equally likely outcomes        N=64: exact 1.3863  formula 3.1745  ratio 0.437
+2 equally likely outcomes        N= 2: exact 0.1308  formula 0.1931  ratio 0.677
+2 equally likely outcomes        N= 4: exact 0.4594  formula 0.6363  ratio 0.722
+2 equally likely outcomes        N= 8: exact 0.6676  formula 1.2044  ratio 0.554
+2 equally likely outcomes        N=16: exact 0.6930  formula 1.8351  ratio 0.378
+2 equally likely outcomes        N=64: exact 0.6931  formula 3.1745  ratio 0.218
+2,000 random discrete policies (2-39 outcomes, Dirichlet(0.3)), random N: exact KL above the formula in 0 cases
+
+## 5. Classical rejection sampling from pi*(y) ~ pi_ref(y) exp(r(y)/beta)  (the target of RSO)
+beta=2.00: acceptance 0.3091 (measured 0.3086), TV(kept, pi*) = 0.0066, KL(pi*||pi_ref) = 0.072, E_pi*[r] = 0.228
+beta=1.00: acceptance 0.1104 (measured 0.1108), TV(kept, pi*) = 0.0113, KL(pi*||pi_ref) = 0.288, E_pi*[r] = 0.516
+beta=0.50: acceptance 0.0209 (measured 0.0207), TV(kept, pi*) = 0.0235, KL(pi*||pi_ref) = 0.990, E_pi*[r] = 0.993
+beta=0.25: acceptance 0.0023 (measured 0.0023), TV(kept, pi*) = 0.0389, KL(pi*||pi_ref) = 2.952, E_pi*[r] = 1.652
+beta=0.10: acceptance 0.0007 (measured 0.0007), TV(kept, pi*) = 0.0031, KL(pi*||pi_ref) = 7.171, E_pi*[r] = 2.428
+E_pi_ref[r] = -0.059; max r = 2.432
+
+## 6. Toy rejection-sampling rounds (code/ch09_examples.py rs_rounds), M=2000 prompts, V=32 answers
+top    rho=0.0 N= 2: E[q] by round 0.000 0.000 0.000 0.001 0.001 0.001 0.002 0.002 0.002   (s.e. at the end 0.002)
+top    rho=0.0 N= 8: E[q] by round 0.000 0.001 0.001 0.001 0.000 0.000 0.001 0.000 -0.000   (s.e. at the end 0.002)
+top    rho=0.0 N=32: E[q] by round 0.000 0.001 0.001 0.001 0.002 0.001 0.001 0.001 0.002   (s.e. at the end 0.002)
+top    rho=0.3 N= 2: E[q] by round 0.000 0.009 0.018 0.027 0.038 0.050 0.063 0.075 0.088   (s.e. at the end 0.002)
+top    rho=0.3 N= 8: E[q] by round 0.000 0.021 0.044 0.069 0.097 0.129 0.163 0.198 0.235   (s.e. at the end 0.004)
+top    rho=0.3 N=32: E[q] by round 0.000 0.031 0.065 0.105 0.150 0.201 0.258 0.317 0.377   (s.e. at the end 0.004)
+top    rho=0.6 N= 2: E[q] by round 0.000 0.017 0.035 0.054 0.074 0.098 0.122 0.148 0.175   (s.e. at the end 0.003)
+top    rho=0.6 N= 8: E[q] by round 0.000 0.042 0.091 0.149 0.218 0.296 0.382 0.471 0.562   (s.e. at the end 0.003)
+top    rho=0.6 N=32: E[q] by round 0.000 0.060 0.138 0.243 0.374 0.518 0.668 0.810 0.941   (s.e. at the end 0.005)
+top    rho=0.9 N= 2: E[q] by round 0.000 0.026 0.052 0.081 0.113 0.148 0.185 0.223 0.264   (s.e. at the end 0.002)
+top    rho=0.9 N= 8: E[q] by round 0.000 0.063 0.143 0.249 0.382 0.533 0.687 0.836 0.976   (s.e. at the end 0.005)
+top    rho=0.9 N=32: E[q] by round 0.000 0.086 0.226 0.435 0.685 0.928 1.134 1.297 1.425   (s.e. at the end 0.003)
+random rho=0.0 N= 8: E[q] by round 0.000 0.000 0.000 0.000 -0.000 -0.000 0.000 0.001 0.001   (s.e. at the end 0.002)
+random rho=0.3 N= 8: E[q] by round 0.000 0.000 0.000 0.000 -0.000 -0.000 0.000 0.001 0.001   (s.e. at the end 0.002)
+random rho=0.6 N= 8: E[q] by round 0.000 0.000 0.000 0.000 -0.000 -0.000 0.000 0.001 0.001   (s.e. at the end 0.002)
+random rho=0.9 N= 8: E[q] by round 0.000 0.000 0.000 0.000 -0.000 -0.000 0.000 0.001 0.001   (s.e. at the end 0.002)
+rho=0.6 N=8 after 8 rounds: top - random = 0.561 +- 0.004 (paired, 8 seeds)
+
+wrote data/ch09-selection.json

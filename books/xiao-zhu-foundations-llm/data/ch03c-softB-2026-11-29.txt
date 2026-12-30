@@ -1,0 +1,21 @@
+# ch03c softB · 2026-11-29 · torch 2.15.0 · 2 CPU threads
+Task B: reverse then shift, no instruction (new task)
+400 steps of Adam, batch 64, gradient norm clipped at 1; exact match on 500 held-out inputs; inputs ':z>' with tokens at positions 16+
+  pilot (seed 99, mean over sizes [4, 16]) prompt: lr 0.01 -> 0.185  lr 0.03 -> 0.880  lr 0.1 -> 0.814  lr 0.3 -> 0.882  lr 1 -> 0.902   chose 1 (edge of the grid)
+  pilot (seed 99, mean over sizes [4, 16]) prefix: lr 0.01 -> 0.828  lr 0.03 -> 0.954  lr 0.1 -> 0.980  lr 0.3 -> 0.867  lr 1 -> 0.994   chose 1 (edge of the grid)
+  pilot (seed 99, mean over sizes [1, 4]) lora  : lr 0.001 -> 0.181  lr 0.003 -> 0.620  lr 0.01 -> 0.849  lr 0.03 -> 0.834  lr 0.1 -> 0.446   chose 0.01
+  pilot (seed 99, mean over sizes [0]) full  : lr 0.0001 -> 0.994  lr 0.0003 -> 1.000  lr 0.001 -> 1.000  lr 0.003 -> 1.000   chose 0.0003
+  prompt size  1       64 trained numbers   accuracy 0.018 ± 0.004   seeds 0.024, 0.010, 0.020
+  prompt size  2      128 trained numbers   accuracy 0.163 ± 0.070   seeds 0.228, 0.022, 0.238
+  prompt size  4      256 trained numbers   accuracy 0.844 ± 0.062   seeds 0.724, 0.934, 0.874
+  prompt size  8      512 trained numbers   accuracy 0.996 ± 0.003   seeds 1.000, 0.998, 0.990
+  prompt size 16    1,024 trained numbers   accuracy 1.000 ± 0.000   seeds 1.000, 1.000, 1.000
+  prefix size  1      128 trained numbers   accuracy 0.058 ± 0.000   seeds 0.058, 0.058, 0.058
+  prefix size  2      256 trained numbers   accuracy 0.315 ± 0.060   seeds 0.196, 0.370, 0.380
+  prefix size  4      512 trained numbers   accuracy 0.935 ± 0.020   seeds 0.974, 0.910, 0.922
+  prefix size  8    1,024 trained numbers   accuracy 0.940 ± 0.060   seeds 1.000, 0.820, 1.000
+  prefix size 16    2,048 trained numbers   accuracy 0.758 ± 0.086   seeds 0.848, 0.586, 0.840
+  lora   size  1      512 trained numbers   accuracy 0.765 ± 0.049   seeds 0.834, 0.670, 0.790
+  lora   size  4    2,048 trained numbers   accuracy 0.992 ± 0.006   seeds 0.996, 0.980, 1.000
+  full   size  0  108,191 trained numbers   accuracy 1.000 ± 0.000   seeds 1.000, 1.000, 1.000
+# 243 s

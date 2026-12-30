@@ -1,0 +1,55 @@
+Chapter 9: Profiling (Independent Verification Suite)
+Runtime: Python 3.13.9, NumPy 2.5.5, JAX 0.12.1
+Host: Apple M3 Max arm64, 8 virtual XLA CPU devices
+============================================================================
+
+[Check 1] Section 9.1: Book p. 111 multiply(x, y) StableHLO / HLO / Cost / Memory
+  Verified StableHLO convert + dot_general and HLO lhs_contracting={0}, rhs_contracting={1}.
+  Memory: args=139,264 B, out=8,192 B, temp=16,384 B (exact match).
+  Cost:   matmul=1,048,576 + convert=4,096 = 1,052,672 FLOPs (exact match).
+
+[Check 2] Real XLA Elementwise Fusion (18 StableHLO ops -> 1 HLO Fusion)
+  StableHLO ops: 18 -> Compiled HLO ENTRY ops: 1.
+  Compiled temp_size_in_bytes: 0 B (zero intermediate tensor materialization).
+  Max |eager - jit|: 9.537e-07 (< 1e-5).
+  Apple M3 Max paired timing (n=25): eager median=450.0 us (IQR 64.2 us), jit median=218.6 us (IQR 41.9 us), median paired speedup=2.19x.
+
+[Check 3] Section 9.2.2: XLA Tiling, Two-Level Word Packing, and Padding Sweep
+  Book p. 115 f32[3,5]{1,0:T(2,2)}: padded=(4,6), 15->24 elems, expansion=1.6000x (waste 37.50%), both routes identical.
+  Book p. 115 bf16[4,8]{1,0:T(2,4)(2,1)}: all 32 cell addresses match printed figure verbatim.
+  Edge-case guards verified: ValueError raised on non-positive dims and non-dividing inner tiles.
+  T(8,128) Scalar-like [1, 1]        : (1, 1)         -> (8, 128)       exp=1024.000x  waste= 99.9%
+  T(8,128) Tiny [4, 64]              : (4, 64)        -> (8, 128)       exp=  4.000x  waste= 75.0%
+  T(8,128) MoE router [3, 50]        : (3, 50)        -> (8, 128)       exp=  6.827x  waste= 85.4%
+  T(8,128) Unaligned [7, 130]        : (7, 130)       -> (8, 256)       exp=  2.251x  waste= 55.6%
+  T(8,128) GPT-2 vocab [32, 50257]   : (32, 50257)    -> (32, 50304)    exp=  1.001x  waste=  0.1%
+  T(8,128) Aligned [32, 32, 4096]    : (32, 32, 4096) -> (32, 32, 4096) exp=  1.000x  waste=  0.0%
+  T(8,128) FFW local [8, 1024, 8192] : (8, 1024, 8192) -> (8, 1024, 8192) exp=  1.000x  waste=  0.0%
+
+[Check 4] 8-Device Sharded FFW HLO Collectives & Rematerialization Memory
+  8 virtual CPU devices (4x2 DPxMP): compiled HLO contains all-reduce + dynamic-slice.
+  Sharded vs unsharded FFW max error: 5.364e-07.
+  12-layer MLP grad temp_size_in_bytes: 6,291,456 B (6.00 MiB) -> 524,288 B (0.50 MiB), exact 12.0x reduction (grad max diff 0.000e+00).
+
+[Check 5] Section 9.2.4: Example Profile Roofline Audit (8 TPUv2 cores)
+  FFW up-proj (fusion.16): global=1.7592e+13 FLOPs, core=2.1990e+12 FLOPs.
+    Local shapes: In bf16[8,1024,8192], W1 bf16[8192,16384], Out bf16[8,1024,16384].
+    Local HBM bytes=671.09 MB, I=3276.8 FLOPs/B (ridge ~76.7).
+    T_math=95.610 ms vs measured=96.995 ms -> MFU=98.57%.
+    Verified 2 slips on book p. 117: prose wrote output bf16[32,1024,16384] instead of local bf16[8,1024,16384], and figure callout wrote (B // 2, T, F // 2) instead of (B // 4, T, F // 2).
+  ReduceScatter (fusion.1): shard=134,217,728 B (134.22 MB), T_comms=1.1185 ms vs measured=1.13 ms -> eff=98.98%.
+  Q-proj (book p. 118 prose: 32 global -> 16 local heads): core=5.4976e+11 FLOPs, I=2048.0 FLOPs/B, T_math=23.902 ms (exact 1/4 of FFW).
+  Q-proj (screenshot fusion.169: 8 local heads [8192,8,256,1]): core=2.7488e+11 FLOPs, I=1365.3 FLOPs/B, T_math=11.951 ms vs measured=13.883 ms (MFU=86.09%).
+
+[Check 6] Companion Self-Checks 9.1, 9.2, and 9.3
+  SC 9.1: MoE [3,50] -> [8,128], exp=6.8267x (waste 85.35%, 300->2048 B).
+          Vocab [4,50257] -> [8,50304], exp=2.00187x (waste 50.05%, 402.06->804.86 KB).
+          Retile copy bf16[32,1024,8192] on v5e HBM: traffic=1073.74 MB -> 1.3256 ms.
+  SC 9.2: Train Q32 T_math=23.902 ms (I=2048.0 FLOPs/B); Shot Q16 T_math=11.951 ms vs 13.883 ms (86.09% MFU).
+          Decode B=1,T=1: I=0.9996 FLOPs/B, T_math=2.92 us vs T_HBM=223.78 us (76.7x HBM-bound).
+  SC 9.3: 24L no-remat -> live_dyn=6.500 GiB, reserved_dyn=7.386 GiB, total=14.886 GiB (headroom=1.114 GiB).
+          OOM boundary (no-remat): L_max=27 (15.739 GiB fits; L=28 hits 16.023 GiB OOM).
+          24L with jax.checkpoint: live_dyn=2.250 GiB, reserved_dyn=2.557 GiB, total=10.057 GiB (headroom=5.943 GiB; L_max=107).
+
+All 6 Chapter 9 check groups passed with zero failures.
+Wrote books/how-to-scale-your-model/assets/ch09-data.js

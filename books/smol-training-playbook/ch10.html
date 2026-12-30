@@ -1,0 +1,524 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Ch 10 · Storage, Cluster Resilience and Parallelism Sizing · Smol Playbook</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+  .c-base { color: #58C4DD; }
+  .c-cand { color: #5CD0B3; }
+  .c-lr   { color: #F0AC5F; }
+  .c-loss { color: #FF862F; }
+  .c-spk  { color: #FC6255; }
+  .c-ok   { color: #83C167; }
+  .c-data { color: #9A72AC; }
+  .c-pref { color: #FF729F; }
+  .c-hi   { color: #F4D345; }
+  .c-mem  { color: #C55F73; }
+  .widget .btn-row { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+  .widget .btn-row button { font: 500 12.5px var(--sans); padding: 5px 10px; border-radius: 6px; border: 1px solid var(--line); background: #0b0d12; color: var(--muted); cursor: pointer; }
+  .widget .btn-row button.on, .widget .btn-row button[aria-pressed="true"] { background: #58C4DD; border-color: #58C4DD; color: #06181f; font-weight: 600; }
+  .widget label { min-width: 190px; }
+  .widget input[type="range"] { width: auto; min-width: 0; flex: 1; }
+  .widget .ctrl-grid { display: grid; gap: 10px 18px; }
+  .tablewrap.mid { max-width: var(--wide-w); margin-inline: auto; margin-block: 18px; }
+  .stage canvas { min-width: 0; }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>Smol Playbook</b> · Ch 10</a>
+  <nav aria-label="Sections">
+    <a href="#s1">Storage</a>
+    <a href="#s2">Resilience</a>
+    <a href="#s3">Sizing</a>
+    <a href="#s4">Parallelism</a>
+    <a href="#since">Since</a>
+    <a href="#recap">Recap</a>
+    <a href="#selfchecks">Checks</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Allal et al. · The Smol Training Playbook (Hugging Face, Oct. 2025) · Ch 10 · pp. 186–205 (PDF pp. 186–205)</p>
+  <h1>Storage, Cluster Resilience and Parallelism Sizing</h1>
+  <p class="lede">Fast Tensor Cores and NVLink switches are only the entry ticket to pretraining at multi-trillion-token scale. Sustaining throughput for weeks requires understanding storage tiers, stopping thermal stragglers before they stall collectives, sizing clusters against measured rather than datasheet peaks, and fitting weights, optimizer states, and activations cleanly into HBM3.</p>
+  <p class="thesis">Reliable compute beats raw peak specs over a four-week run<small>SmolLM3 turns 1.98 × 10<sup>23</sup> FLOPs into 384 H100s at 720 TF/s × 30% utilization, backs up local 26.59 GiB/s RAID 0 checkpoints to S3 every two hours, and trains with DP = 192, TP = 2, PP = 1, ZeRO-0, and GBS = 2,359,296 tokens.</small></p>
+  <p>Colour key: <span class="c-base">DP replicas / WekaFS / HBM3 baseline</span>, <span class="c-cand">TP intra-node / GDS bypass / optimal layout</span>, <span class="c-lr">PCIe / Lustre / compute budget <i>C</i></span>, <span class="c-loss">BF16 weights / raw GPU demand</span>, <span class="c-spk">CPU bounce / throttling / PP bubble / OOM</span>, <span class="c-ok">local NVMe RAID 0 / passing checks / target config</span>, <span class="c-data">datasets / local M3 Max SSD / restart cost</span>, <span class="c-pref">activations / 64K IOPS tradeoff</span>, <span class="c-hi">active highlight / headroom / key threshold</span>, and <span class="c-mem">network storage / restart recovery</span>.</p>
+  <ol class="roadmap">
+    <li><a href="#s1"><span class="n">1</span><span>GPU-to-storage topology, GPUDirect Storage, and bandwidth/IOPS heatmaps (pp. 186–193)</span></a></li>
+    <li><a href="#s2"><span class="n">2</span><span>Resilient training: DCGM diagnostics, thermal stragglers, Young–Daly checkpointing, and automated evals (pp. 193–198)</span></a></li>
+    <li><a href="#s3"><span class="n">3</span><span>GPU cluster sizing (6<i>ND</i>) and Amdahl strong-scaling limits (pp. 198–201)</span></a></li>
+    <li><a href="#s4"><span class="n">4</span><span>Optimal 3D parallelism configuration, memory timeline, and conclusion (pp. 201–205)</span></a></li>
+    <li><a href="#selfchecks"><span class="n">5</span><span>Three quantitative companion self-checks (worked answers folded)</span></a></li>
+  </ol>
+</header>
+
+<section id="s1">
+  <h2><span class="sec">1 · pp. 186–193 (PDF pp. 186–193)</span>GPU-to-Storage Topology, GDS and Storage Benchmarks</h2>
+  <p>Chapter 9 mapped communication inside the GPU, across PCIe to the host, and between GPUs over NVLink and AWS Elastic Fabric Adapter (EFA). The final link in the stack is persistent storage (p. 186). Training pipelines stream terabytes of tokenized or multimodal batches from disk and periodically flush model and optimizer checkpoints back to disk. If those transfers stall or route through overloaded network filesystems, hundreds of expensive accelerators wait on I/O.</p>
+  <p>On AWS <code>p5.48xlarge</code> nodes, <code>lstopo</code> places one NVMe SSD behind a 15.75 GB/s PCIe bridge for each H100 GPU (p. 187). Traditionally, disk reads DMA into host DRAM bounce buffers and copy a second time across PCIe into GPU HBM3. <b>GPUDirect Storage (GDS)</b> replaces that double hop with peer DMA directly between the storage controller and GPU memory. Running <code>gdscheck.py -p</code> on the SmolLM3 node reports <code>NVMe: Supported</code>, yet <code>WekaFS</code>, <code>NFS</code>, <code>BeeGFS</code>, and <code>Userspace RDMA</code> are marked <code>Unsupported</code> and <code>libcufile_rdma.so</code> is not loaded (pp. 187–188). The heatmaps on pp. 191–192 are frozen on the CPU ONLY mode, which stops in host memory and never reaches a GPU. The book contradicts itself on GDS: p. 188 reads the printout as GDS “configured to work for NVMe drives”, while p. 192 says GDS is not enabled in the cluster and blames that for the weak GPU-direct results.</p>
+  <p><b>Execution disclosure:</b> every Python script, verification check, and local SSD measurement on this page runs locally on an Apple M3 Max arm64 host via <code>.venv/bin/python</code> (Python 3.13.9, NumPy 2.5.5). Multi-node H100 jobs, GPUDirect Storage benchmarks (<code>gdsio</code>), FSx Lustre / WekaFS mounts, <code>dcgmi</code> diagnostics, and remote Linux <code>box</code> runs are skipped and replaced here with verbatim transcription of the playbook’s published tables, mathematical models, and a disclosed local APFS SSD streaming sweep.</p>
+
+  <figure id="s-gds-topology" class="wide">
+    <figcaption><b>Scene 1</b>Physical PCIe path inside a p5.48xlarge node comparing CPU-bounced transfers with GPUDirect Storage DMA bypass (pp. 187–189).</figcaption>
+  </figure>
+
+  <p>From <code>lsblk --fs -M</code> and <code>df -h</code> (p. 188), each node exposes four storage tiers: the root EBS volume (<code>/</code>, 291 GB, 35% used), a shared WekaFS parallel filesystem (<code>/fsx</code>, 393 TB, 67% used), a shared FSx Lustre mount (<code>/admin</code>, 4.5 TB, 63% used), and eight local 3.5 TB NVMe instance-store drives striped as <code>/dev/md0</code> in <b>RAID 0</b> with XFS at <code>/scratch</code> (28 TB usable in <code>df -h</code>, <code>27.5T</code> in <code>lsblk</code>, 1% used). The playbook benchmarks all four tiers with <code>gdsio</code> across thread counts 1 to 64 and I/O sizes 64K to 8M (pp. 189–192). The frozen PDF dropdown displays <code>CPU ONLY</code> and <code>Bandwidth</code> in binary <b>GiB/s</b>.</p>
+
+  <figure id="s-storage-heatmaps" class="wide">
+    <figcaption><b>Scene 2</b>Verbatim 6 × 8 CPU-ONLY bandwidth heatmaps (GiB/s) from p-191.png and p-192.png across threads and I/O block sizes.</figcaption>
+  </figure>
+
+  <div class="tablewrap mid">
+    <table class="data prose">
+      <thead>
+        <tr>
+          <th>Mount</th>
+          <th>Technology</th>
+          <th>Capacity</th>
+          <th>Peak GiB/s</th>
+          <th>Peak GB/s</th>
+          <th>64K/64t IOPS</th>
+          <th>40.09 GiB Write</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td><code>/scratch</code></td><td>8 × 3.5 TB NVMe RAID 0</td><td>28 TB</td><td>26.59</td><td>28.55</td><td>337,347</td><td>1.51 s</td></tr>
+        <tr><td><code>/fsx</code></td><td>WekaFS (network)</td><td>393 TB</td><td>4.21</td><td>4.52</td><td>50,790</td><td>9.52 s</td></tr>
+        <tr><td><code>/admin</code></td><td>FSx Lustre (network)</td><td>4.5 TB</td><td>1.13</td><td>1.21</td><td>16,876</td><td>35.48 s</td></tr>
+        <tr><td><code>/root</code></td><td>Amazon EBS (ext4)</td><td>291 GB</td><td>1.09</td><td>1.17</td><td>655</td><td>36.78 s</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <p>From the 64K, 64-thread cells in <code>p-191.png</code> and <code>p-192.png</code>, each GiB/s equals 16,384 64 KiB operations per second. Thus <code>/scratch</code> delivers 20.59 × 16,384 = <b>337,347 IOPS</b> (189.7 μs average latency at 64 concurrent threads), matching the playbook’s 337K IOPS and 190 μs quote on p. 192. Its peak throughput (26.59 GiB/s) is <b>6.32×</b> faster than <code>/fsx</code> (4.21 GiB/s) and its implied 64K IOPS is <b>6.64×</b> higher, matching the playbook’s 6.3× and 6.6× claims.</p>
+
+  <figure id="s-stack-hierarchy" class="wide">
+    <figcaption><b>Scene 3</b>Log-scale bandwidth ladder from HBM3 down to EBS (p. 193), ideal SmolLM3 checkpoint write times, and local Apple M3 Max APFS SSD measurements.</figcaption>
+  </figure>
+
+  <h3>Local Apple M3 Max APFS SSD Micro-Benchmark</h3>
+  <p>Because we have no AWS p5 cluster, <code>checks/ch10_checks.py</code> writes and reads a 1 GiB file of incompressible random bytes inside Python’s <code>tempfile.TemporaryDirectory</code> (deleted immediately on exit), with <code>fcntl(fd, F_NOCACHE, 1)</code> set so that macOS does not serve the reads from memory. It runs 5 rounds over the block sizes and the table reports the median and interquartile range (IQR). Each write ends with <code>fcntl(fd, F_FULLFSYNC)</code>, which waits until the drive has flushed its own cache. On macOS <code>os.fsync</code> does not wait for that, so a small file would time the drive’s cache instead of its flash. Even on a single laptop SSD, sequential read bandwidth climbs steeply from 0.51 GiB/s at 64K to 5.14 GiB/s at 8M. This loop issues one read at a time, so every small block waits for a full device round trip (64 KiB at 0.51 GiB/s is about 121 μs per read, while 8 MiB takes only 1,521 μs). Writes stay near 4.6 GiB/s from 256K upward, because the drive accepts them into its cache and the one flush at the end covers the whole file. The read climb resembles the block-size effect in <code>p-191.png</code>.</p>
+
+  <div class="tablewrap">
+    <table class="data">
+      <thead>
+        <tr>
+          <th>Block Size</th>
+          <th>Write Med (GiB/s)</th>
+          <th>Write IQR</th>
+          <th>Read Med (GiB/s)</th>
+          <th>Read IQR</th>
+          <th>Time per read</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td>64K</td><td>4.17</td><td>0.08</td><td>0.51</td><td>0.01</td><td>121 μs</td></tr>
+        <tr><td>256K</td><td>4.55</td><td>0.14</td><td>1.36</td><td>0.03</td><td>179 μs</td></tr>
+        <tr><td>1M</td><td>4.70</td><td>0.10</td><td>2.63</td><td>0.05</td><td>371 μs</td></tr>
+        <tr><td>4M</td><td>4.60</td><td>0.04</td><td>4.40</td><td>0.13</td><td>888 μs</td></tr>
+        <tr><td>8M</td><td>4.64</td><td>0.05</td><td>5.14</td><td>0.15</td><td>1,521 μs</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>Implementation example</h3>
+  <p class="listing-cap">Checkpoint write-time, retention volume, and RAID-0 survival model from <code>code/ch10_examples.py</code>.</p>
+  <pre class="listing" data-lang="py" data-src="code/ch10_examples.py#storage_checkpoint_model">def checkpoint_storage_plan(
+    ckpt_gib: float,
+    bandwidth_gibs: float,
+    interval_hours: float,
+    run_days: float,
+    n_raid_drives: int = 8,
+    drive_survival_prob: float = 0.999,
+) -&gt; Dict[str, float]:
+    """Estimate checkpoint write time, retention volume, and RAID-0 survival."""
+    if ckpt_gib &lt;= 0 or bandwidth_gibs &lt;= 0:
+        raise ValueError("ckpt_gib and bandwidth_gibs must be positive.")
+    if interval_hours &lt;= 0 or run_days &lt;= 0:
+        raise ValueError("interval_hours and run_days must be positive.")
+    if n_raid_drives &lt; 1:
+        raise ValueError("n_raid_drives must be at least 1.")
+    if not (0.0 &lt;= drive_survival_prob &lt;= 1.0):
+        raise ValueError("drive_survival_prob must lie in [0, 1].")
+
+    # Convert GiB to GB (decimal) only for reporting; divide GiB by GiB/s directly.
+    write_time_s = ckpt_gib / bandwidth_gibs
+    total_hours = run_days * 24.0
+    n_checkpoints = int(math.floor(total_hours / interval_hours))
+    total_tib = (n_checkpoints * ckpt_gib) / 1024.0
+    write_overhead_frac = write_time_s / (interval_hours * 3600.0)
+    raid0_survival = drive_survival_prob ** n_raid_drives
+    return {
+        "write_time_s": write_time_s,
+        "n_checkpoints": float(n_checkpoints),
+        "total_tib_retained": total_tib,
+        "write_overhead_pct": 100.0 * write_overhead_frac,
+        "raid0_survival_prob": raid0_survival,
+        "raid0_failure_prob": 1.0 - raid0_survival,
+    }</pre>
+  <p>Running <code>code/ch10_examples.py</code> on a SmolLM3 checkpoint yields 1.51 s at 26.59 GiB/s peak and 288 checkpoints totalling 11.28 TiB over 24 days at a 2-hour cadence (log: <code>data/ch10-examples-2026-12-21.txt</code>). We count 14 bytes per parameter: BF16 weights, FP32 master weights and AdamW moments, 41,055 MiB = 40.09 GiB (p. 202 sizes). The FP32 gradients (11,730 MiB) are in GPU memory but not in a checkpoint, because the next backward pass recomputes them. The disk is also not the only limit: one GPU pushes 40.09 GiB (43.05 GB) through its 14.2 GB/s host link in 3.0 s. The practical engineering difficulty is not the single-node peak write time; it is keeping multi-node writers from contending on shared metadata servers and avoiding silent fill-up when local disks accumulate backups.</p>
+
+  <div class="note book">
+    <span class="tag">Note · Source checks (pp. 187–193)</span>
+    <p>Six details merit care when quoting these pages. First, the <code>/scratch</code> heatmap on <code>p-191.png</code> ties at 26.59 GiB/s in two cells, <code>(4 threads, 4M)</code> and <code>(64 threads, 1M)</code>, yet p. 192 credits only <code>(64, 1M)</code>; likewise <code>/admin</code> ties at 1.13 GiB/s across four cells in the CPU-only view. Second, p. 192 generalizes that maximum throughput occurs at 1M I/O sizes across all storage types, whereas <code>/root</code> on <code>p-191.png</code> reaches only 0.31 GiB/s at 1M versus 1.09 GiB/s at 4M and 8M (3.5× higher). Third, p. 192 quotes 730 IOPS for <code>/root</code> without stating the transfer mode, whereas our table lists 655 IOPS implied from the frozen CPU-only 64K/64-thread cell (0.04 × 16,384; rounding 0.0445 down to 0.04 also matches ~730). Fourth, p. 193 drops the binary <code>i</code> and mixes units, writing “26.59 GB/s” and “1.1 GB/s” beside decimal network specs; 26.59 GiB/s equals 28.55 GB/s (+7.37%). Fifth, striping eight drives in <b>RAID 0</b> gives zero parity redundancy: losing one drive destroys the entire 28 TB <code>/scratch</code> array, which makes immediate durable offload mandatory. Sixth, the p. 193 ladder mixes directions: NVLink’s 786 GB/s adds both directions, while the 42 GB/s network figure is one-way. One-way NVLink measured 365 GB/s (p. 177), so the like-for-like step from node to network is about 9×, not 19×.</p>
+  </div>
+</section>
+
+<section id="s2">
+  <h2><span class="sec">2 · pp. 193–198 (PDF pp. 193–198)</span>Building Resilient Training Systems</h2>
+  <p>Over a multi-week run on 384 GPUs, hardware anomalies become a certainty rather than an edge case. The playbook shifts from raw speed to production readiness across four pillars (pp. 194–198): upfront burn-in diagnostics, fixed node reservations with a hot spare, continuous telemetry with throttle alerts, and automated background checkpointing paired with continuous evaluations.</p>
+  <p>Before launching SmolLM3, the team ran an internal stress tool (GPU Fryer) and NVIDIA DCGM diagnostics (<code>dcgmi diag -r 2 -v -d VERB</code>, p. 195), which caught <b>two problematic GPUs</b> prior to training. The printed <code>r2</code> output shows DCGM 3.3.1, driver 575.57.08, all eight H100s allocating 83,892,938,283 bytes (98.4%), and GPU 0 PCIe bandwidth at 14.26 GB/s GPU-to-Host and 8.66 GB/s Host-to-GPU (10.91 GB/s bidirectional). They booked a fixed 48-node Slurm reservation plus one hot spare node (running evals or dev jobs while idle) so failing machines could swap without queue delay, and wired Prometheus, Grafana, and a Slack bot to alert on anomalies including <code>DCGM_FI_DEV_CLOCK_THROTTLE_REASONS</code> (pp. 195–196).</p>
+
+  <figure id="s-dcgm-pipeline" class="wide">
+    <figcaption><b>Scene 4</b>End-to-end resilience pipeline from upfront DCGM burn-in through fixed Slurm pool, live telemetry, S3 offload, and automated LightEval tracking (pp. 194–198).</figcaption>
+  </figure>
+
+  <p>Why obsess over a single overheating GPU? Because synchronous collectives run at the speed of the slowest participant. If 127 healthy GPUs finish their compute and wait at the AllReduce barrier for one thermally throttled GPU, cluster bandwidth collapses. On <code>p-197.png</code>, stress testing across 1 to 16 nodes shows multi-GB AllReduce staying near 480 GB/s at 1 to 2 nodes and ~340 to 355 GB/s through 13 nodes, then only ~105 GB/s (~80 GB/s at 9.3 GB) at 15 and 16 nodes. The 14-node curve tracks the healthy ones up to about 4 GB and then also falls to ~80 GB/s, although the text places the drop “after 14 nodes”. The book attributes the drop to a single throttled GPU.</p>
+
+  <figure id="s-thermal-straggler" class="wide">
+    <figcaption><b>Scene 5</b>Schematic AllReduce bandwidth curve anchored to p-197.png headlines and the synchronous barrier race showing how one slow node stalls every peer.</figcaption>
+  </figure>
+
+  <p>Checkpointing turns unavoidable interruptions into bounded rollback loss (pp. 197–198). Automated Slurm requeuing restarts the job from the latest checkpoint without waiting for a human to notice the crash. In practice, storage fills quickly: saving every 4 hours over a 24-day run produces 144 checkpoints (5.64 TiB at 40.09 GiB each), while nanotron’s 2-hour cadence produces 288 checkpoints (11.28 TiB). SmolLM3 keeps only the latest local copy, uploads each checkpoint immediately to S3, and deletes the local file only after upload confirmation. A StarCoder 15B post-mortem illustrates why: a leftover <code>rm -rf $CHECKPOINT_PATH</code> from old throughput tests ran only when the Slurm job completed normally on the final day, wiping checkpoints and costing a day of retraining (p. 198).</p>
+  <p>To quantify the qualitative 2-hour and 4-hour advice, we add the classical <b>Young (1974) and Daly (2006)</b> checkpointing model (classical renewal formulas derived from first principles here; original papers not opened). Under Poisson failures with mean time between failures <i>M</i>, checkpoint write stall <i>δ</i>, save interval <i>τ</i>, and uninterrupted restart overhead <i>R</i>, the expected wall-clock time to complete <i>τ</i> useful hours satisfies renewal theory exactly:</p>
+  <p class="eq"><i>E</i>[<i>T</i><sub>cycle</sub>] = (<i>e</i><sup>(<i>τ</i>+<i>δ</i>)/<i>M</i></sup> − 1)(<i>M</i> + <i>R</i>)</p>
+  <p class="eq"><i>G</i>(<i>τ</i>) = <i>τ</i> / <i>E</i>[<i>T</i><sub>cycle</sub>], &nbsp; <i>W</i>(<i>τ</i>) = 1 − <i>G</i>(<i>τ</i>)</p>
+  <p>Setting <i>dG</i>/<i>dτ</i> = 0 yields the exact optimality condition (1 − <i>τ</i>/<i>M</i>)<i>e</i><sup>(<i>τ</i>+<i>δ</i>)/<i>M</i></sup> = 1. Notice <i>R</i> factors out cleanly under the assumption that no second failure strikes during restart. Expanding for <i>τ</i>, <i>δ</i> ≪ <i>M</i> gives the familiar additive waste approximation and Young’s square-root rule:</p>
+  <p class="eq"><i>W</i><sub>1</sub>(<i>τ</i>) = <i>δ</i>/<i>τ</i> + (<i>τ</i>/2 + <i>R</i>)/<i>M</i></p>
+  <p class="eq"><i>τ</i><sub>Young</sub> = √(2<i>δM</i>)</p>
+
+  <figure id="s-young-daly" class="wide">
+    <figcaption><b>Scene 6</b>Young–Daly waste curves across p5 storage tiers at <i>M</i> = 24 h MTBF, mapped to the exact renewal model verified by Monte Carlo simulation.</figcaption>
+  </figure>
+
+  <h3>Implementation example</h3>
+  <p class="listing-cap">Exact renewal goodput, bisection solver for optimal <i>τ</i>*, and Young first-order comparison from <code>code/ch10_examples.py</code>.</p>
+  <pre class="listing" data-lang="py" data-src="code/ch10_examples.py#young_daly_goodput">def young_daly_metrics(
+    delta_hours: float,
+    mtbf_hours: float,
+    restart_hours: float = 0.0,
+    tau_hours: float | None = None,
+) -&gt; Dict[str, float]:
+    """Compute Young (1974) / Daly (2006) optimal interval and exact renewal goodput.
+
+    Assumes Poisson failures with rate 1 / mtbf_hours occurring uniformly across
+    work (tau) and checkpoint write (delta), and restart cost R during which no
+    secondary failure interrupts recovery.
+    """
+    if delta_hours &lt;= 0 or mtbf_hours &lt;= 0 or restart_hours &lt; 0:
+        raise ValueError("Require delta_hours &gt; 0, mtbf_hours &gt; 0, restart_hours &gt;= 0.")
+
+    tau_young = math.sqrt(2.0 * delta_hours * mtbf_hours)
+    # Exact renewal optimum solves (1 - tau / M) * exp((tau + delta) / M) = 1.
+    lo = min(1e-6 * mtbf_hours, 0.1 * tau_young)
+    hi = mtbf_hours * (1.0 - 1e-9)
+    for _ in range(90):
+        mid = 0.5 * (lo + hi)
+        val = (1.0 - mid / mtbf_hours) * math.exp((mid + delta_hours) / mtbf_hours) - 1.0
+        if val &gt; 0.0:
+            lo = mid
+        else:
+            hi = mid
+    tau_exact = 0.5 * (lo + hi)
+
+    tau = tau_exact if tau_hours is None else tau_hours
+    if tau &lt;= 0:
+        raise ValueError("tau_hours must be positive.")
+
+    # Exact renewal expected wall-clock time per cycle completing tau useful hours.
+    lam = 1.0 / mtbf_hours
+    exp_term = math.expm1(lam * (tau + delta_hours))
+    e_cycle = exp_term * (mtbf_hours + restart_hours)
+    exact_goodput = tau / e_cycle
+    exact_waste = 1.0 - exact_goodput
+
+    # First-order additive waste approximation: delta / tau + (tau / 2 + R) / M.
+    approx_waste = delta_hours / tau + (0.5 * tau + restart_hours) / mtbf_hours
+    return {
+        "tau_young_h": tau_young,
+        "tau_exact_h": tau_exact,
+        "tau_eval_h": tau,
+        "exact_goodput": exact_goodput,
+        "exact_waste": exact_waste,
+        "approx_waste": approx_waste,
+    }</pre>
+  <p>In <code>checks/ch10_checks.py</code>, a seeded 40,000-cycle Monte Carlo renewal test in the non-asymptotic regime (<i>δ</i> = 0.25 h, <i>M</i> = 6 h, <i>R</i> = 0.5 h, <i>τ</i> = 1.5 h) measures mean cycle time 2.2007 ± 0.0047 h against the exact formula’s 2.2013 h (<i>z</i> = 0.13, goodput 68.16% MC vs 68.14% exact), whereas the first-order approximation understates goodput at 62.50%.</p>
+  <p>What does the model say about the book’s cadences? The book prints no failure rate, so Scene 6 assumes one failure per 24 hours. With 1.5 s writes to <code>/scratch</code>, saving every 2 hours wastes 4.46% of the cluster and every 4 hours 8.43%, against 0.93% at the 8.5-minute optimum. With one failure per week the same cadences waste 0.66% and 1.25%. A long interval is cheap only when failures are rare, so measure your own failure rate before copying 2 or 4 hours.</p>
+  <p>Finally, automated evaluations close the resilience loop: every saved SmolLM3 checkpoint triggers a <b>LightEval</b> job whose scores stream straight into Weights &amp; Biases or Trackio (p. 198).</p>
+
+  <div class="note book">
+    <span class="tag">Note · PDF export artefacts and typos (pp. 194–197)</span>
+    <p>Three minor artefacts appear in the Chromium PDF export. The DCGM table on <code>p-194.png</code> is clipped horizontally at its eighth column (reading <code>Tar</code>, likely Targeted Power or Stress), so Scene 4 plots only the visible columns. The Grafana thermal-throttling screenshot referenced on <code>p-196.png</code> failed to render and displays as blank space above its caption. On <code>p. 197</code>, the Slurm tip repeats “you can you can” and prints <code>SBATCH --requeue</code> without the leading <code>#</code> pragma required inside a batch script.</p>
+  </div>
+</section>
+
+<section id="s3">
+  <h2><span class="sec">3 · pp. 198–201 (PDF pp. 198–201)</span>GPU Cluster Sizing and Amdahl’s Law Scaling Limits</h2>
+  <p>Before reserving a cluster, the playbook answers a concrete budgeting question: how many GPUs are required to finish a training run in a target wall-clock window (pp. 198–199)? Combining the transformer FLOPs rule <i>C</i> ≈ 6<i>ND</i> with realistic per-GPU throughput gives the sizing formula:</p>
+  <p class="eq"><i>C</i> = 6<i>ND</i></p>
+  <p class="eq"><i>N</i><sub>GPU</sub> = <i>C</i> / (<i>P</i><sub>ach</sub> · <i>u</i><sub>rel</sub> · <i>T</i>)</p>
+  <p>Plug in SmolLM3’s numbers from p. 199: <i>N</i> = 3 × 10<sup>9</sup> parameters, <i>D</i> = 11 × 10<sup>12</sup> tokens (rounded from the stage sum 8T + 2T + 1.1T = 11.1T noted in book notes), <i>T</i> = 4 weeks = 2,419,200 s, achieved BF16 GEMM ceiling <i>P</i><sub>ach</sub> = 720 TF/s (from the SemiAnalysis benchmark on p. 160), and expected utilization <i>u</i><sub>rel</sub> = 0.30. That gives <i>C</i> = 1.98 × 10<sup>23</sup> FLOPs, effective throughput 216 TF/s per GPU, 5.2255 × 10<sup>20</sup> FLOPs per GPU over 4 weeks (rounded to 5.23 × 10<sup>20</sup> on p. 199), and <b>378.91 raw GPUs</b>, rounding up to <b>384 H100s</b> (48 eight-GPU nodes). Note that <i>D</i> = 11.1T yields 382.36 raw GPUs, still rounding to 384.</p>
+  <p>Look closely at the denominator choice. Using NVIDIA’s H100 SXM5 BF16 dense datasheet peak (989.4 TF/s, rounded to 990 TF/s on p. 160) at 30% mistakenly predicts 275.74 raw GPUs (280 GPUs = 35 nodes), leaving the cluster 104 GPUs short and stretching real wall-clock time to <b>5.41 weeks</b> (+35.3%). Stated strictly against the datasheet peak, SmolLM3’s 216 TF/s target equals <b>21.83% datasheet MFU</b>. Conversely, an architecture-mismatch kernel bug such as PyTorch selecting <code>sm_75</code> Turing kernels (500 TF/s, p. 161) drives the 4-week estimate up to 552 GPUs.</p>
+  <p>These are planning numbers. The run itself was plotted at 13,500 to 14,000 tokens/s per GPU (pp. 101–108). Times 6<i>N</i> that is 243 to 252 TF/s, or 34 to 35% of the 720 TF/s ceiling and 25% of the datasheet peak, and 11T tokens then take about 24 days. So the plan was slightly pessimistic, and the “~30% MFU” of p. 161, which that page defines against the theoretical peak, is not what these numbers give.</p>
+
+  <figure id="s-cluster-sizing" class="wide">
+    <figcaption><b>Scene 7</b>SmolLM3 compute-budget waterfall reproducing 384 H100s (p. 199), contrasted with the 989.4 TF datasheet trap and the sm_75 regression.</figcaption>
+  </figure>
+
+  <p>Once sized, why not rent twice as many GPUs to finish in half the time? The playbook invokes <b>Amdahl’s Law</b> (pp. 199–201), which bounds strong-scaling speedup when total work is fixed and a constant fraction <i>s</i> of single-GPU runtime cannot be parallelized (the book reads <i>s</i> as mostly communication):</p>
+  <p class="eq"><i>S</i>(<i>P</i>) = 1 / (<i>s</i> + (1 − <i>s</i>)/<i>P</i>)</p>
+  <p class="eq"><i>E</i>(<i>P</i>) = <i>S</i>(<i>P</i>) / <i>P</i></p>
+  <p>As <i>P</i> → ∞ under fixed total work and fixed <i>s</i> &gt; 0, speedup saturates at 1/<i>s</i>. At <i>s</i> = 0.10, even 384 GPUs deliver only 9.77× speedup (2.54% efficiency); at <i>s</i> = 0.05, speedup reaches 19.06× (4.96%); at <i>s</i> = 0.20, it stalls at 4.95× (1.29%). Because adding GPUs increases AllReduce participants, <i>s</i> can even climb with <i>P</i>. SmolLM3 mitigates this via <b>weak scaling</b> principles (p. 201), growing global batch size alongside cluster size so per-GPU compute stays high enough to hide communication.</p>
+
+  <figure id="s-amdahl-scaling" class="wide">
+    <figcaption><b>Scene 8</b>Dual-panel Amdahl strong-scaling speedup and efficiency curves for <i>s</i> ∈ {0.00, 0.01, 0.02, 0.05, 0.10, 0.20} up to 500 GPUs (p. 200).</figcaption>
+  </figure>
+
+  <div class="note book">
+    <span class="tag">Note on the book · p. 199 and p. 201</span>
+    <p>Page 201 says that if communication takes 10% of each training step, no number of GPUs gives more than 10× speedup. That mixes up two fractions. Amdahl’s <i>s</i> is the serial share of the run time on <em>one</em> GPU, where there are no gradients to synchronize. If you measure 10% communication in the step of a 384-GPU run, the other 90% is useful parallel work, so the speedup is about 0.9 × 384 = 346×, and the matching <i>s</i> is about 0.0003. Page 199 also says Amdahl’s Law explains how more GPUs can make training <em>slower</em>. With fixed <i>s</i> the speedup only flattens. It falls only if communication time itself grows with the number of GPUs.</p>
+  </div>
+
+  <figure id="w-cluster-sizing" class="widget wide"></figure>
+
+  <h3>Implementation example</h3>
+  <p class="listing-cap">Cluster sizing formula and Amdahl strong-scaling evaluator from <code>code/ch10_examples.py</code>.</p>
+  <pre class="listing" data-lang="py" data-src="code/ch10_examples.py#cluster_sizing_amdahl">def size_gpu_cluster(
+    params_b: float,
+    tokens_t: float,
+    peak_tflops: float,
+    mfu_rel: float,
+    target_weeks: float,
+    gpus_per_node: int = 8,
+) -&gt; Dict[str, float]:
+    """Size GPU count from C = 6 * N * D and achievable per-GPU throughput."""
+    if min(params_b, tokens_t, peak_tflops, mfu_rel, target_weeks) &lt;= 0:
+        raise ValueError("All sizing inputs must be strictly positive.")
+    if mfu_rel &gt; 1.0:
+        raise ValueError("mfu_rel must lie in (0, 1].")
+    if gpus_per_node &lt; 1:
+        raise ValueError("gpus_per_node must be at least 1.")
+
+    total_flops = 6.0 * (params_b * 1e9) * (tokens_t * 1e12)
+    eff_flops_s = (peak_tflops * 1e12) * mfu_rel
+    target_s = target_weeks * 7.0 * 24.0 * 3600.0
+    flops_per_gpu = eff_flops_s * target_s
+    raw_gpus = total_flops / flops_per_gpu
+    nodes = int(math.ceil(raw_gpus / gpus_per_node))
+    return {
+        "total_flops": total_flops,
+        "eff_tflops": eff_flops_s / 1e12,
+        "target_seconds": target_s,
+        "flops_per_gpu": flops_per_gpu,
+        "raw_gpus": raw_gpus,
+        "rounded_nodes": float(nodes),
+        "rounded_gpus": float(nodes * gpus_per_node),
+    }
+
+
+def amdahl_curve(serial_frac: float, gpu_counts: np.ndarray) -&gt; Dict[str, np.ndarray]:
+    """Compute strong-scaling speedup S(P) and efficiency E(P) = S(P) / P."""
+    if not (0.0 &lt;= serial_frac &lt;= 1.0):
+        raise ValueError("serial_frac must lie in [0, 1].")
+    p = np.asarray(gpu_counts, dtype=np.float64)
+    if np.any(p &lt; 1.0):
+        raise ValueError("All GPU counts must be at least 1.")
+    speedup = 1.0 / (serial_frac + (1.0 - serial_frac) / p)
+    efficiency = speedup / p
+    return {"speedup": speedup, "efficiency": efficiency}</pre>
+  <p>A subtle modeling caveat belongs beside the widget above: Amdahl assumes constant total work and constant <i>s</i>, whereas real distributed LLM runs adjust batch size (weak scaling), overlap backward compute with gradient AllReduce buckets, and vary communication latency by rack topology. Treat Amdahl as a sharp diagnostic for why small models stall on large clusters, not as a substitute for measured <code>tok/s/gpu</code> sweeps.</p>
+</section>
+
+<section id="s4">
+  <h2><span class="sec">4 · pp. 201–205 (PDF pp. 201–205)</span>Optimal 3D Parallelism Configuration and Conclusion</h2>
+  <p>With 384 H100s secured, the playbook applies the three-step method from Hugging Face’s <i>Ultra-Scale Playbook</i> (pp. 201–204): (1) confirm memory fit on a single GPU, (2) satisfy the global batch size and cluster-size equations, and (3) sweep feasible layouts to maximize measured <code>tok/s/gpu</code>.</p>
+  <p><b>Step 1: Fit in memory (pp. 201–203).</b> Running nanotron’s <code>predict_memory</code> on the unsharded SmolLM3 model produces the exact component bars on <code>p-202.png</code>: BF16 model weights 5,865 MiB (2 B/param, implying <i>N</i> = 3,074,949,120 ≈ <b>3.075B</b> parameters), FP32 master weights 11,730 MiB (4 B/param), FP32 gradients 11,730 MiB (4 B/param), FP32 AdamW moments <i>m</i> and <i>v</i> 23,460 MiB (8 B/param), DDP/ZeRO-3 buffers 0 MiB, overhead 104 MiB, and activations 21,288 MiB. Static training state totals exactly <b>52,785 MiB</b> (18 B/param). Because AdamW allocates <i>m</i> and <i>v</i> lazily on the first optimizer step, the peak jumps from 50,613 MiB on the first forward-backward pass to <b>74,073 MiB</b> on the second (74,177 MiB if the 104 MiB overhead is added), leaving only 7,847 MiB (7,743 MiB with overhead) inside an 80 GiB (81,920 MiB) H100.</p>
+
+  <figure id="s-memory-timeline" class="wide">
+    <figcaption><b>Scene 9</b>Exact unsharded single-GPU memory timeline from nanotron’s <code>predict_memory</code> (p-202.png) against the 80 GiB H100 HBM3 ceiling.</figcaption>
+  </figure>
+
+  <p><b>Step 2: Hit global batch size and cluster factorization (p. 203).</b> Every candidate layout must satisfy both the cluster hardware factorization and the token batch constraint:</p>
+  <p class="eq">DP × TP × PP = 384 = 2<sup>7</sup> × 3</p>
+  <p class="eq">GBS = DP × MBS × GRAD_ACC × SEQLEN</p>
+  <p><b>Step 3: Maximize measured throughput (pp. 203–204).</b> Because SmolLM3 is dense (no Expert Parallelism) and Stage 1 trains at 4,096 context (no Context Parallelism), the search covers DP (with ZeRO-0, 1, or 3), TP ∈ {1, 2, 3, 4, 6, 8} kept intra-node on 900 GB/s NVLink 4.0, PP ∈ [1..48], MBS ∈ {2, 3, 4, 5}, and activation checkpointing. Enumerating <code>384 = 2<sup>7</sup> × 3</code> with TP ∈ {1, 2, 3, 4, 6, 8} yields 67 factorizations (55 with PP ≤ 48). Benchmarking each candidate for 5 iterations shows that PP &gt; 1 suffers heavy pipeline bubble overhead (1F1B bubble fraction (PP − 1)/(GRAD_ACC + PP − 1)) at 3B scale, while ZeRO-1 and ZeRO-3 add costly all-gather and reduce-scatter collectives. The winning <code>stage1_8T.yaml</code> configuration selects <b>DP = 192, TP = 2, PP = 1, ZeRO-0, MBS = 3, GRAD_ACC = 1, SEQLEN = 4,096</b>, placing TP inside NVLink pairs and DP across inter-node EFA.</p>
+
+  <figure id="s-3d-parallelism" class="wide">
+    <figcaption><b>Scene 10</b>SmolLM3’s 48-node layout mapping TP = 2 onto intra-node NVLink 4.0 and DP = 192 onto inter-node EFA, contrasted with a 75% PP = 4 bubble.</figcaption>
+  </figure>
+
+  <figure id="w-3d-parallelism" class="widget wide"></figure>
+
+  <h3>Implementation example</h3>
+  <p class="listing-cap">3D parallelism VRAM sharding, GBS constraint check, and factorization enumerator from <code>code/ch10_examples.py</code>.</p>
+  <pre class="listing" data-lang="py" data-src="code/ch10_examples.py#parallelism_solver">def parallelism_memory_and_gbs(
+    params_b: float,
+    total_gpus: int,
+    tp: int,
+    pp: int,
+    zero_stage: int,
+    mbs: int,
+    grad_acc: int,
+    seqlen: int,
+    act_base_gib: float = 21288.0 / 1024.0,
+    act_ref_mbs: int = 1,
+    act_ref_seqlen: int = 4096,
+    vram_gib: float = 80.0,
+    overhead_gib: float = 104.0 / 1024.0,
+) -&gt; Dict[str, float]:
+    """Compute static VRAM breakdown, scaled activations, GBS, and 1F1B bubble.
+
+    Uses the SmolLM3 p. 202 mixed-precision layout before sharding:
+      2 B/param BF16 weights, 4 B/param FP32 master, 4 B/param FP32 grads,
+      8 B/param FP32 AdamW moments (18 B/param total).
+    ZeRO-1 shards master + AdamW moments (12 B) across DP; ZeRO-2 also shards
+    FP32 gradients (4 B); ZeRO-3 also shards BF16 weights (2 B).
+    """
+    if params_b &lt;= 0 or act_base_gib &lt; 0 or vram_gib &lt;= 0 or overhead_gib &lt; 0:
+        raise ValueError("Memory parameters must be positive (activations/overhead &gt;= 0).")
+    if min(total_gpus, tp, pp, mbs, grad_acc, seqlen) &lt; 1:
+        raise ValueError("Grid sizes, batch factors, and seqlen must be &gt;= 1.")
+    if zero_stage not in (0, 1, 2, 3):
+        raise ValueError("zero_stage must be one of 0, 1, 2, 3.")
+    if total_gpus % (tp * pp) != 0:
+        raise ValueError(f"total_gpus={total_gpus} is not divisible by tp*pp={tp * pp}.")
+
+    dp = total_gpus // (tp * pp)
+    n_params = params_b * 1e9
+    gib = 1024.0 ** 3
+    shard = tp * pp
+
+    bf16_b = 2.0 / shard / (dp if zero_stage == 3 else 1)
+    master_b = 4.0 / shard / (dp if zero_stage &gt;= 1 else 1)
+    grad_b = 4.0 / shard / (dp if zero_stage &gt;= 2 else 1)
+    adam_b = 8.0 / shard / (dp if zero_stage &gt;= 1 else 1)
+
+    bf16_gib = (n_params * bf16_b) / gib
+    master_gib = (n_params * master_b) / gib
+    grad_gib = (n_params * grad_b) / gib
+    adam_gib = (n_params * adam_b) / gib
+    static_gib = bf16_gib + master_gib + grad_gib + adam_gib
+
+    act_scale = (mbs / act_ref_mbs) * (seqlen / act_ref_seqlen) / (tp * pp)
+    act_gib = act_base_gib * act_scale
+    peak_gib = static_gib + act_gib + overhead_gib
+
+    gbs = dp * mbs * grad_acc * seqlen
+    tokens_per_gpu = gbs / total_gpus
+    bubble_frac = (pp - 1.0) / (grad_acc + pp - 1.0) if pp &gt; 1 else 0.0
+    return {
+        "dp": float(dp),
+        "bf16_gib": bf16_gib,
+        "master_gib": master_gib,
+        "grad_gib": grad_gib,
+        "adam_gib": adam_gib,
+        "static_gib": static_gib,
+        "act_gib": act_gib,
+        "overhead_gib": overhead_gib,
+        "peak_gib": peak_gib,
+        "headroom_gib": vram_gib - peak_gib,
+        "fits": float(peak_gib &lt;= vram_gib),
+        "gbs_tokens": float(gbs),
+        "tokens_per_gpu": tokens_per_gpu,
+        "pp_bubble_frac": bubble_frac,
+    }
+
+
+def enumerate_factorizations(total_gpus: int, tp_choices: List[int]) -&gt; List[Dict[str, int]]:
+    """List valid (TP, PP, DP) factorizations with PP &gt;= 1 and DP &gt;= 1."""
+    rows: List[Dict[str, int]] = []
+    for tp in tp_choices:
+        if tp &lt; 1 or total_gpus % tp != 0:
+            continue
+        rem = total_gpus // tp
+        for pp in range(1, rem + 1):
+            if rem % pp == 0:
+                rows.append({"tp": tp, "pp": pp, "dp": rem // pp})
+    return rows</pre>
+  <p>Note the exact ZeRO-1 convention in <code>parallelism_solver</code>: following DeepSpeed mixed-precision accounting adapted to SmolLM3’s FP32 gradients (18 B/param static), ZeRO-1 shards both AdamW moments (8 B) and FP32 master weights (4 B) across DP, ZeRO-2 also shards FP32 gradients (4 B), and ZeRO-3 shards BF16 weights (2 B) as well. (Frameworks that keep FP32 master weights replicated under a lighter ZeRO-1 variant add 4(1 − 1/DP) B/param.) For activations, the widget scales linearly from the 21,288 MiB unsharded baseline on <code>p-202.png</code>, and assumes that this figure is for one sequence (MBS = 1), which the book does not state. If it is for MBS = 3, the widget’s activations are three times too large; real runs also depend on selective activation checkpointing and attention backend.</p>
+
+  <div class="note book">
+    <span class="tag">Note · Source checks (pp. 201–204)</span>
+    <p>Three numerical slips appear in the parallelism walkthrough. First, p. 203 defines MBS as “Tokens processed per GPU per micro-batch”, yet the equation <code>GBS = DP × MBS × GRAD_ACC × SEQLEN</code> multiplies MBS by SEQLEN (4,096), confirming MBS counts <b>sequences</b> per GPU per micro-batch. Second, 192 × 3 × 1 × 4,096 equals exactly <b>2,359,296 tokens</b> (2.36M), slightly higher than the truncated “≈ 2.3M” printed on p. 204. Third, p. 201 states SmolLM3 maintained “roughly 8K tokens per GPU globally”, whereas 2,359,296 / 384 equals <b>6,144 tokens per GPU</b> (a 3M GBS would give 7,812 ≈ 8K).</p>
+  </div>
+
+  <h3>Conclusion (pp. 204–205)</h3>
+  <p>The playbook closes by distilling its entire pretraining-to-post-training arc into four habits: validate every choice through controlled experiments, change one variable at a time, expect scale to invent new failure modes (throughput collapses, dataloader stalls, template bugs), and let deployment goals guide architecture instead of chasing every paper. Its next-step advice is direct: run small ablations yourself, read open-source trainer code such as nanotron and TRL, and stay ready when a loss curve spikes at 2 a.m.</p>
+</section>
+
+<section id="since">
+  <h2><span class="sec">Beyond the book · Dec. 2026</span>Since the Book</h2>
+  <p>Because <i>The Smol Training Playbook</i> was published on October 30, 2025, its bandwidth tables describe one H100 cluster on AWS p5. The method (benchmark each tier, test nodes first, size from measured throughput, sweep layouts) does not depend on those numbers. Two directions worth tracking (neither opened for primary verification here; <b>from memory, not checked</b>) are newer Blackwell-class rack interconnects with higher intra-domain NVLink scale (NVIDIA, 2025, from memory, not checked) and tighter asynchronous in-memory checkpoint staging frameworks that overlap optimizer snapshots with training steps to shrink effective stall time <i>δ</i> toward zero (PyTorch Distributed Checkpoint updates, 2025–2026, from memory, not checked).</p>
+</section>
+
+<section id="recap">
+  <h2><span class="sec">Recap</span>What the Figures Establish</h2>
+  <ul>
+    <li><b>Storage and GDS (pp. 186–193):</b> In the CPU-only <code>gdsio</code> view the PDF prints (GDS was not enabled on the cluster), local 8-drive RAID 0 (<code>/scratch</code>) hits 26.59 GiB/s (28.55 GB/s; tied at 4 threads / 4M and 64 threads / 1M) and 337K implied 64K IOPS, roughly 6.3× faster in throughput and 6.6× higher in IOPS than WekaFS. RAID 0 has zero redundancy, requiring durable offload.</li>
+    <li><b>Resilience and Young–Daly (pp. 193–198):</b> Upfront DCGM diagnostics caught 2 bad GPUs; synchronous AllReduce stalls at the slowest GPU, collapsing 15 and 16 node bandwidth from ~340 GB/s to ~105 to 80 GB/s when one card throttles. Under Poisson failures with uninterrupted restart <i>R</i>, exact renewal goodput peaks at the root of (1 − <i>τ</i>/<i>M</i>)<i>e</i><sup>(<i>τ</i>+<i>δ</i>)/<i>M</i></sup> = 1 (approximated by √(2<i>δM</i>) when <i>δ</i> ≪ <i>M</i>), verified by a 40,000-cycle Monte Carlo test (<i>z</i> = 0.13).</li>
+    <li><b>Sizing and Amdahl (pp. 198–201):</b> SmolLM3’s 1.98 × 10<sup>23</sup> FLOPs divided by 720 TF/s × 0.30 × 4 weeks gives 378.91 raw GPUs (384 = 48 nodes). Plugging in 989.4 TF/s datasheet peak instead under-allocates by 104 GPUs (5.41 weeks at 216 TF/s). Amdahl bounds speedup at 1/<i>s</i> only under fixed total work and fixed <i>s</i>, where <i>s</i> is a share of the one-GPU run time and not of the parallel step; weak scaling relaxes both hypotheses.</li>
+    <li><b>3D Parallelism (pp. 201–204):</b> Unsharded SmolLM3 static state consumes 52,785 MiB (18 B/param × 3.075B params), peaking at 74,073 MiB (74,177 MiB with 104 MiB overhead) on the second forward-backward pass. Selecting DP = 192, TP = 2, PP = 1, ZeRO-0, MBS = 3, GRAD_ACC = 1, SEQLEN = 4,096 keeps TP inside NVLink, avoids PP bubbles, and hits exactly 2,359,296 tokens (6,144 tokens/GPU).</li>
+  </ul>
+</section>
+
+<section id="selfchecks">
+  <h2><span class="sec">Companion Self-Checks</span>Practice Problems (No Numbered Exercises in Source)</h2>
+  <p>The playbook contains zero numbered exercises (<code>exerciseCount = 0</code>). The three quantitative self-checks below mirror the chapter’s sizing, resilience, and 3D parallelism equations. Work each one by hand or with <code>code/ch10_examples.py</code> before opening the folded solution.</p>
+
+  <article class="ex" id="ex1">
+    <h3><span class="num">Self-Check 1</span><span>Cluster Sizing and the Achievable-Peak Trap</span><span class="where">Sections 3 · pp. 198–199</span></h3>
+    <p class="q">Using the framework of <a href="#s-cluster-sizing">Scene 7</a> and <a href="#w-cluster-sizing">Widget 1</a>, a research team plans to pretrain a dense 7B model (<i>N</i> = 7 × 10<sup>9</sup> parameters) on <i>D</i> = 4 × 10<sup>12</sup> tokens within a strict <b>3-week</b> deadline on H100 SXM5 nodes (8 GPUs per node). Assume real BF16 GEMM peak throughput is 720 TF/s, target relative utilization is 30% (216 TF/s effective), and the H100 dense BF16 datasheet peak is 989.4 TF/s. (a) Compute total compute <i>C</i> = 6<i>ND</i>, raw GPU count, and required node count rounded up to full 8-GPU nodes. (b) Suppose the team mistakenly plugs the 989.4 TF/s datasheet peak into the same 30% formula and rents only that smaller rounded-up node count. Compute how many GPUs they rent and how many weeks the run actually takes if realized speed remains 216 TF/s per GPU. (c) Express the 216 TF/s effective speed as strict datasheet MFU.</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>Part (a): Sizing with the measured 720 TF/s GEMM ceiling.</b> Start from the transformer compute approximation <i>C</i> = 6<i>ND</i>. Substituting <i>N</i> = 7 × 10<sup>9</sup> and <i>D</i> = 4 × 10<sup>12</sup> gives <i>C</i> = 6 × 7 × 10<sup>9</sup> × 4 × 10<sup>12</sup> = <b>1.68 × 10<sup>23</sup> FLOPs</b>. Next convert the 3-week deadline into seconds: 3 weeks × 7 days/week × 86,400 s/day = <b>1,814,400 s</b> (or 3 × 604,800 s). At 30% utilization on the measured 720 TF/s ceiling, effective throughput per GPU equals 720 × 10<sup>12</sup> × 0.30 = <b>216 × 10<sup>12</sup> FLOPs/s</b>. Multiplying effective rate by deadline duration gives each GPU’s total budget: 216 × 10<sup>12</sup> × 1,814,400 = <b>3.919104 × 10<sup>20</sup> FLOPs/GPU</b>. Dividing total required compute by per-GPU budget yields 1.68 × 10<sup>23</sup> / 3.919104 × 10<sup>20</sup> = <b>428.67 raw GPUs</b>. Because nodes are allocated in multiples of 8 GPUs, take the ceiling of 428.67 / 8 = 53.58 nodes, giving <b>54 nodes = 432 H100 GPUs</b>. Note that rounding up supplies only 3.33 extra GPUs (under 1% buffer) for node failures or restart loss, so teams often reserve an extra hot spare node on top of those 54 active nodes.</p>
+      <p><b>Part (b): Cost of the datasheet-peak mistake.</b> Replacing 720 TF/s with the 989.4 TF/s dense BF16 datasheet peak at 30% produces an assumed effective throughput of 989.4 × 10<sup>12</sup> × 0.30 = <b>296.82 TF/s per GPU</b>. Over 1,814,400 s, that phantom budget is 5.3855 × 10<sup>20</sup> FLOPs/GPU. Dividing 1.68 × 10<sup>23</sup> by 5.3855 × 10<sup>20</sup> predicts <b>311.95 raw GPUs</b>, which divides by 8 to 38.99 nodes and rounds up to <b>39 nodes = 312 GPUs</b>. That is 120 GPUs (15 full nodes) fewer than the run actually requires. If realized throughput holds at 216 TF/s per GPU, the 312-GPU cluster delivers 312 × 216 × 10<sup>12</sup> = 6.7392 × 10<sup>16</sup> FLOPs/s. Total wall-clock time becomes 1.68 × 10<sup>23</sup> / 6.7392 × 10<sup>16</sup> = 2,492,877 s. Dividing by 604,800 s/week equals <b>4.12 weeks</b>, an overrun of 1.12 weeks (+37.4% late). Notice the ratio 432 / 312 = 1.385 closely tracks 989.4 / 720 = 1.374, differing slightly only because both GPU counts round up to whole 8-GPU nodes.</p>
+      <p><b>Part (c): Strict datasheet MFU.</b> Under the standard definition (achieved useful FLOPs/s divided by theoretical datasheet peak), 216 TF/s / 989.4 TF/s = <b>21.83% datasheet MFU</b> (using the book’s rounded 990 TF/s gives 21.82%). Always report which denominator you mean: 30% of an empirically measured GEMM ceiling and 21.83% of the vendor datasheet peak describe the exact same training speed, yet conflating the two creates a 37% planning error. Every number above matches <code>checks/ch10_checks.py</code> and <code>data/ch10-checks-2026-12-22.txt</code>.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex2">
+    <h3><span class="num">Self-Check 2</span><span>Young–Daly Checkpointing and RAID-0 Durability</span><span class="where">Section 2 · pp. 197–198</span></h3>
+    <p class="q">Following the renewal curve in <a href="#s-young-daly">Scene 6</a>, a 64-node (512-GPU) cluster experiences Poisson node failures with cluster mean time between failures <i>M</i> = 12 hours and uninterrupted restart recovery overhead <i>R</i> = 10 minutes (1/6 h). Compare two checkpointing paths: (i) writing synchronously to shared network storage with stall time <i>δ</i> = 6 minutes (0.10 h), and (ii) staging asynchronously to local RAID 0 with effective stall time <i>δ</i> = 0.5 minutes (1/120 h). (a) Compute Young’s first-order interval √(2<i>δM</i>), the exact renewal optimum <i>τ</i>* solving (1 − <i>τ</i>/<i>M</i>)<i>e</i><sup>(<i>τ</i>+<i>δ</i>)/<i>M</i></sup> = 1, exact waste fraction, and exact goodput for both paths. (b) On the <i>δ</i> = 6 min network path, compute exact waste and goodput at a naive fixed 4-hour cadence and calculate how many extra wall-clock hours are lost over a 30-day run relative to <i>τ</i>*. (c) If each NVMe drive in an 8-drive local RAID-0 array has independent survival probability <i>p</i> = 0.99 over the run, compute the array survival probability and explain why durable S3 offload is mandatory.</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>Part (a): Optimal intervals and renewal goodput.</b> Recall the exact renewal expectation for completing <i>τ</i> useful hours before encountering a checkpoint of length <i>δ</i> under failure rate 1/<i>M</i> and uninterrupted restart <i>R</i>: <i>E</i>[<i>T</i><sub>cycle</sub>] = (<i>e</i><sup>(<i>τ</i>+<i>δ</i>)/<i>M</i></sup> − 1)(<i>M</i> + <i>R</i>), with goodput <i>G</i>(<i>τ</i>) = <i>τ</i> / <i>E</i>[<i>T</i><sub>cycle</sub>] and waste <i>W</i>(<i>τ</i>) = 1 − <i>G</i>(<i>τ</i>). Crucially, <i>R</i> factors out multiplicatively, so it lowers goodput without shifting the optimal interval <i>τ</i>* under this model.</p>
+      <p>For path (i), <i>δ</i> = 0.10 h and <i>M</i> = 12 h. Young’s square-root rule yields <i>τ</i><sub>Young</sub> = √(2 × 0.10 × 12) = √2.4 = <b>1.549 h (93.0 min)</b>. Solving (1 − <i>τ</i>/12)<i>e</i><sup>(<i>τ</i>+0.10)/12</sup> = 1 numerically by bisection gives <i>τ</i>* = <b>1.483 h (89.0 min)</b>, slightly shorter than Young because failures can also interrupt the 6-minute write itself. Evaluating <i>E</i>[<i>T</i><sub>cycle</sub>] = (<i>e</i><sup>1.5833/12</sup> − 1)(12 + 1/6) = <b>1.7160 h</b> (1.716 h) yields exact goodput <b>86.44%</b> and exact waste <b>13.56%</b> (the additive first-order formula <i>δ</i>/<i>τ</i> + (<i>τ</i>/2 + <i>R</i>)/<i>M</i> gives 14.31% waste).</p>
+      <p>For path (ii), <i>δ</i> = 1/120 h = 0.00833 h. Young’s rule gives √(2 × 12 / 120) = √0.2 = <b>0.447 h (26.8 min)</b>, while the exact renewal root is <i>τ</i>* = <b>0.442 h (26.5 min)</b>. Because <i>δ</i>/<i>M</i> is tiny (0.00069), the asymptotic approximation agrees within <b>1.25%</b> relative to <i>τ</i>* (1.24% relative to <i>τ</i><sub>Young</sub>). Exact goodput rises sharply to <b>95.00%</b> (exact waste <b>5.00%</b>). Staging checkpoints with only 30 s of stall saves 8.56 percentage points of cluster capacity relative to 6-minute blocking network writes.</p>
+      <p><b>Part (b): Penalty of a naive 4-hour cadence at <i>δ</i> = 6 min.</b> Plugging <i>τ</i> = 4.0 h into the exact renewal formula gives (<i>τ</i> + <i>δ</i>)/<i>M</i> = 4.10 / 12 = 0.3417, so <i>e</i><sup>0.3417</sup> − 1 = 0.4073. Expected cycle time becomes 0.4073 × 12.1667 = 4.955 h, yielding exact goodput 4.0 / 4.955 = <b>80.72%</b> and exact waste <b>19.28%</b> (first-order formula gives 20.56%). Compared with the optimal 13.56% waste at <i>τ</i>* = 89 min, the fixed 4-hour schedule loses an extra <b>5.72 percentage points</b>. Over a 30-day run (720 wall-clock hours), 720 × 0.0572 = <b>41.2 extra hours</b> of 512-GPU cluster time vanish into avoidable rollback work.</p>
+      <p><b>Part (c): RAID-0 survival probability.</b> Because RAID 0 stripes blocks across all 8 drives with zero parity or mirroring, the array survives only if every single drive survives. Under independence with <i>p</i> = 0.99 per drive, array survival equals 0.99<sup>8</sup> = <b>92.27%</b>, meaning a <b>7.73%</b> probability of total unrecoverable loss of local checkpoints over the run (nearly eight times worse than any single SSD). Offloading every checkpoint immediately to durable object storage (S3) and deleting the local copy only after confirmation eliminates this single-drive catastrophic failure mode.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex3">
+    <h3><span class="num">Self-Check 3</span><span>3D Parallelism Factorization, VRAM and GBS Solver</span><span class="where">Section 4 · pp. 201–204</span></h3>
+    <p class="q">Using the sharding model of <a href="#s-3d-parallelism">Scene 10</a> and <a href="#w-3d-parallelism">Widget 2</a>, a 48-node (384-GPU) H100 cluster (80 GiB VRAM per GPU) trains a dense 14B model (<i>N</i> = 14 × 10<sup>9</sup> parameters) at sequence length SEQLEN = 8,192 with target global batch size GBS ∈ [3.5M, 4.5M] tokens. Use SmolLM3’s mixed-precision static layout (18 B/param before sharding: 2 B BF16 weights, 4 B FP32 master, 4 B FP32 gradients, 8 B FP32 AdamW moments; 1 GiB = 1024<sup>3</sup> B) and assume zero extra overhead term for hand calculation. Suppose unsharded activations at MBS = 1 and SEQLEN = 8,192 equal 36.0 GiB and scale as MBS / (TP · PP). Compare two layouts with PP = 1: <b>Layout A</b> (TP = 2, DP = 192, ZeRO-0) and <b>Layout B</b> (TP = 4, DP = 96, ZeRO-1 sharding both FP32 master and AdamW moments, 12 B total, across DP). (a) Compute exact per-GPU static VRAM (GiB), per-GPU activations at MBS = 1, and maximum integer MBS fitting within 80 GiB while preserving at least 4 GiB headroom (peak ≤ 76.0 GiB). (b) For any feasible layout, find the highest MBS and paired GRAD_ACC ∈ {1..16} placing GBS inside [3.5M, 4.5M] tokens, reporting exact GBS, headroom, and tokens/GPU. (c) Explain why PP = 1 avoids a steep pipeline bubble when GRAD_ACC is small and identify which interconnect carries each collective.</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>Part (a): Exact VRAM breakdown and feasibility.</b> Start from total unsharded static state for <i>N</i> = 14 × 10<sup>9</sup> parameters: 14 × 10<sup>9</sup> bytes divided by 1024<sup>3</sup> = 13.0385 GiB per byte-per-parameter. Therefore unsharded tensors equal: BF16 weights (2 B) = 26.077 GiB, FP32 master (4 B) = 52.154 GiB, FP32 gradients (4 B) = 52.154 GiB, and AdamW moments (8 B) = 104.308 GiB, summing to <b>234.693 GiB</b> (18 B/param) before sharding.</p>
+      <p>In <b>Layout A</b> (TP = 2, DP = 192, PP = 1, ZeRO-0), tensor parallelism halves every tensor with zero DP sharding. Per-GPU static components become: BF16 = 13.04 GiB, master = 26.08 GiB, grads = 26.08 GiB, and AdamW = 52.15 GiB, totalling <b>117.35 GiB</b> static alone. Even with MBS = 1 (adding 36.0 / 2 = 18.00 GiB activations for 135.35 GiB peak), Layout A exceeds the 80 GiB H100 limit by 55.35 GiB (59.35 GiB above the 76.0 GiB budget). It is infeasible (no positive MBS fits).</p>
+      <p>In <b>Layout B</b> (TP = 4, DP = 96, PP = 1, ZeRO-1), TP divides every tensor by 4, and ZeRO-1 further divides FP32 master (4 B) and AdamW moments (8 B) by DP = 96. Per-GPU static components become: BF16 = 26.077 / 4 = <b>6.52 GiB</b>, FP32 grads = 52.154 / 4 = <b>13.04 GiB</b>, FP32 master = 52.154 / (4 × 96) = <b>0.14 GiB</b>, and AdamW = 104.308 / (4 × 96) = <b>0.27 GiB</b>. Summing gives <b>19.97 GiB</b> static per GPU. Activations at MBS = 1 scale to 36.0 / 4 = <b>9.00 GiB</b> per micro-batch sequence. To satisfy 19.97 + 9.00 × MBS ≤ 76.0 GiB, compute (76.0 − 19.97) / 9.00 = 56.03 / 9.00 = 6.23, so the maximum integer micro-batch size fitting the memory budget is <b>MBS = 6</b> (peak = 73.97 GiB, headroom = 6.03 GiB).</p>
+      <p><b>Part (b): Matching the [3.5M, 4.5M] GBS window.</b> Each unit of (MBS × GRAD_ACC) contributes DP × SEQLEN = 96 × 8,192 = <b>786,432 tokens</b>. Testing MBS = 6 with GRAD_ACC = 1 yields GBS = 6 × 786,432 = 4,718,592 tokens (4.72M), which <i>overshoots</i> the 4.5M upper bound. Scanning all feasible pairs (MBS ∈ {1..6}, GRAD_ACC ∈ {1..16}) finds two exact hits inside [3.5M, 4.5M], both with product MBS × GRAD_ACC = 5: (MBS = 1, GRAD_ACC = 5) at 28.97 GiB peak, and (<b>MBS = 5, GRAD_ACC = 1</b>) at 19.97 + 45.00 = <b>64.97 GiB peak</b> (<b>15.03 GiB headroom</b>). Choosing MBS = 5 maximizes Tensor Core arithmetic intensity per micro-batch without running extra accumulation passes. Exact GBS = 96 × 5 × 1 × 8,192 = <b>3,932,160 tokens</b> (3.93M), or 3,932,160 / 384 = <b>10,240 tokens/GPU</b>.</p>
+      <p><b>Part (c): Interconnect placement and pipeline bubbles.</b> Layout B keeps TP = 4 wholly inside each 8-GPU node, routing frequent forward/backward tensor-parallel collectives across high-bandwidth NVLink 4.0 (786 GB/s measured, 900 GB/s spec). Across inter-node EFA (~42 GB/s), DP = 96 runs gradient reduce-scatters (or all-reduces) followed by one all-gather of the updated <b>BF16 parameters</b> per optimizer step; under ZeRO-1, FP32 master weights and AdamW moments (<i>m</i>, <i>v</i>) remain permanently sharded on their owner DP ranks and are never all-gathered. Avoiding pipeline parallelism (PP = 1) eliminates the 1F1B bubble fraction (PP − 1) / (GRAD_ACC + PP − 1): with GRAD_ACC = 1, splitting across PP = 2 would idle 50% of stage time and PP = 4 would idle 75%, destroying throughput far faster than TP = 4 inside NVLink costs. Verified in <code>checks/ch10_checks.py</code>.</p>
+    </div></details>
+  </article>
+</section>
+
+<footer class="end">
+  <p>Companion page for Loubna Ben Allal et al., <i>The Smol Training Playbook: The Secrets to Building World-Class LLMs</i> (Hugging Face, Oct. 30, 2025), Chapter 10 “Storage, Cluster Resilience and Parallelism Sizing”, pp. 186–205 (PDF pp. 186–205). Source heatmaps, diagnostic printouts, scaling plots, and memory breakdowns verified directly on page images <code>p-186.png</code> through <code>p-205.png</code>. Deterministic checks: <code>checks/ch10_checks.py</code> (log: <code>data/ch10-checks-2026-12-22.txt</code>) and <code>code/ch10_examples.py</code> (log: <code>data/ch10-examples-2026-12-21.txt</code>), executed locally on Apple M3 Max arm64 CPU/SSD (no AWS p5 H100, GDS, FSx Lustre, or remote <code>box</code> runs).</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch10-data.js"></script>
+<script src="assets/ch10.js"></script>
+<script src="assets/ch10-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

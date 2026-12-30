@@ -1,0 +1,536 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Murphy RL Chapter 3b Companion: Policy Improvement: TRPO, PPO and Off-Policy Methods</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+  .k-state { color: #58C4DD; } .k-act { color: #FF862F; } .k-rew { color: #F0AC5F; } .k-val { color: #83C167; } .k-pol { color: #5CD0B3; }
+  .k-adv { color: #E07BD2; } .k-model { color: #CAA3E8; } .k-off { color: #ECABC1; } .k-bad { color: #FC6255; }
+  .eq.parts { white-space: normal; } .eq.parts > span { display: inline-block; white-space: nowrap; margin: 0 0.12em; }
+  .widget .scroll svg { min-width: 0; }
+  @media (max-width: 700px) { .tablewrap table.data th, .tablewrap table.data td, .tablewrap table.data td:first-child { white-space: normal; padding: 7px 6px; } }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>Murphy RL</b> · Chapter 3b</a>
+  <nav aria-label="Sections">
+    <a href="#s33"><span>3.3</span>Policy improvement</a>
+    <a href="#s34"><span>3.4</span>Off-policy</a>
+    <a href="#s35"><span>3.5</span>Gradient-free</a>
+    <a href="#since"><span>+</span>Since the book</a>
+    <a href="#recap"><span>+</span>Recap</a>
+    <a href="#exercises"><span>?</span>Self-checks</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Murphy, Reinforcement Learning: An Overview (arXiv 2412.05265v5, December 2025) · Chapter 3, Sections 3.3 to 3.5 · pp. 64–73 (PDF pages are the same)</p>
+  <h1>Policy improvement: TRPO, PPO and off-policy methods</h1>
+  <p class="lede">A policy gradient says which way to move and nothing about how far. This page is about the distance. It shows what one batch of experience can promise about a new policy, how TRPO and PPO keep the step inside that promise, and what it costs to learn from data that another policy collected.</p>
+  <p class="thesis"><i>J</i>(π) − <i>J</i>(π<sub><i>k</i></sub>) ≥ surrogate − penalty(distance)<small>Old data describe a new policy well only while the two policies behave alike. The methods of Sections 3.3 and 3.4 are ways to live with that.</small></p>
+  <p>Colours, as in the whole book: <span class="k-state">states</span>, <span class="k-act">actions</span>, <span class="k-rew">rewards and returns</span>, <span class="k-val">values</span>, <span class="k-pol">the policy</span>, <span class="k-adv">advantages and the surrogate made from them</span>, <span class="k-off">the behaviour policy and importance weights</span>, <span class="k-bad">a bad outcome</span>. Yellow marks what a step is about.</p>
+  <ol class="roadmap">
+    <li><a href="#s33"><span class="n">3.3</span><span>Policy improvement methods<small>An exact identity, a safe bound, and the practical versions: TRPO, PPO, VMPO</small></span></a></li>
+    <li><a href="#s34"><span class="n">3.4</span><span>Off-policy methods<small>Importance sampling, V-trace, actors that learn from old data</small></span></a></li>
+    <li><a href="#s35"><span class="n">3.5</span><span>Gradient-free optimization<small>When the policy is a program</small></span></a></li>
+    <li><a href="#exercises"><span class="n">?</span><span>Five self-checks<small>A proof, a misplaced clip, a counterexample, V-trace by hand, the largest safe step</small></span></a></li>
+  </ol>
+</header>
+
+<!-- ============================================================ 3.3 -->
+<section id="s33">
+  <h2><span class="sec">3.3 · pp. 64–68</span>Policy improvement methods</h2>
+  <p>With a policy gradient, as on <a href="ch03a.html">the previous page</a>, performance can rise or fall from one update to the next. The methods of this section aim at an improvement in every step. We follow them on one small world, where every quantity in the formulas can be computed exactly.</p>
+  <figure id="s-loop" class="wide"><figcaption><b>Scene 1</b>A loop with one good place to stay</figcaption></figure>
+  <p>The shared parameter is the interesting case. In a real network the same weights serve many states, and a change that helps in one place can hurt in another.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch03b_examples.py</code> · the loop, and everything exact about a policy</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03b_examples.py#world">GAMMA = 0.9
+GO, STAY = 0, 1
+P = np.zeros((3, 2, 3))                        # P[s, a, s2] = p(s2 | s, a); every move is certain
+P[0, GO, 1] = P[0, STAY, 0] = 1                # s1: go leads to s2, stay wastes a step
+P[1, GO, 2] = P[1, STAY, 1] = 1                # s2: go leaves for s3, stay remains
+P[2, :, 0] = 1                                 # s3: no choice, back to s1
+R = np.zeros((3, 2))
+R[1, STAY] = 1.0                               # the only reward: staying in s2
+
+
+def policy(x1, x2):
+    """pi[s, a] from the two probabilities of stay, in s1 and in s2."""
+    return np.array([[1 - x1, x1], [1 - x2, x2], [1.0, 0.0]])
+
+
+def evaluate(pi, gamma=GAMMA):
+    """Exact V, advantage and normalised discounted visitation p(s) of (3.22), from s1 = state 0."""
+    T, r = np.einsum('sa,sat-&gt;st', pi, P), (pi * R).sum(1)
+    V = np.linalg.solve(np.eye(3) - gamma * T, r)
+    adv = R + gamma * P @ V - V[:, None]
+    p = (1 - gamma) * np.linalg.solve(np.eye(3) - gamma * T.T, np.eye(3)[0])
+    return V, adv, p</pre>
+
+  <h3>3.3.1 Policy improvement lower bound</h3>
+  <p>Let π<sub><i>k</i></sub> be the current policy and π any candidate. The survey starts from a bound. We start one step earlier, from the identity behind it (Kakade and Langford, 2002), known as the <b>performance difference lemma</b>:</p>
+  <p class="eq parts"><span><i>J</i>(π) − <i>J</i>(π<sub><i>k</i></sub>) =</span> <span>1/(1 − γ) E<sub><i>p</i><sub>π</sub><sup>γ</sup>(<i>s</i>) π(<i>a</i>|<i>s</i>)</sub>[ <span class="k-adv">Adv<sub>π<sub><i>k</i></sub></sub>(<i>s</i>, <i>a</i>)</span> ]</span></p>
+  <p>Here <i>p</i><sub>π</sub><sup>γ</sup>(<i>s</i>) is the normalised discounted visitation of (3.22). The states come from the <i>new</i> policy, and the advantage is that of the <i>old</i> one.</p>
+  <figure id="s-pdl" class="wide"><figcaption><b>Scene 2</b>An exact identity, and the one replacement that makes it usable</figcaption></figure>
+  <p>Replacing the new visits by the old ones gives the <b>surrogate objective</b>. Its actions can be drawn from the old policy too, if each sample is weighted by the ratio of the probabilities:</p>
+  <p class="eq parts"><span><span class="k-adv"><i>L</i>(π, π<sub><i>k</i></sub>)</span> =</span> <span>E<sub><i>p</i><sub>π<sub><i>k</i></sub></sub><sup>γ</sup>(<i>s</i>) π<sub><i>k</i></sub>(<i>a</i>|<i>s</i>)</sub>[ (π(<i>a</i>|<i>s</i>) / π<sub><i>k</i></sub>(<i>a</i>|<i>s</i>)) <span class="k-adv">Adv<sub>π<sub><i>k</i></sub></sub>(<i>s</i>, <i>a</i>)</span> ]</span></p>
+  <p>The price is an error, and the error can be bounded by how far the two policies are apart. With the <b>total variation distance</b> TV(<i>p</i>, <i>q</i>) = ½ ∑ |<i>p</i> − <i>q</i>| (3.84), Achiam and others (2017) show</p>
+  <p class="eq parts"><span><i>J</i>(π) − <i>J</i>(π<sub><i>k</i></sub>) ≥</span> <span>1/(1 − γ) <span class="k-adv"><i>L</i>(π, π<sub><i>k</i></sub>)</span></span> <span>− 2γ<i>C</i>/(1 − γ)<sup>2</sup> E<sub><i>p</i><sub>π<sub><i>k</i></sub></sub><sup>γ</sup>(<i>s</i>)</sub>[ TV(π(·|<i>s</i>), π<sub><i>k</i></sub>(·|<i>s</i>)) ]</span> <span class="no">(3.85)</span></p>
+  <p>with <i>C</i> = max<sub><i>s</i></sub> |E<sub>π(<i>a</i>|<i>s</i>)</sub><span class="k-adv">Adv<sub>π<sub><i>k</i></sub></sub>(<i>s</i>, <i>a</i>)</span>|. For π = π<sub><i>k</i></sub> both sides are 0. So if we pick the π with the largest right-hand side, <i>J</i> cannot fall. That holds for exact expectations. With samples the survey says “in expectation”.</p>
+  <figure id="s-bound" class="wide"><figcaption><b>Scene 3</b>Truth, surrogate and lower bound on the loop</figcaption></figure>
+  <p>The factor of 900 at <i>x</i> = 0.6 can be split. The proof multiplies the largest mean advantage by the total change of the visits, as if every changed visit cost that much. That alone turns 0.0026 into 0.098. Then it bounds the change of the visits by the distance of the policies. The visits really moved by 0.064, and the theorem allows 1.497. This turns 0.098 into 2.309.</p>
+  <figure id="w-bound" class="widget wide"><figcaption><b>Explore</b>Any two policies with one shared number, any discount</figcaption></figure>
+  <p>The practical route is to keep the surrogate and turn the penalty into a constraint, a <b>trust region</b>:</p>
+  <p class="eq parts"><span>π<sub><i>k</i>+1</sub> = argmax<sub>π</sub> <i>L</i>(π, π<sub><i>k</i></sub>)</span> <span>subject to E<sub><i>p</i><sub>π<sub><i>k</i></sub></sub><sup>γ</sup>(<i>s</i>)</sub>[TV(π, π<sub><i>k</i></sub>)(<i>s</i>)] ≤ ϵ</span> <span class="no">(3.86)</span></p>
+  <p>Since π<sub><i>k</i></sub> itself is allowed and has <i>L</i> = 0, the solution has <i>L</i> ≥ 0. By (3.85) the worst possible decline is then the penalty at distance ϵ, that is 2γ<i>C</i>ϵ/(1 − γ)<sup>2</sup>. The guarantee of improvement is gone, a limit on the damage remains, and the steps can be much longer. The survey points to <b>mirror learning</b> (Grudzien and others, 2022) for a theory in which such updates are justified in their own right.</p>
+  <p>When does the surrogate mislead at all? With one parameter per state and exact advantages it does not mislead along the natural gradient: from 5,000 random starts and with random step lengths, <i>J</i> never fell. Every state then moves toward its own better action, and that is <a href="ch02a.html#s-improve">policy improvement</a>. Trouble comes from shared parameters, as here, and from advantages that are only estimated.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch03b_examples.py</code> · both sides of (3.85)</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03b_examples.py#bound">def lower_bound(pi, pi_k, gamma=GAMMA):
+    """Equation (3.85), every expectation computed exactly: (true gain, surrogate, penalty)."""
+    V_k, adv, p = evaluate(pi_k, gamma)
+    gain = evaluate(pi, gamma)[0][0] - V_k[0]
+    mean_adv = (pi * adv).sum(1)                              # E_{a ~ pi}[Adv(s, a)] for each s
+    surrogate = p @ mean_adv / (1 - gamma)                    # L / (1 - gamma)
+    tv = 0.5 * np.abs(pi - pi_k).sum(1)
+    penalty = 2 * gamma * np.abs(mean_adv).max() / (1 - gamma) ** 2 * (p @ tv)
+    return gain, surrogate, penalty                           # gain &gt;= surrogate - penalty</pre>
+
+  <h3>3.3.2 Trust region policy optimization (TRPO)</h3>
+  <p>TRPO (Schulman and others, 2015) makes (3.86) computable in three moves. First it limits the KL divergence in place of the TV distance:</p>
+  <p class="eq parts"><span>E<sub><i>p</i><sub>π<sub><i>k</i></sub></sub><sup>γ</sup>(<i>s</i>)</sub>[ <i>D</i><sub>KL</sub>(π<sub><i>k</i></sub> || π)(<i>s</i>) ] ≤ δ</span> <span class="no">(3.87)</span></p>
+  <p>By Pinsker’s inequality, TV ≤ √(KL/2), this implies the TV constraint when δ = ϵ<sup>2</sup>/2. In fact it gives TV ≤ ϵ/2, because the survey’s TV has the factor ½. With this TV, δ = 2ϵ<sup>2</sup> would be enough. Second, it replaces the surrogate by its first-order expansion and the KL by its second-order expansion around θ<sub><i>k</i></sub>:</p>
+  <p class="eq parts"><span><i>L</i> ≈ <b>g</b><sub><i>k</i></sub><sup>T</sup>(θ − θ<sub><i>k</i></sub>),</span> <span>KL ≈ ½ (θ − θ<sub><i>k</i></sub>)<sup>T</sup> <b>F</b><sub><i>k</i></sub> (θ − θ<sub><i>k</i></sub>)</span> <span class="no">(3.88, 3.89)</span></p>
+  <p>Here <b>g</b><sub><i>k</i></sub> is the gradient of <i>L</i> and <b>F</b><sub><i>k</i></sub> is the Fisher information matrix. A linear function on an ellipse has its maximum along the <a href="ch03a.html#s32">natural gradient</a>, and the constraint fixes the length:</p>
+  <p class="eq parts"><span>θ<sub><i>k</i>+1</sub> = θ<sub><i>k</i></sub> + η<sub><i>k</i></sub> <b>v</b><sub><i>k</i></sub>,</span> <span><b>v</b><sub><i>k</i></sub> = <b>F</b><sub><i>k</i></sub><sup>−1</sup><b>g</b><sub><i>k</i></sub>,</span> <span>η<sub><i>k</i></sub> = √(2δ / <b>v</b><sub><i>k</i></sub><sup>T</sup><b>F</b><sub><i>k</i></sub><b>v</b><sub><i>k</i></sub>)</span> <span class="no">(3.90)</span></p>
+  <p>Third, a <b>backtracking line search</b> shortens the step until the true constraint holds.</p>
+  <figure id="s-trpo" class="wide"><figcaption><b>Scene 4</b>One TRPO update, and then six</figcaption></figure>
+  <div class="note book">
+    <span class="tag">The Fisher matrix · p. 65</span>
+    <p>The text says that <b>F</b><sub><i>k</i></sub> = <b>g</b><sub><i>k</i></sub><b>g</b><sub><i>k</i></sub><sup>T</sup> approximates the Fisher matrix, where <b>g</b><sub><i>k</i></sub> has just been defined as the gradient of <i>L</i>. That product has rank one. It cannot be inverted once there are two parameters. In Scene 4 the system <b>g</b><sub><i>k</i></sub><b>g</b><sub><i>k</i></sub><sup>T</sup><b>v</b> = <b>g</b><sub><i>k</i></sub> has infinitely many solutions, and one of them is the plain gradient direction <b>g</b><sub><i>k</i></sub>/|<b>g</b><sub><i>k</i></sub>|<sup>2</sup>.</p>
+    <p>The matrix in the quadratic model of the KL is an average of outer products, one per sample: the mean of ∇log π(<i>a</i>|<i>s</i>) ∇log π(<i>a</i>|<i>s</i>)<sup>T</sup> over states and actions of π<sub><i>k</i></sub>. In the scene this is diag(0.116, 0.026), which agrees with second differences of the true KL. Equation (3.68), to which the text refers, does average over samples, but its terms contain the advantage. <a href="ch03a.html#s32">The previous page</a> deals with that.</p>
+  </div>
+  <p>In a network with millions of parameters <b>F</b><sub><i>k</i></sub> is never written down. Conjugate gradients solve <b>F</b><sub><i>k</i></sub><b>v</b> = <b>g</b><sub><i>k</i></sub> from matrix-vector products. We add a second test to the line search, that <i>L</i> has grown.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch03b_examples.py</code> · one TRPO update with exact expectations</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03b_examples.py#trpo">def sigmoid(z):
+    return 1 / (1 + np.exp(-z))
+
+
+def trpo_step(theta, delta, shrink=0.8, tries=20):
+    """One TRPO update. theta holds the log-odds of stay in s1 and in s2; expectations are exact."""
+    x = sigmoid(theta)
+    _, adv, p = evaluate(policy(*x))
+    g = p[:2] * x * (1 - x) * (adv[:2, STAY] - adv[:2, GO])  # gradient of L
+    F = np.diag(p[:2] * x * (1 - x))                 # mean of score score^T, not g g^T
+    v = np.linalg.solve(F, g)                        # conjugate gradients in a large problem
+    eta = np.sqrt(2 * delta / (v @ F @ v))           # lands on the boundary of the quadratic model
+    for j in range(tries):                           # backtracking on the true KL and the true L
+        y = sigmoid(theta + eta * shrink ** j * v)
+        kl = p[:2] @ (x * np.log(x / y) + (1 - x) * np.log((1 - x) / (1 - y)))
+        L = p @ (policy(*y) * adv).sum(1)
+        if kl &lt;= delta and L &gt; 0:
+            return theta + eta * shrink ** j * v, kl, j
+    return theta, 0.0, tries</pre>
+  <p>On the shared parameter the effect of dropping the constant is large, and so is the effect of δ. These are exact updates from the coin, with the best <i>J</i> at 2.959:</p>
+  <div class="tablewrap"><table class="data">
+    <thead><tr><th>Update</th><th>First within 1 % of the best</th><th>After that</th></tr></thead>
+    <tbody><tr><td>maximise the bound (3.85)</td><td>update 61</td><td>never falls</td></tr><tr><td>TRPO, δ = 0.001</td><td>update 14</td><td>stays within 1 %</td></tr><tr><td>TRPO, δ = 0.01</td><td>update 5</td><td>the next one falls to 2.894</td></tr><tr><td>TRPO, δ = 0.05</td><td>not in 1,000</td><td>between 2.83 and 2.93</td></tr></tbody>
+  </table></div>
+  <p>With δ = 0.01 the policy does not stay near the top: 31 percent of the later updates end more than 1 percent below the best. The step length is set by δ and does not shrink near the optimum, so a large δ jumps over it. The bound has nothing to choose and never falls. In Scene 4, with one number for each state, the best policy lies infinitely far out in the plane, there is no top to jump over, and <i>J</i> rose in each of the updates that we ran, up to 8.99.</p>
+
+  <h3>3.3.3 Proximal policy optimization (PPO)</h3>
+  <p>PPO (Schulman and others, 2017) removes the constraint as well and changes the objective. It starts from the observation that the TV distance is an average over samples of how far the ratio is from 1:</p>
+  <p class="eq parts"><span>E<sub><i>p</i><sub>π<sub><i>k</i></sub></sub><sup>γ</sup>(<i>s</i>)</sub>[TV(π, π<sub><i>k</i></sub>)(<i>s</i>)] =</span> <span>½ E<sub>(<i>s</i>, <i>a</i>) ~ <i>p</i><sub>π<sub><i>k</i></sub></sub><sup>γ</sup></sub>[ |π(<i>a</i>|<i>s</i>) / π<sub><i>k</i></sub>(<i>a</i>|<i>s</i>) − 1| ]</span> <span class="no">(3.91)</span></p>
+  <p>This is true if π only uses actions that π<sub><i>k</i></sub> can take. So keeping the ratio ρ<sub><i>k</i></sub> near 1 keeps the policies close. PPO takes away the reward for moving it further than ϵ:</p>
+  <p class="eq parts"><span>π<sub><i>k</i>+1</sub> = argmax<sub>π</sub></span> <span>E<sub>(<i>s</i>, <i>a</i>) ~ <i>p</i><sub>π<sub><i>k</i></sub></sub><sup>γ</sup></sub>[ min( ρ<sub><i>k</i></sub> <span class="k-adv">Adv<sub>π<sub><i>k</i></sub></sub>(<i>s</i>, <i>a</i>)</span>,</span> <span>clip(ρ<sub><i>k</i></sub>, 1 − ϵ, 1 + ϵ) <span class="k-adv">Adv<sub>π<sub><i>k</i></sub></sub>(<i>s</i>, <i>a</i>)</span> ) ]</span> <span class="no">(3.92)</span></p>
+  <figure id="s-clip" class="wide"><figcaption><b>Scene 5</b>Four kinds of sample, two of them silent</figcaption></figure>
+  <p><b>3.3.3.1 A simpler form.</b> The scene shows that only one of the two clip limits ever matters for a given sample. For a positive advantage it is the upper one, for a negative advantage the lower one. The term can be written as min(ρ<i>A</i>, <i>g</i>(ϵ, <i>A</i>)) with <i>g</i> = (1 + ϵ)<i>A</i> if <i>A</i> ≥ 0 and (1 − ϵ)<i>A</i> if <i>A</i> &lt; 0, equations (3.94) and (3.95).</p>
+  <div class="tablewrap"><table class="data">
+    <thead><tr><th>Advantage</th><th>ρ below 1 − ϵ</th><th>inside the band</th><th>ρ above 1 + ϵ</th></tr></thead>
+    <tbody><tr><td>positive</td><td>slope <i>A</i></td><td>slope <i>A</i></td><td>0</td></tr><tr><td>negative</td><td>0</td><td>slope <i>A</i></td><td>slope <i>A</i></td></tr></tbody>
+  </table></div>
+  <figure id="w-clip" class="widget wide"><figcaption><b>Explore</b>One sample: when does it stop pulling?</figcaption></figure>
+  <p>Two facts follow. At the start of an update all ratios are 1, so the first gradient step is that of the plain surrogate, and the clip cannot limit it. And a silent sample is not held in place: its ratio can still move because other samples share its parameters.</p>
+  <h4>Algorithm 9, and many epochs on one batch</h4>
+  <p>Because the objective stops asking for more, the same batch can be used several times. That is the practical gain of PPO.</p>
+  <figure id="s-epochs" class="wide"><figcaption><b>Scene 6</b>Algorithm 9, epoch by epoch</figcaption></figure>
+  <p>The clip is a brake and no wall. Scene 6 uses step size 2. We ran 30 epochs on the same 400 batches with four step sizes. The larger of the two ratios, new to old, should end near 1.2:</p>
+  <div class="tablewrap"><table class="data">
+    <thead><tr><th>Step size</th><th>Larger ratio after 30 epochs</th><th>Change of <i>J</i></th></tr></thead>
+    <tbody><tr><td>0.5</td><td>1.201 ± 0.001</td><td>+0.405 ± 0.001</td></tr><tr><td>2</td><td>1.202 ± 0.003</td><td>+0.406 ± 0.006</td></tr><tr><td>8</td><td>1.256 ± 0.008</td><td>+0.412 ± 0.021</td></tr><tr><td>32</td><td>1.775 ± 0.013</td><td>−0.286 ± 0.048</td></tr></tbody>
+  </table></div>
+  <p>These are means ± standard errors. With the largest step the policy leaves the band, and after 30 epochs it had not come back in 94 percent of the runs.</p>
+  <p>Does the clip matter over a whole training run? We ran Algorithm 9 with and without it, 40 seeds each, with 150 batches of 256 steps, 10 epochs per batch and step size 1. With one shared parameter the final <i>J</i> is 2.945 ± 0.003 with the clip and 2.886 ± 0.023 without, where the best is 2.959. The worst run ended at 2.873 with it and at 2.116 without. A second batch of 40 seeds gave 2.932 ± 0.008 and 2.890 ± 0.022, with worst runs of 2.684 and 2.146. So the averages differ by little, and what the clip prevented here is the very bad run. With two separate parameters there was nothing to gain: 8.99 in both cases, the best being 9.</p>
+  <p>The survey says in Section 3.4.3 that methods such as PPO are often preferred “since they monotonically improve the objective”. That is the aim of the family. Algorithm 9 itself gives no such guarantee, and in our runs with the shared parameter <i>J</i> fell in 48 percent of the updates. Nine in ten of these falls began within 1 percent of the best <i>J</i>, where sampling noise decides the sign. The survey notes on p. 66 that PPO can be modified to guarantee improvement (Wang and others, 2019).</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch03b_examples.py</code> · line 10 of Algorithm 9 in PyTorch</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03b_examples.py#ppo_loss">def ppo_loss(logp, logp_old, adv, value, target, entropy, eps=0.2, c_td=0.5, c_pg=1.0, c_ent=0.0):
+    """Line 10 of Algorithm 9 without the value clip. All arguments have shape [T]."""
+    ratio = (logp - logp_old).exp()                      # rho_t; logp_old carries no gradient
+    clipped = ratio.clamp(1 - eps, 1 + eps)
+    policy_term = torch.min(ratio * adv, clipped * adv)  # multiply by adv first, then take the min
+    return (c_td * (value - target) ** 2 - c_pg * policy_term - c_ent * entropy).mean()</pre>
+  <p class="listing-cap"><b>Code</b><code>code/ch03b_examples.py</code> · Algorithm 9 for the loop, with a table as critic</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03b_examples.py#ppo">def rollout(x, T, rng, s=0):
+    """T steps, from s1 unless told otherwise. After each step the walk returns to s1 with
+    probability 1 - gamma, so that states follow the visitation of (3.22). cut[t]: a restart."""
+    out = []
+    for _ in range(T):
+        a = int(rng.random() &lt; x[s]) if s &lt; 2 else GO
+        s2, cut = int(P[s, a].argmax()), rng.random() &gt; GAMMA
+        out.append((s, a, R[s, a], s2, cut))
+        s = 0 if cut else s2
+    return [np.array(c) for c in zip(*out)]
+
+
+def gae(r, v, v_next, cut, lam):
+    adv, last = np.zeros(len(r)), 0.0
+    for t in reversed(range(len(r))):         # a restart stops the sum, not the bootstrap
+        last = r[t] + GAMMA * v_next[t] - v[t] + GAMMA * lam * last * (not cut[t])
+        adv[t] = last
+    return adv, adv + v
+
+
+def ppo(iterations, T, M, lr, rng, eps=0.2, lam=0.95, shared=False):
+    """Algorithm 9 with a table for the critic. shared=True uses one log-odds for s1 and s2."""
+    theta = torch.zeros(1 if shared else 2, dtype=torch.float64, requires_grad=True)
+    w = torch.zeros(3, dtype=torch.float64, requires_grad=True)
+    opt = torch.optim.SGD([theta, w], lr=lr)
+
+    def log_prob(s, a):                       # s3 has one action, so its log-probability is 0
+        z = torch.cat([theta.expand(2), torch.zeros(1, dtype=torch.float64)])[s]
+        sign = torch.where(a == STAY, 1.0, -1.0)
+        return torch.where(s &lt; 2, torch.nn.functional.logsigmoid(sign * z), 0.0 * z)
+
+    J = []
+    for _ in range(iterations):
+        x = torch.sigmoid(theta.detach()).expand(2).numpy()
+        J.append(evaluate(policy(*x))[0][0])  # exact, for grading only
+        s, a, r, s2, cut = rollout(x, T, rng)
+        v = w.detach().numpy()
+        adv, target = gae(r, v[s], v[s2], cut, lam)
+        s, a, adv, target = map(torch.as_tensor, (s, a, adv, target))
+        logp_old = log_prob(s, a).detach()
+        for _ in range(M):                    # M passes over the same batch
+            loss = ppo_loss(log_prob(s, a), logp_old, adv, w[s], target, torch.zeros(T), eps)
+            opt.zero_grad()
+            loss.backward()
+            opt.step()
+    x = torch.sigmoid(theta.detach()).expand(2).numpy()
+    return J + [evaluate(policy(*x))[0][0]], x</pre>
+  <p>Line 10 of the algorithm box also writes a clip around the critic’s squared error, without saying which limits it has. In common implementations the new value may differ from the old one by at most ϵ, and the larger of the clipped and unclipped errors is used. The blog post that the survey recommends for <a href="https://iclr-blog-track.github.io/2022/03/25/ppo-implementation-details/">implementation details</a> reports a study that found no evidence that this helps. It also lists two numbers worth logging in every run: the share of clipped samples, and an estimate of the KL to the old policy.</p>
+  <h4>Two relatives</h4>
+  <p><b>3.3.3.2 Diffusion policies.</b> PPO needs the probability of an action, which a diffusion policy does not provide. DPPO treats every denoising step as a step of an inner MDP and applies PPO to the combined problem, which makes the horizon very long. NCDPO fixes the noise of all denoising steps, so that the chain becomes one deep network through which gradients flow. <b>3.3.3.3 Simple policy optimization</b> (SPO) replaces the clip. The survey credits it with stronger theory and a ratio that stays better within the trust region. We did not test either.</p>
+
+  <h3>3.3.4 Variational maximum a posteriori policy optimization (VMPO)</h3>
+  <p>VMPO (Song and others, 2019) solves (3.86) with the KL in the other order:</p>
+  <p class="eq parts"><span>E<sub><i>p</i><sub>π<sub><i>k</i></sub></sub><sup>γ</sup>(<i>s</i>)</sub>[ <i>D</i><sub>KL</sub>(π || π<sub><i>k</i></sub>)(<i>s</i>) ] ≤ δ</span> <span class="no">(3.96)</span></p>
+  <p>Pinsker’s inequality holds in both orders, so this also implies the TV constraint. The problem now has a solution in closed form. In the <b>E step</b> VMPO looks for the best joint distribution ψ of states and actions, without asking whether a network can represent it:</p>
+  <p class="eq parts"><span>ψ<sub><i>k</i>+1</sub>(<i>s</i>, <i>a</i>) = <i>p</i><sub>π<sub><i>k</i></sub></sub><sup>γ</sup>(<i>s</i>) π<sub><i>k</i></sub>(<i>a</i>|<i>s</i>) <i>w</i>(<i>s</i>, <i>a</i>),</span> <span><i>w</i> = exp(<span class="k-adv">Adv<sub>π<sub><i>k</i></sub></sub>(<i>s</i>, <i>a</i>)</span>/λ*) / <i>Z</i>(λ*)</span> <span class="no">(3.99, 3.100)</span></p>
+  <p class="eq parts"><span>λ* = argmin<sub>λ ≥ 0</sub> λδ + λ log <i>Z</i>(λ),</span> <span><i>Z</i>(λ) = E[exp(<span class="k-adv">Adv<sub>π<sub><i>k</i></sub></sub>(<i>s</i>, <i>a</i>)</span>/λ)]</span> <span class="no">(3.101, 3.102)</span></p>
+  <p>The <b>M step</b> fits the network to these weights by maximising E[<i>w</i>(<i>s</i>, <i>a</i>) log π(<i>a</i>|<i>s</i>)], under a KL limit of its own (3.103). This is maximum likelihood in which good actions count more. The off-policy ancestor MPO and the view as inference are on <a href="ch03c.html">the next page</a>.</p>
+  <figure id="s-kl" class="wide"><figcaption><b>Scene 7</b>Two orders of the KL, and the E step on the loop</figcaption></figure>
+  <div class="note book">
+    <span class="tag">Which KL covers modes · p. 67</span>
+    <p>The survey says that the order in (3.96) “will encourage π to be mode-covering, so it will naturally have high entropy”. For a constraint on the first argument the usual name is the opposite. KL(π || π<sub><i>k</i></sub>) is <b>mode-seeking</b>: it is an average under π, so a mode of π<sub><i>k</i></sub> that π ignores adds no term, and the price of dropping it is finite: −log(1 − <i>m</i>) for a mode of mass <i>m</i>. In Scene 7 half of the mass is dropped, for a price of 0.692, about log 2. TRPO’s KL(π<sub><i>k</i></sub> || π) is the <b>mode-covering</b> one, since it becomes infinite if π gives up an action that π<sub><i>k</i></sub> takes. Scene 7 shows both on the same old policy.</p>
+    <p>As for entropy: in 1,000 random problems with four actions and δ = 0.1 we maximised the expected advantage under each constraint. VMPO’s order gave the lower entropy in 74 percent of them. With ten actions it was 64 percent, and with ten actions and δ = 0.3 it was 53 percent. So neither order protects entropy in general. There is one case where a limit on KL(π || π<sub><i>k</i></sub>) does protect entropy directly, namely a uniform π<sub><i>k</i></sub>. Then the KL equals log |𝒜| minus the entropy of π.</p>
+  </div>
+  <div class="note book">
+    <span class="tag">The E step moves the states · pp. 67–68</span>
+    <p>Equation (3.97) defines ψ(<i>s</i>, <i>a</i>) = π(<i>a</i>|<i>s</i>) <i>p</i><sub>π<sub><i>k</i></sub></sub><sup>γ</sup>(<i>s</i>), with the states of the old policy. The solution (3.99) is not of that form in general, because (3.101) has one normaliser for all pairs. It solves (3.98) over all joint distributions, a larger set. On the loop with δ = 0.1 the share of <i>s</i><sub>2</sub> rises from 0.374 to 0.429, and the expected advantage is 0.217. With the states held fixed, which takes one normaliser per state, it is 0.210. The original algorithm uses the joint version. Only the definition in (3.97) is too narrow for it.</p>
+  </div>
+  <p class="listing-cap"><b>Code</b><code>code/ch03b_examples.py</code> · the E step for a finite set of pairs</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03b_examples.py#vmpo">def e_step(adv, prob, delta):
+    """(3.99) to (3.102): weights w that maximise E[w Adv] with KL(psi || psi_k) &lt;= delta."""
+    lo, hi = 1e-3, 1e3  # KL falls as lam grows, so bisect on log(lam)
+    for _ in range(200):
+        lam = np.sqrt(lo * hi)
+        w = np.exp((adv - adv.max()) / lam)
+        w /= prob @ w
+        kl = prob @ (w * np.log(np.maximum(w, 1e-300)))
+        lo, hi = (lam, hi) if kl &gt; delta else (lo, lam)
+    return w, lam</pre>
+</section>
+
+<!-- ============================================================ 3.4 -->
+<section id="s34">
+  <h2><span class="sec">3.4 · pp. 68–72</span>Off-policy methods</h2>
+  <p>Now the data come from a <b>behaviour policy</b> π<sub><i>b</i></sub> and we want to learn about a different <b>target policy</b> π. The data may be a <b>replay buffer</b> filled by earlier versions of the policy, the output of parallel workers, or demonstrations by people. Reusing data saves samples. The difficulty is an action that π would take and the data do not contain: nothing can be said about its outcome. This section assumes that the ratio π/π<sub><i>b</i></sub> is bounded. The extreme case with a fixed dataset, offline RL, comes in <a href="ch07b.html">Section 7.7</a>.</p>
+
+  <h3>3.4.1 Policy evaluation using importance sampling</h3>
+  <p><b>Off-policy evaluation</b> (OPE) asks for <i>J</i>(π) from trajectories of π<sub><i>b</i></sub>. <b>Importance sampling</b> reweights each trajectory by how much more likely it is under π. The dynamics appear in both probabilities and cancel, so only the policies have to be known:</p>
+  <p class="eq parts"><span><i>Ĵ</i><sub>IS</sub>(π) = (1/<i>n</i>) ∑<sub><i>i</i></sub></span> <span>( ∏<sub><i>t</i></sub> <span class="k-off">ρ<sub><i>t</i></sub></span> )</span> <span>∑<sub><i>t</i></sub> γ<sup><i>t</i></sup> <span class="k-rew"><i>r<sub>t</sub></i></span>,</span> <span><span class="k-off">ρ<sub><i>t</i></sub></span> = π(<i>a<sub>t</sub></i>|<i>s<sub>t</sub></i>) / π<sub><i>b</i></sub>(<i>a<sub>t</sub></i>|<i>s<sub>t</sub></i>)</span> <span class="no">(3.105–3.107)</span></p>
+  <p>The sums and the product run over <i>t</i> = 0, …, <i>T</i> − 1, separately for each trajectory <i>i</i>. The estimate is <b>unbiased</b> if every trajectory that π can produce can also come from π<sub><i>b</i></sub>. A smaller version uses for each reward only the ratios up to its own time, <b>per-decision importance sampling</b>:</p>
+  <p class="eq parts"><span><i>Ĵ</i><sub>PDIS</sub>(π) = (1/<i>n</i>) ∑<sub><i>i</i></sub> ∑<sub><i>t</i></sub></span> <span>( ∏<sub><i>t</i>′ ≤ <i>t</i></sub> <span class="k-off">ρ<sub><i>t</i>′</sub></span> ) γ<sup><i>t</i></sup> <span class="k-rew"><i>r<sub>t</sub></i></span></span> <span class="no">(3.108)</span></p>
+  <figure id="s-is" class="wide"><figcaption><b>Scene 8</b>One trajectory, two ways to weight it</figcaption></figure>
+  <p>The survey justifies this by saying that <i>r<sub>t</sub></i> is independent of the trajectory beyond time <i>t</i>. What the proof needs is this: given everything up to time <i>t</i>, each later ratio has mean 1 under π<sub><i>b</i></sub>. The future may well depend on the past. It is common to say that the per-decision version reduces the variance. It often does, and <a href="#sc3">Self-check 3</a> has a case where it does not.</p>
+  <figure id="s-horizon" class="wide"><figcaption><b>Scene 9</b>What the horizon does to the variance</figcaption></figure>
+  <p>The behaviour here is a fair coin, and the target takes the right action 9 times in 10. That is a moderate mismatch. One choice multiplies the mean squared weight by 0.9<sup>2</sup>/0.5 + 0.1<sup>2</sup>/0.5 = 1.64, and the choices of a trajectory multiply. The growth is exponential in the horizon, and this is often called the curse of horizon.</p>
+  <figure id="w-horizon" class="widget wide"><figcaption><b>Explore</b>How far from the data, how long the horizon</figcaption></figure>
+  <p class="listing-cap"><b>Code</b><code>code/ch03b_examples.py</code> · both estimators</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03b_examples.py#ope">def off_policy_estimates(r, ratio, gamma=GAMMA):
+    """r and ratio have shape [n, T]: rewards and pi(a|s) / pi_b(a|s) along n trajectories."""
+    disc = gamma ** np.arange(r.shape[1])
+    weight = np.cumprod(ratio, axis=1)     # product of the ratios up to and including t
+    ordinary = weight[:, -1] * (r @ disc)  # (3.105): one weight for the whole return
+    per_decision = (weight * r) @ disc     # (3.108): r_t gets the ratios up to t
+    return ordinary, per_decision          # one number per trajectory; average them</pre>
+
+  <h3>3.4.2 Off-policy actor-critic methods</h3>
+  <h4>3.4.2.1 Learning the critic using V-trace</h4>
+  <p>Products of ratios are the problem, so <b>V-trace</b> (Espeholt and others, 2018) caps them. Start with the on-policy <i>n</i>-step target. It can be written as the current estimate plus a sum of TD errors, with δ<sub><i>t</i></sub> = <i>r<sub>t</sub></i> + γ<i>V</i>(<i>s</i><sub><i>t</i>+1</sub>) − <i>V</i>(<i>s<sub>t</sub></i>):</p>
+  <p class="eq parts"><span><i>V<sub>i</sub></i> = <i>V</i>(<i>s<sub>i</sub></i>) + ∑<sub><i>t</i>=<i>i</i></sub><sup><i>i</i>+<i>n</i>−1</sup> γ<sup><i>t</i>−<i>i</i></sup> <span class="k-adv">δ<sub><i>t</i></sub></span></span> <span class="no">(3.110)</span></p>
+  <p>Off-policy, each TD error gets its own ratio, and a product of ratios for the way back. Both are truncated:</p>
+  <p class="eq parts"><span><i>c<sub>t</sub></i> = min(c̄, π/π<sub><i>b</i></sub>),</span> <span>ρ<sub><i>t</i></sub> = min(ρ̄, π/π<sub><i>b</i></sub>)</span> <span class="no">(3.111)</span></p>
+  <p class="eq parts"><span><i>v<sub>i</sub></i> = <i>V</i>(<i>s<sub>i</sub></i>) + ∑<sub><i>t</i>=<i>i</i></sub><sup><i>i</i>+<i>n</i>−1</sup> γ<sup><i>t</i>−<i>i</i></sup></span> <span>( ∏<sub><i>t</i>′=<i>i</i></sub><sup><i>t</i>−1</sup> <span class="k-off"><i>c</i><sub><i>t</i>′</sub></span> ) <span class="k-off">ρ<sub><i>t</i></sub></span> <span class="k-adv">δ<sub><i>t</i></sub></span></span> <span class="no">(3.112)</span></p>
+  <div class="note book">
+    <span class="tag">Equation (3.109) · p. 69</span>
+    <p>The first form of the on-policy target is printed as <i>V</i>(<i>s<sub>i</sub></i>) + ∑ γ<sup><i>t</i>−<i>i</i></sup><i>r<sub>t</sub></i> + γ<sup><i>n</i></sup><i>V</i>(<i>s</i><sub><i>i</i>+<i>n</i></sub>). The leading <i>V</i>(<i>s<sub>i</sub></i>) should not be there. In (3.110) the sum of the TD errors telescopes, and its last term −<i>V</i>(<i>s<sub>i</sub></i>) cancels the leading one. What remains is ∑ γ<sup><i>t</i>−<i>i</i></sup><i>r<sub>t</sub></i> + γ<sup><i>n</i></sup><i>V</i>(<i>s</i><sub><i>i</i>+<i>n</i></sub>). With the exact values of the target policy of Scene 8, the three-step target from <i>s</i><sub>1</sub> averages 6.795, the value itself. The printed form would give 13.589. Equation (3.110) is right.</p>
+  </div>
+  <figure id="s-vtrace" class="wide"><figcaption><b>Scene 10</b>The policy that V-trace evaluates</figcaption></figure>
+  <p>In formulas, the fixed point is the value function of</p>
+  <p class="eq parts"><span><span class="k-pol">π<sub>ρ̄</sub>(<i>a</i>|<i>s</i>)</span> =</span> <span>min(ρ̄ π<sub><i>b</i></sub>(<i>a</i>|<i>s</i>), π(<i>a</i>|<i>s</i>)) / ∑<sub><i>a</i>′</sub> min(ρ̄ π<sub><i>b</i></sub>(<i>a</i>′|<i>s</i>), π(<i>a</i>′|<i>s</i>))</span></p>
+  <p>Why? The estimate stops changing when the mean of ρ<sub><i>t</i></sub>δ<sub><i>t</i></sub> is zero in every state. That mean is a sum over actions with weights π<sub><i>b</i></sub> min(ρ̄, π/π<sub><i>b</i></sub>) = min(ρ̄π<sub><i>b</i></sub>, π). Divide by the total weight of the state, and it is the Bellman equation of the policy above. The survey says that ρ̄ = ∞ gives <i>V</i><sup>π</sup> and ρ̄ → 0 gives the values of π<sub><i>b</i></sub>. Here both limits are reached early, at 1.8 and at 0.2, the largest and the smallest ratio. The second limit assumes that π takes every action of π<sub><i>b</i></sub> with positive probability. An action that π never takes keeps weight 0 for every ρ̄.</p>
+  <p>We also ran V-trace on samples, 40 seeds with 75,000 steps of coin data each. The estimate for <i>s</i><sub>1</sub> settles where the theory says:</p>
+  <div class="tablewrap"><table class="data">
+    <thead><tr><th>ρ̄, c̄</th><th>Estimate of <i>V</i>(<i>s</i><sub>1</sub>)</th><th>Exact fixed point</th><th>Spread of one target</th></tr></thead>
+    <tbody><tr><td>1, 1</td><td>5.625 ± 0.004</td><td>5.618</td><td>0.30</td></tr><tr><td>2, 1</td><td>6.801 ± 0.004</td><td>6.795</td><td>0.35</td></tr><tr><td>2, 2</td><td>6.788 ± 0.017</td><td>6.795</td><td>28.7</td></tr></tbody>
+  </table></div>
+  <p>The spread is the exact standard deviation of a single target for <i>s</i><sub>1</sub> at the fixed point, for data in stretches of 50 steps. In this example raising ρ̄ removes the bias and costs little, because ρ<sub><i>t</i></sub> enters each term only once. Raising c̄ is what brings the noise, since those ratios are multiplied. With c̄ = 2 none of them is cut. The mean squared weight of a TD error then grows by a factor of 1.19 with each step back, and the spread has no limit: it is 1.07 with 5 steps to go and 75 with 50. In our sample it seemed to be 2.6, because the largest weights are too rare to turn up. For the same reason the standard error in the last row is not to be trusted. The survey reports that ρ̄ = c̄ = 1 worked best in the original experiments.</p>
+  <figure id="w-vtrace" class="widget wide"><figcaption><b>Explore</b>Choose the target and the two caps</figcaption></figure>
+  <p>The targets are computed in one backward pass with (3.113), and the critic is fitted to them by least squares (3.115). For c̄ = ρ̄ the two ratios coincide and the formula simplifies to (3.114). V-trace extends Retrace, which does the same for <i>Q</i>. Two remarks of the survey: drawing the samples again in proportion to their weights is an alternative to clipping, and Schmitt and others (2020) argue for mixing some fresh on-policy data into the replayed data to keep the variance bounded.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch03b_examples.py</code> · V-trace targets</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03b_examples.py#vtrace">def vtrace(r, v, v_next, ratio, cut, rho_bar=1.0, c_bar=1.0, gamma=GAMMA):
+    """Targets (3.112) for one stretch of data, computed backwards with (3.113). cut[t]: the walk
+    was interrupted after step t. All inputs have shape [T]; v_next[t] is V of the next state."""
+    rho, c = np.minimum(rho_bar, ratio), np.minimum(c_bar, ratio)
+    out, carry = np.zeros(len(r)), 0.0  # carry = target - V at the next step
+    for t in reversed(range(len(r))):
+        delta = r[t] + gamma * v_next[t] - v[t]
+        carry = rho[t] * delta + gamma * c[t] * carry * (not cut[t])
+        out[t] = v[t] + carry
+    return out</pre>
+
+  <h4>3.4.2.2 Learning the actor</h4>
+  <p>For the actor, change the goal so that the available states are the right ones. Average the value of the new policy over the states of the behaviour policy:</p>
+  <p class="eq parts"><span><i>J</i><sub>π<sub><i>b</i></sub></sub>(π<sub>θ</sub>) = ∑<sub><i>s</i></sub> <i>p</i><sub>π<sub><i>b</i></sub></sub><sup>γ</sup>(<i>s</i>) <i>V</i><sub>π</sub>(<i>s</i>)</span> <span class="no">(3.116)</span></p>
+  <p>Differentiate π and leave out the term with ∇<i>Q</i><sub>π</sub> (Degris and others, 2012). What remains can be estimated from the data with one ratio per sample:</p>
+  <p class="eq parts"><span>∇<i>J</i><sub>π<sub><i>b</i></sub></sub> ≈</span> <span>E<sub><i>p</i><sub>π<sub><i>b</i></sub></sub><sup>γ</sup>(<i>s</i>) π<sub><i>b</i></sub>(<i>a</i>|<i>s</i>)</sub>[ <span class="k-off">(π<sub>θ</sub>(<i>a</i>|<i>s</i>) / π<sub><i>b</i></sub>(<i>a</i>|<i>s</i>))</span></span> <span>∇log π<sub>θ</sub>(<i>a</i>|<i>s</i>) <i>Q</i><sub>π</sub>(<i>s</i>, <i>a</i>) ]</span> <span class="no">(3.118)</span></p>
+  <p>In practice <i>Q</i><sub>π</sub> is replaced by <i>r<sub>t</sub></i> + γ<i>v</i><sub><i>t</i>+1</sub> with the V-trace target of the next state, and <i>V</i><sub><b>w</b></sub>(<i>s<sub>t</sub></i>) is subtracted as a baseline.</p>
+  <div class="note book">
+    <span class="tag">Equation (3.119) · p. 70</span>
+    <p>The estimate is printed with <i>r<sub>t</sub></i> + γ<i>v<sub>t</sub></i> − <i>V</i><sub><b>w</b></sub>(<i>s<sub>t</sub></i>), and the same expression returns in the sentence below it. It should be <i>v</i><sub><i>t</i>+1</sub>, as in the definition of <i>q<sub>t</sub></i> just above. With <i>v<sub>t</sub></i> the value of the present state stands where that of the next one belongs. Take the coin in <i>s</i><sub>1</sub> with exact values. The right form, with <i>V</i>(<i>s</i><sub><i>t</i>+1</sub>) for <i>v</i><sub><i>t</i>+1</sub>, gives +0.187 for going and −0.187 for staying. In the printed form <i>v<sub>t</sub></i> is itself a target. Its mean is <i>V</i>(<i>s<sub>t</sub></i>), and with that value both actions get −0.187. With the one-step target of (3.112) for <i>v<sub>t</sub></i>, going gets −0.019 and staying −0.356. Going is better than average, and the printed form makes it negative. The gap between the two actions is then 0.337 in place of 0.374, so in <i>s</i><sub>1</sub> the mean gradient keeps its direction.</p>
+  </div>
+  <p>Does it matter that ∇<i>Q</i> was dropped, and that the states are those of π<sub><i>b</i></sub>? On the loop with the shared parameter we can answer exactly.</p>
+  <figure id="s-actor" class="wide"><figcaption><b>Scene 11</b>Learning from the coin’s data for ever</figcaption></figure>
+  <p>The coincidence in the third step has a short proof. Read the performance difference lemma with the roles exchanged. The gain from π to π<sub><i>b</i></sub> is a sum over the visits of π<sub><i>b</i></sub> of the advantages of π. With one shared <i>x</i>, the mean of these advantages under π<sub><i>b</i></sub> in a state is (<i>x<sub>b</sub></i> − <i>x</i>) times the gap <i>Q</i>(stay) − <i>Q</i>(go). So <i>J</i>(π<sub><i>b</i></sub>) − <i>J</i>(π) is (<i>x<sub>b</sub></i> − <i>x</i>) times the derivative (3.117), up to the constant 1/(1 − γ). Where the derivative is zero, the two policies are equally good. The approximation takes the learner past the best policy, to a point that is no better than the data. With one free parameter per state its zeros would be the right ones: no state would have a better action left.</p>
+  <div class="note book">
+    <span class="tag">The critic in Algorithm 10 · p. 71</span>
+    <p>Lines 16 and 19 fit the critic to <i>r<sub>t</sub></i> + γ<i>V</i>(<i>s</i><sub><i>t</i>+1</sub>) without an importance weight. Averaged over the actions of π<sub><i>b</i></sub>, this target belongs to π<sub><i>b</i></sub>. The fixed point is the value function of the behaviour policy, while the text and line 21 need that of the current policy. The section before introduces V-trace for this purpose, and the box does not use it. The advantage in line 17 has the same gap for λ > 0, since later TD errors are added without ratios.</p>
+    <p>If the buffer holds only very recent data, all ratios are close to 1 and the difference is small. With a fixed coin as π<sub><i>b</i></sub> it is large. Over 24 seeds, with 2,500 stretches of 50 steps each, the critic’s <i>V</i>(<i>s</i><sub>1</sub>) ended at 1.878 ± 0.017 (the coin has 1.871) and the actor at <i>x</i> = 0.999, where the true <i>J</i> is 0.088, with a standard error below 0.001 for both. With ρ<sub><i>t</i></sub> in front of the critic’s TD error the actor ended at 0.966 ± 0.001, with <i>J</i> = 1.827 ± 0.022. The box also names a “tapering” function τ(·) among its inputs and never uses it.</p>
+  </div>
+  <p class="listing-cap"><b>Code</b><code>code/ch03b_examples.py</code> · Algorithm 10 on the loop, with either critic</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03b_examples.py#offpolicy">def off_policy_ac(x_b, episodes, rng, correct_critic, T=50, lam=0.0, lr=0.02, lr_w=0.05,
+                  rho_bar=2.0, polyak=0.1):
+    """Algorithm 10 with a fixed behaviour policy and one shared log-odds. The printed critic
+    (line 19) has no importance weight; correct_critic=True multiplies its TD error by rho_t."""
+    z, w, w_bar, buffer, here = 0.0, np.zeros(3), np.zeros(3), [], 0
+    for _ in range(episodes):
+        buffer.append(rollout([x_b, x_b], T, rng, here))        # the next stretch of one long walk
+        here = 0 if buffer[-1][4][-1] else buffer[-1][3][-1]
+        s, a, r, s2, _ = buffer[rng.integers(len(buffer))]      # replay a stored stretch
+        x = sigmoid(z)
+        ratio = np.where(s == 2, 1.0, np.where(a == STAY, x / x_b, (1 - x) / (1 - x_b)))
+        rho = np.minimum(rho_bar, ratio)
+        delta = r + GAMMA * w_bar[s2] - w[s]                    # line 16
+        adv, last = np.zeros(T), 0.0
+        for t in reversed(range(T)):                            # line 17
+            last = delta[t] + GAMMA * lam * last
+            adv[t] = last
+        np.add.at(w, s, lr_w * (rho if correct_critic else 1.0) * delta)  # lines 19 and 20
+        z += lr * np.sum(np.where(s == 2, 0.0, rho * (a - x) * adv))  # lines 21 to 23
+        w_bar += polyak * (w - w_bar)                           # line 25
+    return sigmoid(z), w</pre>
+  <h4>3.4.2.3 to 3.4.2.5 Three more methods</h4>
+  <p><b>IMPALA</b> is an actor-critic with a shared network for policy and value, an entropy bonus, and V-trace targets (3.120). Many actors play with slightly outdated copies of the policy, so each stored step must carry its probability π<sub><i>b</i></sub>(<i>a<sub>t</sub></i>|<i>s<sub>t</sub></i>). The survey reports that one agent learned all 57 Atari games at a high level and that the off-policy corrections helped it to beat A3C. <b>Deterministic policies</b>, as in DDPG and TD3 on <a href="ch03a.html#s32">the previous page</a>, can use replayed data without importance weights. <b>PGQL</b> combines Q-learning on replayed data with an on-policy actor-critic, for which it acts as a regulariser.</p>
+
+  <h3>3.4.3 Off-policy policy improvement methods</h3>
+  <p>Can PPO reuse older batches? The bound (3.85) needs states and actions of the current policy. Queeney and others (2021, 2024) show that both can come from any <b>reference policy</b> π<sub>ref</sub>, while the advantage remains that of π<sub><i>k</i></sub>:</p>
+  <p class="eq parts"><span><i>J</i>(π) − <i>J</i>(π<sub><i>k</i></sub>) ≥</span> <span>1/(1 − γ) E<sub><i>p</i><sub>π<sub>ref</sub></sub><sup>γ</sup>(<i>s</i>) π<sub>ref</sub>(<i>a</i>|<i>s</i>)</sub>[ (π(<i>a</i>|<i>s</i>) / π<sub>ref</sub>(<i>a</i>|<i>s</i>)) <span class="k-adv">Adv<sub>π<sub><i>k</i></sub></sub>(<i>s</i>, <i>a</i>)</span> ]</span> <span>− 2γ<i>C</i>/(1 − γ)<sup>2</sup> E<sub><i>p</i><sub>π<sub>ref</sub></sub><sup>γ</sup>(<i>s</i>)</sub>[ TV(π, π<sub>ref</sub>)(<i>s</i>) ]</span> <span class="no">(3.121, corrected)</span></p>
+  <p>The proof is that of Scene 2 and Scene 3 with other states in the surrogate. An average of such bounds over the last few policies, with weights ν<sub><i>i</i></sub>, is again a bound, and this is what a replay buffer provides. The advantage of π<sub><i>k</i></sub> on old data is estimated with ratios as in V-trace. The off-policy <b>Generalized PPO</b> then clips the ratio π/π<sub><i>k</i>−<i>i</i></sub> to a band of half-width ϵ around its starting value π<sub><i>k</i></sub>/π<sub><i>k</i>−<i>i</i></sub>, not around 1 (3.123). So every sample begins the update in the middle of its band, as in ordinary PPO.</p>
+  <div class="note book">
+    <span class="tag">Three corrections · p. 72</span>
+    <p><b>(3.121).</b> The expectation is printed over actions from π<sub><i>k</i></sub>, with the ratio π/π<sub>ref</sub>. The actions must come from π<sub>ref</sub>, as in Lemma 7 of Queeney and others (2021). The printed version is false. Put π = π<sub>ref</sub>: the ratio is 1, the penalty is 0, and the mean of π<sub><i>k</i></sub>’s advantage under π<sub><i>k</i></sub> is 0. The printed bound would then say that every older policy is at least as good as the current one. On the loop with the coin as π<sub>ref</sub> and <i>x</i> = 0.8 as π<sub><i>k</i></sub>, the true change is −1.053 and the corrected right-hand side is the same number. With three independent random policies the printed bound failed in 133 of 5,000 cases, about 1 in 40, since the penalty hides the error. With π = π<sub>ref</sub> and a random π<sub><i>k</i></sub> it failed in 2,523 of 5,000, half of the cases. The corrected bound never failed in either set.</p>
+    <p><b>(3.122).</b> The sum starts at <i>j</i> = 0, where the product is empty, so the first TD error is counted twice. It should start at <i>j</i> = 1, as in the paper. For TD errors 0.5, −0.2, 0.3 and <i>c</i> = 1, 0.4, 1 at γ = 0.9 the advantage is 0.525, and the printed form gives 1.025.</p>
+    <p><b>The mixture.</b> The text defines π<sub>ref</sub> = ∑ ν<sub><i>i</i></sub>π<sub><i>k</i>−<i>i</i></sub> and says that drawing <i>i</i> from ν and then a pair from policy π<sub><i>k</i>−<i>i</i></sub> samples its visitation. That holds if the policy is drawn once per trajectory. A policy that mixes the action probabilities in every state visits other states. For the shared policies with <i>x</i> = 0.2 and 0.8 in equal parts, the share of <i>s</i><sub>1</sub> is 0.484 in the first reading and 0.457 in the second. The method uses the first, and the bound holds for it because it is an average of bounds.</p>
+  </div>
+</section>
+
+<!-- ============================================================ 3.5 -->
+<section id="s35">
+  <h2><span class="sec">3.5 · pp. 72–73</span>Gradient-free policy optimization</h2>
+  <p>Almost every policy update so far needs ∇log π<sub>θ</sub>. A policy that is a program, with if and else, has no useful gradient. And where there is one, following it can end in a poor local optimum. <b>Blackbox</b> or <b>derivative-free</b> methods only ask for the return of a whole policy. The survey gives this family one paragraph and refers to other sources for the algorithms. We show the <b>cross-entropy method</b>.</p>
+  <figure id="s-cem" class="wide"><figcaption><b>Scene 12</b>Searching over programs with returns alone</figcaption></figure>
+  <p>Dynamic programming over all ordering rules confirms that the best program is the best policy of any kind for this shop. From the start of the scene, (7, 7), the cross-entropy method reached over 100 seeds a mean profit of 1.932 ± 0.002 a day. It was within 1 percent of the best in 49 runs and within 5 percent in 98. Picking the best of 160 random programs, with the same number of simulated days, gave 1.890 ± 0.007.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch03b_examples.py</code> · the shop, and the cross-entropy method</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03b_examples.py#shop">DEMAND = np.array([0.1, 0.2, 0.3, 0.2, 0.1, 0.1])    # p(0 .. 5 customers per day)
+CAP, PRICE, UNIT, ORDER, HOLD = 14, 4.0, 2.0, 5.0, 0.3
+
+
+def order_up_to(stock, low, high):
+    """The policy is a program: if stock &lt;= low, order up to high. It has no useful derivative."""
+    return high - stock if stock &lt;= low and high &gt; stock else 0
+
+
+def shop_return(low, high, days, rng):
+    stock, total = 0, 0.0
+    for d in rng.choice(6, size=days, p=DEMAND):
+        q = order_up_to(stock, low, high)
+        sold = min(d, stock + q)
+        total += PRICE * sold - UNIT * q - ORDER * (q &gt; 0) - HOLD * (stock + q - sold)
+        stock += q - sold
+    return total / days
+
+
+def cross_entropy(rng, rounds=8, pop=20, elite=5, days=200):
+    """Sample policies, keep the best few, refit the sampler. Only returns are used."""
+    mean, std = np.array([7.0, 7.0]), np.array([4.0, 4.0])
+    for _ in range(rounds):
+        z = rng.normal(mean, std, size=(pop, 2))
+        trial = np.clip(np.rint(z), 0, CAP).astype(int)  # to whole numbers of goods
+        score = [shop_return(lo, hi, days, rng) for lo, hi in trial]
+        best = z[np.argsort(score)[-elite:]]
+        mean, std = best.mean(0), best.std(0) + 0.3  # the 0.3 keeps the search from freezing early
+    return np.clip(np.rint(mean), 0, CAP).astype(int)</pre>
+  <p><b>Evolution strategies</b> perturb θ with random noise and move it toward the perturbations that scored well. This estimates the gradient of a smoothed objective, which exists even where the original has only jumps. We compared both searches on the shop, with the same starts and the same budgets. In every row we tuned one setting of each: the first spread of the cross-entropy method and the step size of evolution strategies, whose noise has width 1.5. We took the value with the best mean out of five. The table shows 100 new runs with it. The random starts are uniform on the board.</p>
+  <div class="tablewrap"><table class="data">
+    <thead><tr><th>Budget and start</th><th>Cross-entropy method</th><th>Evolution strategies</th></tr></thead>
+    <tbody><tr><td>6,000 exact profits, (7, 7)</td><td>1.936 ± 0.020 (4)</td><td>1.939 in every run (2)</td></tr><tr><td>6,000 exact profits, random starts</td><td>1.905 ± 0.028 (16)</td><td>1.444 ± 0.098 (5)</td></tr><tr><td>160 runs of 200 days, (7, 7)</td><td>1.929 ± 0.003 (4)</td><td>1.936 ± 0.001 (5)</td></tr><tr><td>160 runs of 200 days, random starts</td><td>1.836 ± 0.021 (16)</td><td>1.188 ± 0.099 (40, the largest tried)</td></tr></tbody>
+  </table></div>
+  <p>Each entry is the mean true profit, with the chosen setting in brackets. From (7, 7) and with exact profits, evolution strategies end at the same program every time. It is the one at the top of the smoothed problem, which is not quite the best of the original. The cross-entropy method came within 1 percent of the best in 99 runs, with a mean of 1.956, and ended at 0 in one. The start matters, most of all for evolution strategies. A wide first spread makes the cross-entropy method less dependent on it. From random places some runs of both stall, even with 6,000 exact profits. One trap is never to order: that earns 0, and ordering up to 1 or 2 loses money. With 160 simulated runs and a random start, neither beat the best of 160 random programs on average.</p>
+  <p>Applications named by the survey: linear policies trained by random search with good results (Mania and others, 2018), robot controllers trained with evolution strategies (Salimans and others, 2017), and EGGROLL, a low-rank version for very large models (Sarkar and others, 2025). All of them give up the information in the individual steps of an episode. In exchange every candidate can be evaluated in parallel.</p>
+</section>
+
+<section id="since">
+  <h2><span class="sec">Since the book · written 22 December 2026</span>What has changed</h2>
+  <p>The survey is dated December 2025. Three developments of the year since then touch this page. All three are preprints, and we read only their abstracts.</p>
+  <ul>
+    <li><b>Why PPO converges.</b> Döring and others, <a href="https://arxiv.org/abs/2602.03386">An Approximate Ascent Approach To Prove Convergence of PPO</a> (February 2026), treat the epochs on one batch as approximate gradient ascent, control the bias of the later epochs, and prove a convergence theorem. They also find that generalized advantage estimation, cut off at the end of an episode, puts too much weight on the longest estimate, and propose a correction.</li>
+    <li>Dai, Liu and Wen, <a href="https://arxiv.org/abs/2612.14570">High-Probability Global Convergence of Stochastic PPO-Clip with Regularized Policy Objectives</a> (December 2026), prove convergence with high probability for tabular softmax policies in finite discounted MDPs, with a regularised objective. Networks with shared parameters, the hard case of our Scene 1, are outside that setting.</li>
+    <li><b>Evolution strategies for language models.</b> Abdi and others, <a href="https://arxiv.org/abs/2601.20861">Evolutionary Strategies lead to Catastrophic Forgetting in LLMs</a> (January 2026), report that evolution strategies come close to the gradient method GRPO on mathematics and reasoning tasks at similar compute, and that they lose more of the abilities the model had before.</li>
+  </ul>
+  <p>For the use of PPO on language models see <a href="ch06a.html">Chapter 6</a> of this book, and <a href="../lambert-rlhf/ch06a.html">Lambert’s RLHF book, Chapter 6</a>.</p>
+</section>
+
+<section id="recap">
+  <h2><span class="sec">Recap</span>What to carry into the next page</h2>
+  <ul>
+    <li>The gain of a new policy is exactly 1/(1 − γ) times the mean of the old advantages over the visits and actions of the <i>new</i> policy. The surrogate uses the old visits and is good only nearby.</li>
+    <li>The lower bound (3.85) is always true for exact expectations and very cautious. On the loop its penalty at <i>x</i> = 0.6 was about 900 times the real error, and climbing by it took 61 updates. TRPO with δ = 0.001 took 14. With δ = 0.01 it first came within one percent after 5 and did not stay there.</li>
+    <li>TRPO goes along the natural gradient to the edge of a quadratic model of the KL, then backtracks on the true KL. The matrix is the average of per-sample score products.</li>
+    <li>PPO’s clip silences a sample that has moved the right way by more than ϵ. A sample outside the band on the wrong side keeps its full gradient. The first gradient step of an update is unclipped, and a large step can leave the band.</li>
+    <li>On the loop, 200 epochs on one batch did no harm with the clip. Without it a few epochs gained more, and many destroyed the policy.</li>
+    <li>KL(π || π<sub><i>k</i></sub>), used by VMPO, seeks modes. KL(π<sub><i>k</i></sub> || π), used by TRPO, covers them.</li>
+    <li>Importance sampling is unbiased if the behaviour policy covers the target, and its variance typically grows exponentially with the horizon. Per-decision weights often help and do not cure it.</li>
+    <li>V-trace converges to the value of a policy between target and behaviour. ρ̄ sets the bias, c̄ sets speed and variance.</li>
+    <li>A critic trained on replayed data without weights learns the values of the behaviour policy.</li>
+    <li>If the policy is a program, search with returns alone, and from more than one start.</li>
+  </ul>
+</section>
+
+<!-- ============================================================ self-checks -->
+<section id="exercises">
+  <h2><span class="sec">Self-checks</span>Five questions of our own</h2>
+  <p>The survey has no exercises; these are the companion’s own. All can be done with pencil and paper, on the loop of <a href="#s-loop">Scene 1</a> or on something smaller.</p>
+
+  <article class="ex" id="sc1">
+    <h3><span class="num">Self-check 1</span>The performance difference lemma<span class="where">Section 3.3.1, pp. 64–65</span></h3>
+    <p class="q">(a) Prove the lemma: <i>J</i>(π) − <i>J</i>(π<sub><i>k</i></sub>) is 1/(1 − γ) times the mean of the old advantages over the visits and actions of the new policy. (b) Take the coin as the old policy and “go in <i>s</i><sub>1</sub>, stay in <i>s</i><sub>2</sub>” as the new one. The coin’s advantages are 0.18711 for going in <i>s</i><sub>1</sub> and 0.77131 for staying in <i>s</i><sub>2</sub>. Compute the gain by the lemma and directly. (c) What does the surrogate say, given the coin’s visits 0.45738 and 0.37422?</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>(a)</b> Follow the new policy and add up the old advantages along the way, with discounts. By definition the old advantage of a pair is the mean of <i>r</i> + γ<i>V</i><sub>π<sub><i>k</i></sub></sub>(<i>s</i>′) − <i>V</i><sub>π<sub><i>k</i></sub></sub>(<i>s</i>). So along a trajectory of π</p>
+      <p class="eq parts"><span>E<sub>π</sub> ∑<sub><i>t</i>≥0</sub> γ<sup><i>t</i></sup> Adv<sub>π<sub><i>k</i></sub></sub>(<i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>)</span> <span>= E<sub>π</sub> ∑<sub><i>t</i>≥0</sub> γ<sup><i>t</i></sup> [ <i>r<sub>t</sub></i> + γ<i>V</i><sub>π<sub><i>k</i></sub></sub>(<i>s</i><sub><i>t</i>+1</sub>) − <i>V</i><sub>π<sub><i>k</i></sub></sub>(<i>s<sub>t</sub></i>) ]</span></p>
+      <p>The rewards add up to <i>J</i>(π). The values telescope: +γ<sup><i>t</i>+1</sup><i>V</i>(<i>s</i><sub><i>t</i>+1</sub>) in one term cancels the −γ<sup><i>t</i>+1</sup><i>V</i>(<i>s</i><sub><i>t</i>+1</sub>) of the next. Only −<i>V</i><sub>π<sub><i>k</i></sub></sub>(<i>s</i><sub>0</sub>) is left, whose mean is −<i>J</i>(π<sub><i>k</i></sub>). The far end vanishes because γ &lt; 1 and <i>V</i> is bounded. So the sum is <i>J</i>(π) − <i>J</i>(π<sub><i>k</i></sub>). Now collect the terms by state. The discounted probability of being in <i>s</i>, summed over time, is <i>p</i><sub>π</sub><sup>γ</sup>(<i>s</i>)/(1 − γ). That is the lemma.</p>
+      <p><b>(b)</b> The new policy goes in <i>s</i><sub>1</sub> and stays in <i>s</i><sub>2</sub>. Its mean old advantages are simply +0.18711 and +0.77131. It spends time 0 in <i>s</i><sub>1</sub> and every later step in <i>s</i><sub>2</sub>. The normalised visits are (1 − 0.9) · 1 = 0.1 for <i>s</i><sub>1</sub> and 0.9 for <i>s</i><sub>2</sub>. The lemma gives</p>
+      <p class="eq parts"><span>10 · (0.1 · 0.18711 + 0.9 · 0.77131)</span> <span>= 0.18711 + 6.94179 = 7.1289</span></p>
+      <p>Directly: the new policy earns 0.9 (1 + 0.9 + …) = 9, the coin 900/481 = 1.8711, and the difference is 7.1289.</p>
+      <p><b>(c)</b> With the visits of the coin, 0.45738 and 0.37422, the surrogate is 10 · (0.45738 · 0.18711 + 0.37422 · 0.77131) = 3.742. This time it promises too little. The new policy spends far more time in <i>s</i><sub>2</sub>, where its advantage is large, and the old visits do not show that. The surrogate can err in both directions. The lower bound guards against one of them, the direction that hurts.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="sc2">
+    <h3><span class="num">Self-check 2</span>Find the bug<span class="where">Section 3.3.3, p. 66</span></h3>
+    <p class="q">A colleague wrote the policy term of PPO as below. (a) What is wrong? (b) Work out the slope in the ratio for ratios 1.5 and 0.5 and advantages +1 and −1, with ϵ = 0.2. (c) Would a test of the first gradient step find it? What happens after many epochs?</p>
+    <p class="listing-cap"><b>Code</b><code>code/ch03b_examples.py</code> · as written</p>
+    <pre class="listing" data-lang="py" data-src="code/ch03b_examples.py#clip_bug">def policy_term_as_written(ratio, adv, eps=0.2):
+    return torch.min(ratio, ratio.clamp(1 - eps, 1 + eps)) * adv</pre>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>(a)</b> The min is taken over the ratios, and the advantage is multiplied afterwards. For <i>A</i> &gt; 0 that is harmless, since multiplying by a positive number keeps the order. For <i>A</i> &lt; 0 multiplication reverses the order: the smaller of the two products belongs to the <i>larger</i> ratio. The code picks the wrong branch.</p>
+      <p><b>(b)</b> min(ρ, clip(ρ)) equals ρ up to 1 + ϵ and the constant 1 + ϵ beyond. So the slope of the term in ρ is <i>A</i> for ρ &lt; 1 + ϵ and 0 above, whatever the sign of <i>A</i>. For the four cases outside the band:</p>
+      <div class="tablewrap"><table class="data"><thead><tr><th>Ratio, advantage</th><th>Correct slope</th><th>As written</th></tr></thead><tbody><tr><td>1.5, <i>A</i> = +1</td><td>0</td><td>0</td></tr><tr><td>0.5, <i>A</i> = +1</td><td>+1</td><td>+1</td></tr><tr><td>1.5, <i>A</i> = −1</td><td>−1</td><td>0</td></tr><tr><td>0.5, <i>A</i> = −1</td><td>0</td><td>−1</td></tr></tbody></table></div>
+      <p>The two rows with a negative advantage are exchanged. A bad action whose probability has already been halved keeps being pushed down, without a limit. A bad action whose probability has grown by half is not corrected. Both faults remove the brake.</p>
+      <p><b>(c)</b> In the first epoch all ratios are 1. There the slope is <i>A</i> in both versions, so the first step is the same, and a test that looks at one step finds nothing. On the 400 batches of <a href="#s-epochs">Scene 6</a> we ran 200 epochs with each version. The correct clip ends at a mean <i>x</i> of 0.601, with a gain in <i>J</i> of 0.406 ± 0.005. The version as written runs on to 0.960. <i>J</i> changes by −0.704 ± 0.030 and is below its start in 87 percent of the runs. The samples of “go” in <i>s</i><sub>2</sub> have a negative advantage and a falling ratio, so they never stop pushing toward “stay”, and in <i>s</i><sub>1</sub> the samples of “stay” no longer object once their ratio has passed 1.2.</p>
+      <p>The code runs without an error, and every shape is right. A good unit test is the table above: four samples, four slopes. It takes five lines with automatic differentiation, and our example file contains it.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="sc3">
+    <h3><span class="num">Self-check 3</span>Are per-decision weights always better?<span class="where">Section 3.4.1, p. 69</span></h3>
+    <p class="q">(a) Why can the ratios after time <i>t</i> be left out of the weight of <i>r<sub>t</sub></i> without changing the mean? (b) A world with one state and two steps pays +1 at the first step and −1 at the second, whatever the agent does, and γ = 1. The behaviour is a coin, the target stays with probability 0.8. Compute the variance of the ordinary and of the per-decision estimate from one trajectory. (c) Explain the result.</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>(a)</b> Write <i>W<sub>t</sub></i> for the product of the ratios up to and including <i>t</i>. The ordinary estimate weights <i>r<sub>t</sub></i> with <i>W</i><sub><i>T</i>−1</sub>, which is <i>W<sub>t</sub></i> times the later ratios. Take the mean over the last action first, given everything before it: ∑<sub><i>a</i></sub> π<sub><i>b</i></sub>(<i>a</i>|<i>s</i>) · π(<i>a</i>|<i>s</i>)/π<sub><i>b</i></sub>(<i>a</i>|<i>s</i>) = ∑<sub><i>a</i></sub> π(<i>a</i>|<i>s</i>) = 1, where the sum runs over the actions that π<sub><i>b</i></sub> can take and these include all actions of π. So the last ratio can be replaced by 1. Repeat backwards to <i>t</i> + 1. What is left is E[<i>W<sub>t</sub></i><i>r<sub>t</sub></i>], the per-decision term. Both estimators therefore have the same mean. The next state and the reward may depend on the actions in any way, since each average is taken given the past.</p>
+      <p><b>(b)</b> The ratios are 0.8/0.5 = 1.6 for stay and 0.2/0.5 = 0.4 for go. Call the two ratios ρ<sub>0</sub> and ρ<sub>1</sub>. The rewards are +1 and −1, whatever the actions. The ordinary estimate is ρ<sub>0</sub>ρ<sub>1</sub>(1 − 1) = 0 in every trajectory. It is exact, with variance 0. The per-decision estimate is</p>
+      <p class="eq parts"><span>ρ<sub>0</sub> · 1 + ρ<sub>0</sub>ρ<sub>1</sub> · (−1) = ρ<sub>0</sub>(1 − ρ<sub>1</sub>)</span></p>
+      <p>Its mean is 1 · (1 − 1) = 0, also right. Its variance is the mean of the square. For independent choices this is E[ρ<sub>0</sub><sup>2</sup>] · E[(1 − ρ<sub>1</sub>)<sup>2</sup>]. The first factor is ½(2.56 + 0.16) = 1.36, and the second is ½(0.36 + 0.36) = 0.36. The product is 0.4896. So here the per-decision weights are strictly worse.</p>
+      <p><b>(c)</b> The two rewards cancel, and a common weight keeps the cancellation while separate weights destroy it. In general the variance of a sum contains the covariances of its terms. Dropping later ratios lowers the variance of each single term, or leaves it equal, but it can raise the covariances. With rewards that all have the same sign, as in <a href="#s-horizon">Scene 9</a>, we found the expected gain at every horizon from 3 on. The statement to remember is that per-decision weighting never adds bias and often lowers the variance. If one offset is common to all rewards, it is worth subtracting a baseline before weighting.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="sc4">
+    <h3><span class="num">Self-check 4</span>V-trace by hand<span class="where">Section 3.4.2.1, pp. 69–70</span></h3>
+    <p class="q">Data from the coin on the loop, γ = 0.9. The target stays with probability 0.2 in <i>s</i><sub>1</sub> and 0.6 in <i>s</i><sub>2</sub>. (a) Which policy does V-trace evaluate with ρ̄ = 1? (b) Compute its value in <i>s</i><sub>1</sub> and the bias. (c) From which ρ̄ on is there no bias? (d) What changes if c̄ is lowered from 1 to 0?</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>(a)</b> With ρ̄ = 1 the weights are min(0.5, π(<i>a</i>|<i>s</i>)). In <i>s</i><sub>1</sub> the target goes with 0.8 and stays with 0.2, so the weights are 0.5 and 0.2, with sum 0.7. V-trace evaluates a policy that stays with 0.2/0.7 = 2/7 = 0.286. In <i>s</i><sub>2</sub> the target goes with 0.4 and stays with 0.6. The weights are 0.4 and 0.5, with sum 0.9, so the policy stays with 5/9 = 0.556.</p>
+      <p><b>(b)</b> Write the three Bellman equations of that policy, with <i>V</i>(<i>s</i><sub>3</sub>) = 0.9 <i>V</i>(<i>s</i><sub>1</sub>):</p>
+      <p class="eq parts"><span><i>V</i>(<i>s</i><sub>1</sub>) = 0.9 ( (2/7) <i>V</i>(<i>s</i><sub>1</sub>) + (5/7) <i>V</i>(<i>s</i><sub>2</sub>) )</span></p>
+      <p class="eq parts"><span><i>V</i>(<i>s</i><sub>2</sub>) = (5/9)(1 + 0.9 <i>V</i>(<i>s</i><sub>2</sub>))</span> <span>+ (4/9) · 0.81 <i>V</i>(<i>s</i><sub>1</sub>)</span></p>
+      <p>The first gives <i>V</i>(<i>s</i><sub>1</sub>) = (0.642857/0.742857) <i>V</i>(<i>s</i><sub>2</sub>) = 0.865385 <i>V</i>(<i>s</i><sub>2</sub>). Insert it into the second: <i>V</i>(<i>s</i><sub>2</sub>) (1 − 0.5 − 0.36 · 0.865385) = 0.555556, so <i>V</i>(<i>s</i><sub>2</sub>) = 0.555556/0.188462 = 2.948 and <i>V</i>(<i>s</i><sub>1</sub>) = 2.551. The target itself has <i>V</i>(<i>s</i><sub>1</sub>) = 3.002 by the same calculation with 0.2 and 0.6. The bias is −0.451. The coin has 1.871, so here the answer lies between the two. With two actions the policy that V-trace evaluates always does. Its value need not: for a target that stays with 0.95 in both states, V-trace finds 2.751, more than the target’s 2.226 and the coin’s 1.871.</p>
+      <p><b>(c)</b> The bias is zero as soon as no ratio is capped. The largest ratio is 0.8/0.5 = 1.6, from “go” in <i>s</i><sub>1</sub>, so ρ̄ ≥ 1.6 is enough.</p>
+      <p><b>(d)</b> Nothing changes in the limit. The fixed point is where the mean of ρ<sub><i>t</i></sub>δ<sub><i>t</i></sub> is zero in every state. There all terms of the sum in (3.112) have mean zero, whatever factors <i>c</i> stand in front, since these depend only on earlier actions. With c̄ = 0 only the first term remains and V-trace is a one-step method, with less noise and slower propagation of the rewards. More data or more sweeps do not remove the bias in (b) either. If a cap of 1 must be kept, the way to reduce the bias is a behaviour policy that is closer to the target.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="sc5">
+    <h3><span class="num">Self-check 5</span>How far may you go?<span class="where">Section 3.3.1, p. 65</span></h3>
+    <p class="q">The policy is the coin with one shared probability, and the candidate stays with 0.5 + <i>d</i>. Use the numbers of <a href="#s-loop">Scene 1</a>: advantages ±0.1871 in <i>s</i><sub>1</sub> and ±0.7713 in <i>s</i><sub>2</sub>, visits 0.4574, 0.3742, 0.1684, γ = 0.9. (a) Write the right-hand side of (3.85) as a function of <i>d</i> &gt; 0. (b) Which step has the largest guarantee? Compare it with the true gain of 0.0357 at that step. (c) Why is some improvement always guaranteed when the surrogate has a slope? (d) What happens to the step and to the guarantee as γ approaches 1?</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>(a)</b> The mean old advantage in a state is linear in <i>d</i>. The coin averages to zero, so moving probability <i>d</i> from go to stay changes the mean by <i>d</i> times the gap. The gap is −0.3742 in <i>s</i><sub>1</sub> and +1.5426 in <i>s</i><sub>2</sub>. The surrogate term is</p>
+      <p class="eq parts"><span>10 · (0.4574 · (−0.3742) + 0.3742 · 1.5426) <i>d</i></span> <span>= 4.061 <i>d</i></span></p>
+      <p>For the penalty, <i>C</i> = 1.5426 |<i>d</i>|, the larger of the two means. The TV distance is |<i>d</i>| in <i>s</i><sub>1</sub> and <i>s</i><sub>2</sub> and 0 in <i>s</i><sub>3</sub>, where there is no choice. Its mean is (0.4574 + 0.3742)|<i>d</i>| = 0.8316 |<i>d</i>|. The penalty is 180 · 1.5426 · 0.8316 <i>d</i><sup>2</sup> = 230.9 <i>d</i><sup>2</sup>, where 180 = 2 · 0.9/0.1<sup>2</sup>.</p>
+      <p><b>(b)</b> The bound is 4.061<i>d</i> − 230.9<i>d</i><sup>2</sup>. Its top is at <i>d</i> = 4.061/(2 · 230.9) = 0.00879, with the value 4.061<sup>2</sup>/(4 · 230.9) = 0.0179. It is zero again at twice that step, 0.0176. The true gain at the best step is 0.0357, twice the guarantee. So close to the top the bound is loose by a factor of 2, which is mild. What makes it impractical is that it is negative for every step that would be worth taking.</p>
+      <p><b>(c)</b> A linear gain and a quadratic penalty always give this picture: for small steps the gain wins. It is the reason why some improvement can be guaranteed whenever the surrogate has a slope.</p>
+      <p><b>(d)</b> The surrogate carries one factor 1/(1 − γ) and the penalty two. If the gaps and visits stay about the same, which is the case here, the best step shrinks like 1 − γ, and the guaranteed gain stays about constant. The numbers: at γ = 0.99 the best step is 0.00093, about a tenth, and the guarantee is 0.0220. But <i>J</i> itself grows like 1/(1 − γ). The best shared policy earns 2.96 at γ = 0.9 and 42.2 at γ = 0.99. Steps of similar absolute gain toward a goal that is fourteen times as far away: hence 836 updates against 61. A long horizon makes the cautious method slower. The size δ of a trust region does not contain γ. From the coin, TRPO with δ = 0.001 came within one percent after 14 updates at γ = 0.9 and after 22 at γ = 0.99, and stayed there. It has no guarantee, and with a larger δ it did not stay.</p>
+    </div></details>
+  </article>
+</section>
+
+<footer class="end">
+  <p>Companion to Chapter 3, Sections 3.3 to 3.5, of Kevin P. Murphy, <i>Reinforcement Learning: An Overview</i>, arXiv 2412.05265v5 (December 2025), pp. 64–73. The text paraphrases the survey. The loop, the shop and all experiments are ours, and all data are simulated. Every number comes from <code>checks/ch03b_checks.py</code> (log: <code>data/ch03b-checks-2026-12-22.txt</code>) or <code>code/ch03b_examples.py</code> (log: <code>data/ch03b-examples-2026-12-22.txt</code>), or is worked out on the page. For the corrections on pp. 69 to 72 we also compared the original papers on V-trace (Espeholt and others, 2018, Section 4 and Appendix A) and Generalized PPO (Queeney and others, 2021, Sections 4, 5 and the appendix with the proofs). See also Kochenderfer, Chapter 12 on policy gradient optimization, Sutton and Barto, Chapter 5 on importance sampling, and Murphy’s earlier chapter on reinforcement learning.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch03b-data.js"></script>
+<script src="assets/ch03b.js"></script>
+<script src="assets/ch03b-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

@@ -1,0 +1,31 @@
+# GPU 1, 15.0 GiB free
+# Chapter 4b box run  2026-11-29 05:29  torch 2.15.0+cu132  NVIDIA GeForce RTX 5080
+hh-rlhf helpful-base test: 200 single-turn pairs, 32 further prompts for best-of-N
+# GPU 1, 15.0 GiB free
+
+## Qwen/Qwen2.5-0.5B-Instruct
+book prompt: P(A) = 0.995 with the courteous reply as A; P(A) = 0.967 with it as B  -> P(courteous preferred) = 0.995 / 0.033   (mass on A,B tokens 1.00, 1.00)
+hh pairs: agrees with human 100.0% (chosen shown first), 0.0% (shown second), 61.0% averaging both orders; same verdict in both orders 0.0%; answers A 100.0% of the time
+# GPU 1, 14.9 GiB free
+
+## Qwen/Qwen2.5-1.5B-Instruct
+book prompt: P(A) = 0.977 with the courteous reply as A; P(A) = 0.000 with it as B  -> P(courteous preferred) = 0.977 / 1.000   (mass on A,B tokens 1.00, 1.00)
+hh pairs: agrees with human 58.5% (chosen shown first), 65.5% (shown second), 65.0% averaging both orders; same verdict in both orders 75.0%; answers A 45.5% of the time
+# GPU 1, 14.9 GiB free
+
+## Qwen/Qwen2.5-3B-Instruct
+book prompt: P(A) = 1.000 with the courteous reply as A; P(A) = 0.000 with it as B  -> P(courteous preferred) = 1.000 / 1.000   (mass on A,B tokens 1.00, 1.00)
+hh pairs: agrees with human 41.0% (chosen shown first), 82.0% (shown second), 69.5% averaging both orders; same verdict in both orders 54.0%; answers A 29.5% of the time
+# GPU 1, 14.9 GiB free
+
+## Reward model Skywork/Skywork-Reward-V2-Qwen3-1.7B
+hh pairs: r(chosen) > r(rejected) on 75.0%; mean margin 2.13
+book example: r(A) = -1.21, r(B) = -4.44, Bradley-Terry P(A > B) = 0.9618
+
+## Best-of-N: 32 prompts x 16 samples from Qwen/Qwen2.5-0.5B-Instruct, scored by the reward model
+n:             1      2      3      4      5      6      7      8      9     10     11     12     13     14     15     16
+E[best]:   -8.43  -7.02  -6.27  -5.75  -5.37  -5.06  -4.81  -4.59  -4.41  -4.24  -4.10  -3.97  -3.86  -3.76  -3.66  -3.57
+length:      148    145    143    142    142    141    141    140    140    140    139    139    139    139    139    138
+gain from n=1 to n=16: 4.86 +- 0.28 (se over prompts); mean within-prompt sd of reward 2.48
+
+wrote ch04b-box.json  total 77s

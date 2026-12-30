@@ -1,0 +1,247 @@
+
+== 3.6.1 the road map: eight plans of three moves, reward = minus cost, uniform prior
+  eta = 0.25: posterior of the plans {'uuu': 0.0177, 'uud': 0.0003, 'udu': 0.0003, 'udd': 0.9637, 'duu': 0.0177, 'dud': 0.0003, 'ddu': 0.0, 'ddd': 0.0}
+  eta = 1.0: posterior of the plans {'uuu': 0.1673, 'uud': 0.0616, 'udu': 0.0616, 'udd': 0.4549, 'duu': 0.1673, 'dud': 0.0616, 'ddu': 0.0031, 'ddd': 0.0226}
+  eta = 1 by messages: P(up | node, O = 1) at A, B, C, D, E = [0.7454 0.3071 0.899  0.7311 0.1192]; their products give the same eight numbers
+  weights exp(-cost) [0.00674 0.00248 0.00248 0.01832 0.00674 0.00248 0.00012 0.00091]; their mean 0.00503, log evidence -5.2918
+  posterior that the first move is up: 0.7454
+  eta = 4.0: posterior of the plans {'uuu': 0.1516, 'uud': 0.1181, 'udu': 0.1181, 'udd': 0.1947, 'duu': 0.1516, 'dud': 0.1181, 'ddu': 0.0558, 'ddd': 0.092}
+  policy with P(up) = 0.9: posterior of the plan udd with all three policy factors 0.0273, with the last factor left out as printed in (3.125) 0.1620
+
+== 3.6.2 the lottery: work pays 1 for certain, a ticket pays 5 with probability 0.1, eta = 1, uniform prior
+  weights 1/2 e, 0.05 e^5, 0.45 = [1.3591 7.4207 0.45  ], sum 9.2298, log evidence 2.2224
+  posterior of work, win, lose = [0.1473 0.804  0.0488]; ticket 0.8527; win given ticket 0.9428 (true 0.1)
+  value of the ticket: exp-average 2.7563, true average 0.5; work 1
+  expected reward in the real world: posterior action policy 0.5736, variational policy 0.8112 (ticket 0.3775), always work 1
+  q = 0.5000 (prior): reward 0.7500 - KL 0.0000 = J 0.7500; gap 1.4724 = actions 0.3443 + dice 1.1281; entropy form: 0.7500 + 0.6931 - log 2 = 0.7500
+  q = 0.8527 (posterior): reward 0.5736 - KL 0.2752 = J 0.2984; gap 1.9240 = actions 0.0000 + dice 1.9240; entropy form: 0.5736 + 0.4179 - log 2 = 0.2984
+  q = 0.3775 (best): reward 0.8112 - KL 0.0303 = J 0.7809; gap 1.4415 = actions 0.5897 + dice 0.8518; entropy form: 0.8112 + 0.6628 - log 2 = 0.7809
+  KL of the true dice from the posterior dice 2.2563
+  (3.142) with minus the entropy: the best q on (0, 1) is 0.001, that is always work; with plus: 0.378
+  200 random MDPs (3 states, 2 actions, 3 steps): messages equal enumeration, J equals the recursion, log evidence - J at least 0.0012
+  (3.137): with gamma = 0.9 and the sum from t = 1, the total mass of d is 9, so a normalised policy gives 9, not 1
+
+== 3.6.3 EM control and KL control: one state, G = (1, 0.5, 0), eta = 1
+  round 0: pi_p = [0.3333 0.3333 0.3333], reward 0.5000, J before the E step 0.5000, after 0.5817 = log evidence 0.5817
+  round 1: pi_p = [0.5065 0.3072 0.1863], reward 0.6601, J before the E step 0.6601, after 0.7273 = log evidence 0.7273
+  round 2: pi_p = [0.6652 0.2447 0.09  ], reward 0.7876, J before the E step 0.7876, after 0.8337 = log evidence 0.8337
+  round 3: pi_p = [0.7856 0.1753 0.0391], reward 0.8732, J before the E step 0.8732, after 0.9016 = log evidence 0.9016
+  round 4: pi_p = [0.8668 0.1173 0.0159], reward 0.9255, J before the E step 0.9255, after 0.9422 = log evidence 0.9422
+  round 5: pi_p = [0.9184 0.0754 0.0062], reward 0.9561, J before the E step 0.9561, after 0.9658 = log evidence 0.9658
+  round 6: pi_p = [0.9503 0.0473 0.0024], reward 0.9740, J before the E step 0.9740, after 0.9797 = log evidence 0.9797
+  round 7: pi_p = [9.698e-01 2.930e-02 9.000e-04], reward 0.9845, J before the E step 0.9845, after 0.9878 = log evidence 0.9878
+  round 8: pi_p = [9.817e-01 1.800e-02 3.000e-04], reward 0.9907, J before the E step 0.9907, after 0.9927 = log evidence 0.9927
+  KL control keeps the uniform prior and stops at [0.5065 0.3072 0.1863], reward 0.6601
+
+== 3.6.5 MPO: one state, Q(a) = -(a - 2)^2 / 2, old policy N(0, 1), M = 8 samples, epsilon = 0.5
+  seed 0
+  actions [-0.536 -0.132  0.105  0.126  0.362  0.64   0.947  1.304]
+  Q [-3.215 -2.273 -1.796 -1.756 -1.342 -0.924 -0.554 -0.242]
+  eta = 0.6842; weights [0.0052 0.0207 0.0416 0.0441 0.0808 0.1488 0.2555 0.4032]; ESS 3.836; KL to equal weights 0.5000
+  fit: mean 0.8967, variance 0.1854 (sd 0.4306)
+  exact E step: eta = 1.1766, q = N(0.9189, 0.5406) (sd 0.7352)
+  4,000 draws of eight, seeds 0 to 3999: median error of the fitted mean 0.2855, of the fitted sd 0.2176
+    median fitted mean 0.8452, median fitted sd 0.5768, sd too small in 0.7295 of the draws, median ESS 4.0132
+    seed 0 against the exact answer: mean -0.0222, sd -0.3046
+    eta = 0.100: large-sample ESS/M = 0.0737
+    eta = 0.500: large-sample ESS/M = 0.2565
+    eta = 1.177: large-sample ESS/M = 0.4980
+    eta = 5.000: large-sample ESS/M = 0.8964
+    eta = 50.000: large-sample ESS/M = 0.9983
+  at the exact eta, ESS of 8 samples averages 4.316 (se 0.015)
+
+== 3.6.5 the dual (3.145) with the state average inside or outside the logarithm: two states, exact expectations
+  logarithm inside the state average: eta = 1.1107, KL(q || pi) averaged over states = 0.10000 (asked for 0.1)
+  logarithm outside the state average: eta = 5.4191, KL(q || pi) averaged over states = 0.00393 (asked for 0.1)
+  the printed form bounds a joint q(s, a) instead: KL = 0.10000, and moves the states to weights [0.284 0.716] from 1/2 each
+
+== 3.6.5 the prior (3.147): scalar Gaussian policy with sd 0.5, F = 4, theta moves by 0.1
+  KL(old || new) = 0.0200; d F d / 2 = 0.0200; d F^-1 d = 0.0025
+
+== 3.6.5 sixty rounds with M = 20 samples, epsilon = 0.1, optimum at a = 4, 60 seeds
+  free     round 10: mean of the policy 2.4868 (se 0.1065), median sd 0.2679
+  free     round 20: mean of the policy 3.0734 (se 0.1092), median sd 0.0582
+  free     round 40: mean of the policy 3.2864 (se 0.1044), median sd 0.0048
+  free     round 60: mean of the policy 3.3229 (se 0.1036), median sd 0.0008
+  limited  round 10: mean of the policy 2.0284 (se 0.0708), median sd 0.6790
+  limited  round 20: mean of the policy 3.1458 (se 0.0874), median sd 0.3294
+  limited  round 40: mean of the policy 3.7686 (se 0.0602), median sd 0.0333
+  limited  round 60: mean of the policy 3.8848 (se 0.0448), median sd 0.0029
+  paired difference of the means at round 60: 0.5619 (se 0.0795)
+  exact expectations: mean 3.232 after 10 rounds, 3.994 after 20, 4.0000 after 60, sd 0.0000
+
+== 3.6.6 sequential Monte Carlo on the road map, eta = 1
+  move 1: ESS 6.37 of 8; survivors whose first move was up: 3 of 8
+  move 2: ESS 5.96 of 8; survivors whose first move was up: 5 of 8
+  move 3: ESS 4.38 of 8; survivors whose first move was up: 3 of 8
+  the run of the scene (seed 7) misses by 0.3704; of 400 runs with 8 particles 0.2150 miss by at least as much
+  N =     8: mean 0.7134 (se 0.0153), exact 0.7454, root mean squared error 0.3080
+  N =    32: mean 0.7472 (se 0.0085), exact 0.7454, root mean squared error 0.1700
+  N =   128: mean 0.7458 (se 0.0043), exact 0.7454, root mean squared error 0.0864
+  N =   512: mean 0.7471 (se 0.0023), exact 0.7454, root mean squared error 0.0465
+  N =  2048: mean 0.7437 (se 0.0011), exact 0.7454, root mean squared error 0.0224
+  slope of the error on log-log axes -0.472
+  the lottery, 2,048 particles, 100 runs: share of the ticket 0.8528 (se 0.0020); posterior 0.8527, variational policy 0.3775
+
+== 3.6.7 one policy for two states: which states does the weighted fit listen to?
+  q    : weights [[148.413, 54.598], [1.0, 4.482]], share of the two states [0.974 0.026], fitted P(right) = 0.2834, mean Q 2.5708
+  norm : weights [[0.731, 0.269], [0.182, 0.818]], share of the two states [0.5 0.5], fitted P(right) = 0.5433, mean Q 2.6358
+  adv  : weights [[1.649, 0.607], [0.472, 2.117]], share of the two states [0.466 0.534], fitted P(right) = 0.5622, mean Q 2.6405
+  after dividing by Z(s), exp(Q) and exp(Adv) give the same policy, state by state; the best single policy is always right, mean Q 2.75 against 2.5
+
+== 3.6.8.2 one state, Q = (1, 0.8, 0)
+  alpha = 0.5: softmax [0.5538 0.3712 0.075 ], V = 1.2955
+    uniform  mean Q 0.6000 + 0.5 H 0.5493 = 1.1493
+    greedy   mean Q 1.0000 + 0.5 H -0.0000 = 1.0000
+    softmax  mean Q 0.8508 + 0.5 H 0.4447 = 1.2955
+  alpha 0.01: V 1.0, minus alpha log 3: 0.98901, policy [1.0, 0.0, 0.0]; alpha 10: V 11.59537, minus alpha log 3: 0.60925 (mean of Q 0.6000), policy [0.34662, 0.33975, 0.31363]
+
+== 3.6.8.2 the 3 x 4 grid, slip 0.1 to each side, gamma = 0.9: exact soft-optimal policies
+  alpha  0.001 | entropy bonus: reward +0.5452, over within 50 moves 1.000, mean H/log 4 0.000, at the door [0. 0. 0. 1.] | KL to uniform: reward +0.5452, over 1.000, H/log 4 0.000, at the door [0. 0. 0. 1.]
+  alpha  0.002 | entropy bonus: reward +0.5452, over within 50 moves 1.000, mean H/log 4 0.003, at the door [0. 0. 0. 1.] | KL to uniform: reward +0.5452, over 1.000, H/log 4 0.006, at the door [0. 0. 0. 1.]
+  alpha  0.005 | entropy bonus: reward +0.5451, over within 50 moves 1.000, mean H/log 4 0.051, at the door [0. 0. 0. 1.] | KL to uniform: reward +0.5447, over 1.000, H/log 4 0.065, at the door [0. 0. 0. 1.]
+  alpha  0.010 | entropy bonus: reward +0.5434, over within 50 moves 1.000, mean H/log 4 0.123, at the door [0. 0. 0. 1.] | KL to uniform: reward +0.5436, over 1.000, H/log 4 0.104, at the door [0. 0. 0. 1.]
+  alpha  0.020 | entropy bonus: reward +0.5175, over within 50 moves 1.000, mean H/log 4 0.315, at the door [0.011 0.    0.    0.988] | KL to uniform: reward +0.5321, over 1.000, H/log 4 0.207, at the door [0.004 0.    0.    0.996]
+  alpha  0.030 | entropy bonus: reward +0.4530, over within 50 moves 1.000, mean H/log 4 0.523, at the door [0.051 0.    0.001 0.948] | KL to uniform: reward +0.5068, over 1.000, H/log 4 0.328, at the door [0.016 0.    0.    0.984]
+  alpha  0.050 | entropy bonus: reward +0.2591, over within 50 moves 0.990, mean H/log 4 0.762, at the door [0.167 0.003 0.027 0.803] | KL to uniform: reward +0.4437, over 1.000, H/log 4 0.512, at the door [0.052 0.    0.002 0.946]
+  alpha  0.070 | entropy bonus: reward +0.0990, over within 50 moves 0.735, mean H/log 4 0.851, at the door [0.272 0.021 0.149 0.557] | KL to uniform: reward +0.3864, over 1.000, H/log 4 0.626, at the door [0.086 0.002 0.006 0.906]
+  alpha  0.100 | entropy bonus: reward +0.0129, over within 50 moves 0.216, mean H/log 4 0.868, at the door [0.303 0.066 0.502 0.13 ] | KL to uniform: reward +0.3190, over 1.000, H/log 4 0.727, at the door [0.126 0.007 0.017 0.849]
+  alpha  0.150 | entropy bonus: reward -0.0021, over within 50 moves 0.095, mean H/log 4 0.852, at the door [0.24  0.078 0.669 0.013] | KL to uniform: reward +0.2432, over 0.993, H/log 4 0.814, at the door [0.17  0.021 0.039 0.77 ]
+  alpha  0.200 | entropy bonus: reward -0.0041, over within 50 moves 0.086, mean H/log 4 0.850, at the door [0.207 0.078 0.711 0.004] | KL to uniform: reward +0.1946, over 0.975, H/log 4 0.861, at the door [0.196 0.036 0.061 0.707]
+  alpha  0.300 | entropy bonus: reward -0.0055, over within 50 moves 0.084, mean H/log 4 0.850, at the door [0.177 0.077 0.745 0.001] | KL to uniform: reward +0.1337, over 0.927, H/log 4 0.915, at the door [0.223 0.065 0.1   0.612]
+  alpha  0.500 | entropy bonus: reward -0.0065, over within 50 moves 0.085, mean H/log 4 0.851, at the door [0.156 0.076 0.768 0.   ] | KL to uniform: reward +0.0678, over 0.863, H/log 4 0.961, at the door [0.243 0.108 0.15  0.499]
+  alpha  1.000 | entropy bonus: reward -0.0073, over within 50 moves 0.086, mean H/log 4 0.851, at the door [0.142 0.075 0.783 0.   ] | KL to uniform: reward +0.0041, over 0.821, H/log 4 0.989, at the door [0.252 0.165 0.2   0.384]
+  alpha  2.000 | entropy bonus: reward -0.0077, over within 50 moves 0.087, mean H/log 4 0.852, at the door [0.135 0.074 0.79  0.   ] | KL to uniform: reward -0.0309, over 0.813, H/log 4 0.997, at the door [0.253 0.204 0.226 0.317]
+  alpha  5.000 | entropy bonus: reward -0.0079, over within 50 moves 0.088, mean H/log 4 0.852, at the door [0.131 0.074 0.794 0.   ] | KL to uniform: reward -0.0520, over 0.813, H/log 4 1.000, at the door [0.252 0.231 0.241 0.277]
+  alpha 20.000 | entropy bonus: reward -0.0081, over within 50 moves 0.089, mean H/log 4 0.852, at the door [0.129 0.074 0.797 0.   ] | KL to uniform: reward -0.0626, over 0.815, H/log 4 1.000, at the door [0.25  0.245 0.248 0.257]
+  alpha = 0.1, as on the page, ent: over within 50, 100, 500 moves 0.2165, 0.4186, 0.9466; mean length 177.06 moves
+  alpha = 0.1, as on the page, kl: over within 50, 100, 500 moves 0.9995, 1.0000, 1.0000; mean length 12.14 moves
+  alpha = 0.1, rewards times 10, ent: over within 50, 100, 500 moves 1.0000, 1.0000, 1.0000; mean length 6.64 moves
+  alpha = 0.1, rewards times 10, kl: over within 50, 100, 500 moves 1.0000, 1.0000, 1.0000; mean length 6.51 moves
+  alpha = 0.1, gamma = 0.8, ent: over within 50, 100, 500 moves 0.9243, 0.9963, 1.0000; mean length 23.96 moves
+  alpha = 0.1, gamma = 0.8, kl: over within 50, 100, 500 moves 0.9989, 1.0000, 1.0000; mean length 12.57 moves
+  uniform policy: over within 50 moves 0.816
+  restart instead of ending, alpha = 0.1: both forms give the same policy (largest difference 4.9e-16), H/log 4 0.6687
+  restart instead of ending, alpha = 20: both forms give the same policy (largest difference 3.9e-16), H/log 4 1.0000
+
+== 3.6.8.2 to 3.6.8.4 soft policy iteration on the grid, alpha = 0.02
+  round 0: V(start) = +0.1721, largest gap to V* 8.53e-01, H at the start 1.386
+  round 1: V(start) = +0.5344, largest gap to V* 9.99e-02, H at the start 0.734
+  round 2: V(start) = +0.5542, largest gap to V* 7.73e-03, H at the start 0.560
+  round 3: V(start) = +0.5552, largest gap to V* 9.59e-05, H at the start 0.549
+  round 4: V(start) = +0.5552, largest gap to V* 1.40e-08, H at the start 0.563
+  round 5: V(start) = +0.5552, largest gap to V* 3.33e-16, H at the start 0.563
+  round 6: V(start) = +0.5552, largest gap to V* 3.33e-16, H at the start 0.563
+  repeated backups of (3.151) for the uniform policy: largest error 0.8545, 0.0489 after 10, 2.9e-05 after 60
+  the start cell after round 0: Q = [0.1903 0.145  0.1605 0.0815], softmax(Q / 0.02) = [0.7498 0.0778 0.1691 0.0033], softmax(Q / 1) = [0.2616 0.25   0.2539 0.2346]
+
+== 3.6.8 one transition through the three losses (numbers chosen by hand)
+  y = -0.5 + 0.9 (1.6 + 0.06) = 0.9940; critic losses 0.0424, 0.0864; actor loss 0.2 * 0.4 - 1.1 = -1.0200
+  temperature: J = -alpha (log pi + H_bar) with log pi = 0.4, H_bar = -1: slope -(0.4 - 1) = +0.60, so descent lowers alpha
+  a uniform density of width e^-1 = 0.3679 has entropy -1; the whole interval (-1, 1) has 0.6931
+
+== Algorithm 11 against dynamic programming: 20 seeds, 4,000 steps
+  soft-optimal value averaged over the 101 grid states -1.0928
+  best squashed Gaussian policy (exact projection, 6 rounds): V* - V = 0.0357
+  2 critic(s), step    0: V* - V_pi 5.0707 (se 0.0251); critic minus truth +6.2395 (se 0.0247)
+  2 critic(s), step  250: V* - V_pi 5.0107 (se 0.4353); critic minus truth +5.3244 (se 0.4369)
+  2 critic(s), step  500: V* - V_pi 0.2587 (se 0.0442); critic minus truth +0.3700 (se 0.0582)
+  2 critic(s), step 1000: V* - V_pi 0.1080 (se 0.0158); critic minus truth +0.1155 (se 0.0387)
+  2 critic(s), step 1500: V* - V_pi 0.1070 (se 0.0152); critic minus truth +0.0835 (se 0.0380)
+  2 critic(s), step 2000: V* - V_pi 0.0965 (se 0.0082); critic minus truth +0.0176 (se 0.0348)
+  2 critic(s), step 2500: V* - V_pi 0.0775 (se 0.0056); critic minus truth -0.0024 (se 0.0336)
+  2 critic(s), step 3000: V* - V_pi 0.0944 (se 0.0083); critic minus truth -0.0039 (se 0.0267)
+  2 critic(s), step 3500: V* - V_pi 0.0883 (se 0.0077); critic minus truth +0.0043 (se 0.0211)
+  2 critic(s), step 4000: V* - V_pi 0.0733 (se 0.0047); critic minus truth -0.0049 (se 0.0239)
+  1 critic(s), step    0: V* - V_pi 5.0707 (se 0.0251); critic minus truth +6.2371 (se 0.0272)
+  1 critic(s), step  250: V* - V_pi 5.0493 (se 0.5169); critic minus truth +5.4432 (se 0.5156)
+  1 critic(s), step  500: V* - V_pi 0.2756 (se 0.0395); critic minus truth +0.5031 (se 0.0641)
+  1 critic(s), step 1000: V* - V_pi 0.1123 (se 0.0204); critic minus truth +0.2080 (se 0.0431)
+  1 critic(s), step 1500: V* - V_pi 0.1124 (se 0.0152); critic minus truth +0.1504 (se 0.0377)
+  1 critic(s), step 2000: V* - V_pi 0.0972 (se 0.0094); critic minus truth +0.0654 (se 0.0335)
+  1 critic(s), step 2500: V* - V_pi 0.0798 (se 0.0057); critic minus truth +0.0352 (se 0.0329)
+  1 critic(s), step 3000: V* - V_pi 0.0954 (se 0.0094); critic minus truth +0.0232 (se 0.0260)
+  1 critic(s), step 3500: V* - V_pi 0.0860 (se 0.0078); critic minus truth +0.0274 (se 0.0214)
+  1 critic(s), step 4000: V* - V_pi 0.0741 (se 0.0049); critic minus truth +0.0200 (se 0.0238)
+  step 1000: one critic minus two, paired: critic error +0.0925 (se 0.0129), V* - V_pi +0.0042 (se 0.0088)
+  step 2000: one critic minus two, paired: critic error +0.0479 (se 0.0096), V* - V_pi +0.0006 (se 0.0028)
+  step 4000: one critic minus two, paired: critic error +0.0249 (se 0.0043), V* - V_pi +0.0008 (se 0.0018)
+  short rerun of seeds 0 and 1: V* - V_pi at step 250 [4.3817 2.2049], saved [4.3817 2.2049]
+
+== 3.6.8.3 why two critics: four actions, true Q = 0, critic errors N(0, 1), 400,000 draws
+  alpha  0.05: error of the target, one critic +1.0272 (se 0.0011), minimum of two +0.1610 (se 0.0010), graded by an independent critic -0.0003
+  alpha  0.10: error of the target, one critic +1.0206 (se 0.0011), minimum of two +0.1517 (se 0.0010), graded by an independent critic -0.0000
+  alpha  0.20: error of the target, one critic +0.9945 (se 0.0011), minimum of two +0.1165 (se 0.0010), graded by an independent critic +0.0003
+  alpha  0.50: error of the target, one critic +0.8510 (se 0.0012), minimum of two -0.0398 (se 0.0009), graded by an independent critic +0.0005
+  alpha  1.00: error of the target, one critic +0.6080 (se 0.0011), minimum of two -0.2294 (se 0.0008), graded by an independent critic +0.0003
+  alpha  2.00: error of the target, one critic +0.3533 (se 0.0009), minimum of two -0.3820 (se 0.0007), graded by an independent critic -0.0002
+  alpha  5.00: error of the target, one critic +0.1489 (se 0.0008), minimum of two -0.4893 (se 0.0007), graded by an independent critic -0.0005
+  alpha 10.00: error of the target, one critic +0.0752 (se 0.0008), minimum of two -0.5265 (se 0.0007), graded by an independent critic -0.0006
+  limits: one critic, alpha to 0: E max of 4 normals = 1.0293; two critics, alpha to infinity: -1/sqrt(pi) = -0.5642
+  the error of the minimum of two crosses zero at alpha = 0.4240
+  one draw (seed 30): critic 1 [ 1.6  0.7 -1.  -0.2], critic 2 [-0.3  2.4 -0.9  1.4]; policy of critic 1 [0.989 0.011 0.    0.   ], target 1.590; policy of the average [0.011 0.981 0.    0.008], minimum [-0.3  0.7 -1.  -0.2], target 0.681
+
+== 3.6.8.4 the squashed Gaussian: u ~ N(0.4, 0.7^2), a = tanh(u)
+  integral over a of the density of u: 0.6789; with the factor 1 / (1 - a^2): 1.0000
+    at u = 0.4: a = 0.3799, slope 1 - a^2 = 0.8556, correction -log slope = +0.1559
+    at u = 2.0: a = 0.9640, slope 1 - a^2 = 0.0707, correction -log slope = +2.6500
+
+== 3.6.8.4 the actor loss on Q(a) = -2 (a - 0.6)^2, alpha = 0.2, with and without the correction
+  best of all densities alpha log Z = -0.1233; best squashed Gaussian -0.1364 at mu = 0.704, sd = 0.314; KL to the exact softmax 0.0656; its entropy -0.2609
+  corrected: step 0: mu 0.000, sd 1, mass beyond 0.95 0.067; step 100: mu 0.734, sd 0.4445, mass beyond 0.95 0.007; step 1000: mu 0.704, sd 0.3141, mass beyond 0.95 0.000; step 3000: mu 0.704, sd 0.3141, mass beyond 0.95 0.000; step 10000: mu 0.704, sd 0.3141, mass beyond 0.95 0.000; step 30000: mu 0.704, sd 0.3141, mass beyond 0.95 0.000
+  uncorrected: step 0: mu 0.000, sd 1, mass beyond 0.95 0.067; step 100: mu 0.784, sd 0.4415, mass beyond 0.95 0.009; step 1000: mu 1.212, sd 0.5758, mass beyond 0.95 0.141; step 3000: mu 1.459, sd 0.7079, mass beyond 0.95 0.299; step 10000: mu 39.614, sd 16.02, mass beyond 0.95 0.996; step 30000: mu 218.496, sd 86.9, mass beyond 0.95 0.999
+  mean Q: corrected -0.0842, uncorrected at step 30,000 -0.3479
+  uncorrected objective as the sd grows at mu = 0: sd 1e+00: -1.225, sd 1e+02: -1.499, sd 1e+04: -0.592, sd 1e+06: 0.329, sd 1e+08: 1.250
+
+== 3.6.8.4 the noise term: sd, not variance, and the two gradient estimators
+  sigma = 0.5: variance of mu + sigma^2 eps 0.0626, of mu + sigma eps 0.2503 (sigma^2 = 0.25)
+  gradient for mu at mu = 0, sd = 1: exact -1.4537; reparameterised -1.4580, sd 1.507; score function -1.4548, sd 2.662; with a baseline -1.4514, sd 1.753
+
+== 3.6.8.5 the temperature loss: one state, Q = (1, 0.8, 0), target entropy 0.8
+  alpha* = 0.3686, policy [0.6069 0.3528 0.0403]
+  step 0: alpha 1.0000, entropy 1.0255, slope of J +0.2255
+  step 1: alpha 0.7981, entropy 0.9926, slope of J +0.1926
+  step 2: alpha 0.6583, entropy 0.9559, slope of J +0.1559
+  step 5: alpha 0.4570, entropy 0.8643, slope of J +0.0643
+  step 10: alpha 0.3817, entropy 0.8108, slope of J +0.0108
+  step 40: alpha 0.3686, entropy 0.8000, slope of J +0.0000
+  rewards times 10: alpha* = 3.6864
+
+== 3.6.9 active inference: which of two arms pays (z = L or R)? look, or pull the left arm
+  preferred outcomes p(o) = exp(R(o)) / Z = [0.2151 0.2151 0.3547 0.2151]
+  look: q(o) = [0.5 0.5 0.  0. ], information about z 0.4946, -E log p(o) = 1.5366; (3.172) with exact posteriors 1.5366; with minus the information 1.0420
+  pull: q(o) = [0.  0.  0.5 0.5], information about z 0.1927, -E log p(o) = 1.2866; (3.172) with exact posteriors 1.2866; with minus the information 1.0938
+  pulling at once pays with probability 0.5; after looking, the better arm pays with probability 0.770
+    a belief that never updates: E KL(q || posterior) = 0.8304 for a cue of reliability 0.95
+    a belief that never updates: E KL(q || posterior) = 0.1438 for a cue of reliability 0.75
+    a belief that never updates: E KL(q || posterior) = 0.0000 for a cue of reliability 0.5
+
+== self-check 1: work pays 0.5, the ticket pays 2 with probability 0.2, eta = 1 and eta = 0.5
+  eta 1.0: weights ticket 2.2778, work 1.6487: posterior ticket 0.5801, win given ticket 0.6488; variational 0.4750
+  eta 0.5: weights ticket 11.7196, work 2.7183: posterior ticket 0.8117, win given ticket 0.9317; variational 0.4502
+    by messages: 0.5801, 0.4750
+    by messages: 0.8117, 0.4502
+
+== self-check 2: stay (reward 0) or exit (reward 1), gamma = 0.9
+  alpha 0.02: entropy form V = 1.0001, P(exit) = 0.9933; KL form V = 0.9862, P(exit) = 0.9964
+  alpha 0.1: entropy form V = 1.0434, P(exit) = 0.6478; KL form V = 0.9521, P(exit) = 0.8070
+  alpha 0.2: entropy form V = 1.1637, P(exit) = 0.4411; KL form V = 0.9365, P(exit) = 0.6869
+  alpha 1.0: entropy form V = 2.5064, P(exit) = 0.2217; KL form V = 0.9161, P(exit) = 0.5438
+  P(exit) = 1/2 in the entropy form where 0.9 V = 1, V = 1 + alpha log 2: alpha = 0.1603
+  alpha to infinity, entropy form: P(exit) tends to 0.1649
+
+== self-check 3: MPO by hand, actions 0, 1, 2 with Q = 0, 1, 2 and eta = 1
+  weights [0.09   0.2447 0.6652], ESS 1.9587, mean 1.5752, variance 0.4244, KL 0.2662
+    eta 0.5: KL 0.6576, g(eta) for epsilon = 0.1: 1.5722
+    eta 1.0: KL 0.2662, g(eta) for epsilon = 0.1: 1.4090
+    eta 2.0: KL 0.0784, g(eta) for epsilon = 0.1: 1.3633
+    epsilon = 0.1: eta = 1.7557, weights [0.1697 0.3    0.5303], ESS 2.5001
+
+== self-check 4: MPO with actions from the buffer, Q = (1, 0.5, 0), eta = 1, uniform buffer
+  every round returns [0.5065 0.3072 0.1863]; the right method after 5 rounds [0.9184 0.0754 0.0062]
+  a buffer that is 70, 20, 10 percent gives [0.8158 0.1414 0.0429]; one with action 1 missing (0, 0.5, 0.5) gives [0.     0.6225 0.3775]
+
+== self-check 5: off-policy without importance weights; two-step returns
+  one-step target with a fresh action: r + 0.9 * 1.60 = r + 1.440; with the stored next action: r + 0.180; stored with weights pi / b: r + 1.440
+
+all assertions passed

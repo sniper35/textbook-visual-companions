@@ -1,0 +1,19 @@
+validate {"movie_id": "m101", "zip_code": "94103"} -> valid
+validate {"movie_id": "m101"} -> ["missing required argument 'zip_code'"]
+validate {"movie_id": "m101", "zip_code": 94103} -> ["'zip_code' should be string, got int"]
+validate "m101" -> ['arguments must be an object, got str']
+validate p. 174 schema with type 'str' -> ["schema for 'type' has unknown type 'str'"]
+parse JSON format -> [{'name': 'search_movies', 'arguments': {'query': 'Star Wars'}}], bad blocks ['{"name": oops}']
+parse p. 174 Python format -> [{'name': 'live_giveaways_by_type', 'arguments': {'type': 'beta'}}, {'name': 'live_giveaways_by_type', 'arguments': {'type': 'game'}}]
+parse refuses: not a plain function call: __import__('os').system('ls')
+loop -> answer 'Star Wars plays at 18:05 and 19:30.'; messages ['user', 'assistant', 'tool', 'assistant', 'tool', 'assistant', 'tool']; tool results ['[{"movie_id": "m101", "title": "Star Wars"}]', '{"error": "missing required argument \'zip_code\'"}', '{"times": ["18:05", "19:30"]}']
+loss mask -> 44 tokens, 25 in the loss: '<a>calc(123*456)<a>56,088'
+n=6 c=4 k=1: pass@k 0.6667 (enumerated 0.6667); pass^k 0.6667 (enumerated 0.6667)
+n=6 c=4 k=2: pass@k 0.9333 (enumerated 0.9333); pass^k 0.4000 (enumerated 0.4000)
+n=6 c=4 k=3: pass@k 1.0000 (enumerated 1.0000); pass^k 0.2000 (enumerated 0.2000)
+n=6 c=4 k=4: pass@k 1.0000 (enumerated 1.0000); pass^k 0.0667 (enumerated 0.0667)
+masked SFT loss 2.288101, by hand 2.288101
+constrained: after 'get' only ['_movie', '_show'] are allowed; '_weather' had p = 0.363 unconstrained, 0 constrained; distribution [0.0, 0.0, 0.0, 0.475, 0.0, 0.525, 0.0, 0.0, 0.0, 0.0]
+constrained: after 'get_show' only ['times'] is allowed
+trajectory loss gradient, reward 1 row: [-0.0541, -0.0541, 0.0, 0.0, -0.0541, -0.0541]; reward 0 row: [0.0541, 0.0541, 0.0, 0.0, 0.0541, 0.0541]
+all checks passed

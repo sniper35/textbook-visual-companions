@@ -1,0 +1,102 @@
+# checks/ch06b_numbers.py, run 2026-11-29, numpy 2.0.0
+## agg: loss aggregation, eq. 69-71
+p. 82: means 2.80, 1.90; strategy 1 2.350; strategy 2 2.200; strategy 3 per sequence [1.4, 1.9], batch 1.650
+per-token weight dL/dl (lengths 4, 7): {"sequence": [0.125, 0.0714], "token": [0.0909, 0.0909], "fixed": [0.0714, 0.0714]}; times the advantage 2 these are the book's 0.25/0.1429, 0.1818, 0.1429
+
+## async: idle time when a batch waits for its longest answer (fig. 26)
+lognormal answer lengths, sigma 0.25: 64 answers per batch, median 2,000 tokens, cap 32,768 -> decode slots idle while waiting for the longest: 42.2%
+lognormal answer lengths, sigma 0.5: 64 answers per batch, median 2,000 tokens, cap 32,768 -> decode slots idle while waiting for the longest: 64.1%
+lognormal answer lengths, sigma 1.0: 64 answers per batch, median 2,000 tokens, cap 32,768 -> decode slots idle while waiting for the longest: 83.2%
+lognormal answer lengths, sigma 1.5: 64 answers per batch, median 2,000 tokens, cap 32,768 -> decode slots idle while waiting for the longest: 84.4%
+g = 3.0, u = 1.0: time per step merged 4.0, separate 4.0 (each half busy 50%), asynchronous 3.0 (busy 67%)
+g = 1.0, u = 1.0: time per step merged 2.0, separate 2.0 (each half busy 50%), asynchronous 1.0 (busy 100%)
+g = 1.0, u = 3.0: time per step merged 4.0, separate 4.0 (each half busy 50%), asynchronous 3.0 (busy 67%)
+
+## tis: truncated importance sampling, exact over a 64-token vocabulary, 400 random positions
+sampler logits = learner logits + N(0, 0.1^2): median of the largest ratio at a position 1.27
+   C =   1.0: rms bias 0.0253  variance per sample 0.5994  MSE of a 64-sample mean 0.01000
+   C =  1.25: rms bias 0.0011  variance per sample 0.6505  MSE of a 64-sample mean 0.01016
+   C =   1.5: rms bias 0.0000  variance per sample 0.6512  MSE of a 64-sample mean 0.01017
+   C =   2.0: rms bias 0.0000  variance per sample 0.6512  MSE of a 64-sample mean 0.01017
+   C =   3.0: rms bias 0.0000  variance per sample 0.6512  MSE of a 64-sample mean 0.01017
+   C =   5.0: rms bias 0.0000  variance per sample 0.6512  MSE of a 64-sample mean 0.01017
+   C =  10.0: rms bias 0.0000  variance per sample 0.6512  MSE of a 64-sample mean 0.01017
+   C =  None: rms bias 0.0000  variance per sample 0.6512  MSE of a 64-sample mean 0.01017
+   C =  none: rms bias 0.0301  variance per sample 0.6416  MSE of a 64-sample mean 0.01093
+sampler logits = learner logits + N(0, 0.3^2): median of the largest ratio at a position 2.07
+   C =   1.0: rms bias 0.0730  variance per sample 0.5687  MSE of a 64-sample mean 0.01422
+   C =  1.25: rms bias 0.0315  variance per sample 0.6860  MSE of a 64-sample mean 0.01171
+   C =   1.5: rms bias 0.0142  variance per sample 0.7371  MSE of a 64-sample mean 0.01172
+   C =   2.0: rms bias 0.0032  variance per sample 0.7630  MSE of a 64-sample mean 0.01193
+   C =   3.0: rms bias 0.0001  variance per sample 0.7669  MSE of a 64-sample mean 0.01198
+   C =   5.0: rms bias 0.0000  variance per sample 0.7669  MSE of a 64-sample mean 0.01198
+   C =  10.0: rms bias 0.0000  variance per sample 0.7669  MSE of a 64-sample mean 0.01198
+   C =  None: rms bias 0.0000  variance per sample 0.7669  MSE of a 64-sample mean 0.01198
+   C =  none: rms bias 0.1011  variance per sample 0.6843  MSE of a 64-sample mean 0.02091
+sampler logits = learner logits + N(0, 1.0^2): median of the largest ratio at a position 13.68
+   C =   1.0: rms bias 0.1889  variance per sample 0.3813  MSE of a 64-sample mean 0.04164
+   C =  1.25: rms bias 0.1585  variance per sample 0.4941  MSE of a 64-sample mean 0.03283
+   C =   1.5: rms bias 0.1390  variance per sample 0.5905  MSE of a 64-sample mean 0.02853
+   C =   2.0: rms bias 0.1125  variance per sample 0.7458  MSE of a 64-sample mean 0.02432
+   C =   3.0: rms bias 0.0846  variance per sample 0.9776  MSE of a 64-sample mean 0.02243
+   C =   5.0: rms bias 0.0605  variance per sample 1.2395  MSE of a 64-sample mean 0.02303
+   C =  10.0: rms bias 0.0322  variance per sample 1.5277  MSE of a 64-sample mean 0.02491
+   C =  None: rms bias 0.0000  variance per sample 1.8947  MSE of a 64-sample mean 0.02960
+   C =  none: rms bias 0.2760  variance per sample 0.6338  MSE of a 64-sample mean 0.08606
+
+## center: score centering, with the logits as parameters (xi_v = e_v - pi_learner)
+200 random positions, V = 30, k = 5: max |E_learner[xi]| 2.7e-16; max |E_s[A(xi - xibar)] - Cov_s(A, xi)| 3.9e-16; max |sum over V vs head-only form of (87)| 6.7e-16; |sum pi_hat - 1| 6.7e-16
+   on-policy                   : expected reward, mean over steps 1-100 0.4691 +- 0.0274; over the last 50 0.7458; mean |E[A](pi_s - pi_l)| 0.0000
+   stale                       : expected reward, mean over steps 1-100 0.3918 +- 0.0207; over the last 50 0.7606; mean |E[A](pi_s - pi_l)| 0.0313
+   stale, centered             : expected reward, mean over steps 1-100 0.4336 +- 0.0250; over the last 50 0.7463; mean |E[A](pi_s - pi_l)| 0.0276
+   stale, batch-mean baseline  : expected reward, mean over steps 1-100 0.4258 +- 0.0241; over the last 50 0.7459; mean |E[A](pi_s - pi_l)| 0.0000
+   paired, steps 1-100: (stale, centered) - (stale) = +0.0418 +- 0.0050
+   paired, steps 1-100: (on-policy) - (stale) = +0.0773 +- 0.0101
+
+## whiten: the p. 93 listing whitens advantages over every position of the (B*G, L) tensor
+16 completions of 8-64 tokens padded to 64, rewards 0/1, values about 0.5: padding is 44% of the tensor
+   mean change of a real token's advantage 0.495; mean advantage over real tokens after the book's whitening +0.495 (0 when masked)
+
+## gae: error of the GAE advantage against lambda, toy token chain
+   noisy value (value head = 1.0 x + N(0, 0.15^2)):
+      lam 0.00: carries 1.003 of the true advantage, noise variance 0.0443, signal-to-noise 0.228, MSE 0.0443
+      lam 0.20: carries 1.002 of the true advantage, noise variance 0.0374, signal-to-noise 0.269, MSE 0.0374
+      lam 0.40: carries 1.002 of the true advantage, noise variance 0.0336, signal-to-noise 0.300, MSE 0.0336
+      lam 0.60: carries 1.002 of the true advantage, noise variance 0.0331, signal-to-noise 0.303, MSE 0.0331
+      lam 0.80: carries 1.001 of the true advantage, noise variance 0.0410, signal-to-noise 0.245, MSE 0.0410
+      lam 0.90: carries 1.000 of the true advantage, noise variance 0.0591, signal-to-noise 0.169, MSE 0.0591
+      lam 0.95: carries 0.998 of the true advantage, noise variance 0.0869, signal-to-noise 0.115, MSE 0.0869
+      lam 0.98: carries 0.996 of the true advantage, noise variance 0.1262, signal-to-noise 0.079, MSE 0.1262
+      lam 1.00: carries 0.995 of the true advantage, noise variance 0.1774, signal-to-noise 0.056, MSE 0.1774
+      best signal-to-noise at lam = 0.6
+   shrunk value (value head = 0.6 x + N(0, 0.05^2)):
+      lam 0.00: carries 0.614 of the true advantage, noise variance 0.0065, signal-to-noise 0.578, MSE 0.0080
+      lam 0.20: carries 0.616 of the true advantage, noise variance 0.0059, signal-to-noise 0.641, MSE 0.0074
+      lam 0.40: carries 0.621 of the true advantage, noise variance 0.0061, signal-to-noise 0.630, MSE 0.0076
+      lam 0.60: carries 0.632 of the true advantage, noise variance 0.0077, signal-to-noise 0.518, MSE 0.0091
+      lam 0.80: carries 0.663 of the true advantage, noise variance 0.0143, signal-to-noise 0.307, MSE 0.0154
+      lam 0.90: carries 0.721 of the true advantage, noise variance 0.0296, signal-to-noise 0.176, MSE 0.0304
+      lam 0.95: carries 0.802 of the true advantage, noise variance 0.0587, signal-to-noise 0.110, MSE 0.0591
+      lam 0.98: carries 0.897 of the true advantage, noise variance 0.1083, signal-to-noise 0.074, MSE 0.1084
+      lam 1.00: carries 0.999 of the true advantage, noise variance 0.1817, signal-to-noise 0.055, MSE 0.1817
+      best signal-to-noise at lam = 0.2
+   untrained value (value head = 0.0 x + N(0, 0.0^2)):
+      lam 0.00: carries 0.031 of the true advantage, noise variance 0.0100, signal-to-noise 0.001, MSE 0.0194
+      lam 0.20: carries 0.040 of the true advantage, noise variance 0.0104, signal-to-noise 0.002, MSE 0.0196
+      lam 0.40: carries 0.053 of the true advantage, noise variance 0.0119, signal-to-noise 0.002, MSE 0.0209
+      lam 0.60: carries 0.081 of the true advantage, noise variance 0.0156, signal-to-noise 0.004, MSE 0.0240
+      lam 0.80: carries 0.162 of the true advantage, noise variance 0.0276, signal-to-noise 0.009, MSE 0.0346
+      lam 0.90: carries 0.309 of the true advantage, noise variance 0.0518, signal-to-noise 0.018, MSE 0.0566
+      lam 0.95: carries 0.512 of the true advantage, noise variance 0.0964, signal-to-noise 0.027, MSE 0.0988
+      lam 0.98: carries 0.751 of the true advantage, noise variance 0.1782, signal-to-noise 0.032, MSE 0.1788
+      lam 1.00: carries 1.006 of the true advantage, noise variance 0.3110, signal-to-noise 0.032, MSE 0.3110
+      best signal-to-noise at lam = 1.0
+
+## clip: PPO clip fraction against gradient steps per batch (soft-max policy, 32 prompts x 50 tokens)
+    1 gradient steps per batch: clip fraction 0.000   KL(old || new) after the batch 0.0011
+    2 gradient steps per batch: clip fraction 0.003   KL(old || new) after the batch 0.0040
+    4 gradient steps per batch: clip fraction 0.045   KL(old || new) after the batch 0.0106
+    8 gradient steps per batch: clip fraction 0.164   KL(old || new) after the batch 0.0194
+   16 gradient steps per batch: clip fraction 0.313   KL(old || new) after the batch 0.0314
+
+total 1.6 s

@@ -1,0 +1,681 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Murphy RL Chapter 4a Companion: Planning with a Model</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+  .k-state { color: #58C4DD; } .k-act { color: #FF862F; } .k-rew { color: #F0AC5F; } .k-val { color: #83C167; } .k-pol { color: #5CD0B3; }
+  .k-adv { color: #E07BD2; } .k-model { color: #CAA3E8; } .k-off { color: #ECABC1; } .k-post { color: #fff; font-weight: 600; }
+  .widget .scroll svg { min-width: 0; }
+  @media (max-width: 700px) { .tablewrap table.data.prose th, .tablewrap table.data.prose td, .tablewrap table.data.prose td:first-child { white-space: normal; padding: 7px 5px; font-size: 12.5px; } }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>Murphy RL</b> · Chapter 4a</a>
+  <nav aria-label="Sections">
+    <a href="#s41"><span>4.1</span>Two ways to plan</a>
+    <a href="#s421"><span>4.2.1</span>Receding horizon</a>
+    <a href="#s422"><span>4.2.2</span>Tree search</a>
+    <a href="#s423"><span>4.2.3</span>Particles</a>
+    <a href="#s424"><span>4.2.4</span>MPC</a>
+    <a href="#s431"><span>4.3.1</span>A game</a>
+    <a href="#s432"><span>4.3.2</span>Dyna</a>
+    <a href="#since"><span>+</span>Since the book</a>
+    <a href="#recap"><span>+</span>Recap</a>
+    <a href="#exercises"><span>?</span>Self-checks</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Murphy, Reinforcement Learning: An Overview (arXiv 2412.05265v5, December 2025) · Chapter 4, Sections 4.1 to 4.3 · pp. 83–97 (PDF pages are the same)</p>
+  <h1>Model-based RL: planning with a model</h1>
+  <p class="lede">A model answers the question “what would happen if”. An agent that has one can try things out in its head and take fewer steps in the world. This page is about how to spend those imagined steps: just before a decision, or in the background.</p>
+  <p class="thesis">real steps ↔ model calls<small>A model lets you trade one for the other. How well the trade goes depends on the horizon, on what you put at the leaves, and on whether the model is right.</small></p>
+  <p>We measure computation in <span class="k-model">model calls</span> (purple). One call asks the model for one next state and its reward, given a state and an action. <span class="k-off">Real steps</span> (maroon) are counted apart. Other colours are as on the earlier pages: <span class="k-state">states</span>, <span class="k-act">actions</span>, <span class="k-rew">rewards</span>, <span class="k-val">values</span> and <span class="k-pol">policies</span>. Every problem here is small enough to solve exactly, by dynamic programming, minimax or a matrix equation, so that each method can be graded against the right answer.</p>
+  <ol class="roadmap">
+    <li><a href="#s41"><span class="n">4.1</span><span>Two ways to use a model<small>A table for all states, or a search from this one</small></span></a></li>
+    <li><a href="#s421"><span class="n">4.2.1</span><span>Receding horizon control<small>What a short horizon costs, and what repairs it</small></span></a></li>
+    <li><a href="#s422"><span class="n">4.2.2</span><span>Monte Carlo tree search<small>Four phases, AlphaZero’s prior, MuZero’s learned model</small></span></a></li>
+    <li><a href="#s423"><span class="n">4.2.3</span><span>Sequential Monte Carlo<small>A population of plans that is weighed and resampled</small></span></a></li>
+    <li><a href="#s424"><span class="n">4.2.4</span><span>Model predictive control<small>Open-loop plans, LQR, shooting, CEM and MPPI</small></span></a></li>
+    <li><a href="#s431"><span class="n">4.3.1</span><span>Model and policy as players<small>An equilibrium can be a bad place</small></span></a></li>
+    <li><a href="#s432"><span class="n">4.3.2</span><span>Dyna<small>Learning from imagined steps, and from wrong ones</small></span></a></li>
+    <li><a href="#exercises"><span class="n">?</span><span>Five self-checks<small>Scores by hand, a bound, a telescope, a bug, a budget</small></span></a></li>
+  </ol>
+</header>
+
+<!-- ============================================================ 4.1 -->
+<section id="s41">
+  <h2><span class="sec">4.1 · pp. 83–84</span>Two ways to use a model</h2>
+  <p>Model-free methods can need millions of interactions. <b>Model-based RL</b> first learns how the world works, a <span class="k-model">transition model</span> <i>p</i>(<i>s</i>′ | <i>s</i>, <i>a</i>) and a reward function, and then computes with it. The simplest recipe has two stages: collect data, fit the model, plan. It runs into the trouble of offline RL, because the planner may ask the model about places the data never reached. So in practice the two stages take turns: the policy brings new data, and the data mends the model.</p>
+  <p>There are two moments at which one can plan.</p>
+  <ul>
+    <li><b>Decision-time planning</b> starts when the agent is in a state and must act. It searches from this state, takes one action, and throws the search away.</li>
+    <li><b>Background planning</b> uses the model at any time to improve a policy or a value function for all states. At decision time the agent looks the answer up.</li>
+  </ul>
+  <figure id="s-two" class="wide"><figcaption><b>Scene 1</b>The same shortest path, computed in two ways</figcaption></figure>
+  <p>Which side needs fewer calls depends on the counting rule. The scene charges every question, also one asked before. The table then costs 21 sweeps over the whole world, 37,044 calls, and the totals meet after 30 episodes. But the grid has only 4 · 441 = 1,764 different questions, and their answers do not depend on the goal. A table maker who stores them pays 1,764 calls once, and the totals meet after 1.4 episodes. A search that stores them too asks 352 from this start, however often it is repeated.</p>
+  <p>Two things do not depend on the rule. The search computes while the agent waits. And a world too large to list has room neither for the table nor for the stored answers.</p>
+  <figure id="w-switch" class="widget wide"><figcaption><b>Explore</b>Model calls under two counting rules</figcaption></figure>
+  <p>With a network in place of the table, background planning also has to generalise, and decision-time planning can correct its errors at the state that matters now. The survey (p. 83) refers to a comparison by Alver and Precup. According to <a href="https://arxiv.org/abs/2206.08442">its abstract</a>, which is all we read, the simplest versions of both perform on par in theory and practice, and with modern function approximation decision-time planning can perform on par with background planning or better.</p>
+
+  <h3>One loop for many agents</h3>
+  <p>Algorithm 12 is a template. It collects real data, updates the model, and updates the policy from up to four sources: fresh or replayed real data, and on-policy or off-policy imagined data. Its parts are Algorithm 13, the <b>rollout</b>, and Algorithm 14, <b>model learning</b> by maximum likelihood:</p>
+  <p class="eq">ℓ(<i>M</i>) = − (1/<i>NT</i>) ∑<sub><i>n</i></sub> ∑<sub>τ<sup><i>n</i></sup></sub> log <span class="k-model"><i>M</i>(<i>s</i><sub><i>t</i>+1</sub>, <i>r<sub>t</sub></i> | <i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>)</span></p>
+  <p>(The survey writes <i>r</i><sub><i>t</i>+1</sub> for the reward of step <i>t</i> in these two boxes. We keep <i>r<sub>t</sub></i> on all pages.) With a table the minimiser is simply the share of each outcome in the data. Our code checks that gradient descent on ℓ arrives at the same numbers.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch04a_examples.py</code> · Algorithms 13 and 14</p>
+  <pre class="listing" data-lang="py" data-src="code/ch04a_examples.py#rollout">def rollout(s, policy, T, model, rng):
+    """Algorithm 13. model(s, a, rng) returns (reward, next state), so it is the real world or a guess."""
+    path = []
+    for _ in range(T):
+        a = policy(s, rng)
+        r, s2 = model(s, a, rng)
+        path.append((s, a, r, s2))
+        s = s2
+    return path
+
+
+class CountModel:
+    """Algorithm 14 for tables. The model that minimises the negative log-likelihood is the share of
+    each outcome in the data, so an update is a count and needs no gradient."""
+
+    def __init__(self):
+        self.seen = {}                                       # (s, a) -&gt; list of (r, s2)
+
+    def update(self, path):
+        for s, a, r, s2 in path:
+            self.seen.setdefault((s, a), []).append((r, s2))
+
+    def __call__(self, s, a, rng):
+        outcomes = self.seen[s, a]
+        return outcomes[rng.integers(len(outcomes))]</pre>
+  <figure id="s-agent" class="wide"><figcaption><b>Scene 2</b>Algorithm 12 and its switches</figcaption></figure>
+  <p>In the last step of the scene all updates are single Q-learning updates, four extra ones per real step. That replay and imagination come out about equal is no accident. A table model that counts outcomes and a replay buffer hold the same data, and both hand out old transitions again. A model can do more than a buffer in two cases: when it is asked about actions that were not taken, and when it generalises. <a href="ch04b.html">The next page</a> is about models of that kind.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch04a_examples.py</code> · Algorithm 12 for tables</p>
+  <pre class="listing" data-lang="py" data-src="code/ch04a_examples.py#agent">def mbrl_agent(env, Q, steps, rng, T=1, replay=0, imagine=0, eta=0.5, gamma=0.95, eps=0.1):
+    """Algorithm 12 with Q-learning as the off-policy update. Two of its switches are numbers here:
+    replay  = stored real transitions replayed after every real step (lines 22 to 24),
+    imagine = imagined trajectories of length T after every real step (lines 25 to 27)."""
+    model, data, s = CountModel(), [], env.start
+
+    def act(s, rng):
+        if rng.random() &lt; eps:
+            return int(rng.integers(Q.shape[1]))
+        return int(rng.choice(np.flatnonzero(Q[s] == Q[s].max())))
+
+    def known(s, rng):                                       # inside the model: only actions it has seen
+        a = act(s, rng)
+        while (s, a) not in model.seen:
+            a = int(rng.integers(Q.shape[1]))
+        return a
+
+    def learn(path):
+        for s, a, r, s2 in path:
+            Q[s, a] += eta * (r + gamma * Q[s2].max() - Q[s, a])
+
+    calls = 0
+    for _ in range(steps):
+        real = rollout(s, act, 1, env, rng)                  # line 7: one real step
+        s = env.start if real[-1][-1] == env.goal else real[-1][-1]
+        data += real
+        model.update(real)                                   # line 12
+        learn(real)                                          # the newest real transition
+        for _ in range(replay):
+            learn([data[rng.integers(len(data))]])           # lines 23, 24
+        for _ in range(imagine):
+            x = data[rng.integers(len(data))][0]             # line 26: start from a stored state
+            for _ in range(T):
+                if not any((x, a) in model.seen for a in range(Q.shape[1])):
+                    break                                    # the goal, or a state never left
+                dream = rollout(x, known, 1, model, rng)
+                learn(dream)                                 # line 27
+                calls += 1
+                x = dream[-1][-1]
+    return Q, model, calls</pre>
+  <div class="note book">
+    <span class="tag">Learning dynamics or policies · p. 83</span>
+    <p>The survey says it can be shown that the sample complexity of learning the dynamics is less than that of learning the policy, and cites Zhu, Huang and Russell. We read the abstract of <a href="https://arxiv.org/abs/2310.01706">that paper</a>. What it proves concerns <b>representation</b> complexity: for a broad class of MDPs the transition and reward functions can be computed by small circuits while the optimal Q-function cannot. The authors offer this as a possible explanation for the better sample efficiency of model-based methods. It is not a theorem that fewer samples suffice, and one can build worlds with complicated dynamics and a trivial best policy.</p>
+  </div>
+</section>
+
+<!-- ============================================================ 4.2.1 -->
+<section id="s421">
+  <h2><span class="sec">4.2 and 4.2.1 · pp. 84–86</span>Receding horizon control</h2>
+  <p><b>Receding horizon control</b> (RHC) plans <i>d</i> steps ahead from the current state, takes the first action, observes the new state, and plans again. The simplest planner is <b>forward search</b>. It builds the tree of all actions and all next states, puts a value <i>V</i> on the leaves, and works back to the root:</p>
+  <p class="eq"><span class="k-val"><i>Q</i><sub><i>h</i></sub>(<i>s</i>, <i>a</i>)</span> = <span class="k-rew"><i>R</i>(<i>s</i>, <i>a</i>)</span> + γ ∑<sub><i>s</i>′</sub> <span class="k-model"><i>p</i>(<i>s</i>′ | <i>s</i>, <i>a</i>)</span> max<sub><i>a</i>′</sub> <span class="k-val"><i>Q</i><sub><i>h</i>−1</sub>(<i>s</i>′, <i>a</i>′)</span></p>
+  <figure id="s-tree" class="wide"><figcaption><b>Scene 3</b>Forward search on three states and two actions, after Figure 4.1</figcaption></figure>
+  <p>The tree takes O((|𝒮| |𝒜|)<sup><i>d</i></sup>) calls. For the example that is 6, 42, 258, 1,554, 9,330 and 55,986 calls for depths 1 to 6. A table, filled by <i>d</i> sweeps over the three states, gives the same values for 18<i>d</i> calls, since the tree meets the same three states again and again. The tree is the better choice only when it stays small next to the state space.</p>
+  <div class="note book">
+    <span class="tag">Forward search · p. 85</span>
+    <p>The survey describes the last step as finding the path with the highest score and returning its first action. In a world without chance that is right. With chance it is not: the values of the next states have to be averaged with their probabilities, and the maximum is taken over actions only. In Scene 3 the best path starts with the gamble and scores 10. It comes true with probability 0.2. The gamble is worth 2.4 and the steady action 2.9. The survey’s own description of heuristic search on p. 86 has the average in the right place. (In the same paragraph the next state should be drawn from <i>p</i>(<i>s</i>′ | <i>s</i>, <i>a</i>), not <i>p</i>(<i>s</i> | <i>s</i>, <i>a</i>).)</p>
+  </div>
+
+  <h3>What a short horizon costs</h3>
+  <p>Beyond <i>d</i> steps the planner sees nothing but <i>V</i> at the leaves. If <i>V</i> is off by at most ε in every state, the policy that replans at each step loses at most</p>
+  <p class="eq"><span class="k-val"><i>V</i>*(<i>s</i>) − <i>V</i><sub>π</sub>(<i>s</i>)</span> ≤ 2γ<sup><i>d</i></sup> ε / (1 − γ)</p>
+  <p><a href="#sc2">Self-check 2</a> proves it. So there are two ways to a small loss: go deeper, or have better leaves. A corridor with a small prize nearby and a large one far away shows both.</p>
+  <figure id="s-rhc" class="wide"><figcaption><b>Scene 4</b>The near door and the far door</figcaption></figure>
+  <p>All these losses are exact. For each depth we computed the policy that replanning gives in every cell, and then solved the linear equations for its value. Two lessons go against intuition. More depth can hurt: from depth 4 to 5 the largest loss rose from 1.099 to 1.308 (the mean over the cells fell a little, from 0.450 to 0.421). This rise hangs on the coin that decides the ties at depth 4. If all ties went left, the largest loss would fall there, from 1.626 to 1.308. The figure below has a case without ties: with errors of 0.60 at the leaves, depth 2 loses nothing and depth 3 loses 0.211.</p>
+  <p>And a poor value function can be worth many steps of depth. That of the random policy is wrong by up to 1.935, nearly as much as a middle cell is worth, and still replaces six steps.</p>
+  <figure id="w-horizon" class="widget wide"><figcaption><b>Explore</b>Depth against the quality of the leaves</figcaption></figure>
+  <p class="listing-cap"><b>Code</b><code>code/ch04a_examples.py</code> · Forward search, the receding horizon policy, and its exact value</p>
+  <pre class="listing" data-lang="py" data-src="code/ch04a_examples.py#search">def forward_search(P, R, gamma, leaf, s, d):
+    """Section 4.2.1.1. Look at every action and every next state down to depth d.
+    P[s, a, s2], R[s, a]; leaf[s] is the value function at the leaves.
+    Returns the value of the best action, that action, and the number of model calls."""
+    if d == 0:
+        return leaf[s], None, 0
+    best, arg, calls = -math.inf, None, 0
+    for a in range(R.shape[1]):
+        q = R[s, a]
+        for s2 in np.flatnonzero(P[s, a]):
+            v, _, c = forward_search(P, R, gamma, leaf, s2, d - 1)
+            q += gamma * P[s, a, s2] * v                     # average over next states
+            calls += 1 + c
+        if q &gt; best + 1e-12:                                 # best over actions
+            best, arg = q, a
+    return best, arg, calls
+
+
+def receding_horizon_policy(P, R, gamma, leaf, d):
+    """The same plan for all states at once, with a table: d sweeps. Q_d[s, a] is the value of
+    starting with a. Actions that tie share the probability equally."""
+    V = np.array(leaf, float)
+    for _ in range(d):
+        Q = R + gamma * P @ V
+        V = Q.max(axis=1)
+    best = np.isclose(Q, V[:, None], atol=1e-12)
+    return best / best.sum(axis=1, keepdims=True), Q
+
+
+def evaluate(P, R, gamma, pi):
+    """The exact value of a policy pi[s, a]: solve V = R_pi + gamma P_pi V."""
+    return np.linalg.solve(np.eye(len(P)) - gamma * np.einsum('sa,sax-&gt;sx', pi, P), (pi * R).sum(1))</pre>
+
+  <h3>Pruning and sampling the tree</h3>
+  <p>The survey lists three ways to search less. We tried two of them on a random MDP with 8 states, 3 actions and depth 4, where the full tree takes 346,200 calls.</p>
+  <ul>
+    <li><b>Branch and bound</b> needs a lower bound on <i>V</i> and an upper bound on <i>Q</i>. An action whose upper bound is below the best value found so far is skipped. The answer stays exact. With the value of a policy as lower bound and <i>Q</i>* itself as upper bound it took 32,464 calls. With upper bounds that are 0.1, 0.3 and 1.0 too high it took 86,784, 192,000 and all 346,200. Everything depends on the bounds.</li>
+    <li><b>Sparse sampling</b> looks at <i>m</i> sampled next states in place of all of them, so the cost does not depend on the number of states. With <i>m</i> = 1 it took 120 calls and with <i>m</i> = 3 it took 7,380. It chose the best action in 54 and 73 percent of 200 runs. The value at the root came out too high on average: 7.148 (standard error 0.012) and 6.992 (0.006), where the full tree gives 6.939. A maximum over noisy averages errs upward, as with <a href="ch02b.html#s-maxbias">Q-learning</a>.</li>
+    <li><b>Heuristic search</b> updates <i>V</i> along simulated paths that start at the root. It is the real-time dynamic programming of <a href="ch02a.html#s-rtdp">Chapter 2</a>, and with an upper bound as start it converges to the optimal value.</li>
+  </ul>
+  <p>The companion to Kochenderfer’s book, from which the survey takes this part, treats all of these online planners at more length.</p>
+</section>
+
+<!-- ============================================================ 4.2.2 -->
+<section id="s422">
+  <h2><span class="sec">4.2.2 · pp. 86–89</span>Monte Carlo tree search</h2>
+  <p><b>Monte Carlo tree search</b> (MCTS) grows its tree one node at a time, where it seems worth it. It repeats a <b>simulation</b> of four phases: <b>select</b> a path through the known tree, <b>expand</b> it by one new node, <b>evaluate</b> this node, and <b>back up</b> the result. The nodes keep a visit count <i>N</i>(<i>s</i>, <i>a</i>) and a mean result <i>Q</i>(<i>s</i>, <i>a</i>). Selection treats every node as a bandit problem. The rule UCT adds a bonus for actions that have been tried little:</p>
+  <p class="eq"><i>a</i> = argmax<sub><i>a</i></sub> <span class="k-val"><i>Q</i>(<i>s</i>, <i>a</i>)</span> + <span class="k-adv"><i>c</i> √(log <i>N</i>(<i>s</i>) / <i>N</i>(<i>s</i>, <i>a</i>))</span> <span class="no">(4.1)</span></p>
+  <p>and the backup is a running mean</p>
+  <p class="eq"><i>Q</i>(<i>s</i>, <i>a</i>) ← <i>Q</i>(<i>s</i>, <i>a</i>) + <span class="fr"><span>1</span><span><i>N</i>(<i>s</i>, <i>a</i>)</span></span> (<i>u</i> − <i>Q</i>(<i>s</i>, <i>a</i>)) <span class="no">(4.3)</span></p>
+  <p>where <i>N</i>(<i>s</i>, <i>a</i>) has already counted the new visit. We play tic-tac-toe, which has 5,478 positions and can be solved exactly. In a game of two players <i>u</i> changes sign at every step of the backup, because what is good for one is bad for the other.</p>
+  <figure id="s-mcts" class="wide"><figcaption><b>Scene 5</b>The four phases, one simulation in detail</figcaption></figure>
+  <p class="listing-cap"><b>Code</b><code>code/ch04a_examples.py</code> · Algorithm 15 for a game of two players</p>
+  <pre class="listing" data-lang="py" data-src="code/ch04a_examples.py#mcts">def uct(Q, N, prior, c):                                     # (4.1), after one try of each action
+    if 0 in N:
+        return N.index(0)
+    log_n = math.log(sum(N))
+    return max(range(len(N)), key=lambda i: Q[i] + c * math.sqrt(log_n / N[i]))
+
+
+def puct(Q, N, prior, c):                                    # (4.2)
+    root = math.sqrt(sum(N))
+    return max(range(len(N)), key=lambda i: Q[i] + c * prior[i] * root / (1 + N[i]))
+
+
+def random_playout(game, s, rng):
+    """Play random moves to the end. The result is for the player to move in s."""
+    sign, calls = 1, 0
+    while game.result[s] is None:
+        kids = game.kids[s]
+        s, sign, calls = kids[int(rng.random() * len(kids))], -sign, calls + 1
+    return sign * game.result[s], calls
+
+
+def mcts(game, root, sims, rng, select=uct, c=1.0, leaf=random_playout, prior=None):
+    """Algorithm 15 for a two-player game. Q[s][i] is the value of move i for the player who moves in s."""
+    N, Q, calls = {}, {}, 0
+    for _ in range(sims):
+        s, path = root, []
+        while game.result[s] is None and s in N:             # 1. select, down to a new node
+            i = select(Q[s], N[s], prior and prior(s), c)
+            path.append((s, i))
+            s = game.kids[s][i]
+            calls += 1
+        if game.result[s] is None:
+            N[s], Q[s] = [0] * len(game.kids[s]), [0.0] * len(game.kids[s])     # 2. expand
+            u, used = leaf(game, s, rng)                     # 3. evaluate the new node
+            calls += used
+        else:
+            u = game.result[s]                               # the game is over: no estimate needed
+        for s, i in reversed(path):                          # 4. back up
+            u = -u                                           # the other player's view
+            N[s][i] += 1
+            Q[s][i] += (u - Q[s][i]) / N[s][i]               # (4.3), after counting the visit
+    return N[root], Q[root], calls</pre>
+  <p>As the counts grow, two things happen at every node: the better moves receive nearly all visits, and so the mean <i>Q</i> tends to the value of the best move. From the leaves up, the averages turn into maxima.</p>
+  <figure id="s-visits" class="wide"><figcaption><b>Scene 6</b>From random games to the minimax move</figcaption></figure>
+  <p>The position in the scene is one where random games mislead. On a second one, X in the corner and O to move, only the centre saves O and the tree is deeper: 59,704 calls in full. There UCT names the right move in 53 percent of 400 runs after 100 simulations, in 73 percent after 300, in 98 percent after 1,000 and in all of them after 3,000. The last costs 21,818 calls, about a third of the full tree, but more than alpha-beta pruning (1,902). On small problems exact methods win. MCTS is for trees that cannot be finished. The companion to Sutton and Barto runs it on the game of Nim.</p>
+
+  <h3>4.2.2.1 AlphaZero: a prior and a value network</h3>
+  <p>Plain MCTS spends its simulations on all moves alike at first, and it judges a new node by a random game. <b>AlphaZero</b> replaces both by a network that maps a position to a policy <span class="k-pol">π</span> and a value <span class="k-val"><i>v</i></span>. The policy enters the selection as a <b>prior</b> <i>P</i>(<i>s</i>, <i>a</i>), in a rule called PUCT:</p>
+  <p class="eq"><i>a</i> = argmax<sub><i>a</i></sub> <span class="k-val"><i>Q</i>(<i>s</i>, <i>a</i>)</span> + <span class="k-adv"><i>c</i> <span class="k-pol"><i>P</i>(<i>s</i>, <i>a</i>)</span> √<i>N</i>(<i>s</i>) / (1 + <i>N</i>(<i>s</i>, <i>a</i>))</span> <span class="no">(4.2)</span></p>
+  <p>The prior controls the breadth of the tree and the value its depth. No random game is played.</p>
+  <figure id="s-puct" class="wide"><figcaption><b>Scene 7</b>What the prior does to the search</figcaption></figure>
+  <p>Where does the network come from? From the search itself. With enough simulations the visit counts at the root are a better policy than the prior that guided them, and so they serve as its target. Raising them to the power 1/τ sharpens them for small τ. The network minimises an actor-critic loss over the positions of its own games:</p>
+  <p class="eq">ℒ(θ) = E[ (<span class="k-val"><i>V</i><sup>MCTS</sup>(<i>s</i>) − <i>V</i><sub>θ</sub>(<i>s</i>)</span>)²</p>
+  <p class="eq">&nbsp;&nbsp; − ∑<sub><i>a</i></sub> <span class="k-act">π<sup>MCTS</sup>(<i>a</i>)</span> log <span class="k-pol">π<sub>θ</sub>(<i>a</i> | <i>s</i>)</span> ] <span class="no">(4.4)</span></p>
+  <p>Here <i>V</i><sup>MCTS</sup> = max<sub><i>a</i></sub> <i>Q</i><sup>MCTS</sup>(<i>s</i>, <i>a</i>). The AlphaZero paper uses the final result of the game as the target for the value; both are estimates of how good the position is under the improved play.</p>
+  <figure id="s-selfplay" class="wide"><figcaption><b>Scene 8</b>Search teaches the table, the table guides the search</figcaption></figure>
+  <p class="listing-cap"><b>Code</b><code>code/ch04a_examples.py</code> · Self-play with a table in place of the network</p>
+  <pre class="listing" data-lang="py" data-src="code/ch04a_examples.py#selfplay">class TableNet:
+    """Stands in for the network (v, pi) = f(s; theta): one entry per position up to symmetry."""
+
+    def __init__(self, game):
+        self.key, self.P, self.V = {}, {}, {}
+        for b in game.kids:
+            k, s = min((''.join(b[i] for i in s), s) for s in SYMMETRIES)
+            self.key[b] = k, [game.moves[k].index(s.index(m)) for m in game.moves[b]]
+            self.P[k], self.V[k] = [1 / max(1, len(game.moves[k]))] * len(game.moves[k]), 0.0
+
+    def policy(self, b):
+        k, index = self.key[b]
+        return [self.P[k][i] for i in index]
+
+    def value(self, game, b, rng):                           # used at new nodes in place of a playout
+        return self.V[self.key[b][0]], 0
+
+    def learn(self, b, target_pi, target_v, rate):
+        """A step on (4.4). For a table and its softmax the minimiser is the mean of the targets."""
+        k, index = self.key[b]
+        for i, x in zip(index, target_pi):
+            self.P[k][i] += rate * (x - self.P[k][i])
+        self.V[k] += rate * (target_v - self.V[k])
+
+
+def self_play(game, net, games, sims, rng, c=1.5, noise=0.25, rate=0.2):
+    """AlphaZero in small: search with the net, play from the visit counts, fit the net to the search."""
+    calls = 0
+    for _ in range(games):
+        b, data = '.' * 9, []
+        while game.result[b] is None:
+            n, root = len(game.kids[b]), b
+            explore = lambda s: ([(1 - noise) * p + noise / n for p in net.policy(s)] if s == root
+                                 else net.policy(s))         # a little uniform noise at the root
+            N, Q, used = mcts(game, b, sims + 1, rng, puct, c, net.value, explore)
+            pi = [k / sum(N) for k in N]                     # visit counts, temperature 1
+            data.append((b, pi, max(q for q, k in zip(Q, N) if k)))
+            b, calls = game.kids[b][rng.choice(n, p=pi)], calls + used
+        for row in data:
+            net.learn(*row, rate)
+    return calls</pre>
+  <p>The survey adds a warning: an agent that only ever meets itself can overfit to itself. Keeping older versions as opponents helps, but strong Go programs have still been beaten by people who used adversarial strategies. Games with more structure are the subject of <a href="ch05a.html">Chapter 5</a>.</p>
+
+  <h3>4.2.2.2 MuZero: search in a learned model</h3>
+  <p>AlphaZero has the rules of the game. <b>MuZero</b> learns what it needs of them. An encoder turns the observation into a vector, <i>z</i><sub>0</sub> = <i>e</i><sub>ϕ</sub>(<i>o</i>), and a learned model steps from vector to vector and predicts rewards. The tree is built over these vectors. The loss extends (4.4) by a reward term:</p>
+  <p class="eq">ℒ(θ, <i>w</i>, ϕ) = E[ (<i>V</i><sup>MCTS</sup> − <i>V</i><sub>θ</sub>(<i>e</i><sub>ϕ</sub>(<i>o</i>)))²</p>
+  <p class="eq">&nbsp;&nbsp; − ∑<sub><i>a</i></sub> π<sup>MCTS</sup>(<i>a</i>) log π<sub>θ</sub>(<i>a</i> | <i>e</i><sub>ϕ</sub>(<i>o</i>)) <span class="no">(4.5)</span></p>
+  <p class="eq">&nbsp;&nbsp; + (<span class="k-rew"><i>r</i></span> − <span class="k-model"><i>M</i><sup><i>r</i></sup><sub><i>w</i></sub></span>(<i>e</i><sub>ϕ</sub>(<i>o</i>), <i>a<sub>t</sub></i>))² ] <span class="no">(4.6)</span></p>
+  <figure id="s-muzero" class="wide"><figcaption><b>Scene 9</b>Which losses train the model</figcaption></figure>
+  <div class="tablewrap"><table class="data prose">
+    <thead><tr><th></th><th>UCT with playouts</th><th>AlphaZero</th><th>MuZero</th></tr></thead>
+    <tbody>
+      <tr><td>A step in the tree</td><td>rules of the game</td><td>rules of the game</td><td>learned <i>M</i> on vectors</td></tr>
+      <tr><td>Bonus</td><td>(4.1), counts only</td><td>(4.2), prior from the network</td><td>(4.2), prior from the network</td></tr>
+      <tr><td>Value of a new node</td><td>one random game</td><td><i>V</i><sub>θ</sub></td><td><i>V</i><sub>θ</sub> of the vector</td></tr>
+      <tr><td>Learned from the search</td><td>nothing</td><td>policy and value</td><td>policy, value, reward and dynamics</td></tr>
+    </tbody>
+  </table></div>
+  <p>The survey names a family of successors. Stochastic MuZero adds chance to the model. Sampled MuZero handles large or continuous action sets by searching over sampled actions. Gumbel MuZero improves the policy update when simulations are few. MuZero Unplugged learns from stored data by searching again with the newest network. <b>EfficientZero</b> adds a loss that pulls the predicted next vector toward the encoding of the next observation, which the survey reports as the largest of its three gains. That loss, and why it can collapse, is on <a href="ch04b.html#s-collapse">the next page</a>.</p>
+  <div class="note book">
+    <span class="tag">AlphaZero and MuZero · p. 88</span>
+    <p>The policy from visit counts is printed twice as [ <i>N</i>(<i>s</i>, <i>a</i>) / ∑<sub><i>b</i></sub> <i>N</i>(<i>s</i>, <i>b</i>) ]<sup>1/τ</sup>. For τ = 1 this is right. For other temperatures the numbers do not add up to 1: counts of 3 and 1 with τ = 0.5 give 0.5625 and 0.0625. The power has to be taken before the sum, <i>N</i>(<i>s</i>, <i>a</i>)<sup>1/τ</sup> / ∑<sub><i>b</i></sub> <i>N</i>(<i>s</i>, <i>b</i>)<sup>1/τ</sup>, which gives 0.9 and 0.1. The MuZero paper has it in this form.</p>
+    <p>The latent model is introduced as (<i>z</i><sub><i>t</i></sub>, <i>r<sub>t</sub></i>) = <i>M</i><sub><i>w</i></sub>(<i>z</i><sub><i>t</i></sub>, <i>a<sub>t</sub></i>). The output is the <b>next</b> vector, <i>z</i><sub><i>t</i>+1</sub>, as the formula on p. 89 says.</p>
+    <p>Not a slip but worth knowing: (4.5) and (4.6) are written for one step. In that form the part of the network that only serves the next vector receives no gradient, as Scene 9 shows. The paper sums the loss over several unrolled steps.</p>
+  </div>
+
+  <h3>4.2.2.3 When the state is hidden</h3>
+  <p><b>BetaZero</b> runs the same search when the agent cannot see the state. The nodes are then <b>beliefs</b>, distributions over states. To expand a node, draw a state from the belief, move it with the model, draw an observation, and update the belief by Bayes’ rule. The network gets features of the belief, such as its mean and variance.</p>
+  <div class="note book">
+    <span class="tag">BetaZero · p. 89</span>
+    <p>In the list of steps the hidden next state is drawn as <i>s</i> ~ <i>T</i>(<i>s</i>′ | <i>s</i>, <i>a</i>), which should read <i>s</i>′ ~ <i>T</i>(<i>s</i>′ | <i>s</i>, <i>a</i>). The backup is printed as <i>Q</i>(<i>b</i>, <i>a</i>) += <i>u</i>. That is a running sum. A sum grows with the number of visits, and then a poor action tried often would beat a good one tried once. What the search needs is the running mean of (4.3), and the BetaZero paper has it.</p>
+  </div>
+</section>
+
+<!-- ============================================================ 4.2.3 -->
+<section id="s423">
+  <h2><span class="sec">4.2.3 · pp. 89–91</span>Planning with a population of particles</h2>
+  <p>MCTS works through its simulations one after the other, and continuous actions do not fit well into a tree. <b>Sequential Monte Carlo</b> (SMC) moves many plans at once. The survey presents it as the method <b>SPO</b>, Sequential Monte Carlo Policy Optimisation, of Macfarlane and others. The idea is that of <a href="ch03c.html">RL as inference</a>: sample trajectories from the policy and the model, and prefer those that go well,</p>
+  <p class="eq"><i>q</i>(τ) ∝ <i>d</i><sub><i>q</i></sub>(<i>s</i><sub>0</sub>) ∏<sub><i>t</i>≥0</sub> <span class="k-model"><i>T</i>(<i>s</i><sub><i>t</i>+1</sub> | <i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>)</span></p>
+  <p class="eq">&nbsp;&nbsp; × <span class="k-pol">π(<i>a<sub>t</sub></i> | <i>s<sub>t</sub></i>)</span> exp(<span class="k-adv"><i>A</i>(<i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>)</span>/η) <span class="no">(4.7)</span></p>
+  <p>with the advantage estimated from one step of the model,</p>
+  <p class="eq"><span class="k-adv"><i>A</i>(<i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>)</span> ≈ <span class="k-rew"><i>r<sub>t</sub></i></span> + <span class="k-val"><i>V</i>(<i>s</i><sub><i>t</i>+1</sub>) − <i>V</i>(<i>s<sub>t</sub></i>)</span> <span class="no">(4.8)</span></p>
+  <p>(no discount here, which suits a finite plan). Because the particles are proposed by the policy and the model themselves, both cancel in the weights and one factor per step remains:</p>
+  <p class="eq"><span class="k-off"><i>w</i></span>(τ<sub>1:<i>t</i></sub>) ∝ <span class="k-off"><i>w</i></span>(τ<sub>1:<i>t</i>−1</sub>) exp(<span class="k-adv"><i>A</i>(<i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>)</span>/η) <span class="no">(4.14)</span></p>
+  <p>If few particles carry most of the weight, <b>resample</b>: draw a new population in proportion to the weights and set all weights equal. At the end the first actions of the particles, with their weights, are an estimate of a policy for the current state (4.10). We test this on a <b>cart</b>. Its state is position and speed, an action is a push, and (4.18) of the next section is its dynamics. Reward is minus a cost, the policy is 𝒩(0, 2²), and for <i>V</i> we take the exact optimal value. Then the target (4.7) is a normal distribution that can be written down.</p>
+  <figure id="s-smc" class="wide"><figcaption><b>Scene 10</b>Sixty particles look for the first push</figcaption></figure>
+  <p>The advantages in the weights telescope: over a whole plan they add up to the sum of rewards plus the last value minus the first. So the final weights would be the same without the values in between. Their use is to tell early which particles are on a good way, and only resampling acts on that. <a href="#sc3">Self-check 3</a> works this out. Colder temperatures need it more. At η = 0.1 with 1,000 particles the error is 0.11 with resampling and 1.22 without, in 800 runs each.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch04a_examples.py</code> · Algorithm 16 for the cart</p>
+  <pre class="listing" data-lang="py" data-src="code/ch04a_examples.py#smc">def smc_rhc(s0, sigma, N, d, S_end, eta, rng, resample=True, inner=True):
+    """Algorithm 16 with the policy N(0, sigma^2) and V(s) = -s' S_end s.
+    Returns the first action of every particle and its normalised weight.
+    inner=False: V is known after the last move only, as for the planners above."""
+    V = lambda s: -np.einsum('ni,ij,nj-&gt;n', s, S_end, s)
+    s, logw, first = np.tile(np.asarray(s0, float), (N, 1)), np.zeros(N), None
+    for j in range(d):
+        a = sigma * rng.normal(size=N)                       # propose with the policy
+        first = a if first is None else first
+        r, s2 = cart(s, a)                                   # move with the model
+        A = r + V(s2) - V(s) if inner else r + (j == d - 1) * V(s2)
+        logw = logw + A / eta                                # (4.14) with the advantage (4.8)
+        s = s2
+        w = np.exp(logw - logw.max())
+        w /= w.sum()
+        if resample and 1 / (w ** 2).sum() &lt; N / 2:          # too few effective particles
+            keep = rng.choice(N, N, p=w)
+            s, first, logw = s[keep], first[keep], np.zeros(N)
+            w = np.full(N, 1 / N)
+    return first, w</pre>
+  <p>One warning carries over from <a href="ch03c.html#s-smc">the page on inference</a>. In a world with chance the weights also favour lucky transitions. The cart has none.</p>
+  <div class="note book">
+    <span class="tag">Equations (4.11) to (4.13) and Algorithm 16 · pp. 90–91</span>
+    <p>The result (4.14) is right, and so is the ratio in (4.13). The general formula (4.11) before it multiplies the old weight by <i>q</i>(τ<sub>1:<i>t</i></sub>)/β(τ<sub>1:<i>t</i></sub>), a ratio for the whole trajectory. The old weight already holds that ratio up to <i>t</i> − 1, so the past would count twice. It should be the ratio of the new pieces given the past, <i>q</i>(τ<sub><i>t</i></sub> | τ<sub>1:<i>t</i>−1</sub>)/β(τ<sub><i>t</i></sub> | τ<sub>1:<i>t</i>−1</sub>). The proposal (4.12) names the transition out of <i>s<sub>t</sub></i>, and (4.13) uses the one into <i>s<sub>t</sub></i>; with τ<sub><i>t</i></sub> = (<i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>) the second is meant. After resampling the weights are reset because the sample is now an <b>unweighted</b> one; the text says weighted.</p>
+    <p>In Algorithm 16 the particles are placed at <i>s<sub>t</sub></i>, but the loop starts at <i>j</i> = <i>t</i> + 1, where no particle exists yet. It should run from <i>t</i> to <i>t</i> + <i>d</i> − 1, and line 3 then has to set <i>w</i><sub><i>t</i>−1</sub> = 1, which line 10 reads first. In line 9 the value belongs to <i>s</i><sub><i>j</i>+1</sub>, not <i>s</i><sub><i>t</i>+1</sub>. In lines 10 and 12 the index <i>i</i> of <i>A</i> and of the resampling weights should be <i>j</i>. The box draws the last three lines inside the loop, where they would return after one step. And resampling has to carry the new state along with the history, since the next step starts from it. With these repairs, run line by line, it gives the same particles and weights as our code.</p>
+  </div>
+</section>
+
+<!-- ============================================================ 4.2.4 -->
+<section id="s424">
+  <h2><span class="sec">4.2.4 · pp. 90–93</span>Model predictive control</h2>
+  <p><b>Model predictive control</b> (MPC), as the survey uses the word, is receding horizon control with an <b>open-loop</b> plan. The planner does not ask what it would do in each possible future state. It looks for one list of actions:</p>
+  <p class="eq"><span class="k-act"><i>a</i>*<sub><i>t</i>:<i>t</i>+<i>d</i></sub></span> = argmax E[</p>
+  <p class="eq">&nbsp;&nbsp; ∑<sub><i>h</i>=0..<i>d</i></sub> <span class="k-rew"><i>R</i>(<i>s</i><sub><i>t</i>+<i>h</i></sub>, <i>a</i><sub><i>t</i>+<i>h</i></sub>)</span> + <span class="k-val"><i>V</i>(<i>s</i><sub><i>t</i>+<i>d</i>+1</sub>)</span> ] <span class="no">(4.15)</span></p>
+  <p>That is a much smaller search space than a tree with a branch for every outcome. The price appears when there is chance.</p>
+  <figure id="s-open" class="wide"><figcaption><b>Scene 11</b>A plan that cannot react, Figure 4.3</figcaption></figure>
+  <p>In a world without chance the open-loop plan loses nothing, since there is only one future. This is the home ground of MPC: near-deterministic dynamics and continuous actions. The Kochenderfer companion works through the example that the figure comes from.</p>
+  <div class="note book">
+    <span class="tag">Equation (4.15) · pp. 90–91</span>
+    <p>The expectation is written over the states <i>s</i><sub><i>t</i>+1:<i>t</i>+<i>d</i></sub>, but the value at the end is that of <i>s</i><sub><i>t</i>+<i>d</i>+1</sub>, so this state has to be averaged over too. The formula plans <i>d</i> + 1 actions, <i>a</i><sub><i>t</i>:<i>t</i>+<i>d</i></sub>, while the text on p. 91 counts <i>d</i> of them, <i>a</i><sub><i>t</i>:<i>t</i>+<i>d</i>−1</sub>. On this page <i>d</i> is always the number of planned moves.</p>
+  </div>
+
+  <h3>4.2.4.2 and 4.2.4.3 Trajectory optimisation and LQR</h3>
+  <p>Without chance the task is an ordinary optimisation problem: choose the actions to maximise the summed reward, subject to <i>s</i><sub><i>t</i>+1</sub> = <i>T</i>(<i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>). In one important case it has a closed solution. If the dynamics are linear and the cost quadratic, the best cost-to-go is a quadratic <i>s</i><sup>T</sup><i>S</i><i>s</i>, and the best action is linear in the state. A backward recursion computes <i>S</i>. This is the <b>linear quadratic regulator</b> (LQR). For non-linear systems <b>differential dynamic programming</b> linearises around the current trajectory, solves the LQR problem, and repeats.</p>
+  <p>Our cart is (4.18) with a push as acceleration and a time step Δ = 0.25:</p>
+  <p class="eq"><i>x</i><sub><i>t</i>+1</sub> = <i>x<sub>t</sub></i> + <i>v<sub>t</sub></i>Δ, &nbsp; <i>v</i><sub><i>t</i>+1</sub> = <i>v<sub>t</sub></i> + <i>a<sub>t</sub></i>Δ</p>
+  <p class="eq">cost = <i>x<sub>t</sub></i>² + 0.1<i>v<sub>t</sub></i>² + 0.1<i>a<sub>t</sub></i>²</p>
+  <p>The optimal controller is <i>a</i> = −2.251<i>x</i> − 2.537<i>v</i>. From position 2 at rest it pays 18.034 in total. That is the yardstick.</p>
+  <figure id="s-lqr" class="wide"><figcaption><b>Scene 12</b>The horizon again, with an exact answer</figcaption></figure>
+  <p class="listing-cap"><b>Code</b><code>code/ch04a_examples.py</code> · The cart and the Riccati recursion</p>
+  <pre class="listing" data-lang="py" data-src="code/ch04a_examples.py#cart">def cart(s, a):
+    """(4.18) with f(s, a) = a. s[..., 0] is the position and s[..., 1] the velocity.
+    Returns the reward (minus a cost) and the next state."""
+    q, v = s[..., 0], s[..., 1]
+    reward = -(COST_Q * q ** 2 + COST_V * v ** 2 + COST_A * a ** 2)
+    return reward, np.stack([q + v * DT, v + a * DT], axis=-1)
+
+
+def riccati(d, S):
+    """LQR by dynamic programming: the best cost-to-go is the quadratic s' S s at every depth.
+    Returns the matrices S_0 .. S_d and the gains K, with best action a = -K[h] @ s, for h moves done."""
+    A, B = np.array([[1, DT], [0, 1]]), np.array([[0], [DT]])
+    Ss, Ks = [S], []
+    for _ in range(d):
+        K = np.linalg.solve(COST_A + B.T @ S @ B, B.T @ S @ A)
+        S = np.diag([COST_Q, COST_V]) + COST_A * K.T @ K + (A - B @ K).T @ S @ (A - B @ K)
+        Ss.insert(0, S)
+        Ks.insert(0, K[0])
+    return Ss, Ks</pre>
+
+  <h3>4.2.4.4 to 4.2.4.6 Shooting, CEM and MPPI</h3>
+  <p>If the model is a neural network there is no closed form, but one can still try plans. <b>Random shooting</b> scores random plans and keeps the best. The <b>cross-entropy method</b> (CEM) samples from a Gaussian, refits it to the best few, and repeats. <b>MPPI</b> lets every sample count, with weight exp(return/λ), and starts from the plan of the previous step, shifted by one. This last trick works for the others too.</p>
+  <figure id="s-cem" class="wide"><figcaption><b>Scene 13</b>A hundred plans of two pushes, used in three ways</figcaption></figure>
+  <p>Now the full task: 16 real steps, plans of 10 pushes, and the exact value at the end of each plan. We count calls per decision, which is ten times the number of plans.</p>
+  <figure id="w-mpc" class="widget wide"><figcaption><b>Measured</b>The cart in closed loop: cost above the optimum, 200 runs a point</figcaption></figure>
+  <div class="note">
+    <span class="tag">Measured · our cart, every planner tuned alike</span>
+    <p>For each planner and budget we tried 45 settings on 60 seeds and kept the one with the smallest mean cost. Shooting has only the noise to tune: 45 values from 0.5 to 8. The others combine nine of these values with five elite shares or temperatures. Two batches of 100 other seeds then gave the numbers in the figure. With 2,000 calls per decision the cost above the optimum is 2.60 for random shooting, 1.61 for CEM, 1.30 for MPPI and 1.01 for SMC. With 20,000 calls it is 1.30, 0.08, 0.39 and 0.27. The standard errors are 0.06 or less, and at these two budgets every value chosen for these four lies inside its grid.</p>
+    <p>We name an order only if it held in both batches and if, on the tuning seeds, the better planner also won with every setting one grid step from its chosen one. With 2,000 calls CEM and SMC then beat shooting. With 20,000 calls CEM beats the other three, and SMC beats shooting. The remaining gaps, such as MPPI against SMC, do not pass this test. With 500 calls CEM loses to shooting and MPPI: it has ten plans in a round, and all five elite shares then mean the same two plans.</p>
+    <p>In this comparison SMC gets the value function at the end of a plan only, like the others. Algorithm 16 uses it after every move. With the exact <i>V</i> that lowers the cost to 0.13 and 0.02. The chosen temperature was the lowest we tried, 0.1, at every budget, so a lower one may do better still. This shows what an exact value function is worth. It does not show that SMC is the better planner.</p>
+    <p>SMC starts afresh at each decision, and the others reuse their last plan. At fixed settings (noise 2, λ = 1, best tenth) reuse helped MPPI and CEM when there were many samples (MPPI at 20,000 calls: 0.49 against 0.75) and hurt CEM when there were few (at 500 calls: 11.4 against 8.4).</p>
+  </div>
+  <p class="listing-cap"><b>Code</b><code>code/ch04a_examples.py</code> · Shooting, CEM, MPPI and the loop around them</p>
+  <pre class="listing" data-lang="py" data-src="code/ch04a_examples.py#mpc">def score(s0, plans, S_end):
+    """The return of every open-loop plan (a row of plans), plus the value of the last state."""
+    s, total = np.broadcast_to(s0, (len(plans), 2)), 0.0
+    for a in plans.T:
+        r, s = cart(s, a)
+        total = total + r
+    return total - np.einsum('ni,ij,nj-&gt;n', s, S_end, s)
+
+
+def shooting(s0, mu, sigma, N, S_end, rng):
+    plans = mu + sigma * rng.normal(size=(N, len(mu)))
+    return plans[np.argmax(score(s0, plans, S_end))]         # the best sample
+
+
+def cem(s0, mu, sigma, N, S_end, rng, rounds=5, keep=0.1):
+    sd = np.full(len(mu), sigma)
+    for _ in range(rounds):                                  # N samples in total
+        plans = mu + sd * rng.normal(size=(N // rounds, len(mu)))
+        top = plans[np.argsort(-score(s0, plans, S_end))[:max(2, int(keep * N / rounds))]]
+        mu, sd = top.mean(axis=0), top.std(axis=0) + 1e-3    # refit the Gaussian to the best
+    return mu
+
+
+def mppi(s0, mu, sigma, N, S_end, rng, lam=1.0):
+    plans = mu + sigma * rng.normal(size=(N, len(mu)))
+    g = score(s0, plans, S_end)
+    w = np.exp((g - g.max()) / lam)                          # every sample counts, by exp(return)
+    return w @ plans / w.sum()
+
+
+def mpc(planner, s0, d, steps, S_end, warm=True, **kw):
+    """Plan, take the first action, look at the new state, plan again."""
+    s, mu, total = np.array(s0, float), np.zeros(d), 0.0
+    for _ in range(steps):
+        plan = planner(s, mu, S_end=S_end, **kw)
+        r, s = cart(s, plan[0])
+        total += r
+        mu = np.append(plan[1:], 0.0) if warm else np.zeros(d)   # shift by one step, or start afresh
+    return total, s</pre>
+  <p>Three further methods are named in this section. <b>PILCO</b> and <b>GP-MPC</b> learn a Gaussian process model and push a Gaussian belief over states through it by moment matching. PILCO uses the predictions to train a policy after each episode. GP-MPC plans at each step and updates the model after each step, which according to the survey makes it more data-efficient and makes constraints easier to handle. <b>TD-MPC</b> runs MPPI in a learned latent space, with a learned value at the end of the plan and some of the samples proposed by a learned policy; <a href="ch04b.html">the next page</a> has more on it.</p>
+</section>
+
+<!-- ============================================================ 4.3, 4.3.1 -->
+<section id="s431">
+  <h2><span class="sec">4.3 and 4.3.1 · pp. 93–95</span>Learning model and policy together, as a game</h2>
+  <p>Planning at each step is slow. <b>Background planning</b> moves the work out of the decision: the model makes up data, and the data train a policy. But then policy and model depend on each other. The policy decides which data the model sees. The model decides what the policy believes. Rajeswaran, Mordatch and Kumar describe this as a game of two players:</p>
+  <p class="eq">policy: max<sub>π</sub> <span class="k-val"><i>J</i>(π, <i>M̂</i>)</span>, &nbsp; model: min<sub><i>M̂</i></sub> <span class="k-model">ℓ(<i>M̂</i>, μ<sup>π</sup>)</span></p>
+  <p><i>J</i>(π, <i>M̂</i>) is the return of π inside the model. ℓ is the KL divergence from the true transitions to those of the model, averaged over the states and actions μ<sup>π</sup> that π visits in the real world. In a <b>Nash equilibrium</b> neither player can improve alone.</p>
+  <figure id="s-nash" class="wide"><figcaption><b>Scene 14</b>Both players are content, and the agent is late</figcaption></figure>
+  <p>So being in equilibrium is not enough. The theorem in <a href="https://arxiv.org/abs/2004.07804">the paper</a>, of which we read the greater part, says this in its bound on the loss. One term is small if the policy is good in the model, one is small if the model is good on the data, and a third compares the states that the best policy visits in the world with those it visits in the model. The model was fitted to the data of the current policy, so nothing keeps this term small. In the scene the first two are zero and the third is not.</p>
+  <p>How does one get to an equilibrium? <b>Gradient descent-ascent</b> lets both take a small step at the same time. <b>Best response</b> optimises both fully at the same time. A <b>Stackelberg game</b> gives them an order: the leader takes small steps, and the follower answers each with its best reply. The leader can be the policy (PAL) or the model (MAL).</p>
+  <figure id="s-cycle" class="wide"><figcaption><b>Scene 15</b>Five ways to play a game that the model cannot win</figcaption></figure>
+  <p>In PAL the model is fitted to the data of the current policy alone, so it is good locally and forgets the rest. In MAL the policy changes a lot between rounds and the model gathers data from many policies, which makes it more global. The survey calls gradient descent-ascent often unstable. In the scene that depended on the step size. In the paper’s own experiments it was slow and its success rate fluctuated, though it came near 100 percent in the end. The simultaneous best response made no consistent progress.</p>
+  <p>Two small remarks on p. 94. The visitation distribution is defined as 1/<i>T</i> times a sum from 0 to <i>T</i>. That has <i>T</i> + 1 terms, so one of the two should change by one. And the game is introduced, correctly, as general-sum; a few lines later it is called min-max, which would mean that one player’s loss is the other’s gain.</p>
+</section>
+
+<!-- ============================================================ 4.3.2 -->
+<section id="s432">
+  <h2><span class="sec">4.3.2 · pp. 95–97</span>Dyna</h2>
+  <p><b>Dyna</b> learns from real steps and imagined steps alike, with one and the same update. In Algorithm 17 the learner is Q-learning and the model a table that stores what happened last:</p>
+  <p class="eq"><span class="k-val"><i>Q</i>(<i>s</i>, <i>a</i>)</span> ← <i>Q</i>(<i>s</i>, <i>a</i>) + η[ <span class="k-rew"><i>r</i></span> + γ max<sub><i>a</i>′</sub> <span class="k-val"><i>Q</i>(<i>s</i>′, <i>a</i>′)</span> − <i>Q</i>(<i>s</i>, <i>a</i>) ]</p>
+  <p>After each real step this is applied <i>N</i> more times, to pairs (<i>s</i>, <i>a</i>) seen before, with <i>r</i> and <i>s</i>′ from the model.</p>
+  <figure id="s-dyna" class="wide"><figcaption><b>Scene 16</b>One arrival at the goal, and then only thinking</figcaption></figure>
+  <p class="listing-cap"><b>Code</b><code>code/ch04a_examples.py</code> · Algorithm 17</p>
+  <pre class="listing" data-lang="py" data-src="code/ch04a_examples.py#dyna">def dyna_q(env, steps, N, rng, eta=0.5, gamma=0.95, eps=0.1, on_step=None, counts=False):
+    """Algorithm 17. env(s, a, rng) returns (r, s2). Q[env.goal] is never updated and stays 0.
+    counts=True keeps every outcome seen, and imagines one of them at random (Algorithm 14)."""
+    Q = [[0.0] * 4 for _ in range(env.n)]
+    M, seen, s, calls = {}, [], env.start, 0
+    for t in range(steps):
+        if rng.random() &lt; eps:
+            a = int(rng.random() * 4)
+        else:                                                # greedy; ties are broken at random
+            top = max(Q[s])
+            best = [b for b in range(4) if Q[s][b] == top]
+            a = best[int(rng.random() * len(best))]
+        r, s2 = env(s, a, rng)                               # one real step
+        Q[s][a] += eta * (r + gamma * max(Q[s2]) - Q[s][a])  # line 9: learn from it
+        if (s, a) not in M:
+            seen.append((s, a))
+        old = M.get((s, a), []) if counts else []
+        M[s, a] = old + [(r, s2)]                            # line 11 keeps the last outcome only
+        s = env.start if s2 == env.goal else s2
+        for _ in range(N):                                   # lines 14 to 17: N imagined steps
+            x, b = seen[int(rng.random() * len(seen))]
+            r, x2 = M[x, b][int(rng.random() * len(M[x, b]))]
+            Q[x][b] += eta * (r + gamma * max(Q[x2]) - Q[x][b])
+            calls += 1
+        if on_step and on_step(t + 1, Q, M, calls):
+            break
+    return Q, M, calls</pre>
+  <p>For a table and a world without chance, an imagined step from the model is a replayed step, bit for bit. The survey points this out: experience replay is a kind of non-parametric model. Our code checks that every entry of the table equals the real transition.</p>
+  <div class="tablewrap"><table class="data prose">
+    <thead><tr><th><i>N</i></th><th>Real steps to the shortest path</th><th>of these, after the first arrival</th><th>Model calls</th></tr></thead>
+    <tbody>
+      <tr><td>0</td><td>7,249 (209)</td><td>6,205 (205)</td><td>0</td></tr>
+      <tr><td>1</td><td>2,043 (61)</td><td>1,063 (22)</td><td>2,043</td></tr>
+      <tr><td>3</td><td>1,436 (69)</td><td>407 (7)</td><td>4,309</td></tr>
+      <tr><td>10</td><td>1,225 (75)</td><td>138 (7)</td><td>12,247</td></tr>
+      <tr><td>30</td><td>1,144 (63)</td><td>56 (7)</td><td>34,323</td></tr>
+      <tr><td>100</td><td>1,051 (60)</td><td>43 (19)</td><td>105,146</td></tr>
+    </tbody>
+  </table></div>
+  <p>These are means over 200 runs with standard errors. In the third column the order up to <i>N</i> = 30 held in both batches of seeds; between 30 and 100 it did not. In the second column the differences beyond <i>N</i> = 3 are not much larger than their errors. How much planning is right depends on what a model call costs.</p>
+  <figure id="w-dyna" class="widget wide"><figcaption><b>Measured</b>The price of thinking</figcaption></figure>
+  <p>The companion to Sutton and Barto treats Dyna, prioritised sweeping and an exploration bonus in detail, on their mazes.</p>
+
+  <h3>When the model is wrong</h3>
+  <p>Imagined steps repeat what the model says. If the model is wrong, so is every repetition. There are two common ways to be wrong: the model is too simple for the world, or the world has changed.</p>
+  <figure id="s-wrong" class="wide"><figcaption><b>Scene 17</b>Thirty percent slips, and a gate that opens or closes</figcaption></figure>
+  <p>For chance the remedy is a model that can express it. For change it is a reason to test the model again, such as a bonus for actions not tried for a long time, or simply enough exploration. How learned models go wrong over long rollouts, and how to use their uncertainty, is <a href="ch04b.html#s-compound">part of the next page</a>.</p>
+
+  <h3>4.3.2.2 Dyna with networks</h3>
+  <p>With function approximation the loop is Algorithm 12 again. The members of the family differ in learner and model:</p>
+  <div class="tablewrap"><table class="data prose">
+    <thead><tr><th>Method</th><th>Learner</th><th>Model</th></tr></thead>
+    <tbody>
+      <tr><td>Dyna-Q</td><td>Q-learning, table</td><td>table, last outcome</td></tr>
+      <tr><td>Linear Dyna (Sutton and others)</td><td>linear value function</td><td>linear</td></tr>
+      <tr><td>Dyna with DQN (Holland and others)</td><td>DQN</td><td>learned network</td></tr>
+      <tr><td>MBPO (Janner and others)</td><td>soft actor-critic</td><td>ensemble of networks</td></tr>
+      <tr><td>Kurutach and others</td><td>TRPO</td><td>ensemble of networks</td></tr>
+      <tr><td>Wu and others</td><td>PPO</td><td>Gaussian process</td></tr>
+    </tbody>
+  </table></div>
+  <p>The last two use on-policy learners. The survey notes that this is, strictly speaking, not valid with old data, and that it can work if the data are not too stale. It also quotes the advice to raise the share of real data during training, so that the errors of the model do not limit the final policy.</p>
+</section>
+
+<!-- ============================================================ since, recap -->
+<section id="since">
+  <h2><span class="sec">Since the book · written 22 December 2026</span>What has changed</h2>
+  <p>The algorithms on this page are old and stable. The movement is in planning inside learned latent models. We read the abstracts of two papers of 2026 and nothing more.</p>
+  <ul>
+    <li>Zhang and co-authors, <a href="https://arxiv.org/abs/2604.03208">Hierarchical Planning with Latent World Models</a> (April 2026, third version October 2026), attack the long horizon of MPC by planning at two time scales. On a real robot that picks and places objects, given only the final goal, they report 70 percent success against 0 percent for a single-level planner, and up to three times less planning computation in simulation.</li>
+    <li>Spieler and Behnke, <a href="https://arxiv.org/abs/2605.04568">Dream-MPC</a> (May 2026, third version August 2026), improve a few candidate plans by gradient ascent through the learned model where CEM or MPPI would sample many. They reuse earlier actions and penalise uncertainty of the model, and they test on 24 control tasks.</li>
+  </ul>
+</section>
+<section id="recap">
+  <h2><span class="sec">Recap</span>What to carry into the next page</h2>
+  <ul>
+    <li>A model can be used just before a decision or in the background. A table is worth its price when its answers are used again. Which side needs fewer calls also depends on whether answers of the model are stored.</li>
+    <li>Forward search averages over chance and maximises over actions. The best single path may rest on luck.</li>
+    <li>With errors of size ε at the leaves, planning <i>d</i> steps ahead loses at most 2γ<sup><i>d</i></sup>ε/(1 − γ). A good terminal value replaces depth. With wrong leaves a deeper search can be worse. In the corridor with zero leaves that hung on how ties are broken; with errors of 0.60 in V* it happened without a tie.</li>
+    <li>MCTS selects, expands, evaluates and backs up. Its visits move to the best move, and its averages tend to the minimax value.</li>
+    <li>AlphaZero adds a prior for the breadth and a value network for the depth, and trains both on the search. MuZero also learns the model, and has to unroll it for more than one step to train it.</li>
+    <li>SMC moves many plans together. Resampling puts the effort where the values say it is worth it.</li>
+    <li>Open-loop plans cannot react. That costs nothing without chance. With chance it can spoil the first action, which replanning cannot repair.</li>
+    <li>CEM narrows in on one plan. MPPI and SMC average over plans, so at a fixed temperature they keep a bias.</li>
+    <li>A model that is perfect on the agent’s own data can hold it back. Exploration belongs to model learning.</li>
+    <li>Dyna turns a few real steps into many updates. That multiplies the errors of a wrong model as well.</li>
+  </ul>
+</section>
+
+<!-- ============================================================ self-checks -->
+<section id="exercises">
+  <h2><span class="sec">Self-checks</span>Five questions to work through</h2>
+  <p>The survey has no exercises; these are the companion’s own.</p>
+
+  <article class="ex" id="sc1">
+    <h3><span class="num">Self-check 1</span>One simulation by hand<span class="where">Section 4.2.2, pp. 86–88</span></h3>
+    <p class="q">A node has three actions with visits <i>N</i> = (10, 5, 1) and mean results <i>Q</i> = (0.2, 0.3, −0.5). Take <i>c</i> = 1. (a) Which action does UCT choose? (b) Which does PUCT choose with prior (0.1, 0.3, 0.6)? (c) The chosen action returns <i>u</i> = −1. Update the node. (d) The search stops here. Which action should be played, by <i>Q</i> and by visits? What is the policy target for τ = 1 and τ = 0.5? (e) After 1,000 simulations of Scene 6 a losing move with <i>Q</i> = −0.69 had 16 visits. Why about that many?</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>(a)</b> <i>N</i>(<i>s</i>) = 16 and log 16 = 2.773. The scores are 0.2 + √(2.773/10) = 0.727, then 0.3 + √(2.773/5) = 1.045, and −0.5 + √2.773 = 1.165. UCT takes the third action. It has the worst mean, but one visit is little evidence.</p>
+      <p><b>(b)</b> √16 = 4. The scores are 0.2 + 0.1 · 4/11 = 0.236, 0.3 + 0.3 · 4/6 = 0.5 and −0.5 + 0.6 · 4/2 = 0.7. PUCT takes the third action too, and here the reason is the prior. With a flat prior of 1/3 the scores would be 0.321, 0.522 and 0.167, and the second action would win.</p>
+      <p><b>(c)</b> First count, then average: <i>N</i> = 2 and <i>Q</i> = −0.5 + (−1 + 0.5)/2 = −0.75. This is the mean of the two results −0.5 and −1. Updating with the old count, 1/1, would replace the mean by the newest result.</p>
+      <p><b>(d)</b> The largest <i>Q</i> is that of action 2. The most visited is action 1. AlphaZero plays by visits. A high mean from few visits is uncertain, whereas a high count shows that the action has kept its score under repeated testing. If the search went on, the two would come to agree. For τ = 1 the target is (10, 5, 2)/17 = (0.588, 0.294, 0.118). For τ = 0.5 square the counts first: (100, 25, 4)/129 = (0.775, 0.194, 0.031).</p>
+      <p><b>(e)</b> An action is tried again when its score reaches that of the best action, which is close to that action’s mean plus a small bonus. The best move had <i>Q</i> = −0.06, so its score was −0.058 + √(6.91/920) = 0.029. The losing move has −0.69 + √(6.91/16) = −0.03, just below. In general an action that is worse by a gap Δ is tried about <i>c</i>² log <i>N</i>/Δ² times. The number grows without limit, but slowly, and its share of all visits tends to 0.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="sc2">
+    <h3><span class="num">Self-check 2</span>Prove the horizon bound, and use it<span class="where">Section 4.2.1, pp. 84–85</span></h3>
+    <p class="q">The leaves carry a function <i>V</i> with |<i>V</i>(<i>s</i>) − <i>V</i>*(<i>s</i>)| ≤ ε for all <i>s</i>. The agent plans <i>d</i> steps ahead by exact forward search, takes the first action and replans. (a) Show that its loss is at most 2γ<sup><i>d</i></sup>ε/(1 − γ). (b) With ε = 2, how deep must it search for a guaranteed loss below 0.5 if γ = 0.9, and if γ = 0.99? (c) Scene 4 had ε = 1.935 and <i>d</i> = 1 for the leaves of the random policy. Compare the bound with the loss of 0.732. (d) What is better, halving ε or searching deeper? (e) Add the same constant to <i>V</i>* at all leaves. Does the policy change?</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>(a)</b> One backup is a contraction: if two functions differ by at most ε, then after averaging, discounting and maximising they differ by at most γε. The root compares actions by <i>Q</i><sub><i>d</i></sub>, in which the leaves have been discounted <i>d</i> times. So |<i>Q</i><sub><i>d</i></sub>(<i>s</i>, <i>a</i>) − <i>Q</i>*(<i>s</i>, <i>a</i>)| ≤ γ<sup><i>d</i></sup>ε for every action. Let <i>a</i> be the chosen action and <i>a</i>* the best. In the worst case <i>a</i> is overrated and <i>a</i>* underrated by that amount, so <i>Q</i>*(<i>s</i>, <i>a</i>*) − <i>Q</i>*(<i>s</i>, <i>a</i>) ≤ 2γ<sup><i>d</i></sup>ε. This is the loss of a single wrong step if we act optimally afterwards. The agent can make such a mistake at each step, and the mistake at step <i>t</i> counts γ<sup><i>t</i></sup>. The sum of the geometric series is 2γ<sup><i>d</i></sup>ε/(1 − γ).</p>
+      <p><b>(b)</b> For γ = 0.9 we need 40 · 0.9<sup><i>d</i></sup> &lt; 0.5, so <i>d</i> &gt; log(0.0125)/log(0.9) = 41.6, hence 42 steps. For γ = 0.99 the condition is 400 · 0.99<sup><i>d</i></sup> &lt; 0.5, hence 666 steps. No branching tree goes that deep. A guarantee has to come from the leaves.</p>
+      <p><b>(c)</b> The bound is 2 · 0.9 · 1.935/0.1 = 34.8, more than any value in the corridor. It allows the worst error at every step, with the sign that hurts most. In the corridor the errors of neighbouring cells are similar, and only differences between actions matter. The bound shows how loss scales with <i>d</i> and ε. It does not predict its size.</p>
+      <p><b>(d)</b> Halving ε halves the bound. Depth does the same after log 2/−log 0.9 = 6.6 steps. With four branches at each step the tree grows by a factor of about 9,000 on the way. So better leaves are usually the cheaper choice, if one can learn them.</p>
+      <p><b>(e)</b> If the episode never ends, no: every action receives the same extra γ<sup><i>d</i></sup> times the constant. If it can end, yes. In the corridor with <i>V</i>* + 5 at the leaves and <i>d</i> = 1, cell 10 compares 4.36 for walking out of the good door with 7.24 for walking away from it. The promised 5 is paid only inside. The agent stays in, and the largest loss is 2.518.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="sc3">
+    <h3><span class="num">Self-check 3</span>What do the values do in the particle weights?<span class="where">Section 4.2.3, pp. 90–91</span></h3>
+    <p class="q">(a) Show that after <i>d</i> steps without resampling the weight (4.14) depends on the values only through the first and the last state. (b) Two particles start in <i>s</i><sub>0</sub> with <i>V</i> = −8. Particle A receives rewards −4 and −1 and passes states of value −3 and −1. Particle B receives −2 and −5 and passes values −7 and −1. Take η = 1. Compute the log weights after each step, with (4.8) and with rewards alone. (c) What does resampling after the first step do in both cases? (d) Someone uses a discount γ &lt; 1 and writes <i>A</i> = <i>r</i> + γ<i>V</i>(<i>s</i>′) − <i>V</i>(<i>s</i>) in (4.14) unchanged. Does the sum still telescope?</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>(a)</b> The product of exponentials is the exponential of a sum. In ∑<sub><i>j</i></sub> (<i>r</i><sub><i>j</i></sub> + <i>V</i>(<i>s</i><sub><i>j</i>+1</sub>) − <i>V</i>(<i>s</i><sub><i>j</i></sub>)) each inner value appears once with plus and once with minus. What remains is ∑ <i>r</i><sub><i>j</i></sub> + <i>V</i>(<i>s</i><sub><i>d</i></sub>) − <i>V</i>(<i>s</i><sub>0</sub>). The last term is the same for all particles and drops out of the normalised weights. So the target is a plan’s return plus its final value, divided by η. This is the score that MPPI puts into its exponent, with η in the role of λ.</p>
+      <p><b>(b)</b> With (4.8): A gets −4 − 3 + 8 = 1 and then −1 − 1 + 3 = 1, together 2. B gets −2 − 7 + 8 = −1 and then −5 − 1 + 7 = 1, together 0. Check with (a): A has −5 − 1 + 8 = 2 and B has −7 − 1 + 8 = 0. With rewards alone the log weights after one step are −4 and −2, and at the end, with the last value added, −6 and −8. At the end A leads by 2 in both versions, and the normalised weights are the same.</p>
+      <p><b>(c)</b> After the first step the versions disagree. With values the weights are 0.881 for A and 0.119 for B, so the resampled population consists mostly of copies of A. The effective size is 1.27 of 2. With rewards alone they are 0.119 and 0.881: the copies are mostly of B, which took the cheaper first step into a bad state. Later weights cannot bring A back once it has died out. With ever more particles both versions tend to the right answer. With few it matters a lot whether the early weights point the right way.</p>
+      <p><b>(d)</b> No. The inner value <i>V</i>(<i>s</i><sub>1</sub>) then appears as γ<i>V</i>(<i>s</i><sub>1</sub>) − <i>V</i>(<i>s</i><sub>1</sub>), which does not vanish. The advantage of step <i>j</i> has to be multiplied by γ<sup><i>j</i></sup>. Then the sum is ∑ γ<sup><i>j</i></sup><i>r</i><sub><i>j</i></sub> + γ<sup><i>d</i></sup><i>V</i>(<i>s</i><sub><i>d</i></sub>) − <i>V</i>(<i>s</i><sub>0</sub>), the discounted return of the plan.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="sc4">
+    <h3><span class="num">Self-check 4</span>The planner that got worse with more thinking<span class="where">Section 4.3.2, p. 96</span></h3>
+    <p class="q">A colleague runs Algorithm 17 in a world with chance. Without planning it learns slowly. With <i>N</i> = 10 the policy is worse than with <i>N</i> = 1, although the model is updated at each step and the code has no error. She suspects that <i>N</i> acts like a larger step size. To test this, take one state and one action with reward 1 with probability 0.1 and 0 otherwise. After each real step with step size η, the pair is replayed <i>N</i> times from the stored last outcome. (a) What share of the way to the newest outcome does the estimate move? (b) How large is its spread in the long run? (c) Evaluate for η = 0.1 and <i>N</i> = 0, 1, 10, 100. (d) Name two repairs.</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>(a)</b> One update leaves a share 1 − η of the distance between the estimate and the outcome <i>x</i>. The real step and <i>N</i> imagined ones all pull toward the same <i>x</i>, so (1 − η)<sup><i>N</i>+1</sup> of the distance is left. The estimate has moved by α = 1 − (1 − η)<sup><i>N</i>+1</sup>. She is right: in this test, planning with one stored outcome is learning with step size α.</p>
+      <p><b>(b)</b> With independent outcomes of variance σ², the update <i>q</i> ← (1 − α)<i>q</i> + α<i>x</i> has a variance that satisfies <i>v</i> = (1 − α)²<i>v</i> + α²σ². So <i>v</i> = σ²α/(2 − α). The mean is right for each α, and only the spread grows. Here σ² = 0.1 · 0.9 = 0.09.</p>
+      <p><b>(c)</b> The shares are 0.1, 0.19, 0.686 and 1.000. The standard deviations are 0.069, 0.097, 0.217 and 0.300. A simulation with 300 runs of 400 steps gives 0.066, 0.095, 0.215 and 0.297. For <i>N</i> = 100 the estimate is just the last outcome: 0 nine times out of ten, and 1 otherwise. Its mean is still 0.1. But a maximum over several such estimates is far too high, and this fits the overrated values in the last-outcome model of <a href="#s-wrong">Scene 17</a>. In a maze the replays are spread over many pairs, so the effect of a given <i>N</i> is weaker there.</p>
+      <p><b>(d)</b> Store all outcomes, or their counts, and draw one of them for each imagined step. Then the replays pull toward the mean of the data, and more planning means a better solution of the estimated MDP. Scene 17 shows the effect: at <i>N</i> = 30 the loss falls from 0.052 to 0.001. Or replay stored transitions from a buffer, which is the same for a table. Lowering η alone helps against the spread, but gives away the speed that planning was meant to bring. For a deterministic world none of this is needed. The algorithm was written for that case, as the survey says.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="sc5">
+    <h3><span class="num">Self-check 5</span>Spend a budget<span class="where">Sections 4.1 to 4.3, pp. 83–97</span></h3>
+    <p class="q">A robot moves on the 21 × 21 grid of Scene 1, and its model is perfect. If every question to the model is paid, a table costs 37,044 calls (for a goal in the centre) and one episode by search from distance 8 costs 1,236. (a) Ten different goals, one visit each, all with these costs: how many calls does each kind of planning need? And one goal visited 100 times? What changes if answers are stored? (b) A call takes 10 microseconds. How long does the robot wait before its first move in each case? (c) The robot must answer within 1 millisecond. What can it do? (d) The model is not perfect any more. Does this favour one side?</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>(a)</b> If every question is paid, ten goals by search take 10 · 1,236 = 12,360 calls and ten tables 370,440. One goal visited 100 times takes 123,600 calls by search and 37,044 by one table; the totals meet at 37,044/1,236 = 29.97 visits. Now let the table maker store the answers. There are 4 · 441 = 1,764 questions, the same for every goal, so 1,764 calls pay for all ten tables. That is less than a search without a store needs in either case, and the totals meet at 1,764/1,236 = 1.43 visits. A search with a store asks 352 questions for the one goal, and never more than 1,764 for any set of goals. So the count alone names no winner. It has to say what is stored.</p>
+      <p><b>(b)</b> Search waits 352 calls, that is 3.52 milliseconds, before the first move, and less before each later one. The table needs 0.37 seconds, or 0.018 with stored answers, but it can be computed before the robot starts, and then every move is immediate. Total work and waiting time are different quantities. Background planning moves work to a time when nobody waits.</p>
+      <p><b>(c)</b> One millisecond is 100 calls. A full search from distance 8 does not fit. The first search of 100 calls covers all cells nearer than four moves (4 + 16 + 32 + 48 calls). So search as deep as time allows and put a value at the leaves. The value can come from background planning, even if it is rough. Scene 4 showed how much a rough value adds. This is the design of AlphaZero: a value trained in the background, and a search at decision time that corrects it. An algorithm that can be stopped at any time, such as MCTS, fits the deadline better than one with a fixed depth.</p>
+      <p><b>(d)</b> Both suffer, in different ways. A search looks a few steps ahead from a real state, so errors of the model have few steps to grow, and at the next state it starts again from the truth. A policy trained in the background has absorbed the errors over long imagined paths, and keeps them until it is trained again. On the other side, updates from real data flow into the background policy, as in Dyna, and can correct it. Which effect is larger has to be measured in the case at hand.</p>
+    </div></details>
+  </article>
+</section>
+
+<footer class="end">
+  <p>Companion to Chapter 4, Sections 4.1 to 4.3, of Kevin P. Murphy, <i>Reinforcement Learning: An Overview</i>, arXiv 2412.05265v5 (December 2025), pp. 83–97. Sections 4.4 and 4.5 are on <a href="ch04b.html">the next page</a>. The text paraphrases the survey. The grids, the corridor, the rewards of Scene 3, the cart, the two roads, the one-parameter model and the maze are ours; Scene 11 is Figure 4.3, which the survey takes from Kochenderfer, Wheeler and Wray, with a second reward added by us. All experiments are simulations. Every number comes from <code>checks/ch04a_checks.py</code> (log: <code>data/ch04a-checks-2026-12-22.txt</code>), <code>checks/ch04a_train.py</code> (results: <code>data/ch04a-runs-2026-12-22.json</code>) or <code>code/ch04a_examples.py</code> (log: <code>data/ch04a-examples-2026-12-22.txt</code>), or is worked out on the page.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch04a-data.js"></script>
+<script src="assets/ch04a.js"></script>
+<script src="assets/ch04a-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

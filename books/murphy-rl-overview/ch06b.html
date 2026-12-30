@@ -1,0 +1,511 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Murphy RL Chapter 6b Companion: LLMs for RL, and an Implementation</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+  .k-state { color: #58C4DD; } .k-act { color: #FF862F; } .k-rew { color: #F0AC5F; } .k-val { color: #83C167; } .k-pol { color: #5CD0B3; }
+  .k-adv { color: #E07BD2; } .k-model { color: #CAA3E8; } .k-off { color: #ECABC1; } .k-bad { color: #FC6255; }
+  .eq.parts { white-space: normal; } .eq.parts > span { display: inline-block; white-space: nowrap; margin: 0 0.12em; }
+  .widget .scroll svg { min-width: 0; }
+  @media (max-width: 700px) { .tablewrap table.data th, .tablewrap table.data td, .tablewrap table.data td:first-child { white-space: normal; padding: 7px 6px; } }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>Murphy RL</b> · Chapter 6b</a>
+  <nav aria-label="Sections">
+    <a href="#s631"><span>6.3.1</span>Inputs</a>
+    <a href="#s632"><span>6.3.2</span>Rewards</a>
+    <a href="#s633"><span>6.3.3</span>World models</a>
+    <a href="#s634"><span>6.3.4</span>Policies</a>
+    <a href="#s641"><span>6.4.1</span>The loop</a>
+    <a href="#s643"><span>6.4.3</span>Advantages</a>
+    <a href="#s644"><span>6.4.4</span>Token loss</a>
+    <a href="#s645"><span>6.4.5</span>Metrics</a>
+    <a href="#s646"><span>6.4.6</span>Example</a>
+    <a href="#since"><span>+</span>Since the book</a>
+    <a href="#recap"><span>+</span>Recap</a>
+    <a href="#exercises"><span>?</span>Self-checks</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Murphy, Reinforcement Learning: An Overview (arXiv 2412.05265v5, December 2025) · Chapter 6, Sections 6.3 and 6.4 · pp. 160–172 (PDF pages are the same)</p>
+  <h1>LLMs for RL, and an Implementation</h1>
+  <p class="lede">A language model can prepare the inputs of an agent, write its reward, write a model of its world, or be the agent. The survey ends the chapter with a training loop for the last case. We rebuild that loop with a very small model on the CPU, look at every number it stores, and then break it on purpose to learn what a broken loop looks like in the log.</p>
+  <p class="thesis">loss = −(1/<i>N</i>) ∑<sub>turns</sub> ∑<sub>tokens</sub> mask · <i>p</i>/<i>q</i> · Adv<small>Four numbers per token. A bug in any of them leaves the shapes intact, and most of them leave a trace.</small></p>
+  <p>Colours, as in the whole book: <span class="k-state">prompts and states</span>, <span class="k-act">sampled tokens and actions</span>, <span class="k-rew">rewards and returns</span>, <span class="k-val">values</span>, <span class="k-pol">the learner <i>p</i></span>, <span class="k-off">the sampler <i>q</i> and importance ratios</span>, <span class="k-adv">advantages and the loss</span>, <span class="k-model">a language model in a helping role</span>, <span class="k-bad">a fault</span>. Yellow marks what a step is about.</p>
+  <ol class="roadmap">
+    <li><a href="#s631"><span class="n">6.3</span><span>Four places for an LLM<small>Inputs, rewards, world models, policies, each on one small game</small></span></a></li>
+    <li><a href="#s641"><span class="n">6.4.1</span><span>The loop and its loss<small>Two copies of a model, one ratio per token</small></span></a></li>
+    <li><a href="#s642"><span class="n">6.4.2</span><span>From games to a batch<small>Rollouts, returns, advantages, shifted targets, masks</small></span></a></li>
+    <li><a href="#s645"><span class="n">6.4.5</span><span>What to log<small>KL, entropy, effective sample, clip fraction, on ten tokens</small></span></a></li>
+    <li><a href="#s646"><span class="n">6.4.6</span><span>Guess the number<small>The exact optimum, a trained model, six faults and their symptoms</small></span></a></li>
+    <li><a href="#exercises"><span class="n">?</span><span>Five self-checks<small>A batch by hand, a silent bug, expected turns, a sign, old data</small></span></a></li>
+  </ol>
+</header>
+
+<!-- ============================================================ 6.3.1 -->
+<section id="s631">
+  <h2><span class="sec">6.3 and 6.3.1 · pp. 160–161</span>LLMs for pre-processing the input</h2>
+  <p>The previous page trained language models with RL. Section 6.3 turns this round. The survey sorts the literature by the place in the agent’s loop that the language model takes, following Cao and others (2024). What we say about a named system is the survey’s account of it, unless a paper is linked or cited by number.</p>
+  <figure id="s-places" class="wide"><figcaption><b>Scene 1</b>One loop, four places for a language model</figcaption></figure>
+  <p>The game is <b>GuessTheNumber-v0-easy</b> from Section 6.4.6. A secret between 1 and 10 is drawn, there are four turns, and a right guess earns 1 and ends the game. If the last guess is wrong, the reward is 1 − |guess − secret|/9. It is small enough to solve exactly, so we use it on the whole page.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch06b_examples.py</code> · the rules of the game</p>
+  <pre class="listing" data-lang="py" data-src="code/ch06b_examples.py#game">N, TURNS = 10, 4                        # the secret is in 1..N, and there are at most TURNS guesses
+VOCAB = list('0123456789.&lt;&gt;?')          # '.' ends a guess, '&lt;' and '&gt;' are the hints, '?' starts a game
+ID = {c: i for i, c in enumerate(VOCAB)}
+GUESS = {f'{g}.': g for g in range(1, N + 1)}   # the only texts that count as a guess
+
+
+def step(secret, turn, action):
+    """One turn of the game. Returns (text added to the prompt, reward, done)."""
+    guess = GUESS.get(action)
+    if guess is None:                   # cannot be parsed: format penalty, the game is over
+        return '', -0.1, True
+    if guess == secret:
+        return '', 1.0, True
+    if turn == TURNS:                   # out of turns: a consolation for being close
+        return '', 1 - abs(guess - secret) / (N - 1), True
+    return '&lt;' if secret &lt; guess else '&gt;', 0.0, False</pre>
+  <p>We made two simplifications. In our version everything other than “1.” to “10.” is a format error, which costs 0.1 and ends the game. In the GEM library a number out of range gives reward 0 and the game goes on. And when a guess is repeated, our game repeats the hint, while GEM only says that this number has been guessed before.</p>
+  <p>A <b>preprocessor</b> maps an observation to a state <i>s<sub>t</sub></i> = φ(<i>o<sub>t</sub></i>). It can be the last hidden layer of an LLM, frozen or trained along with the policy. It can also write a structured description, for example JSON made from a picture. A good summary keeps what matters for the return and drops the rest.</p>
+  <figure id="s-parse" class="wide"><figcaption><b>Scene 2</b>What a preprocessor may throw away, tested exactly</figcaption></figure>
+  <p><b>AlphaProof</b> is the survey’s example. An LLM, the formaliser, translates a mathematical problem into the language of the Lean proof checker. A second network, the solver, searches for a proof there, trained with the AlphaZero method of <a href="ch04a.html">Chapter 4a</a>. The reward is 1 if the proof is correct and 0 if not.</p>
+  <p>What a language model extracts depends on the prompt. The survey therefore calls it an <b>active sensor</b>: choosing the question is an action, and it costs time. Weighing the value of the information against that cost is called metareasoning, and training agents to do both kinds of action is an open problem according to the survey.</p>
+</section>
+
+<!-- ============================================================ 6.3.2 -->
+<section id="s632">
+  <h2><span class="sec">6.3.2 · pp. 161–162</span>LLMs for rewards</h2>
+  <p>Two ideas. The first is to let the model <b>judge</b>. In Motif an LLM sees two captions from the game NetHack and says which situation is better. A classifier is trained on the answers and a reward model is taken from it, as on <a href="ch06a.html#s622">the previous page</a>. The result replaces the reward of the game, or is added to it as a <a href="ch01.html#s-shaping">shaping term</a>.</p>
+  <p>The second is to let the model <b>write the reward as code</b>. In Eureka, an outer loop asks an LLM for reward functions in Python, an inner loop trains a policy with PPO for each, and a score of the policy goes back into the next prompt. The next scene shows why the inner loop is needed. Four rewards that all sound sensible are optimised to the end, with all ten guesses allowed on every turn. Where several policies tie for the best value, the scene shows the range over all of them.</p>
+  <figure id="s-reward" class="wide"><figcaption><b>Scene 3</b>Four plausible rewards, and the policies they ask for</figcaption></figure>
+  <p class="listing-cap"><b>Code</b><code>code/ch06b_examples.py</code> · the four rewards and an exact inner loop</p>
+  <pre class="listing" data-lang="py" data-src="code/ch06b_examples.py#rewards">REWARDS = {   # candidates, as an LLM might write them: (guess, secret, last turn?) -&gt; reward
+    'found':          lambda g, s, last: float(g == s),
+    'found or close': lambda g, s, last: 1 - abs(g - s) / (N - 1) if last or g == s else 0.0,
+    'close':          lambda g, s, last: 1 - abs(g - s) / (N - 1),
+    'cost per turn':  lambda g, s, last: -1.0,
+}
+
+
+def inner_loop(R, gamma):
+    """Maximise reward R exactly over all ten guesses in every situation. R may leave ties: also returns
+    (fewest, most) expected turns and (lowest, highest) success rate over the policies that tie."""
+    @lru_cache(None)
+    def solve(lo, hi, turn):
+        m, options = hi - lo + 1, []
+        for g in range(1, N + 1):
+            v = sum(R(g, s, turn == TURNS) for s in range(lo, hi + 1)) / m
+            turns, wins = [1, 1], [(lo &lt;= g &lt;= hi) / m] * 2  # [lowest, highest] over the tied policies
+            if turn &lt; TURNS:
+                for a, b in ((lo, min(hi, g - 1)), (max(lo, g + 1), hi)):
+                    if a &lt;= b:
+                        w, sub = (b - a + 1) / m, solve(a, b, turn + 1)
+                        v += w * gamma * sub[0]
+                        turns = [x + w * y for x, y in zip(turns, sub[1])]
+                        wins = [x + w * y for x, y in zip(wins, sub[2])]
+            options.append((v, turns, wins))
+        top = max(o[0] for o in options)
+        tie = [o for o in options if o[0] &gt; top - 1e-12]
+        return (top, (min(o[1][0] for o in tie), max(o[1][1] for o in tie)),
+                (min(o[2][0] for o in tie), max(o[2][1] for o in tie)))
+    return solve(1, N, 1)</pre>
+  <p>The third reward pays for closeness on every turn. This is not potential-based shaping, which pays for the <i>change</i> of a potential and leaves the optimal policy alone, as <a href="ch01.html#s-shaping">Chapter 1</a> shows. A reward that is judged by reading it would probably have passed.</p>
+  <p>“Code as reward” adds a test before any training: a reward must give high values to expert trajectories and low values to random ones. Would the test have caught our bad reward? Under it, a player who guesses at random earns 2.18 on average over the ten secrets, and an expert who halves earns 2.48. The expert is ahead, so the test lets the reward pass. It cannot show that worse play earns more, 2.81.</p>
+</section>
+
+<!-- ============================================================ 6.3.3 -->
+<section id="s633">
+  <h2><span class="sec">6.3.3 · pp. 162–163</span>LLMs for world models</h2>
+  <p>A language model can itself play the part of <i>p</i>(<i>s</i>′ | <i>s</i>, <i>a</i>). The survey says that this rarely works out of the box. UniSim, its example of a pre-trained model, is a video diffusion model that takes actions as input. Planning by random shooting, as in <a href="ch04a.html">model-predictive control</a>, then calls the model <i>HM</i> times for every decision, with horizon <i>H</i> and <i>M</i> candidate sequences. For our game, <i>H</i> = 4 and <i>M</i> = 100 would mean 400 calls for one guess.</p>
+  <p>Or the model writes a program once, and planning runs the program. The survey calls it a <b>code world model</b>. The first draft may be wrong. So recorded transitions serve as unit tests, and the model is asked to repair programs that fail. With several drafts at hand one has to choose which to repair. This is a <a href="ch01.html">bandit problem</a>.</p>
+  <figure id="s-program" class="wide"><figcaption><b>Scene 4</b>Which draft should be repaired next?</figcaption></figure>
+  <div class="note book">
+    <span class="tag">The Beta parameters · p. 163</span>
+    <p>For WorldCoder the survey prints “a Beta distribution, <i>B</i>(α, β), with initial parameters α = <i>C</i> + <i>Cr</i>(ρ), and β = <i>C</i> + <i>C</i>(1 − <i>r</i>(ρ))”, based on the REx algorithm. In the REx paper (Tang and others, arXiv 2405.17503, equations 8 and 9) the initial parameters are <b>1</b> + <i>Cr</i> and <b>1</b> + <i>C</i>(1 − <i>r</i>). The two agree only for <i>C</i> = 1. With the printed form the mean is (1 + <i>r</i>)/3 for every <i>C</i>, so a perfect program and a useless one have means ⅔ and ⅓. REx then adds the number of failed repairs to β (equation 10).</p>
+  </div>
+  <p>GIF-MCTS organises the drafts as a tree and chooses with UCT, the rule of <a href="ch04a.html#s-mcts">tree search</a>. A PoE world model is a product of many small programs, each responsible for one part of the state. Its parts can be learned separately. According to the survey it does not capture constraints or correlations between them.</p>
+</section>
+
+<!-- ============================================================ 6.3.4 -->
+<section id="s634">
+  <h2><span class="sec">6.3.4 · pp. 163–164</span>LLMs for policies</h2>
+  <p>Here the text that the model writes is the action. The survey lists three ways to get there without RL. Train on sequences of states and actions, which is behaviour cloning. Or let the model <b>score</b> a fixed list of actions and combine the score with a value function. Or prompt it well, with room to reason, with feedback on earlier attempts, or with examples fetched from a memory.</p>
+  <p>The second way has a formula. With <i>w<sub>k</sub></i> the description of action <i>k</i> and <i>V<sub>k</sub></i> its value,</p>
+  <p class="eq">π(<i>a</i> = <i>k</i>) ∝ LLM(<i>w<sub>k</sub></i> | goal, prompt, history) · <i>V<sub>k</sub></i>(<i>o</i>)</p>
+  <figure id="s-saycan" class="wide"><figcaption><b>Scene 5</b>What the model would say, times what can work</figcaption></figure>
+  <p>The product treats the value like a probability. It works as intended when <i>V</i> is close to 0 for what cannot succeed. A value that is high everywhere hardly filters.</p>
+  <p>A model that is called for every action is slow, so again there is a version in code. A <b>code policy</b> is written once and runs without the model. A <b>code action</b> is a short program for the current situation, perhaps with a loop in it, in place of many single tool calls. <b>In-context RL</b> changes no weights at all: what the agent learns stays in its prompt.</p>
+  <h3>The systems of Section 6.3 in one table</h3>
+  <p>The descriptions follow the survey’s account. We did not check them against the papers.</p>
+  <div class="tablewrap"><table class="data prose">
+    <thead><tr><th>System</th><th>What the model produces</th><th>How it is used or checked</th><th>Page</th></tr></thead>
+    <tbody>
+      <tr><td><b>AlphaProof</b></td><td>A formal version of the problem in Lean</td><td>A separate solver is trained with RL, reward 0 or 1</td><td>161</td></tr>
+      <tr><td><b>Motif</b></td><td>A preference between two captions</td><td>Classifier, then reward model for an agent in NetHack</td><td>161</td></tr>
+      <tr><td><b>Eureka</b></td><td>Reward functions in Python</td><td>PPO on each, scores go back to the LLM; simulated robot hand</td><td>161–162</td></tr>
+      <tr><td><b>Code as reward</b></td><td>Code that checks subtasks, from two images</td><td>Expert trajectories must score high, random ones low</td><td>162</td></tr>
+      <tr><td><b>UniSim</b></td><td>Images of what an action sequence leads to</td><td>Random shooting with a reward model</td><td>162</td></tr>
+      <tr><td><b>GIF-MCTS</b></td><td>World model as code: generate, improve, fix</td><td>Tested on a fixed set of about 10 trajectories per task</td><td>162–163</td></tr>
+      <tr><td><b>WorldCoder</b></td><td>World model as code, repaired online</td><td>A program is sampled, used for planning, and corrected where it failed</td><td>163</td></tr>
+      <tr><td><b>PoE World Model</b></td><td>Many small programs</td><td>Multiplied, one factor for each element of the state</td><td>163</td></tr>
+      <tr><td><b>FunSearch</b></td><td>Mutations of a program</td><td>Evolutionary search on a score, for world models or policies</td><td>163, 164</td></tr>
+      <tr><td><b>Gato, RT-2, RoboCat</b></td><td>Action tokens</td><td>Trained by behaviour cloning</td><td>163</td></tr>
+      <tr><td><b>SayCan</b></td><td>Scores for a list of skills</td><td>Multiplied by learned values</td><td>163</td></tr>
+      <tr><td><b>ReAct, Reflexion</b></td><td>Reasoning, then an action</td><td>Prompting only; Reflexion adds feedback on earlier actions</td><td>163–164</td></tr>
+      <tr><td><b>Voyager</b></td><td>New tasks, and skills as Python functions</td><td>Collected in a library that is used again; the LLM is frozen</td><td>164</td></tr>
+      <tr><td><b>CodeAct</b></td><td>Code for the current action</td><td>Run at once, in place of several tool calls</td><td>164</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<!-- ============================================================ 6.3.5 -->
+<section id="s635">
+  <h2><span class="sec">6.3.5 · p. 165</span>Speeding up LLMs</h2>
+  <p>Why is a call slow? A transformer compares each new token with all tokens before it. With a cache of keys and values, token number <i>t</i> after a prompt of length <i>N</i> costs <i>N</i> + <i>t</i> comparisons. Reading the prompt comes first and costs O(<i>N</i>²) (the prefill phase). Writing <i>M</i> tokens after it, the decode phase, costs</p>
+  <p class="eq">∑<sub><i>t</i>=1</sub><sup><i>M</i></sup> (<i>N</i> + <i>t</i>) = <i>NM</i> + <i>M</i>(<i>M</i> + 1)/2</p>
+  <p>For a prompt of 4 tokens and 3 new ones that is 5 + 6 + 7 = 18. An agent that lives for <i>T</i> steps and keeps its whole history pays in the same way. With one token per step, 100 steps cost 5,050 comparisons and 200 steps cost 20,100, about four times as much.</p>
+  <div class="note book">
+    <span class="tag">Per token or in total · p. 165</span>
+    <p>The survey calls the “time to generate each output token” O(<i>NM</i> + <i>M</i>²). By its own derivation, a few lines further on, this is the total for all <i>M</i> tokens. One token costs O(<i>N</i> + <i>t</i>).</p>
+  </div>
+  <p>Recurrent models have a constant cost per step. The survey names xLSTM and Mamba, which can be trained in parallel, and says that they are less accurate than transformers. Hybrids such as Griffin combine recurrence with local attention.</p>
+</section>
+
+<!-- ============================================================ 6.4.1 -->
+<section id="s641">
+  <h2><span class="sec">6.4.1 · pp. 166–167</span>The training loop and its loss</h2>
+  <p>The survey’s code uses Tinker, a paid service that runs sampling and gradients of large models in the cloud, called from a script on a laptop. The script is adapted from the GEM library. We do not call the service. Our loop has the same parts in the same order, with a transformer of 27,022 parameters that knows 14 tokens: the ten digits, a full stop, and “?”, “&lt;”, “&gt;” for the messages of the game.</p>
+  <p><b>Which results are whose.</b> Measurements in the scenes and figures from here on are ours and concern the small model. What Qwen3-4B did is quoted from the survey and marked as such.</p>
+  <figure id="s-loop" class="wide"><figcaption><b>Scene 6</b>The main loop, with two sets of weights</figcaption></figure>
+  <p class="listing-cap"><b>Code</b><code>code/ch06b_examples.py</code> · our version of the loop</p>
+  <pre class="listing" data-lang="py" data-src="code/ch06b_examples.py#loop">def train(model, steps=20, games=32, lr=1e-3, gamma=0.9, seed=0):
+    rng, log = torch.Generator().manual_seed(seed), []
+    opt = torch.optim.Adam(model.parameters(), lr=lr, betas=(0.9, 0.95))
+    for _ in range(steps):
+        sampler = copy.deepcopy(model)                          # new sampler: same weights, frozen
+        secrets = torch.randint(1, N + 1, (games,), generator=rng).tolist()
+        episodes = [collect_episode(sampler, s, rng) for s in secrets]
+        batch = collate([make_datum(tr) for tr in add_advantages(episodes, gamma)])
+        logp = model(batch['x']).gather(-1, batch['y'][..., None])[..., 0]
+        before = stability(logp.detach(), batch)                # weights still equal: must be zero
+        opt.zero_grad()
+        policy_loss(logp, batch).backward()
+        opt.step()
+        with torch.no_grad():
+            logp = model(batch['x']).gather(-1, batch['y'][..., None])[..., 0]
+        log.append(dict(reward=np.mean([sum(tr['reward'] for tr in ep) for ep in episodes]),
+                        turns=np.mean([len(ep) for ep in episodes]),
+                        before=before, after=stability(logp, batch)))
+    return log</pre>
+  <p>Now the loss. There are <i>N</i> transitions (<i>s<sub>n</sub></i>, <i>a<sub>n</sub></i>), one for each turn of each game. If every action is one unit, the policy gradient with an importance ratio, known from <a href="ch03a.html">Chapter 3a</a> and <a href="ch03b.html">Chapter 3b</a>, comes from</p>
+  <p class="eq"><i>L</i>(θ) = −(1/<i>N</i>) ∑<sub><i>n</i></sub> π<sub>θ</sub>(<i>a<sub>n</sub></i> | <i>s<sub>n</sub></i>)/<i>q</i>(<i>a<sub>n</sub></i> | <i>s<sub>n</sub></i>) · <i>A</i>(<i>s<sub>n</sub></i>, <i>a<sub>n</sub></i>) <span class="no">(6.60)</span></p>
+  <p>An action here is a string of tokens. Let <i>x<sub>k</sub></i> run over all tokens of prompt and action, with a mask <i>m<sub>k</sub></i> that is 1 for the tokens of the action. The survey goes on to</p>
+  <p class="eq parts"><span><i>L</i>(θ) = −(1/<i>N</i>) ∑<sub><i>n</i></sub> ∑<sub><i>k</i></sub> <i>m<sub>k</sub></i></span><span>· π<sub>θ</sub>(<i>x<sub>k</sub></i> | <i>x</i><sub>1:<i>k</i>−1</sub>)/<i>q</i>(<i>x<sub>k</sub></i> | <i>x</i><sub>1:<i>k</i>−1</sub>) · <i>A</i>(<i>x<sub>k</sub></i>)</span> <span class="no">(6.61)</span></p>
+  <p>and says that “then the token-level loss is given by” this. It is not the same loss in other letters. The probability of an action is a product over its tokens, and (6.61) has a sum.</p>
+  <figure id="s-ratio" class="wide"><figcaption><b>Scene 7</b>One ratio per action, or one per token</figcaption></figure>
+  <p>The gradients agree exactly at <i>p</i> = <i>q</i>, and this is where the loop of Scene 6 always stands when it takes its single step. The more steps are taken on the same games, the more the choice matters. On the previous page <a href="ch06a.html">GSPO</a> is a method that puts one ratio on the whole response.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch06b_examples.py</code> · the loss, with the optional clip of (6.62)</p>
+  <pre class="listing" data-lang="py" data-src="code/ch06b_examples.py#loss">def policy_loss(logp, batch, clip=None):
+    """Equation (6.61), or (6.62) token by token if clip is given. All arguments have shape (N, K)."""
+    ratio = torch.exp(logp - batch['logq'])
+    gain = ratio * batch['adv']
+    if clip is not None:
+        gain = torch.minimum(gain, ratio.clamp(1 - clip, 1 + clip) * batch['adv'])
+    return -(batch['mask'] * gain).sum() / len(gain)            # over transitions, not over tokens</pre>
+  <p>Two choices in it are easy to miss. The sum over tokens is <b>not</b> divided by the length of the action. The previous page shows <a href="ch06a.html#s-group">what such a division does</a>. And the average is over turns, so a game of four turns has four times the weight of a game of one.</p>
+  <p>The clipped form (6.62) takes the smaller of <i>w</i>·<i>A</i> and clip(<i>w</i>)·<i>A</i> for each token, as in <a href="ch03b.html#s-clip">PPO</a>. In the loop above it changes nothing, since every <i>w</i> is 1.</p>
+</section>
+
+<!-- ============================================================ 6.4.2 -->
+<section id="s642">
+  <h2><span class="sec">6.4.2 · p. 168</span>Rolling out episodes</h2>
+  <p>The sampler plays. Each prompt contains the whole history of the game, and this makes the state Markovian. Follow one game, and what is written down at each turn.</p>
+  <figure id="s-rollout" class="wide"><figcaption><b>Scene 8</b>One game, token by token</figcaption></figure>
+  <p class="listing-cap"><b>Code</b><code>code/ch06b_examples.py</code> · one game</p>
+  <pre class="listing" data-lang="py" data-src="code/ch06b_examples.py#rollout">MAX_TOKENS = 3                                  # a guess has at most three tokens: '1', '0', '.'
+
+
+@torch.no_grad()
+def collect_episode(sampler, secret, rng):
+    """Play one game. Every turn becomes one transition that keeps what training will need."""
+    obs, transitions = [ID['?']], []            # the prompt is the whole history so far
+    for turn in range(1, TURNS + 1):
+        act, logq = [], []
+        while len(act) &lt; MAX_TOKENS and (not act or act[-1] != ID['.']):
+            logp = sampler(torch.tensor([obs + act]))[0, -1]    # distribution of the next token
+            a = torch.multinomial(logp.exp(), 1, generator=rng).item()
+            act.append(a)
+            logq.append(logp[a].item())         # stored now: the sampler will be gone later
+        hint, reward, done = step(secret, turn, ''.join(VOCAB[a] for a in act))
+        transitions.append(dict(obs=list(obs), act=act, logq=logq, reward=reward))
+        if done:
+            return transitions
+        obs = obs + act + [ID[hint]]            # our own guess is part of the next state</pre>
+  <p>The log-probabilities have to be stored <b>when the tokens are drawn</b>, by the weights that drew them. They can be recomputed later only if those weights are kept.</p>
+</section>
+
+<!-- ============================================================ 6.4.3 -->
+<section id="s643">
+  <h2><span class="sec">6.4.3 · pp. 168–169</span>Computing the advantages</h2>
+  <p>Two steps: the return from each turn onwards, and a normalisation over the batch. The second is <b>return batch normalisation</b> (ReBN) from the GEM paper.</p>
+  <p class="eq"><i>G<sub>t</sub></i> = <i>r<sub>t</sub></i> + γ <i>G</i><sub><i>t</i>+1</sub> <span class="no">(6.63)</span></p>
+  <p class="eq"><i>A<sub>t</sub></i> = (<i>G<sub>t</sub></i> − μ)/σ <span class="no">(6.64)</span></p>
+  <figure id="s-returns" class="wide"><figcaption><b>Scene 9</b>Five turns, from reward to advantage</figcaption></figure>
+  <p class="listing-cap"><b>Code</b><code>code/ch06b_examples.py</code> · returns and ReBN</p>
+  <pre class="listing" data-lang="py" data-src="code/ch06b_examples.py#advantages">def add_advantages(episodes, gamma=0.9, eps=1e-9):
+    """Return-to-go (6.63), then return batch normalisation (6.64) over all turns of all games."""
+    for episode in episodes:
+        G = 0.0
+        for tr in reversed(episode):
+            G = tr['reward'] + gamma * G
+            tr['G'] = G
+    flat = [tr for episode in episodes for tr in episode]       # N transitions
+    G = torch.tensor([tr['G'] for tr in flat])
+    for tr, a in zip(flat, (G - G.mean()) / (G.std() + eps)):
+        tr['adv'] = a.item()
+    return flat</pre>
+  <p>The formula leaves the divisor of σ open. The code uses <code>torch.std</code>, which divides by <i>n</i> − 1. With <i>n</i> the five returns would have σ = 0.493 in place of 0.551, and all advantages would be larger by 12%. For a batch of a hundred turns the difference is half a percent. For the small groups of GRPO the choice weighs more. <a href="ch06a.html#s-group">The previous page</a> divides by the group size <i>J</i> there, and this page divides by <i>n</i> − 1 throughout, as the code does. The survey calls ReBN a multi-turn variant of GRPO. One difference matters: GRPO compares answers to <i>one</i> prompt, and ReBN pools turns with different prompts. Subtracting the pooled mean keeps the gradient’s direction right on average up to a small effect of the batch size, but a turn from a lucky position gets praise that belongs to the position.</p>
+</section>
+
+<!-- ============================================================ 6.4.4 -->
+<section id="s644">
+  <h2><span class="sec">6.4.4 · pp. 169–170</span>Computing the token-level loss</h2>
+  <p>A transition has to become rows of equal length: input tokens, target tokens, the stored log <i>q</i>, and an advantage for every target. The survey calls this a training datum.</p>
+  <figure id="s-datum" class="wide"><figcaption><b>Scene 10</b>Shifted by one, and shifted by one too many</figcaption></figure>
+  <p class="listing-cap"><b>Code</b><code>code/ch06b_examples.py</code> · a datum, and a padded batch</p>
+  <pre class="listing" data-lang="py" data-src="code/ch06b_examples.py#datum">def make_datum(tr):
+    """Four rows of equal length. Position k reads x[:k+1] and is asked for the token y[k]."""
+    tokens, pad = tr['obs'] + tr['act'], len(tr['obs']) - 1     # -1: the last state token predicts a_1
+    return dict(x=tokens[:-1],
+                y=tokens[1:],
+                logq=[0.0] * pad + tr['logq'],
+                adv=[0.0] * pad + [tr['adv']] * len(tr['act']),
+                mask=[0.0] * pad + [1.0] * len(tr['act']))
+
+
+def collate(datums):
+    """Pad on the right to one length. Causal attention never looks at the padding."""
+    L = max(len(d['x']) for d in datums)
+    def pad(key):
+        rows = [d[key] + [0] * (L - len(d[key])) for d in datums]
+        return torch.tensor(rows, dtype=torch.long if key in 'xy' else torch.float32)
+    return {key: pad(key) for key in ('x', 'y', 'logq', 'adv', 'mask')}</pre>
+  <div class="note book">
+    <span class="tag">An indentation · p. 170, Figure 6.9</span>
+    <p>In the printed code the line <code>return training_datums</code> stands inside the <code>for</code> loop. The function then returns after the first transition, and each update would train on one turn of one game. In the script that the survey links to, the line stands after the loop.</p>
+  </div>
+  <p>The zeros in front of the advantage are the mask. What happens if they are forgotten? The answer depends on the advantage.</p>
+  <figure id="s-mask" class="wide"><figcaption><b>Scene 11</b>What a mask is for</figcaption></figure>
+  <p>The reason in one line. Let <i>T</i>(<i>s</i>) be the gradient that the prompt tokens contribute per unit of advantage, each weighted by its ratio. It is the same for every action, so its expected contribution is <i>T</i>(<i>s</i>) · E<sub><i>a</i></sub>[<i>A</i>(<i>s</i>, <i>a</i>)], which is 0 if and only if the advantage is centred for this prompt or <i>T</i>(<i>s</i>) is 0. ReBN centres over the batch and not for each prompt, so with ReBN the cancellation is only approximate. Forgetting the mask is still a bug: in one batch the push is not 0, and it spends the update on predicting the messages of the game.</p>
+  <p>Missing centring alone keeps the average right and costs precision. In the same calculation the gradient from one sampled action has 3.3 times the variance if the return is used in place of the centred value.</p>
+  <h3>A KL penalty, and its sign</h3>
+  <p>To keep the policy near the model it started from, one can lower the reward of a token by its divergence from this <b>reference</b> π<sub>0</sub>. The survey points out that this belongs in the reward and not in the finished advantage.</p>
+  <div class="note book">
+    <span class="tag">A sign · p. 169, equation (6.65)</span>
+    <p>Printed is <i>R<sub>k</sub></i> = <i>R</i> <b>+</b> β <i>D</i><sub>KL</sub>(π<sub>θ</sub> ‖ π<sub>0</sub>). A penalty needs a <b>minus</b>, and the survey has it on p. 151 and in (6.32) on p. 154. Two actions show the effect. Take rewards 1 and 0.9, π<sub>0</sub> = (0.1, 0.9) and β = 1. With the minus the best policy is (0.109, 0.891), close to the reference. With the plus it is (1, 0), with a divergence of 2.30: the policy is paid for moving away.</p>
+  </div>
+</section>
+
+<!-- ============================================================ 6.4.5 -->
+<section id="s645">
+  <h2><span class="sec">6.4.5 · p. 169 and Figure 6.10</span>Metrics for stability</h2>
+  <p>A loss value says little here. At <i>p</i> = <i>q</i> it is minus the average of advantage times number of tokens, and it can go up while the policy gets better. So other numbers are logged. With <i>d</i> = log <i>q</i> − log <i>p</i> for each action token, the survey uses two estimates of the KL divergence of <i>q</i> from <i>p</i>, whose properties <a href="ch06a.html#s-k">the previous page</a> derives:</p>
+  <p class="eq"><i>k</i><sub>1</sub> = mean of <i>d</i> <span style="margin:0 1em"></span> <i>k</i><sub>2</sub> = mean of <i>d</i>²/2</p>
+  <p>We add two that are common: the <b>effective sample size</b> (∑<i>w</i>)²/∑<i>w</i>² of the ratios, seen in <a href="ch03c.html">Chapter 3c</a>, and the share of tokens whose ratio lies outside the clip range.</p>
+  <figure id="s-metrics" class="wide"><figcaption><b>Scene 12</b>Four metrics on ten tokens</figcaption></figure>
+  <figure id="w-batch" class="widget wide"><figcaption><b>Explore</b>The same ten tokens, more updates, another clip range</figcaption></figure>
+  <p class="listing-cap"><b>Code</b><code>code/ch06b_examples.py</code> · the metrics</p>
+  <pre class="listing" data-lang="py" data-src="code/ch06b_examples.py#metrics">def stability(logp, batch, clip=0.2):
+    """What to log, from the action tokens only. d is log q - log p."""
+    on = batch['mask'] &gt; 0
+    d = (batch['logq'] - logp)[on]
+    w = torch.exp(-d)                                           # the importance ratio p / q
+    return dict(kl1=d.mean().item(),                            # (6.33): right on average, can be negative
+                kl2=(0.5 * d ** 2).mean().item(),               # (6.34): never negative, biased
+                entropy=-batch['logq'][on].mean().item(),       # of the sampler, as in Figure 6.10
+                ess=(w.sum() ** 2 / (w ** 2).sum() / len(w)).item(),
+                clipped=((w - 1).abs() &gt; clip).float().mean().item())</pre>
+  <div class="note trap">
+    <span class="tag">When is it measured?</span>
+    <p>In the survey’s loop, the log-probabilities of the metric come out of the same call that computes the gradient. This is <b>before</b> the optimiser step, when learner and sampler still have the same weights. So the logged KL cannot see whether the step was too large. It measures whether sampler and trainer agree. Locally it is 0 up to rounding. On a server the two may use different numerical code, and then it is not. To judge the step size, evaluate the same tokens once more <b>after</b> the step.</p>
+  </div>
+  <p>The survey passes on a rule of thumb from Tinker’s documentation: above a KL of 0.01, learning may become unstable. In our tuning runs this fits the KL <i>after</i> the step, averaged over the run. It is 0.007 at the best step size, 0.08 at twice that, where the result is worse, and 0.4 at four times, where four of ten runs collapse.</p>
+  <p>The code of Figure 6.10 also returns the <b>entropy</b>. It should not be small at the start, since then nothing new is tried, and it should not blow up later. The survey estimates it as the mean of −log <i>q</i> over the sampled tokens. That estimate needs no extra pass through the model.</p>
+</section>
+
+<!-- ============================================================ 6.4.6 -->
+<section id="s646">
+  <h2><span class="sec">6.4.6 · pp. 170–172</span>The example, with an exact yardstick</h2>
+  <p>How well can this game be played? With <i>m</i> numbers left and <i>t</i> turns used, guessing the <i>j</i>-th of them wins with probability 1/<i>m</i> and otherwise leaves <i>j</i> − 1 or <i>m</i> − <i>j</i> numbers. Dynamic programming needs a dozen lines.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch06b_examples.py</code> · the optimum</p>
+  <pre class="listing" data-lang="py" data-src="code/ch06b_examples.py#optimum">@lru_cache(None)
+def best(lo, hi, turn, gamma):
+    """(value, best guesses) when the secret is uniform on lo..hi and this is the given turn."""
+    m, value = hi - lo + 1, {}
+    for g in range(1, N + 1):                                   # all guesses, sensible or not
+        if turn == TURNS:
+            value[g] = sum(1 - abs(g - s) / (N - 1) for s in range(lo, hi + 1)) / m
+        else:
+            v = float(lo &lt;= g &lt;= hi)                            # right in 1 case of m, or in none
+            for a, b in ((lo, min(hi, g - 1)), (max(lo, g + 1), hi)):       # "lower", "higher"
+                if a &lt;= b:
+                    v += (b - a + 1) * gamma * best(a, b, turn + 1, gamma)[0]
+            value[g] = v / m
+    top = max(value.values())
+    return top, tuple(g for g, v in value.items() if v &gt; top - 1e-12)</pre>
+  <figure id="s-optimum" class="wide"><figcaption><b>Scene 13</b>The best strategy, its turns and its value</figcaption></figure>
+  <div class="note book">
+    <span class="tag">Expected turns · p. 170</span>
+    <p>“The expected number of turns is log₂(10) = 3.32.” That is the number of yes-or-no answers needed to code one of ten numbers. A guess has three answers, and “right” ends the game. The expected number under the best strategy is <b>2.9</b>, and the worst case is 4. The GEM paper makes the same step for the numbers 1 to 50, about 5.6 turns, where the exact value is 4.86.</p>
+  </div>
+  <figure id="w-tree" class="widget wide"><figcaption><b>Explore</b>Other sizes, other limits, other discounts</figcaption></figure>
+  <p>Is an average of 2.6 turns, as in the lowest point of the survey’s curve, then impossible? No. It is an average over about 64 games, by our reading of the linked script. For the optimal strategy one game has a standard deviation of 0.94 turns, so the mean has a standard error of 0.12, and 2.6 lies 2.5 of them below 2.9. Noise alone is a weak explanation. A game that ends early through an error is short and lowers the mean as well.</p>
+
+  <h3>What the survey reports</h3>
+  <p>Qwen3-4B-Instruct-2507 was trained for 20 steps with 32 games in parallel, LoRA of rank 8, learning rate 4 · 10<sup>−5</sup> and γ = 0.9. We read the plots of Figure 6.11 as follows: the reward rises from about 0.8 to 1.0, the turns stay between 2.6 and 3.2, the action tokens fall from about 920 to about 430, and the entropy falls from about 0.40 to about 0.24. According to the survey the base model already knows binary search, so the number of turns hardly moves. According to these curves it learns to lose no more games and to be brief.</p>
+  <div class="note book">
+    <span class="tag">Tokens per turn · p. 170</span>
+    <p>The text speaks of the average number of action tokens “per turn”, about 900 at the start. The curve comes from the quantity <code>sampler/action_num_tokens</code>. In the linked script this adds up the action tokens of a whole game, over all its turns. With 2.8 turns per game, 900 tokens per game are about 320 per turn.</p>
+  </div>
+  <p>A detail for readers of Figure 6.12: the example with numbers from 1 to 50 is not from this run. The same example is in the appendix of the GEM paper, for Qwen3-1.7B-Base.</p>
+
+  <h3>What our small model learns</h3>
+  <p>Our model starts from the opposite end. It has learned the form of the answers by imitating a careless beginner and has no idea of halving. We tuned the step size on ten seeds, eight values in factors of 2, and then ran 20 new seeds, and another 20 to see whether the result holds.</p>
+  <figure id="s-learn" class="wide"><figcaption><b>Scene 14</b>150 updates, measured with the exact value</figcaption></figure>
+  <p>The collapsed run in the second step deserves a warning. Its policy fell to format errors some time after update 150, and since every game then has the same return, −0.1, ReBN gives advantage 0 to every turn. Nothing pushes it back. One run in twenty is too few to give a rate.</p>
+
+  <h3>Six faults</h3>
+  <p>None of them raises an error. Each fault was built into the working code, which was left alone otherwise.</p>
+  <figure id="s-symptoms" class="wide"><figcaption><b>Scene 15</b>One fault per row, one metric per column</figcaption></figure>
+  <figure id="w-curves" class="widget wide"><figcaption><b>Measured</b>The log of every fault, against correct code</figcaption></figure>
+  <p>The third column of the scene needs a word. The function in Figure 6.10 takes the stored log <i>q</i> from the transition, and the last outputs of the model, as many as the action has tokens. It is correct and does not look at the padded row that goes into the loss. For this reason it reports 0 while the loss works with shifted numbers. <b>Compute the KL from the tensors that the loss gets.</b></p>
+  <p>Is the comparison fair to the faulty versions? A fault may simply want a smaller step. So each variant was tuned with the same eight step sizes and the same ten seeds. No best value lies at an end of the range.</p>
+  <figure id="w-tune" class="widget wide"><figcaption><b>Measured</b>Each variant with its own best step size</figcaption></figure>
+  <p>Tuning helps the faulty versions, and it hides the faults. With its own best step, the sampler that is never refreshed reaches 0.74 in both batches in place of 0.30 and 0.22, and stale log <i>q</i> 0.77 and 0.78. A colleague who sees only the final reward would call these “a bit worse than hoped”. Five variants stay below the correct code in both batches by many standard errors. The missing mask alone is too close to call: 0.799 twice, against 0.804 and 0.801, and with factors of 2 between step sizes such a gap has no meaning. Even at its best step the shifted version gains little: 0.51 and 0.50, from 0.47 for the base model. From step 0.001 up it falls below the base model.</p>
+  <div class="note box">
+    <span class="tag">A checklist for a new loop</span>
+    <p>Before the first optimiser step: all ratios are 1, computed on the loss’s own tensors. The number of tokens with a nonzero advantage equals the number of sampled tokens, unless a return happens to equal the mean. The advantages of a batch add up to 0. During training: <i>k</i><sub>1</sub> before the step stays at 0 and is not negative on average, <i>k</i><sub>2</sub> after the step stays small, and the reward is split into wins, errors and consolation.</p>
+  </div>
+</section>
+
+<!-- ============================================================ since -->
+<section id="since">
+  <h2><span class="sec">Since the book · written 22 December 2026</span>What has changed</h2>
+  <p>The source is a year old. We looked for work on the points that this page measures.</p>
+  <ul>
+    <li><b>A KL of exactly 0.</b> Thinking Machines, <a href="https://thinkingmachines.ai/news/zero-train-inference-mismatch/">Zero Train-Inference Mismatch on Tinker</a> (14 December 2026; read). The makers of the service report the KL between sampler and trainer at equal weights: 0.0011 for one large model and 0.0002 for another, because the two run different numerical code. A new mode makes it exactly 0. This is the quantity that Figure 6.10 measures.</li>
+    <li><b>Two causes of a mismatch.</b> Li, Zhou and Lan, <a href="https://arxiv.org/abs/2610.40945">arXiv 2610.40945</a> (October 2026; abstract only), separate the numerics of the sampling engine from the stale weights of asynchronous sampling. According to the abstract, importance weights fail on a 1.7-billion-parameter model once the effective sample is below one half.</li>
+    <li><b>Repairs for the mismatch.</b> Yu and co-authors, <a href="https://arxiv.org/abs/2609.32444">arXiv 2609.32444</a> (September 2026; abstract only), treat two engines that give the same tokens different probabilities. They truncate the importance ratios, more tightly for confident tokens. Zhang and co-authors, <a href="https://arxiv.org/abs/2602.01826">arXiv 2602.01826</a> (February 2026; abstract only), lower the learning rate when the length of the responses signals trouble.</li>
+    <li><b>Code world models.</b> Serapio and co-authors, <a href="https://arxiv.org/abs/2605.24375">arXiv 2605.24375</a> (May 2026; abstract only), train a 3-billion-parameter model to write world models of games as code.</li>
+    <li><b>The library itself.</b> Tinker’s documentation has moved, and the addresses printed in the survey gave “not found” on 22 December 2026. The losses described here still exist, next to several new ones, and are still summed over tokens.</li>
+  </ul>
+</section>
+
+<section id="recap">
+  <h2><span class="sec">Recap</span>What to carry away</h2>
+  <ul>
+    <li>A language model can prepare inputs, supply rewards, model the world, or act. Code written once is cheaper than a call at every step, and it can be tested.</li>
+    <li>A reward function is judged by the policy that is optimal for it. Pay for closeness on every turn, and the best policy avoids finding the number.</li>
+    <li>For every sampled token the loop stores log <i>q</i> at sampling time. The turn’s advantage is copied to its tokens. Prompt tokens get 0.</li>
+    <li>The token-level loss equals the action-level loss in its gradient at <i>p</i> = <i>q</i>, and only there in general.</li>
+    <li>Targets are the inputs shifted by one, so the padding is one shorter than the prompt. Before the first step all ratios must be 1.</li>
+    <li>A missing mask is harmless on average if the advantage is centred for each prompt. Without a mask and without centring the gradient is ruined.</li>
+    <li>A KL that is computed before the step tests whether sampler and trainer agree. A KL after the step tests the step size. A negative <i>k</i><sub>1</sub> over many batches means that the stored <i>q</i> is not the one that drew the tokens.</li>
+    <li>For ten numbers and four turns the best expected number of turns is 2.9, and the best discounted return is 0.8227. Our loop reaches 0.80 in 150 updates from 0.47.</li>
+    <li>The average reward hides failures. At 0.98 about one game in seven was still lost.</li>
+  </ul>
+</section>
+
+<!-- ============================================================ self-checks -->
+<section id="exercises">
+  <h2><span class="sec">Self-checks</span>Five questions of our own</h2>
+  <p>The survey has no exercises; these are the companion’s own. Pencil, paper and a pocket calculator are enough.</p>
+
+  <article class="ex" id="sc1">
+    <h3><span class="num">Self-check 1</span>A batch of two won games<span class="where">Sections 6.4.1 and 6.4.3, pp. 167–169</span></h3>
+    <p class="q">Game 1 finds the number in one turn, with an action of 2 tokens. Game 2 finds it in two turns, with actions of 2 and 3 tokens. γ = 0.9. (a) Compute the returns and the ReBN advantages, with <i>n</i> − 1 in the standard deviation. (b) What is the loss (6.61) before the first step? What would it be if each turn’s sum were divided by its number of tokens? (c) Both games were won. Which turn is punished, and is that right? (d) What does ReBN do with a batch of a single turn, and with a batch in which all returns are equal?</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>(a)</b> Game 1 has <i>G</i> = 1. Game 2 has 1 in its second turn and 0 + 0.9 · 1 = 0.9 in its first. The mean of 1, 0.9 and 1 is 0.9667. The deviations are 0.0333, −0.0667 and 0.0333, the sum of their squares is 0.00667, and dividing by 2 gives σ = 0.0577. The advantages are +0.577, −1.155 and +0.577.</p>
+      <p><b>(b)</b> All ratios are 1, so each turn contributes its advantage times its number of tokens:</p>
+      <p class="eq"><i>L</i> = −(2 · 0.577 − 2 · 1.155 + 3 · 0.577)/3 = −0.192</p>
+      <p>With a division by the length each turn contributes its advantage once, and the sum is 0. In both versions the value is no measure of quality. Only the gradient matters. The division changes that too: every token of the longer action would be pulled with a third of the turn’s advantage, and every token of the shorter one with half of it.</p>
+      <p><b>(c)</b> The first turn of game 2. It led to a win, and it gets the only negative advantage, because the win came one turn later than in game 1. The spread of the returns is small here, 0.058, and the division blows it up to full size. For this batch the push is wrong in the sense that a miss on the first guess cannot be avoided: even the best first guess misses in nine games of ten. Over many batches the good first guesses win sooner on average than the bad ones, so the average push is still useful. The noise in between is what a value function for each prompt would remove, since it would compare this turn with other first turns.</p>
+      <p><b>(d)</b> With a single turn the divisor <i>n</i> − 1 is 0 and <code>torch.std</code> returns “not a number”. One update with it destroys the weights, so a training loop has to skip such a batch. With equal returns the numerators are 0, a small constant in the denominator avoids 0/0, and the update is 0. This is right if all games are perfect. It is fatal if all games fail in the same way: the policy that has collapsed to format errors gets no signal to leave.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="sc2">
+    <h3><span class="num">Self-check 2</span>The fault that no KL can see<span class="where">Section 6.4.5, p. 169</span></h3>
+    <p class="q">To get cleaner games, a colleague samples at temperature ½, that is from <i>q</i>′ ∝ <i>q</i>². The code stores log <i>q</i>, the log-probabilities at temperature 1, and the learner computes at temperature 1 as well. (a) What do <i>k</i><sub>1</sub>, <i>k</i><sub>2</sub>, the effective sample and the clip fraction show before the first step? (b) At some place two tokens have <i>q</i> = (0.9, 0.1). Compute <i>q</i>′. (c) Both tokens are equally good, with return 1, and somebody has also forgotten to centre. In which direction does the expected gradient push the logit of the first token? (d) Which cheap test finds the mistake?</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>(a)</b> Nothing. The stored log <i>q</i> equals the learner’s log <i>p</i> on every token. So <i>d</i> = 0, all ratios are 1, both KL estimates are 0 and the effective sample is 100%. These metrics compare two sets of <b>numbers</b>. They do not test whether the tokens were drawn from the distribution that the numbers describe. In the stale case of Scene 15 the stored numbers were those of other weights than the learner’s, and that is why it showed.</p>
+      <p><b>(b)</b> The squares are 0.81 and 0.01, so <i>q</i>′ = (0.988, 0.012).</p>
+      <p><b>(c)</b> The derivative of log π(first) with respect to the difference of the logits is 1 − 0.9 = 0.1, and that of log π(second) is −0.9. Under the correct sampler the expected push is 0.9 · 0.1 − 0.1 · 0.9 = 0. Two equally good tokens are left alone. With <i>q</i>′ it is</p>
+      <p class="eq">0.988 · 0.1 − 0.012 · 0.9 = +0.088</p>
+      <p>The likely token is made more likely, for no reason other than being likely. Repeated, this drives the policy towards one answer. Centring the advantage removes the effect in this example, because the advantages of two equally good tokens are then 0. It does not repair the estimate in general: if the first token is better by Δ and the batch mean is subtracted, the push is 0.012 Δ in place of the correct 0.09 Δ.</p>
+      <p><b>(d)</b> Compare two estimates of the entropy. One is the mean of −log <i>q</i> over the sampled tokens, as in Figure 6.10. The other is the entropy computed from the whole distribution at the same places. If the tokens come from <i>q</i>, they agree on average. Here the exact entropy is 0.325, and the sampled estimate is 0.988 · 0.105 + 0.012 · 2.303 = 0.132. The remedy is to store the log-probability of the distribution that was used for drawing. The ratios are then not 1, and they correct for the temperature.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="sc3">
+    <h3><span class="num">Self-check 3</span>How many turns, exactly?<span class="where">Section 6.4.6, p. 170</span></h3>
+    <p class="q">There is no limit on the number of turns and no discount. (a) Show that no strategy for <i>n</i> numbers finds more than 2<sup><i>l</i>−1</sup> of them in turn <i>l</i>. (b) For <i>n</i> = 2<sup><i>k</i></sup> − 1 derive the fewest expected turns, and compare with log₂ <i>n</i> for <i>n</i> = 63. (c) Why is the logarithm too large, although a guess is often described as “one bit”? (d) A plot of a training run shows a mean of 2.6 turns in one step for ten numbers and four turns, from about 64 games. Should you suspect a bug?</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>(a)</b> A strategy without randomness fixes the first guess. The second depends on the answer “higher” or “lower”, so there are at most two different second guesses. In general, turn <i>l</i> comes after <i>l</i> − 1 answers with two possible values each, which gives at most 2<sup><i>l</i>−1</sup> different guesses. Each guess finds one number. A random strategy is a mixture of such strategies and cannot beat the best one of them.</p>
+      <p><b>(b)</b> The best case fills the turns from the top: 1, 2, 4, up to 2<sup><i>k</i>−1</sup> numbers in turn <i>k</i>. Halving does this for <i>n</i> = 2<sup><i>k</i></sup> − 1. The sum of <i>l</i> · 2<sup><i>l</i>−1</sup> for <i>l</i> = 1 to <i>k</i> is (<i>k</i> − 1) 2<sup><i>k</i></sup> + 1. Divided by <i>n</i>,</p>
+      <p class="eq">E[turns] = <i>k</i> − 1 + <i>k</i>/(2<sup><i>k</i></sup> − 1)</p>
+      <p>For <i>n</i> = 63, <i>k</i> = 6, this is 5 + 6/63 = 5.095. The logarithm is 5.977, too large by almost a full turn. For large <i>n</i> the gap tends to 1.</p>
+      <p><b>(c)</b> With yes-or-no answers all numbers are leaves of a binary tree, and log₂ <i>n</i> is a lower bound for the mean depth of the leaves. In our game the numbers sit at the inner nodes too, because a guess can be right. An answer has three possible values. The third one is rare at first, and it lets about half of the players finish before the last turn.</p>
+      <p><b>(d)</b> Not at once, but look further. The minimum of the expectation is 2.9, and the best strategy has a standard deviation of 0.94 per game. For 64 games the standard error is 0.12, so 2.6 lies 2.5 standard errors below. For the best strategy this would happen in about one step of 150, and in about one run of eight for the lowest of twenty steps. Noise alone is a weak explanation. Look at the share of games that end by an error, since they are short, and at the share of games won. A mean below 2.9 that <b>stays</b> there over many steps needs one of these explanations.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="sc4">
+    <h3><span class="num">Self-check 4</span>A penalty with the wrong sign<span class="where">Section 6.4.4, p. 169</span></h3>
+    <p class="q">Two actions have rewards <i>R</i> = (1, 0.9). The reference is π<sub>0</sub> = (0.1, 0.9), and β = 1. (a) Find the policy that maximises E[<i>R</i>] − β <i>D</i><sub>KL</sub>(π ‖ π<sub>0</sub>). (b) Find the policy that maximises the same with a plus sign. (c) You take over a training run whose KL to the reference grows without a limit. How do you find out whether the sign is wrong or β is too small? (d) Why is the penalty put into the reward of a turn and not added to the finished advantage?</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>(a)</b> The optimum is π ∝ π<sub>0</sub> exp(<i>R</i>/β), as <a href="ch06a.html#s-tilt">the previous page</a> shows. The weights are 0.1 · e = 0.272 and 0.9 · e<sup>0.9</sup> = 2.214, which gives π = (0.109, 0.891). The small advantage of the first action moves the policy a little, by 0.009.</p>
+      <p><b>(b)</b> E[<i>R</i>] is linear in π and the KL divergence is convex in π, so the sum is convex. A convex function on a segment has its maximum at an end. At π = (1, 0) the value is 1 + log(1/0.1) = 3.303. At (0, 1) it is 0.9 + log(1/0.9) = 1.005. The first wins, and not because its reward is better. The bonus for being unlike the reference is 2.303, which is 23 times the difference in reward.</p>
+      <p><b>(c)</b> Double β. With the right sign the KL becomes smaller, with the wrong sign it grows faster. Or set all rewards to 0. The correct objective then pulls the policy back to the reference and the KL falls to 0. With the wrong sign it still grows. The second test needs no knowledge of a good β, and it can run on the smallest model you have.</p>
+      <p><b>(d)</b> A deviation in turn 3 is partly the result of the choice in turn 1. If the penalty is part of the reward, the return (6.63) carries it back to the earlier turns, discounted, as it does with every other cost. Added to the advantage afterwards it would charge each turn only for itself. There is a second reason: ReBN divides by the batch’s σ, which changes from step to step. A penalty that is added after the division has a different weight relative to the reward in every batch.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="sc5">
+    <h3><span class="num">Self-check 5</span>“Why not reuse the games?”<span class="where">Sections 6.4.1 and 6.4.5, pp. 166–169</span></h3>
+    <p class="q">Games are expensive, and importance ratios allow learning from old ones. An interviewer asks why the loop throws them away after one step. Take the first guess only. The old sampler was uniform over ten numbers. The learner now gives 0.9 to the number 5 and shares the rest equally. (a) Compute the ratios, and the effective share E[<i>w</i>]²/E[<i>w</i>²]. (b) How many of 32 games does that leave, and how likely is it that no game has the first guess 5? (c) The ratios are correct. What else is wrong with old games of several turns under the loss (6.61)? (d) Give a rule for how long a batch may be reused.</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>(a)</b> For the number 5 the ratio is 0.9/0.1 = 9. For each of the others it is (0.1/9)/0.1 = 0.111. The mean of <i>w</i> is 0.1 · 9 + 0.9 · 0.111 = 1, as it must be. The mean of the square is 0.1 · 81 + 0.9 · 0.0123 = 8.11. The effective share is 1/8.11 = 12.3%.</p>
+      <p><b>(b)</b> 32 · 0.123 = 3.9 games. On average only 3.2 games begin with 5, and these carry 90% of the weight. With probability 0.9<sup>32</sup> = 3.4% there is none. Then every first-guess ratio is 0.111, all look alike, and the effective sample computed from the batch is a perfect 100%. A high value is no proof of health if the important action is missing.</p>
+      <p><b>(c)</b> Each token gets the ratio of its own probability. But the return of the first guess also depends on the guesses that followed, and those were made by the old sampler. A learner who has since learned to halve would do better after the same first guess. The ratio of the first token does not correct for this. A full correction multiplies the ratios of the whole rest of the game, and such products spread out quickly, as <a href="ch03c.html">Chapter 3c</a> shows. The turns are also weighted by how often the old sampler reached their prompts.</p>
+      <p><b>(d)</b> Reuse a batch while the KL on it stays below a limit fixed beforehand, or the effective sample above one, whichever is hit first, and cap the number of passes. PPO implementations do this with a <a href="ch03b.html#s-epochs">limit on the KL per epoch</a>. The limit is a tuning parameter like the step size. In our runs a sampler that was never refreshed still learned something at a small step size, 0.74 against 0.80 for the correct loop. Old data are not worthless. They support less change.</p>
+    </div></details>
+  </article>
+</section>
+
+<footer class="end">
+  <p>Companion to Chapter 6, Sections 6.3 and 6.4, of Kevin P. Murphy, <i>Reinforcement Learning: An Overview</i>, arXiv 2412.05265v5 (December 2025), pp. 160–172. The text paraphrases the survey. The small model, its training runs, the injected faults, the four rewards, the two programs and the hand-made batch are ours. No paid service was called. Every number comes from <code>checks/ch06b_checks.py</code> (log: <code>data/ch06b-checks-2026-12-22.txt</code>), <code>checks/ch06b_train.py</code> (results: <code>data/ch06b-runs-2026-12-22.json</code>) or <code>code/ch06b_examples.py</code> (log: <code>data/ch06b-examples-2026-12-22.txt</code>), or is worked out on the page. The game’s rules and the reference script were read on 22 December 2026: <a href="https://github.com/axon-rl/gem/blob/main/gem/envs/game_env/guess_the_number.py">guess_the_number.py</a> and <a href="https://github.com/probml/pyprobml/blob/master/scripts/tinker_train_gem.py">tinker_train_gem.py</a>. ReBN is from the GEM paper, <a href="https://arxiv.org/abs/2510.01051">arXiv 2510.01051</a> (read in part). See also <a href="../lambert-rlhf/ch06a.html">the RLHF companion, Chapter 6</a>.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch06b-data.js"></script>
+<script src="assets/ch06b.js"></script>
+<script src="assets/ch06b-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

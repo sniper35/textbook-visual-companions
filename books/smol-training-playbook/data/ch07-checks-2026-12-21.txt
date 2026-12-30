@@ -1,0 +1,27 @@
+=== Smol Playbook Ch 7 Deterministic Checks (2026-12-21) ===
+Env: Python+NumPy 2.5.5, PyTorch 2.15.0 (CPU, Apple M3 Max arm64)
+[PASS] ThinkFollow IFThink deltas :: deltas=[19.6, 64.3, 85.1]
+[PASS] p.132 assistant_masks count :: len=46, zeros=18, ones=28, first_one_id=257
+[PASS] p.133 Mask ablation cross-check with p.136 baseline (~30.1) :: mask_avg=30.1, nomask_avg=29.5, IFEval_gain=4.1 pp
+[PASS] p.134 tile counts and padding percentages :: dataset=42, illustrated=40, nopack_pad=28.6% (16/56), pack_pad=4.8% (2/42)
+[PASS] p.134 non-truncating BFD on all 42 tiles :: bins=7, pad=7/49 (14.3%)
+[PASS] p.135 runtime speedup (3-5x text) and token ratio (22.9x vs 33x text) :: speedup=3.84x..5.41x, tok_ratio_128=22.85x (fill_at_32k=96.4%)
+[PASS] p.136 packing EBS=128 averages match line plot within 0.3 pp :: pk_128_avg=25.64, np_128_avg=30.02, IFEval_drop=-12.4 pp
+[PASS] p.137/p.138 baseline anchor agreement (LR=1e-5, Epoch=1, /no_think = 30.1) :: think_peak_lr=3e-6 (35.8%), epoch_gain_think=+5.6 pp
+[PASS] p.140 Phi-4-Mini mid-training jumps :: AIME24 10.0 -> 30.0 (+20.0) -> 57.5 (+47.5), MATH-500 71.8 -> 94.6, GPQA 36.9 -> 52.0
+[PASS] p.142 Mid-train dataset means and /no_think transfer deltas :: means: LN=34.12, OT3=35.65, Mix=38.90 | /no_think deltas=[6.1, 4.9, 4.9, -1.0, 7.2]
+[PASS] PyTorch shifted assistant-only mask zeros user-target logits grad :: masked_user_max=0.0e+00, asst_norm_masked=0.4060, unmasked_user_sq_share=45.6%, loss_m=3.8567, loss_u=3.9118
+[PASS] PyTorch block-diagonal attention eliminates cross-doc gradient leak :: causal_only_leak=4.0047, block_diag_leak=0.0e+00
+[PASS] Toy MLP memorisation gap opens over epochs :: ep1=(tr 0.536, va 0.693), best_va_ep=5, ep10=(tr 0.029, va 0.787)
+[PASS] p.141 BF16 stagnation at w=1.0, lr=2e-5 (asymmetric power-of-two edge verified) :: ULP-(1)=0.00390625 (half=0.001953125), ULP+(1)=0.0078125 (half=0.00390625), 2e-5/half-=0.01024 (1/97.7), w_bf16@200=1.0, w_fp32@200=0.995995, reg_MSE bf16=0.16529->0.16529 vs fp32=0.1664->0.10011
+[PASS] BF16 freeze at typical weight scale (SD 0.02, step 2e-5) :: frozen=69.5%, frozen with |w|>2^-7: 100%
+[PASS] Sampling error of the pp. 133-136 comparisons :: IFEval mask delta SE=2.84 pp (4.1/SE=1.44), five-benchmark average delta SE=0.70 pp, IFEval packing delta=4.3 SE
+[PASS] 2-rank scalar reduction example (N=[20,180], g=[2,1]) :: exact=1.1000, naive=1.5000, bias=+36.36%, short_tok_weight=9.0x
+[PASS] PyTorch CE uneven-rank gradient reduction (20 vs 180 tok) :: naive_rel_err=1.3366, fixed_rel_err=0.00e+00, r0_scale=5.00x, r1_scale=0.5556x, ratio=9.00x
+[PASS] Widget 1 preset packing stats :: {"balanced": {"total_tokens": 57, "unpacked_rows": 8, "unpacked_pad_pct": 55.47, "packed_rows": 4, "packed_pad_pct": 10.94, "slot_speedup": 2.0}, "longtail": {"total_tokens": 58, "unpacked_rows": 10, "unpacked_pad_pct": 63.75, "packed_rows": 4, "packed_pad_pct": 9.38, "slot_speedup": 2.5}, "smol32k": {"total_tokens": 102, "unpacked_rows": 10, "unpacked_pad_pct": 68.13, "packed_rows": 4, "packed_pad_pct": 20.31, "slot_speedup": 2.5}}
+[PASS] Guard regression: non-positive lengths and all-masked loss raise ValueError :: bad_lens_caught=4/4, all_masked_caught=True
+[PASS] Self-Check 1: BFD vs FFI vs unpacked :: sum=68, unpacked=8x16=128 (60 pad, 46.88%), BFD=5x16=80 (12 pad, 15.00%, 1.60x), FFI=6x16=96 (28 pad, 29.17%), BFD_bins=[[15], [14, 2], [11, 5], [9, 4], [8]], FFI_bins=[[2, 4, 5], [8], [9], [11], [14], [15]]
+[PASS] Self-Check 2: 3-rank gradient reduction :: tot=240, exact=0.8500, naive=1.833333, abs_err=+0.983333, rel_bias=+115.69%, amp_r0_vs_r2=16.0x, ddp_scales=[0.15, 0.45, 2.4]
+[PASS] Self-Check 3: BF16 w=2.0 (asymmetric edge) + assistant mask loss :: e=1, ULP+=0.015625 (half=0.0078125), ULP-=0.0078125 (half=0.00390625), dw=0.0024, w_bf16=2.0, w_fp32=1.997600, tie_down=2.0, above_down=1.9921875, tie_up=2.0, above_up=2.015625, FP32_ULP+=2.384e-07, loss_unmasked=1.60, loss_masked=1.00, user_share=20.0%
+Wrote assets/ch07-data.js (9569 bytes)
+SUMMARY: ALL CHECKS PASSED (0 failures)

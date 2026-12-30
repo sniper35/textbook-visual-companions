@@ -1,0 +1,370 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>RLHF Appendix A Companion</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>RLHF</b> · Appendix A</a>
+  <nav aria-label="Sections">
+    <a href="#sA1"><span>A.1</span>Language models</a>
+    <a href="#sA2"><span>A.2</span>KL</a>
+    <a href="#sA3"><span>A.3</span>NLP terms</a>
+    <a href="#sA4"><span>A.4</span>RL terms</a>
+    <a href="#sA5"><span>A.5</span>Reference model</a>
+    <a href="#sA6"><span>A.6</span>Glossary</a>
+    <a href="#since"><span>+</span>Since the book</a>
+    <a href="#lines"><span>≡</span>Recap</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Lambert, Reinforcement Learning from Human Feedback (web edition, 11 November 2026) · Appendix A · book pp. 238–241 · PDF pp. 238–241</p>
+  <h1>Definitions</h1>
+  <p class="lede">Four pages that the other seventeen chapters lean on: how a language model assigns a probability to text, the loss that trains it, the divergence that keeps a trained model near where it started, the words of preference data, the value functions of reinforcement learning, and a glossary that ends with distillation. Each definition is short in the book. This page shows each one computing something, first on numbers you can check by hand, then on real models.</p>
+  <p class="thesis">log <span class="c-q"><i>P<sub>θ</sub></i>(<i>x</i>)</span> = <span style="font-size:1.25em">Σ</span><sub><i>t</i></sub> log <span class="c-q"><i>P<sub>θ</sub></i>(<i>x<sub>t</sub></i> | <i>x</i><sub>&lt;<i>t</i></sub>)</span>
+    <small>a language model scores text one token at a time. The training loss, the KL penalty, the policy of RL and the distillation loss are all built from these per-token log-probabilities.</small></p>
+  <p>Every scene can be played, stepped or scrubbed: <b>Play</b> runs it, <b>Next</b> and <b>Back</b> move one idea at a time, and the arrow keys do the same once a scene has focus. <b>Notation.</b> The appendix uses <i>x</i> in two ways: in A.1 it is a whole token sequence, in A.3 it is the prompt, with <i>y</i> the completion. Chapters 3, 6 and 7 call the prompt a state <i>s</i> and a token an action <i>a</i>; A.4 uses those letters. All logs are natural. <b>Colours</b> keep one meaning in every chapter of this companion: <span class="c-q">the policy or model being trained and its log-probabilities are blue</span>, <span class="c-t">frozen models (the reference <i>π</i><sub>ref</sub>, the teacher) are teal</span>, <span class="c-r">rewards, returns and the action value <i>Q</i> are gold</span>, <span class="c-h">the advantage <i>A</i> is orange</span>, <span class="c-pi">the value <i>V</i> is rose</span>, <span class="c-u">the KL divergence and the discount <i>γ</i>, which hold things back, are lavender</span>, <span class="c-n">chosen completions are green</span>, <span class="c-bad">rejected ones red</span>, <span class="c-e">sampling is pink</span>, and <span class="c-a">yellow marks the token being worked on</span>. Prompt tokens, and anything masked out of a loss, are grey. Numbers labelled “measured” come from <code>checks/appA_models.py</code> (Qwen3 models, float32 on the CPU of a remote machine) and <code>checks/appA_definitions.py</code> (every hand-sized example, each computed two ways); their logs are in <code>data/</code>.</p>
+  <ol class="roadmap">
+    <li><a href="#sA1"><span class="n">A.1</span><span>Language modeling overview<small>The chain-rule factorisation, the NLL loss with its one-token shift, and the heads on a transformer</small></span></a></li>
+    <li><a href="#sA2"><span class="n">A.2</span><span>Machine learning<small>KL divergence term by term, why it is not a distance, and how RLHF code estimates it from samples</small></span></a></li>
+    <li><a href="#sA3"><span class="n">A.3</span><span>Natural language processing<small>Prompt, completion, policy, chosen and rejected, the preference relation</small></span></a></li>
+    <li><a href="#sA4"><span class="n">A.4</span><span>Reinforcement learning<small>Trajectories, returns, discounting, <i>V</i>, <i>Q</i> and <i>A</i> on a two-token tree, and what “on-policy” means</small></span></a></li>
+    <li><a href="#sA5"><span class="n">A.5</span><span>RLHF only<small>The reference model, measured against a real post-trained model</small></span></a></li>
+    <li><a href="#sA6"><span class="n">A.6</span><span>Extended glossary<small>Chain of thought, distillation, in-context learning, knowledge distillation, synthetic data</small></span></a></li>
+    <li><a href="#since"><span class="n">+</span><span>Since the book<small>A fix to eq. 172 before this edition, KL estimators in today’s trainers, on-policy as a matter of degree</small></span></a></li>
+    <li><a href="#lines"><span class="n">≡</span><span>Recap<small>The appendix in seven lines</small></span></a></li>
+  </ol>
+</header>
+
+<!-- ============================================================ A.1 -->
+<section id="sA1">
+  <h2><span class="sec">A.1 · book p. 238 · PDF p. 238</span>Language modeling overview</h2>
+  <p>A language model assigns a probability to every sequence of tokens. It does not do this in one go. It predicts one token at a time, each prediction conditioned on everything before it, and the probability of the sequence is the product of those predictions. That is what <b>autoregressive</b> means, and it is simply the chain rule of probability:</p>
+  <p class="eq"><span class="c-q"><i>P<sub>θ</sub></i>(<i>x</i>)</span> = <span style="font-size:1.3em">Π</span><sub><i>t</i>=1</sub><sup><i>T</i></sup> <span class="c-q"><i>P<sub>θ</sub></i>(<i>x<sub>t</sub></i> | <i>x</i><sub>1</sub>, …, <i>x</i><sub><i>t</i>−1</sub>)</span><span class="no">(167)</span></p>
+  <p>Here <i>x</i> = (<i>x</i><sub>1</sub>, …, <i>x<sub>T</sub></i>) is a whole sequence of tokens: words, pieces of words, or single characters, depending on the tokenizer. The scene runs a real model, Qwen3-0.6B-Base, over one sentence and shows every factor.</p>
+
+  <figure id="s-factor" class="wide"><figcaption><b>Scene 1</b>One sentence, one factor per token, measured</figcaption></figure>
+
+  <figure id="w-tokens" class="widget wide"><figcaption><b>Measured</b>What the model expected at each position: click a token</figcaption></figure>
+
+  <p>Training makes these factors large on real text. Maximising the likelihood of the data is the same as minimising the <b>negative log-likelihood</b>:</p>
+  <p class="eq">ℒ<sub>LM</sub>(<i>θ</i>) = − 𝔼<sub><i>x</i>∼𝒟</sub> [ <span style="font-size:1.3em">Σ</span><sub><i>t</i>=1</sub><sup><i>T</i></sup> log <span class="c-q"><i>P<sub>θ</sub></i>(<i>x<sub>t</sub></i> | <i>x</i><sub>&lt;<i>t</i></sub>)</span> ]<span class="no">(168)</span></p>
+  <p>The book adds that in practice this is a cross-entropy loss on each next-token prediction. The two are the same number: the cross-entropy between a one-hot target and the model’s distribution is −log of the probability the model gave the true token. What the formula hides is a shift by one position, because the model’s output at position <i>t</i> is its guess for token <i>t</i> + 1. The scene computes the loss on a vocabulary of six words, with the code a trainer runs.</p>
+
+  <figure id="s-nll" class="wide"><figcaption><b>Scene 2</b>The loss of eq. 168, line by line</figcaption></figure>
+
+  <p>Two more facts from the scene. Averaging the loss per token and exponentiating gives the <b>perplexity</b>, the number of equally likely choices that would leave the model as uncertain as it was: 1.81 for the toy, 4.52 for the real sentence above. And in post-training the prompt’s tokens are usually left out of the sum (Chapter 4), which is the mask in the last line.</p>
+
+  <h3>Architectures and heads</h3>
+  <p>Most modern language models, the book notes, are <b>decoder-only Transformers</b>, built around <b>self-attention</b> (Vaswani et al., 2017), which lets every position look directly at every earlier one. The part that matters for RLHF is the last layer. The <b>LM head</b> is a linear map from the model’s internal state (a vector of size <i>d</i>) to one score per vocabulary entry, and a soft-max turns those scores into the next-token distribution of eq. 167. Chapter 5 swaps or adds heads: a reward model replaces the LM head with a map to a single number.</p>
+
+  <figure id="s-heads" class="wide"><figcaption><b>Scene 3</b>One trunk, two heads</figcaption></figure>
+
+  <h3>Implementation example</h3>
+  <p>Eq. 167 in code is a gather: take the log-soft-max over the vocabulary and pick out the entry of the token that actually came next. This function is the most reused line in post-training. SFT, reward-model training on top of a policy, PPO, GRPO, DPO and distillation all call some version of it.</p>
+  <p class="listing-cap"><b>Code</b><code>code/appA_examples.py</code> · log P(x), eq. 167</p>
+  <pre class="listing" data-lang="py" data-src="code/appA_examples.py#seq_logprob">def sequence_logprob(logits, input_ids, mask):
+    """log P(x) = sum_t log P(x_t | x_&lt;t), eq. 167 in logs.
+
+    logits:    (B, L, V)  the model's output at every position
+    input_ids: (B, L)     the tokens themselves
+    mask:      (B, L)     1 where a token counts (a completion), 0 for prompt and padding
+    """
+    logits = logits[:, :-1]             # (B, L-1, V) position t predicts token t+1
+    targets = input_ids[:, 1:]          # (B, L-1)    so the targets shift by one
+    logps = logits.log_softmax(-1)      # (B, L-1, V) normalise over the vocabulary
+    # (B, L-1): pick out the log-probability of the token that came next
+    per_token_logps = logps.gather(-1, targets.unsqueeze(-1)).squeeze(-1)
+    # (B,): a product of probabilities, computed as a sum of logs
+    return (per_token_logps * mask[:, 1:]).sum(-1)</pre>
+  <p class="listing-cap"><b>Code</b><code>code/appA_examples.py</code> · the NLL loss, eq. 168</p>
+  <pre class="listing" data-lang="py" data-src="code/appA_examples.py#lm_loss">def lm_loss(logits, input_ids, mask):
+    """The NLL loss of eq. 168, averaged over the tokens that count."""
+    logits, targets = logits[:, :-1], input_ids[:, 1:]                 # same shift as above
+    nll = F.cross_entropy(logits.reshape(-1, logits.size(-1)),   # (B*(L-1), V)
+                          targets.reshape(-1),                   # (B*(L-1),)
+                          reduction="none")                      # -log P(true token)
+    m = mask[:, 1:].reshape(-1).float()
+    return (nll * m).sum() / m.sum()                             # mean over counted tokens
+
+# Hugging Face models do the same when you pass labels, with -100 marking tokens left out:
+#   labels = input_ids.masked_fill(mask == 0, -100);  model(input_ids, labels=labels).loss</pre>
+  <p class="listing-cap"><b>Code</b><code>code/appA_examples.py</code> · an LM head and a reward head on one trunk</p>
+  <pre class="listing" data-lang="py" data-src="code/appA_examples.py#heads">class TwoHeads(nn.Module):
+    """One trunk, two heads: next-token logits (an LM) and one score (a reward model)."""
+
+    def __init__(self, trunk, d, V):
+        super().__init__()
+        self.trunk = trunk                          # maps (B, L) ids -&gt; (B, L, d) states
+        self.lm_head = nn.Linear(d, V, bias=False)  # d x V weights: scores over the vocabulary
+        self.reward_head = nn.Linear(d, 1)          # d + 1 weights: one number per sequence
+
+    def forward(self, input_ids, attention_mask):
+        h = self.trunk(input_ids)                   # (B, L, d)
+        logits = self.lm_head(h)                    # (B, L, V)
+        last = attention_mask.sum(-1) - 1           # (B,) index of the last real token
+        h_last = h[torch.arange(h.size(0)), last]   # (B, d) has read the whole text
+        reward = self.reward_head(h_last).squeeze(-1)   # (B,) r(y | x) in the book
+        return logits, reward</pre>
+  <p class="src">The self-test runs the first two on the six-word example of Scene 2 and gets log <i>P</i> = −1.7832, a loss of 0.5944 and, with the prompt masked, 0.5905, the last equal to the <code>ignore_index=-100</code> route to 10<sup>−6</sup>. Log: <code>data/appA-examples-2026-11-29.txt</code>.</p>
+  <p>The difficulty in real code is never the formula. It is bookkeeping: the one-token shift, a mask that has to line up with it, padding on the left or the right, and the size of the logits. With Qwen3’s 151,936-entry vocabulary, a batch of 8 sequences of 4,096 tokens has 5 × 10<sup>9</sup> logits, 20 GB in float32, so trainers compute the log-soft-max in chunks or fuse it with the LM head rather than materialising it. The reward head reads the state at the last real token, and finding that index under padding is a classic source of silent bugs (the self-test checks that a padded and an unpadded copy of the same text score the same).</p>
+</section>
+
+<!-- ============================================================ A.2 -->
+<section id="sA2">
+  <h2><span class="sec">A.2 · book pp. 238–239 · PDF pp. 238–239</span>Machine learning: KL divergence</h2>
+  <p>The appendix defines one machine-learning quantity, and it is the one RLHF uses most. For two distributions <i>P</i> and <i>Q</i> over the same outcomes,</p>
+  <p class="eq"><span class="c-u">𝒟<sub>KL</sub>(<i>P</i> ‖ <i>Q</i>)</span> = <span style="font-size:1.3em">Σ</span><sub><i>x</i>∈𝒳</sub> <i>P</i>(<i>x</i>) log <span class="fr"><span><i>P</i>(<i>x</i>)</span><span><i>Q</i>(<i>x</i>)</span></span><span class="no">(169)</span></p>
+  <p>It is an average, under <i>P</i>, of how much more likely <i>P</i> finds each outcome than <i>Q</i> does. Single terms can be negative, the total never is, and it is zero only when the two distributions are equal.</p>
+
+  <figure id="s-kl" class="wide"><figcaption><b>Scene 4</b>Eq. 169 term by term, both ways round, then from samples</figcaption></figure>
+
+  <p>The book calls this the “KL distance from <i>Q</i> to <i>P</i>”. It measures how different two distributions are, but it is not a distance: swapping the arguments changes the value (0.218 against 0.239 in the scene), and it does not obey the triangle inequality. In RLHF the order is always the same, <i>P</i> = the policy being trained and <i>Q</i> = the frozen reference, and expectations are taken over the policy’s own samples, which is the only thing a trainer has.</p>
+
+  <figure id="w-kl" class="widget wide"><figcaption><b>Explore</b>Move a policy away from its reference and watch both KLs</figcaption></figure>
+
+  <h3>Implementation example</h3>
+  <p>When both distributions are available as logits, the exact KL at a position is one line. When only the log-probabilities of the sampled tokens are stored, which is the usual case because storing 151,936 numbers per token is too much, RLHF code uses one-sample estimators. Two are common: <i>k</i><sub>1</sub> = log <i>P</i> − log <i>Q</i> and <i>k</i><sub>3</sub> = (<i>r</i> − 1) − log <i>r</i> with <i>r</i> = <i>Q</i>/<i>P</i> (Schulman, 2020). Chapter 15 derives them; here they are side by side.</p>
+  <p class="listing-cap"><b>Code</b><code>code/appA_examples.py</code> · exact KL and its sampled estimates</p>
+  <pre class="listing" data-lang="py" data-src="code/appA_examples.py#kl">def kl_exact(logits_p, logits_q):
+    """D_KL(P || Q) = sum_x P(x) log P(x)/Q(x), eq. 169, per position: (..., V) -&gt; (...)."""
+    logp, logq = logits_p.log_softmax(-1), logits_q.log_softmax(-1)
+    return (logp.exp() * (logp - logq)).sum(-1)
+
+
+def kl_estimates(logp_sampled, logq_sampled):
+    """One-sample estimates from the log-probs of tokens sampled from P.
+
+    k1 = log P - log Q is unbiased and can be negative; k3 = (r - 1) - log r with r = Q/P is
+    unbiased and never negative (Schulman, 2020). Shapes: (B, L) -&gt; (B, L).
+    """
+    log_ratio = logq_sampled - logp_sampled            # log r
+    k1 = -log_ratio
+    k3 = log_ratio.exp() - 1 - log_ratio
+    return k1, k3</pre>
+  <p class="src">On the three outcomes of Scene 4 the exact value is 0.218012, the same as <code>F.kl_div(log Q, log P, log_target=True)</code> (PyTorch puts the arguments the other way round). From 200,000 samples: <i>k</i><sub>1</sub> = 0.2173 ± 0.0014 with standard deviation 0.609, <i>k</i><sub>3</sub> = 0.2184 ± 0.0004 with standard deviation 0.198. Both are unbiased here; <i>k</i><sub>3</sub> is three times less noisy and never negative.</p>
+  <p>The engineering difficulty is that the policy and the reference must score exactly the same tokens with exactly the same template, and that “unbiased” is a statement about an average over infinitely many samples. Section A.5 shows the two estimators on real models, where they part company.</p>
+</section>
+
+<!-- ============================================================ A.3 -->
+<section id="sA3">
+  <h2><span class="sec">A.3 · book p. 239 · PDF p. 239</span>Natural language processing</h2>
+  <p>Six terms, all about one prompt and its answers. The <b>prompt</b> <i>x</i> is the text given to the model. A <b>completion</b> <i>y</i> is the text it produces in response, often written <i>y</i> | <i>x</i>. The <b>policy</b> <span class="c-q"><i>π<sub>θ</sub></i>(<i>y</i> | <i>x</i>)</span> is the model viewed as a probability distribution over completions; by eq. 167 it is the product of the completion’s token probabilities, given the prompt. Of two completions, the preferred one is the <b>chosen</b> completion <span class="c-n"><i>y<sub>c</sub></i></span> and the other the <b>rejected</b> completion <span class="c-bad"><i>y<sub>r</sub></i></span>, and the <b>preference relation</b> is written <span class="c-n"><i>y<sub>c</sub></i></span> ≻ <span class="c-bad"><i>y<sub>r</sub></i></span>. A reward model predicts the probability of that relation, <i>P</i>(<i>y<sub>c</sub></i> ≻ <i>y<sub>r</sub></i> | <i>x</i>).</p>
+
+  <figure id="s-pair" class="wide"><figcaption><b>Scene 5</b>One prompt, two completions, one preference</figcaption></figure>
+
+  <div class="tablewrap"><table class="data prose">
+    <thead><tr><th>Appendix A</th><th>Also written</th><th>Where</th></tr></thead>
+    <tbody>
+      <tr><td>prompt <i>x</i></td><td>state <i>s</i></td><td>Chapters 3, 6, 7 use RL letters</td></tr>
+      <tr><td>completion <i>y</i></td><td>action <i>a</i> (a whole completion), <i>a<sub>t</sub></i> (one token of it)</td><td>Chapters 3, 6, 7</td></tr>
+      <tr><td>chosen <span class="c-n"><i>y<sub>c</sub></i></span>, rejected <span class="c-bad"><i>y<sub>r</sub></i></span></td><td><i>y<sub>chosen</sub></i>, <i>y<sub>rejected</sub></i>; <i>y<sup>w</sup></i>, <i>y<sup>l</sup></i> (win, lose)</td><td>the loss table on p. 79, eq. 158–159</td></tr>
+      <tr><td><i>y<sub>c</sub></i> ≻ <i>y<sub>r</sub></i></td><td><i>P</i>(<i>i</i> &gt; <i>j</i>)</td><td>eq. 12–15</td></tr>
+      <tr><td>reward <span class="c-r"><i>r</i>(<i>y</i> | <i>x</i>)</span></td><td><i>r<sub>θ</sub></i>(<i>x</i>, <i>y</i>), <i>r<sub>θ</sub></i>(<i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>)</td><td>Chapter 5 on; <i>θ</i> here is the reward model’s weights, not the policy’s</td></tr>
+    </tbody>
+  </table></div>
+  <p class="src">The same objects under the names other chapters use, collected from the book (see also this companion’s notes for the whole book).</p>
+</section>
+
+<!-- ============================================================ A.4 -->
+<section id="sA4">
+  <h2><span class="sec">A.4 · book pp. 239–240 · PDF pp. 239–240</span>Reinforcement learning</h2>
+  <p>An agent in <b>state</b> <i>s</i> takes an <b>action</b> <i>a</i> chosen by its <b>policy</b> <span class="c-q"><i>π</i>(<i>a</i> | <i>s</i>)</span>, receives a <b>reward</b> <span class="c-r"><i>r</i></span>, and the environment moves to a new state. A <b>trajectory</b> is the record of one run, <i>τ</i> = (<i>s</i><sub>0</sub>, <i>a</i><sub>0</sub>, <i>r</i><sub>0</sub>, <i>s</i><sub>1</sub>, <i>a</i><sub>1</sub>, <i>r</i><sub>1</sub>, …, <i>s<sub>T</sub></i>, <i>a<sub>T</sub></i>, <i>r<sub>T</sub></i>), and its probability under the policy is the product of every choice and every transition:</p>
+  <p class="eq"><i>P</i>(<i>τ</i> | <i>π</i>) = <i>p</i>(<i>s</i><sub>0</sub>) <span style="font-size:1.3em">Π</span><sub><i>t</i></sub> <span class="c-q"><i>π</i>(<i>a<sub>t</sub></i> | <i>s<sub>t</sub></i>)</span> <i>p</i>(<i>s</i><sub><i>t</i>+1</sub> | <i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>)</p>
+  <p>The goal is the largest expected sum of rewards, with later rewards weighted down by the <b>discount factor</b> <span class="c-u"><i>γ</i></span>:</p>
+  <p class="eq">max<sub><i>θ</i></sub> 𝔼<sub><i>s</i>∼<i>ρ<sub>π</sub></i>, <i>a</i>∼<i>π<sub>θ</sub></i></sub> [ <span style="font-size:1.3em">Σ</span><sub><i>t</i>=0</sub><sup>∞</sup> <span class="c-u"><i>γ</i><sup><i>t</i></sup></span> <span class="c-r"><i>r<sub>t</sub></i></span> ]<span class="no">(170)</span></p>
+  <p class="eq"><span class="c-r"><i>J</i>(<i>π<sub>θ</sub></i>)</span> = 𝔼<sub><i>τ</i>∼<i>π<sub>θ</sub></i></sub> [ <span style="font-size:1.3em">Σ</span><sub><i>t</i>=0</sub><sup><i>T</i></sup> <span class="c-u"><i>γ</i><sup><i>t</i></sup></span> <span class="c-r"><i>r<sub>t</sub></i></span> ]<span class="no">(171)</span></p>
+  <p>Three functions summarise what the future holds. The <b>value function</b> <span class="c-pi"><i>V</i>(<i>s</i>)</span> is the expected discounted return from state <i>s</i>. The <b>Q-function</b> <span class="c-r"><i>Q</i>(<i>s</i>, <i>a</i>)</span> is the same, given that the first action is <i>a</i>. The <b>advantage</b> <span class="c-h"><i>A</i>(<i>s</i>, <i>a</i>)</span> = <i>Q</i>(<i>s</i>, <i>a</i>) − <i>V</i>(<i>s</i>) says how much better <i>a</i> is than the policy’s average action. All three depend on the policy, which the book marks by writing <i>V<sup>π</sup></i>, <i>Q<sup>π</sup></i>, <i>A<sup>π</sup></i> when it matters. The scene computes all of them on a tree small enough to do by hand, where the “environment” is a language model’s: the next state is the text so far, so every transition has probability 1.</p>
+
+  <figure id="s-values" class="wide"><figcaption><b>Scene 6</b><i>V</i>, <i>Q</i> and <i>A</i> on a two-token tree, backed up from the leaves</figcaption></figure>
+
+  <div class="note box">
+    <span class="tag">Checked · three routes · 2026-11-29</span>
+    <p>For the tree of Scene 6 with <i>γ</i> = 0.9, the backward recursion gives <i>V</i>(<i>s</i><sub>0</sub>) = 0.4995, enumerating the four trajectories and summing <i>P</i>(<i>τ</i>) × <i>G</i>(<i>τ</i>) gives 0.4995 (residual 0), and 200,000 sampled trajectories give 0.4989 ± 0.0011. With <i>γ</i> = 1 the value is 0.5550. The advantages average to zero under the policy in both cases (residual 10<sup>−16</sup>). Log: <code>data/appA-definitions-2026-11-29.txt</code>.</p>
+  </div>
+
+  <p>The discount says how much a reward <i>t</i> steps away is worth now, <i>γ<sup>t</sup></i>. The book defines it on 0 ≤ <i>γ</i> &lt; 1, which keeps an infinite sum finite, and adds that “sometimes discounting is not used”. In language-model RLHF that is the normal case: an episode ends at the end-of-sequence token, so the sum is finite anyway, and the reward model’s score arrives on the last token. Any <i>γ</i> below 1 would make a long answer’s reward count for less than a short one’s.</p>
+
+  <figure id="w-gamma" class="widget wide"><figcaption><b>Explore</b>A reward on the last token, discounted back to the first</figcaption></figure>
+
+  <h3>On-policy, and the policy-conditioned values</h3>
+  <p>The book is careful about <b>on-policy</b>, because the word means two things. In the RL literature, data is on-policy when it was generated by exactly the current agent. In the preference-tuning literature it is stretched to mean “generated by this model before preference tuning began”, for example by the instruction-tuned checkpoint, and <b>off-policy</b> data is anything another model wrote.</p>
+
+  <figure id="s-onpolicy" class="wide"><figcaption><b>Scene 7</b>Four sources of training data, from on-policy to off-policy</figcaption></figure>
+
+  <p>The last RL item is notation. Expected values in RL are always taken under some policy, both for the actions and for the states visited, and the book writes the state distribution as <i>d<sub>π</sub></i>: 𝔼<sub><i>s</i>∼<i>d<sub>π</sub></i>, <i>a</i>∼<i>π</i>(·|<i>s</i>)</sub>[<i>A<sup>π</sup></i>(<i>s</i>, <i>a</i>)]. Change the policy and both the distribution and the advantage change. That is why off-policy data needs the importance ratios of Chapter 6.</p>
+
+  <div class="note book">
+    <span class="tag">Checked against the book · p. 240</span>
+    <p><b>An empty symbol.</b> The entry “Policy-conditioned Values” gives its symbol as <span style="white-space:nowrap">[&#8202;]<sup><i>π</i>(·)</sup></span>, an empty bracket with a superscript; the markdown source at commit <code>b0926fd</code> has the same <code>[]^{\pi(\cdot)}</code>. The intended reading is “any value with a superscript <i>π</i>”, as in <i>V<sup>π</sup></i>, <i>Q<sup>π</sup></i>, <i>A<sup>π</sup></i>.</p>
+    <p><b>One transition too many.</b> The trajectory distribution is written with Π<sub><i>t</i>=0</sub><sup><i>T</i></sup> <i>π</i>(<i>a<sub>t</sub></i>|<i>s<sub>t</sub></i>) <i>p</i>(<i>s</i><sub><i>t</i>+1</sub>|<i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>), whose last factor is a transition to <i>s</i><sub><i>T</i>+1</sub>, a state the trajectory <i>τ</i> = (<i>s</i><sub>0</sub>, …, <i>s<sub>T</sub></i>, <i>a<sub>T</sub></i>, <i>r<sub>T</sub></i>) does not contain. Strictly the transitions run to <i>t</i> = <i>T</i> − 1. Nothing downstream changes: summed over the extra state that factor is 1, and in a language model every transition has probability 1.</p>
+  </div>
+
+  <h3>Implementation example</h3>
+  <p>The backward pass of Scene 6, written for any two-token tree, and the per-token returns an RLHF trainer builds from a completion’s rewards.</p>
+  <p class="listing-cap"><b>Code</b><code>code/appA_examples.py</code> · V, Q and A by backing up</p>
+  <pre class="listing" data-lang="py" data-src="code/appA_examples.py#values">def tree_values(pi0, pi1, reward, gamma):
+    """V, Q and A on a two-token tree, by backing up from the leaves.
+
+    pi0[a]: P(first token a); pi1[a][b]: P(second token b | a);
+    reward[a + b]: paid with the last token. Transitions are deterministic
+    (the next state is the text so far), as in a language model.
+    """
+    # V(s1): the reward arrives with the second token
+    V1 = {a: sum(pi1[a][b] * reward[a + b] for b in pi1[a]) for a in pi0}
+    Q0 = {a: 0.0 + gamma * V1[a] for a in pi0}     # Q(s0, a) = r_0 + gamma V(s1)
+    V0 = sum(pi0[a] * Q0[a] for a in pi0)          # V(s0) = E_{a~pi} Q(s0, a)
+    A0 = {a: Q0[a] - V0 for a in pi0}              # A = Q - V
+    return V0, Q0, A0, V1</pre>
+  <p class="listing-cap"><b>Code</b><code>code/appA_examples.py</code> · discounted returns per token</p>
+  <pre class="listing" data-lang="py" data-src="code/appA_examples.py#returns">def discounted_returns(rewards, gamma=1.0):
+    """G_t = sum_k gamma^k r_{t+k} for every token, one backward pass: (B, L) -&gt; (B, L)."""
+    G = torch.zeros_like(rewards)
+    running = torch.zeros_like(rewards[:, 0])
+    for t in reversed(range(rewards.size(1))):
+        running = rewards[:, t] + gamma * running
+        G[:, t] = running
+    return G
+
+# In RLHF the reward model's score arrives on the last token and a KL penalty
+# is charged on every token:
+#   rewards = -beta * (logp_policy - logp_ref)      # (B, L) per-token k1 of the KL
+#   rewards[torch.arange(B), last] += score         # (B,)   r(y | x) on the last token</pre>
+  <p class="src">Self-test: <i>V</i>(<i>s</i><sub>0</sub>) = 0.4995 at <i>γ</i> = 0.9 and 0.5550 at <i>γ</i> = 1; for a 50-token completion with reward 1 on its last token, <i>G</i><sub>0</sub> = 1.0000 at <i>γ</i> = 1 and 0.6111 at <i>γ</i> = 0.99; with a KL charge of 0.2 nats per token at <i>β</i> = 0.05, <i>G</i><sub>0</sub> = 0.5000.</p>
+  <p>In a real trainer nobody enumerates trees. <i>V</i> is either learned by a value network (PPO, Chapter 6) or replaced by an average over several completions of the same prompt (GRPO and RLOO), and <i>A</i> is the return minus that estimate. Where the difficulty lies: rewards arrive per sequence and losses are computed per token, so every quantity has to be placed on the right token under the right mask, and a per-token KL charge turns a single end-of-sequence reward into a reward on every token.</p>
+</section>
+
+<!-- ============================================================ A.5 -->
+<section id="sA5">
+  <h2><span class="sec">A.5 · book p. 240 · PDF p. 240</span>RLHF only: the reference model</h2>
+  <p>The appendix has one RLHF-only entry. The <b>reference model</b> <span class="c-t"><i>π</i><sub>ref</sub></span> is a saved copy of the parameters, usually the checkpoint before the current training stage, whose outputs are used to regularise the optimisation: the policy pays a penalty <span class="c-u"><i>β</i> 𝒟<sub>KL</sub>(<i>π<sub>θ</sub></i> ‖ <i>π</i><sub>ref</sub>)</span> for moving away from it (Chapters 3, 8 and 15). Do not confuse it with two other frozen models: <i>π</i><sub><i>θ</i>old</sub>, the weights that sampled the current batch (used in the ratio of PPO and GRPO), and <i>π</i><sub>base</sub>, a label some figures use for <i>π</i><sub>ref</sub>.</p>
+  <p>How large is such a KL in practice? The measured figure takes a real pair: Qwen3-0.6B, a post-trained model, as the policy, and Qwen3-0.6B-Base, the checkpoint its post-training started from, as the reference. That is the whole of post-training measured as one divergence, so it is far larger than the KL a single RLHF stage would allow. It samples 16 answers to one prompt from the policy at temperature 1 with no truncation, so the samples come from exactly <i>π<sub>θ</sub></i>, and at every token computes the exact KL over all 151,936 vocabulary entries, and the two one-sample estimates.</p>
+
+  <figure id="w-klreal" class="widget wide"><figcaption><b>Measured</b>KL of a post-trained model from its base, token by token</figcaption></figure>
+
+  <div class="note box">
+    <span class="tag">Measured · 16 completions, 566 tokens · Qwen3-0.6B against Qwen3-0.6B-Base · 2026-11-29</span>
+    <div class="tablewrap"><table class="data prose">
+      <thead><tr><th>Per completion, summed over its tokens</th><th>Mean ± s.e.</th><th>Paired difference from exact</th></tr></thead>
+      <tbody>
+        <tr><td>exact 𝒟<sub>KL</sub>(<i>π</i> ‖ <i>π</i><sub>ref</sub>) at each token, summed</td><td>53.5 ± 1.3 nats</td><td>—</td></tr>
+        <tr><td><i>k</i><sub>1</sub> = log <i>π</i> − log <i>π</i><sub>ref</sub> of the sampled tokens</td><td>54.5 ± 1.7</td><td>+1.0 ± 1.2 (noise)</td></tr>
+        <tr><td><i>k</i><sub>3</sub> = (<i>r</i> − 1) − log <i>r</i></td><td>46.3 ± 1.4</td><td>−7.2 ± 0.9</td></tr>
+        <tr><td>exact 𝒟<sub>KL</sub>(<i>π</i><sub>ref</sub> ‖ <i>π</i>), the other order</td><td>73.4 ± 2.1</td><td></td></tr>
+      </tbody>
+    </table></div>
+    <p class="src">Log: <code>data/appA-models-2026-11-29.txt</code>. Paired differences are taken completion by completion, so the variation between completions cancels.</p>
+    <p>Three readings. Most of the divergence sits on a few tokens where the base model does not expect the chat format at all: in the completion drawn in the figure, the first token and the end-of-turn token together carry 37 of its 59 nats. The <i>k</i><sub>1</sub> estimate is noisy token by token (it goes negative on 11 of that completion’s 39 tokens) and right on average. The <i>k</i><sub>3</sub> estimate is unbiased in theory and 7 nats low here: its expectation relies on the ratio <i>r</i> = <i>π</i><sub>ref</sub>/<i>π</i> averaging exactly 1, which it does only thanks to rare tokens where <i>r</i> is enormous. Over these 566 tokens the sampled <i>r</i> averaged 0.77 (the difference of the two per-token means in the log, 1.3102 − 1.5408 = −0.2306, is exactly the mean of <i>r</i> − 1). When policy and reference are close, as they are inside one RLHF stage, the effect shrinks; Scene 4’s three outcomes show none.</p>
+  </div>
+</section>
+
+<!-- ============================================================ A.6 -->
+<section id="sA6">
+  <h2><span class="sec">A.6 · book p. 241 · PDF p. 241</span>Extended glossary</h2>
+  <p>Five entries. Three are about what goes into the context window, two about learning from another model.</p>
+  <ul>
+    <li><b>Chain of thought</b> (CoT): a model is steered to break a problem into steps before answering. The original trigger was a prompt, “Let’s think step by step” (Wei et al., 2022, cited by the book; the exact phrase is from Kojima et al., 2022). Chapter 7 is about training this behaviour with RL instead of prompting for it.</li>
+    <li><b>In-context learning</b> (ICL): anything placed in the context window that changes behaviour, most simply a few worked examples before the question.</li>
+    <li><b>Synthetic data</b>: training data written by another AI system, from open-ended generations to rewrites of existing text (Chapter 12).</li>
+    <li><b>Distillation</b>: training a model on the outputs of a stronger one, a kind of synthetic data. Licences and terms of service say whether a model’s outputs may be used this way.</li>
+    <li><b>Knowledge distillation</b>, the original technical meaning (Hinton et al., 2015): the student learns from the teacher’s whole distribution over next tokens instead of from the one token in the text.</li>
+  </ul>
+  <div class="note book">
+    <span class="tag">Checked against the book · p. 241</span>
+    <p>The CoT entry credits the prompt “Let’s think step-by-step” to reference [380], Wei et al. (2022). That paper prompts with a few worked examples whose answers show their reasoning. The zero-shot phrase “Let’s think step by step” is from Kojima et al. (2022), which is the very next entry of the bibliography, [381].</p>
+  </div>
+  <p>The measured figure shows how much a context can do. A small base model is asked 40 two-digit additions, with no examples and then with three worked examples before each question.</p>
+
+  <figure id="w-icl" class="widget wide"><figcaption><b>Measured</b>In-context learning: the same 40 questions, with and without three examples</figcaption></figure>
+
+  <p>For knowledge distillation, the next-token loss of eq. 168 is modified so that the target at each position is the teacher’s distribution <span class="c-t"><i>P<sub>φ</sub></i></span> over the vocabulary 𝒱:</p>
+  <p class="eq">ℒ<sub>KD</sub>(<i>θ</i>) = − 𝔼<sub><i>x</i>∼𝒟</sub> [ <span style="font-size:1.3em">Σ</span><sub><i>t</i>=1</sub><sup><i>T</i></sup> <span style="font-size:1.3em">Σ</span><sub><i>v</i>∈𝒱</sub> <span class="c-t"><i>P<sub>φ</sub></i>(<i>v</i> | <i>x</i><sub>&lt;<i>t</i></sub>)</span> log <span class="c-q"><i>P<sub>θ</sub></i>(<i>v</i> | <i>x</i><sub>&lt;<i>t</i></sub>)</span> ]<span class="no">(172)</span></p>
+  <p>With a one-hot teacher this is eq. 168 again. With a real teacher every plausible token contributes, weighted by how likely the teacher found it. The inner sum is a cross-entropy, and a cross-entropy splits into the teacher’s entropy, which the student cannot change, plus 𝒟<sub>KL</sub>(<i>P<sub>φ</sub></i> ‖ <i>P<sub>θ</sub></i>): minimising eq. 172 is minimising the forward KL from teacher to student.</p>
+
+  <figure id="s-kd" class="wide"><figcaption><b>Scene 8</b>One position: the data’s token against the teacher’s distribution</figcaption></figure>
+
+  <figure id="w-kd" class="widget wide"><figcaption><b>Measured</b>Distillation losses on one paragraph: teacher Qwen3-1.7B, student Qwen3-0.6B</figcaption></figure>
+
+  <p>On this paragraph the student’s hard-label NLL averages 4.39 nats per token and the KD loss 2.63, of which 1.62 is the teacher’s own entropy and 1.01 the KL that training could remove. The KD loss is the lower of the two because it does not ask the student to put all its probability on one token that the teacher itself was unsure of. The identity KD = entropy + KL holds at every position to 1.2 × 10<sup>−6</sup>, float32 rounding.</p>
+
+  <h3>Implementation example</h3>
+  <p class="listing-cap"><b>Code</b><code>code/appA_examples.py</code> · the KD loss, eq. 172</p>
+  <pre class="listing" data-lang="py" data-src="code/appA_examples.py#kd">def kd_loss(student_logits, teacher_logits, mask):
+    """Eq. 172: cross-entropy of the student against the teacher's next-token distribution.
+
+    student_logits, teacher_logits: (B, L, V) on the same tokens (one shared tokenizer)
+    mask: (B, L) tokens that count. The teacher is frozen: no gradient flows into it.
+    """
+    p_teacher = teacher_logits.detach().softmax(-1)     # (B, L, V) soft targets
+    logp_student = student_logits.log_softmax(-1)       # (B, L, V)
+    per_token = -(p_teacher * logp_student).sum(-1)     # (B, L) sum over the vocabulary
+    return (per_token * mask).sum() / mask.sum()</pre>
+  <p class="src">Self-test on Scene 8’s numbers: loss 1.2946 = teacher entropy 0.9837 + KL 0.3110, and the autograd gradient with respect to the student’s logits equals <i>p</i><sub>student</sub> − <i>p</i><sub>teacher</sub> to 10<sup>−12</sup>.</p>
+  <p>What makes this hard at scale is the teacher. Eq. 172 needs the teacher’s full distribution at every position of every training sequence: either a second large model running beside the student, or stored logits, and 151,936 floats per token cannot be stored for a pretraining corpus. Practice keeps only the teacher’s top-<i>k</i> tokens per position and renormalises, which biases the target, and requires teacher and student to share a tokenizer. Chapter 12 covers the other branch, on-policy distillation, where the student generates the text and the teacher grades each token with a reverse KL.</p>
+</section>
+
+<!-- ============================================================ since -->
+<section id="since">
+  <h2><span class="sec">Beyond the book · written 2026-11-29</span>Since the book</h2>
+  <p class="src">Post-book developments and external citations below that were not opened locally are summarized from memory, not checked.</p>
+  <p>The notes for this companion expected nothing in Appendix A to be dated, and that holds. What there is to report is one fix made just before this edition, and how three of the definitions are used in current practice.</p>
+
+  <h3>The source and its errata</h3>
+  <p>The appendix’s markdown in the book’s repository (commit <code>b0926fd</code>, 18 November 2026) is identical to the PDF. Its last change was on 26 October 2026 (pull request #534), which corrected eq. 172: the earlier text weighted only the data’s own token, −Σ<sub><i>t</i></sub> <i>P<sub>φ</sub></i>(<i>x<sub>t</sub></i> | <i>x</i><sub>&lt;<i>t</i></sub>) log <i>P<sub>θ</sub></i>(<i>x<sub>t</sub></i> | <i>x</i><sub>&lt;<i>t</i></sub>), which is a reweighted NLL and not distillation; the PDF has the corrected sum over the vocabulary. The same pull request restored a missing <i>P</i> in “Trajectory Distribution (<i>P</i>(<i>τ</i> | <i>π</i>))”. The errata for the October 2026 reprint list nothing for Appendix A. The two notation points flagged in A.4 are still in the source. The order of the RL entries is alphabetical (pull request #406, May 2026), which is why advantage comes before value function.</p>
+
+  <h3>The KL definition in today’s trainers</h3>
+  <ul>
+    <li><b>Where the KL goes.</b> InstructGPT-style PPO (Ouyang et al., 2022) subtracts a per-token <i>k</i><sub>1</sub> penalty from the reward; GRPO (Shao et al., 2024) adds a <i>k</i><sub>3</sub> term to the loss. Those are two different gradients, and Tang and Munos (2025) showed that several common placements do not give the gradient of the KL they are meant to penalise. This is established in the literature; Chapter 15 of the book discusses the estimators.</li>
+    <li><b>No KL at all.</b> Several 2025 recipes for reasoning RL removed the reference model entirely, among them Open-Reasoner-Zero (Hu et al., 2025) and DAPO (Yu et al., 2025), on the argument that a verifiable reward cannot be over-optimised the way a learned reward model can. Preference-based RLHF and DPO-style stages kept it.</li>
+    <li><b>The measured caution above</b> is my own finding on one prompt, not a published result: when policy and reference are far apart, a batch average of <i>k</i><sub>3</sub> can sit well below the true KL even though it is unbiased, because its mean is carried by rare tokens. That is one more reason trainers log the KL with more than one estimator.</li>
+  </ul>
+
+  <h3>On-policy is now a matter of degree</h3>
+  <p>With asynchronous RL, which generates rollouts while the trainer updates, the data for step <i>k</i> often comes from step <i>k</i> − 1 or <i>k</i> − 2. Systems such as PipelineRL (Piché et al., 2025) and AReaL (Fu et al., 2025) bound that staleness and correct for it with importance ratios. My reading is that “on-policy” in current RL papers usually means “at most a few steps stale”, the second row of Scene 7, and that the book’s two senses have become three.</p>
+
+  <h3>Distillation</h3>
+  <p>The book’s examples of knowledge distillation hold: Gemma 2 (Gemma Team, 2024) trained its smaller models on a teacher’s distributions instead of next-token targets, and Gemma 3 (Gemma Team, 2025) did the same. Qwen3’s small models, the ones measured on this page, were post-trained by what the Qwen3 report calls strong-to-weak distillation from larger Qwen3 models (Yang et al., 2025). The paper the book cites for eq. 172 (Agarwal et al., 2024) is about generalising it to on-policy distillation, which Chapter 12 covers and which spread through open post-training recipes in 2025 and 2026.</p>
+
+  <h3>Architectures</h3>
+  <p>“Decoder-only Transformer” is still the right description of the models the book trains. My reading of 2025–26 releases is that the attention layers inside that decoder are increasingly mixed with linear-attention or state-space layers for long contexts (for example NVIDIA’s Nemotron-H hybrids, 2025). None of this changes eq. 167 or anything else on this page: the definitions are about the output distribution, not about how it is computed.</p>
+
+  <p class="src">The author’s Lecture 0, “Prerequisites”, covers this appendix: <code>youtube.com/watch?v=MMDNaeIFVy8</code> (playlist of the course at <code>rlhfbook.com/course</code>). This page does not draw on it.</p>
+</section>
+
+<!-- ============================================================ recap -->
+<section id="lines">
+  <h2><span class="sec">Recap</span>The appendix in seven lines</h2>
+  <ol>
+    <li>A language model scores text as a product of next-token probabilities; in logs, a sum (eq. 167).</li>
+    <li>Training minimises the negative of that sum, a per-token cross-entropy with targets shifted by one (eq. 168).</li>
+    <li>The LM head maps a hidden state to one score per vocabulary entry; a reward model swaps it for a head with one output.</li>
+    <li>KL divergence averages log <i>P</i>/<i>Q</i> under <i>P</i>; it is never negative and not symmetric. RLHF estimates it from the policy’s own samples (eq. 169).</li>
+    <li>Prompt <i>x</i>, completion <i>y</i>, chosen <i>y<sub>c</sub></i> ≻ rejected <i>y<sub>r</sub></i>; the policy <i>π<sub>θ</sub></i>(<i>y</i> | <i>x</i>) is the completion’s probability.</li>
+    <li><i>V</i> is the expected return from a state, <i>Q</i> from a state and action, <i>A</i> = <i>Q</i> − <i>V</i>; RLHF uses <i>γ</i> = 1 and a reward on the last token (eq. 170–171).</li>
+    <li>Knowledge distillation replaces the one-hot target of eq. 168 with the teacher’s distribution, which is minimising a forward KL (eq. 172).</li>
+  </ol>
+</section>
+
+<footer class="end">
+  <p>Companion to Appendix A of Nathan Lambert, <i>Reinforcement Learning from Human Feedback</i> (web edition of 11 November 2026; print edition Manning, 2026). The text paraphrases the book. Measurements: <code>checks/appA_models.py</code> (Qwen3-0.6B-Base, Qwen3-0.6B and Qwen3-1.7B from Hugging Face, PyTorch 2.15.0 on CPU in float32, on the remote machine), <code>checks/appA_definitions.py</code> (numpy 2.0.0); examples: <code>code/appA_examples.py</code> (PyTorch 2.15.0 via uv); 2026-11-29.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/appA-data.js"></script>
+<script src="assets/appA.js"></script>
+<script src="assets/appA-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

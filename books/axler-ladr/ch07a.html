@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Ch 7a · Operators on Inner Product Spaces: Adjoints T^*, Self-Adjoint & Normal Operators, the Real & Complex Spectral Theorems, and Positive Operators & Square Roots sqrt(T) (Sections 7A-7C): Axler LADR 4e Companion</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+.c-bd { color: #29ABCA; }
+.c-te { color: #49A88F; }
+.c-ge { color: #C78D46; }
+.w-auto-body { display: grid; gap: 12px; }
+.w-auto-body .controls label { display: inline-flex; gap: 8px; align-items: center; margin-right: 14px; flex-wrap: wrap; }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="index.html"><b>LADR 4e</b> · Ch 7a · Adjoints, Spectral Theorem & Positive Operators</a>
+  <nav aria-label="Sections">
+    <a href="#s7a-adjoints-self-adjoint-normal"><span>7A</span>Adjoints & Normal</a>
+    <a href="#s7b-spectral-theorem"><span>7B</span>Spectral Theorem</a>
+    <a href="#s7c-positive-operators"><span>7C</span>Positive & sqrt(T)</a>
+    <a href="#impl"><span>Py</span>Code</a>
+    <a href="#ex-pages"><span>Ex</span>Pages</a>
+    <a href="#since"><span>+</span>Since 2024</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Chapter 7 Part A · Operators on Inner Product Spaces · Sections 7A-7C · Book pp. 227-257 · PDF pp. 241-271</p>
+  <h1>Adjoints T^* & Four-Subspace Orthogonal Duality, Self-Adjoint Operators T = T^* & Normal Operators TT^* = T^* T, the Real & Complex Spectral Theorems, and Positive Operators & Unique Positive Square Roots sqrt(T)</h1>
+  <p class="lede">Opening Chapter 7 (Book pp. 227-257, PDF pp. 241-271, under the standing assumption that V and W are nonzero finite-dimensional inner product spaces over F in {R, C}), Axler builds the core operator theory of inner product spaces: defining the adjoint T^* in L(W, V) via Riesz representation &lt;Tv, w&gt; = &lt;v, T^* w&gt; (7.1-7.9), developing self-adjoint (T = T^*) and normal (TT^* = T^* T) operators by analogy with real and complex numbers (7.10-7.25), proving the Real Spectral Theorem (7.29) via invertible quadratics T^2 + bT + cI (7.26-7.27) and the Complex Spectral Theorem (7.31) via Schur's theorem + ||Tv|| = ||T^* v||, and characterizing positive operators (&lt;Tv, v&gt; >= 0, T = T^*) through six equivalent conditions (7.38) culminating in the unique positive square root sqrt(T) (7.39-7.43).</p>
+  <p class="thesis">Chapter 7 Part A translates complex-number algebra (<code>z = conj(z)</code> for real numbers, <code>z conj(z) = conj(z) z</code> for all complex numbers, and <code>z = |w|<sup>2</sup> &ge; 0</code> for nonnegative reals) directly into operator geometry: <span class="c-pi">the Riesz-defined adjoint <code>T<sup>&lowast;</sup> &isin; &#8466;(W, V)</code> satisfies <code>null T<sup>&lowast;</sup> = (range T)<sup>&perp;</sup></code> (7.6) and equals the conjugate transpose <code>(&#8499;(T))<sup>&lowast;</sup></code> in orthonormal bases (7.9)</span>; <span class="c-r">self-adjoint operators over <b>R</b> (7.29) and normal operators over <b>C</b> (7.31) are <i>precisely</i> the operators diagonalizable in an orthonormal basis of eigenvectors</span>; and <span class="c-n">positive operators (<code>T = T<sup>&lowast;</sup></code>, <code>&lang;Tv, v&rang; &ge; 0</code>) are precisely the operators with nonnegative eigenvalues, factorizations <code>T = R<sup>&lowast;</sup>R</code>, and a unique positive square root <code>&radic;T</code> (7.38-7.40)</span>.</p>
+  <p class="src">Colour key: <span class="c-q">vector <i>v</i> &isin; <i>V</i>, domain basis &amp; coordinates &#8499;(<i>v</i>) (blue)</span> · <span class="c-t">codomain vector <i>w</i> &isin; <i>W</i>, image <i>Tv</i> &amp; range <i>T</i> (teal)</span> · <span class="c-r">linear map / operator <i>T</i> &amp; matrix &#8499;(<i>T</i>) (gold)</span> · <span class="c-n">scalar in <b>F</b>, norm, inner product, dim &amp; rank (green)</span> · <span class="c-u">subspace <i>U</i>, sum <i>U</i><sub>1</sub> + <i>U</i><sub>2</sub>, eigenspace &amp; projection <i>P<sub>U</sub>v</i> (purple)</span> · <span class="c-e">eigenvalue &lambda;, singular value <i>s<sub>k</sub></i> &amp; polynomial zero (pink)</span> · <span class="c-h">polynomial <i>p</i>(<i>z</i>) &amp; operator polynomial <i>p</i>(<i>T</i>) (orange)</span> · <span class="c-pi">functional &phi; &isin; <i>V</i>&prime;, dual/adjoint <i>T</i>&prime;, <i>T</i><sup>&lowast;</sup> &amp; form (maroon)</span> · <span class="c-bad">null <i>T</i>, dependent vector, residual &amp; failed hypothesis (red)</span>.</p>
+</header>
+
+<section id="s7a-adjoints-self-adjoint-normal">
+  <h2><span class="sec">Section 7A · Self-Adjoint and Normal Operators (7.1-7.25) · Book pp. 228-242 · PDF pp. 242-256</span>The Adjoint T^* : W -> V, Null/Range Orthogonal Dualities, Orthonormal Matrix Rule M(T^*) = (M(T))^*, Self-Adjoint Operators T = T^*, and Normal Operators TT^* = T^* T</h2>
+  <p>For every <code>T &isin; &#8466;(V, W)</code> and fixed <code>w &isin; W</code>, the map <code>v &mapsto; &lang;Tv, w&rang;</code> is a linear functional on finite-dimensional <i>V</i>, so the Riesz representation theorem (6.42) defines a unique vector <b><code>T<sup>&lowast;</sup>w &isin; V</code></b> satisfying <b><code>&lang;Tv, w&rang; = &lang;v, T<sup>&lowast;</sup>w&rang;</code></b> for all <code>v &isin; V</code> (<b>Definition 7.1</b>; e.g., <code>T(x<sub>1</sub>, x<sub>2</sub>, x<sub>3</sub>) = (x<sub>2</sub> + 3x<sub>3</sub>, 2x<sub>1</sub>) &rArr; T<sup>&lowast;</sup>(y<sub>1</sub>, y<sub>2</sub>) = (2y<sub>2</sub>, y<sub>1</sub>, 3y<sub>1</sub>)</code> in 7.2, and rank-1 <code>Tv = &lang;v, u&rang;x &rArr; T<sup>&lowast;</sup>w = &lang;w, x&rang;u</code> in 7.3). Theorem 7.4 proves <code>T<sup>&lowast;</sup> &isin; &#8466;(W, V)</code>, and <b>Theorem 7.5</b> establishes conjugate-linearity and anti-multiplicativity: <code>(S + T)<sup>&lowast;</sup> = S<sup>&lowast;</sup> + T<sup>&lowast;</sup></code>, <code>(&lambda;T)<sup>&lowast;</sup> = conj(&lambda;)T<sup>&lowast;</sup></code>, <code>(T<sup>&lowast;</sup>)<sup>&lowast;</sup> = T</code>, <code>(ST)<sup>&lowast;</sup> = T<sup>&lowast;</sup>S<sup>&lowast;</sup></code>, <code>I<sup>&lowast;</sup> = I</code>, and <code>(T<sup>&lowast;</sup>)<sup>&minus;1</sup> = (T<sup>&minus;1</sup>)<sup>&lowast;</sup></code>. Geometrically, <b>Theorem 7.6</b> replaces Chapter 3F's annihilator dualities with inner-product orthogonal complements: <b><code>null T<sup>&lowast;</sup> = (range T)<sup>&perp;</sup></code>, <code>range T<sup>&lowast;</sup> = (null T)<sup>&perp;</sup></code>, <code>null T = (range T<sup>&lowast;</sup>)<sup>&perp;</sup></code>, and <code>range T = (null T<sup>&lowast;</sup>)<sup>&perp;</sup></code></b>. And with respect to <b>orthonormal</b> bases of <i>V</i> and <i>W</i> (7.9), <b><code>&#8499;(T<sup>&lowast;</sup>) = (&#8499;(T))<sup>&lowast;</sup></code></b> is the conjugate transpose (7.7-7.8; fails in non-orthonormal bases as re-measured in Listing 7.1 and Exercise 7A.14).</p>
+  <p>Switching to operators <code>T &isin; &#8466;(V)</code>, <i>T</i> is <b>self-adjoint</b> if <b><code>T = T<sup>&lowast;</sup></code></b> (7.10-7.11), playing the role of a real number (<code>z = conj(z)</code>): every eigenvalue of a self-adjoint operator is real (7.12: <code>&lambda;&Vert;v&Vert;<sup>2</sup> = &lang;Tv, v&rang; = &lang;v, Tv&rang; = conj(&lambda;)&Vert;v&Vert;<sup>2</sup></code>); over <b>C</b> (but <i>not</i> over <b>R</b>, where 90-degree rotation has <code>&lang;Tv, v&rang; = 0</code>), polarization proves <code>&lang;Tv, v&rang; = 0 &forall;v &hArr; T = 0</code> (7.13) and <code>T = T<sup>&lowast;</sup> &hArr; &lang;Tv, v&rang; &isin; <b>R</b> &forall;v</code> (7.14); while over both <b>R</b> and <b>C</b>, a <i>self-adjoint</i> operator with <code>&lang;Tv, v&rang; = 0 &forall;v</code> must equal <code>0</code> (7.16-7.17). More generally, <i>T</i> is <b>normal</b> if <b><code>TT<sup>&lowast;</sup> = T<sup>&lowast;</sup>T</code></b> (7.18; e.g. <code>[[2, &minus;3], [3, 2]]</code> in 7.19). Applying 7.16 to self-adjoint <code>T<sup>&lowast;</sup>T &minus; TT<sup>&lowast;</sup></code> proves <b>Theorem 7.20: <code>T is normal &hArr; &Vert;Tv&Vert; = &Vert;T<sup>&lowast;</sup>v&Vert; for all v &isin; V</code></b>. Five structural consequences follow immediately (<b>Theorem 7.21</b>): <code>null T = null T<sup>&lowast;</sup></code>, <code>range T = range T<sup>&lowast;</sup></code>, <code>V = null T &oplus; range T</code>, <code>T &minus; &lambda;I</code> is normal, and <b><code>Tv = &lambda;v &hArr; T<sup>&lowast;</sup>v = conj(&lambda;)v</code></b> (shared eigenvectors.), which forces <b>eigenvectors of a normal operator for distinct eigenvalues to be orthogonal</b> (<b>Theorem 7.22</b>: <code>(&alpha; &minus; &beta;)&lang;u, v&rang; = &lang;Tu, v&rang; &minus; &lang;u, T<sup>&lowast;</sup>v&rang; = 0</code>), while over <b>C</b> normality equals commutativity of <code>A = (T + T<sup>&lowast;</sup>)/2</code> and <code>B = (T &minus; T<sup>&lowast;</sup>)/(2i)</code> (7.23-7.25).</p>
+  <figure id="s-adjoint-definition-and-four-subspaces-71-79" class="scene"><figcaption><b>Scene 1</b>7.1-7.9: the adjoint T<sup>∗</sup> via Riesz, its algebra, <span class="keep">null T ⊥ range T<sup>∗</sup></span>, and M(T<sup>∗</sup>) in an orthonormal basis</figcaption></figure>
+  <figure id="s-self-adjoint-quadratic-forms-710-717" class="scene"><figcaption><b>Scene 2</b>7.10-7.17: self-adjoint T = T<sup>∗</sup> has real eigenvalues; <span class="keep">⟨Tv, v⟩ = 0</span> for all <span class="keep">v</span> forces T = 0 over C</figcaption></figure>
+  <figure id="s-normal-operators-equal-norms-orth-eigs-718-725" class="scene"><figcaption><b>Scene 3</b>7.18-7.25: normal <span class="keep">TT<sup>∗</sup> = T<sup>∗</sup>T, ‖Tv‖ = ‖T<sup>∗</sup>v‖</span>, shared eigenvectors, orthogonal eigenspaces</figcaption></figure>
+  <figure id="w-adjoint-nononb-pitfall-79-7a14" class="widget wide"><figcaption><b>7.9 & Ex 7A.14 Adjoint Matrix Lab</b>Section 7A (7.9 &amp; Ex 7A.14): Why M(T<sup>∗</sup>) = (M(T))<sup>∗</sup> Requires an Orthonormal Basis (Tested on P<sub>2</sub>(R) With <span class="keep">⟨p,q⟩ = ∫<sub>0</sub><sup>1</sup> pq</span> vs Orthonormal Basis)</figcaption><div class="w-auto-body"></div></figure>
+  <figure id="w-normal-vs-nonnormal-norm-eig-lab" class="widget wide"><figcaption><b>7.20-7.22 & 7A.29 Normality Tester</b>Section 7A (7.20-7.22 &amp; Ex 7A.29): Testing <span class="keep">‖Tv‖ = ‖T<sup>∗</sup> v‖</span>, Eigenvector Orthogonality, and the Ex 7A.29 Single-Basis Trap</figcaption><div class="w-auto-body"></div></figure>
+</section>
+<section id="s7b-spectral-theorem">
+  <h2><span class="sec">Section 7B · Spectral Theorem (7.26-7.33) · Book pp. 243-250 · PDF pp. 257-264</span>Invertible Quadratics T^2 + bT + cI (b^2 < 4c), Split Minimal Polynomial of Self-Adjoint Operators, the Real Spectral Theorem (F = R), and the Complex Spectral Theorem (F = C)</h2>
+  <p>Which operators on <i>V</i> possess an <b>orthonormal basis of eigenvectors</b> (equivalently, a diagonal matrix with respect to some orthonormal basis)? Over <b>R</b>, a normal operator like 90-degree rotation <code>[[0, &minus;1], [1, 0]]</code> has no real eigenvalues at all, so the right class over <b>R</b> is <b>self-adjoint</b> operators. To prove a self-adjoint operator on a real inner product space even <i>has</i> real eigenvalues without determinants or complexification, Axler proves <b>Lemma 7.26</b>: for self-adjoint <i>T</i> and <code>b, c &isin; <b>R</b></code> with <code>b<sup>2</sup> &lt; 4c</code>, Cauchy-Schwarz and completing the square give <code>&lang;(T<sup>2</sup> + bT + cI)v, v&rang; &ge; (&Vert;Tv&Vert; &minus; |b|&Vert;v&Vert;/2)<sup>2</sup> + (c &minus; b<sup>2</sup>/4)&Vert;v&Vert;<sup>2</sup> &gt; 0</code> for all <code>v &ne; 0</code>, making <code>T<sup>2</sup> + bT + cI</code> injective and invertible. Canceling any irreducible quadratic factors from the real factorization (4.16) of <code>minpoly(T)</code> proves <b>Theorem 7.27: the minimal polynomial of every self-adjoint operator splits completely as <code>(z &minus; &lambda;<sub>1</sub>)⋯(z &minus; &lambda;<sub>m</sub>)</code> with <code>&lambda;<sub>k</sub> &isin; <b>R</b></code></b>. Combining 7.27 with Theorem 6.37 produces an orthonormal basis in which <code>&#8499;(T)</code> is upper-triangular <i>and</i> equal to its transpose (7.9), hence diagonal, proving the <b>Real Spectral Theorem (7.29): when <code><b>F</b> = <b>R</b></code>, <code>T = T<sup>&lowast;</sup> &hArr; &#8499;(T)</code> is diagonal in some ONB <code>&hArr;</code> <i>V</i> has an ONB of eigenvectors of <i>T</i></b> (illustrated in 7.30 on <code>[[14, &minus;13, 8], [&minus;13, 14, 8], [8, 8, &minus;7]]</code> with eigenvalues <code>27, 9, &minus;15</code>).</p>
+  <p>Over <b>C</b>, Schur's theorem (6.38) already guarantees an orthonormal basis <code>e<sub>1</sub>, &hellip;, e<sub>n</sub></code> in which <code>&#8499;(T) = (a<sub>j,k</sub>)</code> is upper-triangular (7.32). If <i>T</i> is <b>normal</b>, then <code>&Vert;Te<sub>1</sub>&Vert;<sup>2</sup> = |a<sub>1,1</sub>|<sup>2</sup></code> must equal <code>&Vert;T<sup>&lowast;</sup>e<sub>1</sub>&Vert;<sup>2</sup> = |a<sub>1,1</sub>|<sup>2</sup> + |a<sub>1,2</sub>|<sup>2</sup> + ⋯ + |a<sub>1,n</sub>|<sup>2</sup></code> (7.20), forcing <code>a<sub>1,2</sub> = ⋯ = a<sub>1,n</sub> = 0</code>. Inductively peeling rows <code>2, &hellip;, n</code> forces every off-diagonal entry to vanish, proving the <b>Complex Spectral Theorem (7.31): when <code><b>F</b> = <b>C</b></code>, <i>T</i> is normal <code>&hArr; &#8499;(T)</code> is diagonal in some ONB <code>&hArr;</code> <i>V</i> has an ONB of eigenvectors of <i>T</i></b> (illustrated in 7.33 by diagonalizing <code>[[2, &minus;3], [3, 2]]</code> to <code>diag(2 + 3i, 2 &minus; 3i)</code> in <code>(i, 1)/&radic;2, (&minus;i, 1)/&radic;2</code>).</p>
+  <figure id="s-invertible-quadratic-and-real-spectral-726-730" class="scene"><figcaption><b>Scene 4</b>7.26-7.30: T<sup>2</sup> + bT + cI invertible when <span class="keep">b<sup>2</sup></span> &lt; <span class="keep">4c</span>, and the Real Spectral Theorem</figcaption></figure>
+  <figure id="s-complex-spectral-schur-peeling-731-733" class="scene"><figcaption><b>Scene 5</b>7.31-7.33: the Complex Spectral Theorem by peeling the rows of a Schur upper-triangular matrix</figcaption></figure>
+  <figure id="s-spectral-dictionary-and-fuglede-7b" class="scene"><figcaption><b>Scene 6</b>Section 7B exercises: eigenvalue dictionary for normal <span class="keep">T, T<sup>∗</sup> = p(T)</span>, Fuglede, simultaneous spectra</figcaption></figure>
+  <figure id="w-real-and-complex-spectral-diagonalizer-730-733" class="widget wide"><figcaption><b>7.29 & 7.31 Spectral Diagonalizer</b>Section 7B (7.26-7.33): Interactive Verification of Book Examples 7.30 (Real <span class="keep">3x3)</span>, 7.33 (Complex <span class="keep">2x2)</span> &amp; Quadratic Invertibility T<sup>2</sup> + bT + cI</figcaption><div class="w-auto-body"></div></figure>
+</section>
+<section id="s7c-positive-operators">
+  <h2><span class="sec">Section 7C · Positive Operators (7.34-7.43) · Book pp. 251-257 · PDF pp. 265-271</span>Positive Operators (T = T^* and &lt;Tv, v&gt; >= 0), Six Equivalent Characterizations Including T = R^* R, Unique Positive Square Root sqrt(T), and &lt;Tv, v&gt; = 0 => Tv = 0</h2>
+  <p>Continuing the number-operator analogy, an operator <code>T &isin; &#8466;(V)</code> is <b>positive</b> (also called positive semidefinite) if <i>T</i> is self-adjoint and <b><code>&lang;Tv, v&rang; &ge; 0</code> for all <code>v &isin; V</code></b> (<b>Definition 7.34</b>; over <b>C</b>, self-adjointness is automatic from <code>&lang;Tv, v&rang; &ge; 0 &isin; <b>R</b></code> by 7.14, whereas over <b>R</b> self-adjointness must be required explicitly; examples in 7.35 include <code>[[2, &minus;1], [&minus;1, 1]]</code>, every orthogonal projection <code>P<sub>U</sub></code>, and <code>T<sup>2</sup> + bT + cI</code> with <code>b<sup>2</sup> &lt; 4c</code>). Defining a <b>square root</b> of <i>T</i> as any <i>R</i> with <code>R<sup>2</sup> = T</code> (7.36-7.37), <b>Theorem 7.38</b> proves the cyclic equivalence of six fundamental conditions: <b>(a) <i>T</i> is positive <code>&hArr;</code> (b) <i>T</i> is self-adjoint with all eigenvalues <code>&ge; 0</code> <code>&hArr;</code> (c) <code>&#8499;(T)</code> is diagonal with <code>&ge; 0</code> entries in some ONB <code>&hArr;</code> (d) <i>T</i> has a positive square root <code>&hArr;</code> (e) <i>T</i> has a self-adjoint square root <code>&hArr;</code> (f) <code>T = R<sup>&lowast;</sup>R</code> for some <code>R &isin; &#8466;(V)</code></b>.</p>
+  <p>Although a positive operator can have infinitely many self-adjoint square roots (e.g., <code>I</code> on <code><b>F</b><sup>2</sup></code> has <code>[[cos &theta;, sin &theta;], [sin &theta;, &minus;cos &theta;]]</code> for every <code>&theta;</code>, Exercise 7C.19), <b>Theorem 7.39</b> proves that <b>every positive operator <i>T</i> has a unique positive square root</b>, denoted <b><code>&radic;T</code></b> (7.40): expanding any <i>T</i>-eigenvector <code>Tv = &lambda;v</code> (<code>&lambda; &ge; 0</code>) in an ONB of eigenvectors of a positive square root <i>R</i> forces <code>Rv = &radic;&lambda; v</code> on every eigenspace of <i>T</i>. Example 7.41-7.42 computes <code>&radic;diag(1, 2) = diag(1, &radic;2)</code> and diagonalizes <code>T = [[1, 1], [1, 1]]</code> (eigenvalues <code>2, 0</code>) to obtain <code>&radic;T = [[1, 1], [1, 1]]/&radic;2</code>. Finally, <b>Proposition 7.43</b> gives an effortless square-root proof that for positive <i>T</i>, <b><code>&lang;Tv, v&rang; = 0 &rArr; Tv = 0</code></b>: <code>0 = &lang;Tv, v&rang; = &lang;&radic;T &radic;T v, v&rang; = &Vert;&radic;T v&Vert;<sup>2</sup> &rArr; &radic;T v = 0 &rArr; Tv = &radic;T(&radic;T v) = 0</code> (building the bridge directly to singular values <code>&radic;(T<sup>&lowast;</sup>T)</code> in Section 7E!).</p>
+  <figure id="s-positive-operators-six-equivalences-734-738" class="scene"><figcaption><b>Scene 7</b>7.34-7.38: positive operators and the cycle of six equivalent conditions, ending with T = R<sup>∗</sup>R</figcaption></figure>
+  <figure id="s-unique-positive-square-root-739-743" class="scene"><figcaption><b>Scene 8</b>7.39-7.43: uniqueness of the positive square root √T, √T for [[1, 1], [1, 1]], and <span class="keep">⟨Tv, v⟩ = 0 ⇒</span> Tv = 0</figcaption></figure>
+  <figure id="s-hilbert-and-poisson-positivity-7c2-7c21" class="scene"><figcaption><b>Scene 9</b>Section 7C exercises: Poisson and Hilbert matrices, T = A − B, and every inner product as <span class="keep">⟨Tu, v⟩</span></figcaption></figure>
+  <figure id="w-positive-square-root-2x2-explorer-741" class="widget wide"><figcaption><b>7.38-7.43 Positive & sqrt(T) Lab</b>Section 7C (7.38-7.43 &amp; Ex 7C.15): Eigenvalues, Positivity Test &amp; Unique Positive Square Root √(T) (or Jordan Split T = A − B) for Symmetric [[<span class="keep">a, b], [b, d]]</span></figcaption><div class="w-auto-body"></div></figure>
+  <figure id="w-hilbert-positivity-vs-conditioning-7c21" class="widget wide"><figcaption><b>Ex 7C.21 Hilbert Matrix Lab</b>Section 7C (Ex 7C.21 &amp; Listing 7.2): Theoretical Positivity &amp; Invertibility of the <span class="keep">n × n</span> Hilbert Matrix <span class="keep">H<sub>j,k</sub> = 1/(j+k-1)</span> vs Exponential Condition-Number Growth</figcaption><div class="w-auto-body"></div></figure>
+  <figure id="w-ch07a-table" class="widget wide"><figcaption><b>Summary</b>Verified Theorems, Adjoint Laws, Spectral Diagonalizations &amp; Positive-Operator Characterizations Across Chapter 7 Part A (Sections 7A-7C)</figcaption><div class="tablewrap"><table class="data"><thead><tr><th>Section</th><th>Core Concept / Theorem</th><th>Verified Statement & Computational Meaning</th></tr></thead><tbody id="ch07a-summary-tbody"></tbody></table></div></figure>
+</section>
+
+<section id="impl">
+  <h2><span class="sec">Python & NumPy · Sections 7A-7C</span>Implementation examples</h2>
+  <p>Sections 7A-7C underpin <b>symmetric/Hermitian eigenvalue solvers</b> (<code>np.linalg.eigh</code>, LAPACK <code>dsyevd</code>/<code>zheevd</code>), which exploit <code>T = T^*</code> (<code>7.29, 7.31</code>) to guarantee real eigenvalues, unitary eigenvector matrices, and backward-stable <code>O(n^3)</code> tridiagonal QR/divide-and-conquer reduction (in contrast to non-normal <code>np.linalg.eig</code>, where Exercise <code>7B.23</code> fails badly):</p>
+  <p class="listing-cap"><b>Listing 7.1</b>Exact computation of <code>M(T^*) = G^{-1} M(T)^* G</code> in a non-orthonormal polynomial basis (Exercise 7A.14) alongside verification of Book Examples 7.30 and 7.33</p>
+  <pre class="listing" data-lang="python" data-src="code/ch07a_examples.py#spectral-adjoint-and-nononb-7a14">def verify_adjoint_and_spectral_examples() -&gt; dict[str, object]:
+    """Verify non-ONB adjoint pitfall (Ex 7A.14) and Spectral Theorem examples (7.30, 7.33)."""
+    # 1. Ex 7A.14: V = P_2(R) with &lt;p, q&gt; = int_0^1 p(x)q(x) dx, basis B = (1, x, x^2)
+    # Gram matrix G_{j,k} = &lt;x^{j-1}, x^{k-1}&gt; = 1/(j+k-1) (3x3 Hilbert matrix)
+    G = np.array([[1.0 / (j + k + 1) for k in range(3)] for j in range(3)])
+    M_T = np.array([[0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 0.0]])
+    # In a non-orthonormal basis with Gram matrix G, &lt;Tv, w&gt; = v^* (M_T^* G) w = v^* G (G^{-1} M_T^* G) w,
+    # so M(T^*, B) = G^{-1} M_T^* G, NOT M_T^*!
+    M_T_adj = np.linalg.solve(G, M_T.T @ G)
+    # Exact form: M_T^T G keeps row 1 of G, namely [1/2, 1/3, 1/4], and zeros elsewhere,
+    # so M(T^*, B) = (G^{-1} e_2) [1/2, 1/3, 1/4], an outer product of rank 1.
+    # G^{-1} e_2 is column 1 of the inverse 3x3 Hilbert matrix, which is [-36, 192, -180].
+    g_inv_col1 = np.linalg.solve(G, np.array([0.0, 1.0, 0.0]))
+    assert np.allclose(g_inv_col1, [-36.0, 192.0, -180.0], atol=1e-9)
+    assert np.allclose(M_T_adj, np.outer(g_inv_col1, G[1]), atol=1e-9)
+    assert not np.allclose(M_T_adj, M_T), "T must NOT be self-adjoint on L^2([0,1])"
+    # Verify &lt;T(1), x&gt; = 0 while &lt;1, T(x)&gt; = 1/2
+    ip_T1_x = float(np.array([1.0, 0.0, 0.0]) @ M_T.T @ G @ np.array([0.0, 1.0, 0.0]))
+    ip_1_Tx = float(np.array([1.0, 0.0, 0.0]) @ G @ (M_T @ np.array([0.0, 1.0, 0.0])))
+    assert abs(ip_T1_x - 0.0) &lt; 1e-14 and abs(ip_1_Tx - 0.5) &lt; 1e-14
+
+    # 2. Example 7.30: Real Spectral Theorem on R^3
+    A_730 = np.array([[14.0, -13.0, 8.0], [-13.0, 14.0, 8.0], [8.0, 8.0, -7.0]])
+    Q_730 = np.column_stack([
+        np.array([1.0, -1.0, 0.0]) / math.sqrt(2.0),
+        np.array([1.0, 1.0, 1.0]) / math.sqrt(3.0),
+        np.array([1.0, 1.0, -2.0]) / math.sqrt(6.0),
+    ])
+    D_730 = Q_730.T @ A_730 @ Q_730
+    assert np.allclose(Q_730.T @ Q_730, np.eye(3), atol=1e-14)
+    assert np.allclose(D_730, np.diag([27.0, 9.0, -15.0]), atol=1e-13)
+
+    # 3. Example 7.33: Complex Spectral Theorem on C^2 for normal non-self-adjoint [[2, -3], [3, 2]]
+    A_733 = np.array([[2.0, -3.0], [3.0, 2.0]], dtype=np.complex128)
+    Q_733 = np.column_stack([
+        np.array([1j, 1.0]) / math.sqrt(2.0),
+        np.array([-1j, 1.0]) / math.sqrt(2.0),
+    ])
+    D_733 = Q_733.conj().T @ A_733 @ Q_733
+    assert np.allclose(Q_733.conj().T @ Q_733, np.eye(2), atol=1e-14)
+    assert np.allclose(D_733, np.diag([2.0 + 3.0j, 2.0 - 3.0j]), atol=1e-13)
+
+    return {
+        "ex7a14_g_inv_e2": [round(float(x), 6) for x in g_inv_col1],
+        "ex7a14_M_T_adj": [[round(float(x), 6) for x in row] for row in M_T_adj],
+        "ex730_eigs": [27, 9, -15],
+        "ex733_eigs": ["2+3i", "2-3i"],
+    }</pre>
+  <p>Re-measured result for Exercise <code>7A.14</code>: in basis <code>1, x, x^2</code> under <code>&lt;p,q&gt; = int_0^1 pq</code>, <code>M(T) = diag(0, 1, 0)</code> while <code>M(T^*) = [[-18,-12,-9],[96,64,48],[-90,-60,-45]]</code>: proving vividly why Theorem <code>7.9</code> demands an orthonormal basis.</p>
+  <p class="listing-cap"><b>Listing 7.2</b>Spectral computation of the unique positive square root <code>sqrt(T)</code> (7.39-7.42), exact eigenvalues of the <code>4x4</code> Poisson tridiagonal matrix (Exercise 7C.2), and Hilbert matrix eigenvalues (Exercise 7C.21)</p>
+  <pre class="listing" data-lang="python" data-src="code/ch07a_examples.py#positive-sqrt-and-hilbert-7c">def positive_sqrt_and_hilbert_analysis() -&gt; dict[str, object]:
+    """Compute unique positive square roots (7.39-7.42), 4x4 Poisson eigs (7C.2) &amp; Hilbert conditioning (7C.21)."""
+    # Example 7.41-7.42: T = [[1, 1], [1, 1]] =&gt; sqrt(T) = [[1, 1], [1, 1]] / sqrt(2)
+    T_742 = np.array([[1.0, 1.0], [1.0, 1.0]])
+    vals, vecs = np.linalg.eigh(T_742)
+    sqrt_T_742 = vecs @ np.diag(np.sqrt(np.maximum(vals, 0.0))) @ vecs.T
+    expected_sqrt = np.ones((2, 2)) / math.sqrt(2.0)
+    assert np.allclose(sqrt_T_742, expected_sqrt, atol=1e-14)
+    assert np.allclose(sqrt_T_742 @ sqrt_T_742, T_742, atol=1e-14)
+
+    # Ex 7C.2: 4x4 second-difference matrix A_4
+    A4 = np.array([
+        [2.0, -1.0, 0.0, 0.0],
+        [-1.0, 2.0, -1.0, 0.0],
+        [0.0, -1.0, 2.0, -1.0],
+        [0.0, 0.0, -1.0, 2.0],
+    ])
+    eigs_A4 = np.linalg.eigvalsh(A4)
+    exact_A4 = [2.0 - 2.0 * math.cos(k * math.pi / 5.0) for k in range(1, 5)]
+    assert np.allclose(sorted(eigs_A4), exact_A4, atol=1e-13)
+    assert min(eigs_A4) &gt; 0.38  # strictly positive =&gt; invertible positive operator
+
+    # Ex 7C.21: Hilbert matrices H_n (1 &lt;= n &lt;= 6) — theoretically positive &amp; invertible,
+    # numerically notorious for exponential condition-number blowup!
+    hilbert_stats: list[dict[str, object]] = []
+    for n in range(1, 7):
+        H = np.array([[1.0 / (j + k + 1) for k in range(n)] for j in range(n)])
+        ev = np.linalg.eigvalsh(H)
+        assert ev[0] &gt; 0.0
+        hilbert_stats.append({
+            "n": n,
+            "min_eig": float(ev[0]),
+            "max_eig": float(ev[-1]),
+            "cond": float(ev[-1] / ev[0]),
+        })
+
+    # Exact Fraction check of 4x4 Hilbert determinant (Cauchy determinant &gt; 0)
+    # det(H_4) = 1 / 6048000
+    H4 = np.array([[1.0 / (j + k + 1) for k in range(4)] for j in range(4)])
+    assert abs(np.linalg.det(H4) - float(Fraction(1, 6048000))) &lt; 1e-15
+
+    return {
+        "a4_eigs": [round(float(x), 6) for x in sorted(eigs_A4)],
+        "hilbert_stats": hilbert_stats,
+        "det_H4_exact": "1/6048000",
+    }</pre>
+  <p>Re-measured numbers: <code>4x4</code> second-difference eigenvalues are <code>2 - 2 cos(k pi / 5) = 0.381966, 1.381966, 2.618034, 3.618034</code> (<code>> 0</code>); <code>det(H_4) = 1/6048000</code> (<code>cond(H_4) = 1.55e4</code>, <code>cond(H_6) = 1.50e7</code>).</p>
+</section>
+
+<section id="ex-pages">
+  <h2><span class="sec">Exercises · Sections 7A-7C (82 Exercises)</span>Chapter Exercise Pages</h2>
+  <p>Complete worked proofs, finite-dimensional hyponormality, counterexamples, Fuglede's theorem, simultaneous spectral diagonalizations, and positive-operator factorizations for all 82 exercises in Sections 7A, 7B, and 7C appear across seven dedicated pages:</p>
+  <ul class="book-list">
+    <li><a href="ch07x1.html"><b>Ch 7x1 · Exercises 7A.1-7A.11</b> · Shift adjoint, T^*T=0 <=> T=0, eig(T^*), invariant U^perp, Frobenius sum ||Te_k||^2 = sum ||T^*f_j||^2, row=col rank, and 90-deg rotation.</a></li>
+    <li><a href="ch07x2.html"><b>Ch 7x2 · Exercises 7A.12-7A.22</b> · Skew split T=A+B, superoperator A(T)=T^*, non-ONB pitfall 7A.14, dim n(n+1)/2, finite-dim hyponormal => normal, P^2=P, and non-normal D on P_8.</a></li>
+    <li><a href="ch07x3.html"><b>Ch 7x3 · Exercises 7A.23-7A.32</b> · Pythagorean ||T(v+w)||=10, minpoly(T^*), rank-1 normal, null T^k=null T, square-free minpoly, 2x2 single-ONB counterexample, trig D^*=-D, and T'(phi_w)=phi_{T^*w}.</a></li>
+    <li><a href="ch07x4.html"><b>Ch 7x4 · Exercises 7B.1-7B.13</b> · Complex normal spectral dictionary, T^9=T^8, shared-eigenvector normality, T^*=p(T), normal square roots, self-adjoint cube roots, and Fuglede's theorem.</a></li>
+    <li><a href="ch07x5.html"><b>Ch 7x5 · Exercises 7B.14-7B.25</b> · Orthogonal eigenspace direct sums, simultaneous Real & Complex Spectral Theorems, reducing subspaces of normal T, backward-error |lam-lam'|&lt;eps, and spectral T^dagger.</a></li>
+    <li><a href="ch07x6.html"><b>Ch 7x6 · Exercises 7C.1-7C.13</b> · Cone antisymmetry, 4x4 Poisson & all-ones positivity, positive-entry counterexample, S+T invertibility, T^dagger positivity, S^*TS, Tv=w & Tw=v => v=w, and alpha I +- T.</a></li>
+    <li><a href="ch07x7.html"><b>Ch 7x7 · Exercises 7C.14-7C.25</b> · Double-sum positivity, T=A-B Jordan split, real polynomial sqrt(T)=p(T), ST positive <=> ST=TS, Hilbert matrix 1/(j+k-1), top-eig norm maximizer, and &lt;u,v&gt;_T.</a></li>
+  </ul>
+</section>
+
+<section id="since">
+  <h2><span class="sec">Hermitian Solvers, Quantum Observables, Kernel Gram Positivity & Formalization · 2024-2026</span>Since the book</h2>
+  <p class="src">Numerical linear-algebra references, LAPACK conventions, and Lean 4 mathlib identifiers cited below that were not executed locally are summarized from memory, not checked.</p>
+  <p><b>From LAPACK <code>eigh</code> and pseudospectra to quantum mechanics and kernel machines.</b> In quantum mechanics, physical observables are self-adjoint operators (<code>7.10</code>, guaranteeing real measurement outcomes <code>7.12</code> and orthogonal eigenspace projections <code>7B.15</code>), commuting observables share an orthonormal measurement basis by the Simultaneous Spectral Theorem (<code>7B.16</code>), and density matrices <code>rho</code> are trace-1 positive operators (<code>7.34</code>). In machine learning and Gaussian processes, Mercer's theorem and positive-definite kernels are directly Exercises <code>7C.14</code> and <code>7C.20</code>: a kernel matrix <code>K_{j,k} = k(x_j, x_k)</code> is positive semidefinite iff its entries are feature-space inner products <code>&lt;v_k, v_j&gt;</code>. And in numerical linear algebra, Exercise <code>7B.23</code> (the Bauer-Fike <code>kappa = 1</code> theorem for Hermitian matrices) guarantees that backward-stable Hermitian tridiagonal eigensolvers (<code>dsyevr</code>/<code>zheevd</code>) compute every eigenvalue to machine precision without pseudospectral drift.</p>
+  <p><b>Lean 4 mathlib formalization.</b> In Lean 4's <code>mathlib</code>, the Riesz adjoint <code>T^*</code> (7.1) is <code>LinearMap.adjoint</code> in <code>Mathlib.Analysis.InnerProductSpace.Adjoint</code>, self-adjoint and normal operators are <code>LinearMap.IsSymmetric</code> / <code>IsSelfAdjoint</code> and <code>IsStarNormal</code>, the finite-dimensional Real and Complex Spectral Theorems (<code>7.29, 7.31</code>) are <code>LinearMap.IsSymmetric.eigenvectorBasis</code> in <code>Mathlib.Analysis.InnerProductSpace.Spectrum</code>, and positive operators and their unique positive square roots (<code>7.34-7.40</code>) connect to <code>LinearMap.IsPositive</code> and continuous functional calculus <code>CFC.sqrt</code>.</p>
+</section>
+
+<footer class="end">
+  <p>Verified by <code>checks/ch07a_checks.py</code> (<code>data/ch07a-checks-2026-12-07.txt</code>). Throughout Axler 4e, <b>F</b> denotes <b>R</b> or <b>C</b>, lists are ordered tuples (not sets), inner products are linear in the first slot and conjugate-linear in the second, and PDF page = Book page + 14.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch07a-data.js"></script>
+<script src="assets/ch07a.js"></script>
+<script src="assets/ch07a-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

@@ -1,0 +1,47 @@
+========================================================================
+CH10 CHECKS SUMMARY (Apple M3 Max arm64 (8 virtual XLA CPU devices, no physical TPU slice), JAX 0.12.1)
+========================================================================
+1. 10.1.1 jax.jit matmul_square: local In=(4, 1024) W=(1024, 8192) Out=(4, 8192) | all-reduce=1 spmd=True | bf16 rel_err=2.822e-03 (< 1.562e-02)
+2. 10.1.1 with_sharding_constraint: TP all-gather=0 vs Rep all-gather=1 | max_diff=0.000e+00
+3. 10.1.2 shard_map slice_and_average: values=[224.0, 225.0, 226.0, 227.0] max_abs_err=0.000e+00
+4. 10.1.2 AllGather CM: int_exact=True rel_err=3.001e-07 | CM ppermutes=3 all-gather=0 | JIT all-gather=1
+5. 10.1.2 4x2 FSDP+TP parity: loss=0.039012 max_grad_rel(jit)=2.506e-07 max_grad_rel(sm)=2.506e-07 a2a_err=0.000e+00
+6. Ex 10.1 AllReduce CM: tiled_rel=2.194e-07 (HLO all-reduce=1) | ring_rel=2.200e-07 (HLO ppermutes=6)
+7. Ex 10.2 ReduceScatter CM: rel_err=2.966e-07 (HLO ppermutes=3, reduce-scatter=0)
+8. Ex 10.3 Transformer MLP: fwd_rel=4.086e-07 max_grad_rel=4.394e-07 (HLO ppermutes=6)
+9. Ex 10.4 Bidirectional CM: RS_bidi_rel=2.970e-07 (ppermutes=6) | AR_bidi_rel=2.199e-07 (ppermutes=12)
+10. Book slips verified: p.120 W[D_X,F] inserts collective-permute=1 + all-reduce=1 (vs code W[D_Y,F]: 0 permutes, 1 all-reduce); p.124 img=234.826us vs text=244.0us (speedup 1.329x vs 1.275x, overhead cut 87.7% vs 77.0%); p.123 final shards=[3, 0, 1, 2]; make_mesh explicit_default=True
+11. Ex 10.1 psums left after compile: 1 by default, 4 with cpu-all-reduce-combiner off
+12. dW scale after psum('Y'): check_vma=False, loss/(X*Y): 1.000; check_vma=False, loss/(X): 2.000; check_vma=True, loss/(X*Y): 0.500; check_vma=True, loss/(X): 1.000
+13. widget rule book_1011: rule=all-reduce | XLA CPU=all-reduce
+13. widget rule book_1012: rule=all-gather | XLA CPU=all-gather
+13. widget rule megatron_down: rule=reduce-scatter | XLA CPU=all-reduce
+13. widget rule fsdp_up: rule=all-gather | XLA CPU=all-gather
+13. widget rule zero_comm: rule=none | XLA CPU=none
+13. widget rule p120_slip: rule=collective-permute+all-reduce | XLA CPU=all-reduce+collective-permute
+13. widget rule free_1: rule=all-gather | XLA CPU=all-to-all
+13. widget rule free_2: rule=all-gather | XLA CPU=all-reduce
+
+Bidirectional rates need a wrapped axis: Y a multiple of 4 on v5p, Y = 16 on v5e and v6e.
+
+Analytical TPU v5e/v5p overlap ridges (bf16, F/Y threshold for full chunk overlap):
+  TPU v5e: bidi alpha =  2188.9 (F/Y >= 2189) | uni alpha =  4377.8 (F/Y >= 4378)
+  TPU v5p: bidi alpha =  2550.0 (F/Y >= 2550) | uni alpha =  5100.0 (F/Y >= 5100)
+  TPU v6e: bidi alpha =  5111.1 (F/Y >= 5111) | uni alpha = 10222.2 (F/Y >= 10222)
+
+Analytical Book p.122 shapes (B/X=512, D=2048, F=8192, Y=4, bf16):
+  TPU v5e AG-CM: floor=21.80us jit=56.75us uni=40.40us bidi=40.40us (bidi/jit=1.405x, bidi/uni=1.000x)
+  TPU v5e AR-CM: floor=21.80us jit=301.42us uni=285.07us bidi=285.07us (bidi/jit=1.057x, bidi/uni=1.000x)
+  TPU v5e MLP  : floor=43.60us jit=113.51us uni=80.81us bidi=80.81us (bidi/jit=1.405x, bidi/uni=1.000x)
+  TPU v5p AG-CM: floor=9.36us jit=18.10us uni=19.82us bidi=11.08us (bidi/jit=1.634x, bidi/uni=1.789x)
+  TPU v5p AR-CM: floor=9.36us jit=79.26us uni=142.15us bidi=72.24us (bidi/jit=1.097x, bidi/uni=1.968x)
+  TPU v5p MLP  : floor=18.71us jit=36.19us uni=39.63us bidi=22.15us (bidi/jit=1.634x, bidi/uni=1.789x)
+  TPU v5p AR with 4 separate tile psums: 72.24us; with 8x deeper D the tiles hide 75% of the AllReduce and ring RS+AG hides 50%
+
+Analytical LLaMA-3 70B MLP block sweep (B/X=512, D=8192, F=28672, bf16, TPU v5p):
+  Y= 2 (F/Y=14336): floor= 524.0us jit= 617.2us uni= 524.0us bidi= 524.0us | bidi/jit=1.178x bidi/uni=1.000x
+  Y= 4 (F/Y= 7168): floor= 262.0us jit= 331.9us uni= 262.0us bidi= 262.0us | bidi/jit=1.267x bidi/uni=1.000x
+  Y= 8 (F/Y= 3584): floor= 131.0us jit= 212.6us uni= 179.5us bidi= 131.0us | bidi/jit=1.623x bidi/uni=1.370x
+  Y=16 (F/Y= 1792): floor=  65.5us jit= 152.9us uni= 178.9us bidi=  91.5us | bidi/jit=1.671x bidi/uni=1.955x
+
+ALL CH10 CHECKS PASSED.

@@ -1,0 +1,369 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>RLHF Chapter 3 Companion</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>RLHF</b> · Chapter 3</a>
+  <nav aria-label="Sections">
+    <a href="#s31"><span>3.1</span>Problem formulation</a>
+    <a href="#s32"><span>3.2</span>Recipes</a>
+    <a href="#since"><span>+</span>Since the book</a>
+    <a href="#lines"><span>≡</span>Recap</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Lambert, Reinforcement Learning from Human Feedback (web edition, 11 November 2026) · Chapter 3 · book pp. 21–32 · PDF pp. 21–32</p>
+  <h1>Training overview</h1>
+  <p class="lede">RLHF optimises a loss that fits on one line, yet it trains several models one after another and links them in an online loop. This chapter writes the problem down in the language of reinforcement learning, says exactly which parts of that language RLHF changes, and then walks through the recipes that produced the landmark models, from InstructGPT in 2022 to the multi-teacher distillation recipes of 2026.</p>
+  <p class="thesis">max<sub><i>π</i></sub> 𝔼<sub><i>τ</i>∼<i>π</i></sub>[ <span class="c-r"><i>r<sub>θ</sub></i>(<i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>)</span> ] − <span class="c-u"><i>β</i> 𝒟<sub>KL</sub></span>( <span class="c-q"><i>π</i>(·|<i>s<sub>t</sub></i>)</span> ‖ <span class="c-t"><i>π</i><sub>ref</sub>(·|<i>s<sub>t</sub></i>)</span> )
+    <small>score the completions with a learned reward, and charge the policy for every step it takes away from where it started (eq. 11).</small></p>
+  <p>Every scene can be played, stepped or scrubbed: <b>Play</b> runs it, <b>Next</b> and <b>Back</b> move one idea at a time, and the arrow keys do the same once a scene has focus. <b>Notation.</b> This chapter uses the letters of RL: the state <i>s</i> is the <b>prompt</b> and the action <i>a</i> is the <b>whole completion</b> (later chapters write <i>x</i> and <i>y</i>). <b>Colours</b> keep one meaning in every chapter of this companion: <span class="c-q">the policy being trained is blue</span>, <span class="c-t">anything frozen (the reference model, a teacher, and here the environment’s fixed physics) is teal</span>, <span class="c-r">rewards and returns are gold</span>, <span class="c-h">advantages are orange</span>, <span class="c-pi">values and baselines are rose</span>, <span class="c-u">the KL term and <i>β</i> are lavender</span>, <span class="c-n">chosen, correct or kept samples are green</span>, <span class="c-bad">rejected, wrong or failed ones are red</span>, <span class="c-e">sampling is pink</span>, and <span class="c-a">yellow marks what is being worked on</span>. Prompt tokens and anything masked out of a loss are grey. Numbers labelled “measured” come from <code>checks/ch03_training.py</code>; its log is <code>data/ch03-training-2026-11-29.txt</code>.</p>
+  <ol class="roadmap">
+    <li><a href="#s31"><span class="n">3.1</span><span>Problem formulation<small>The RL objective, a thermostat and CartPole, the three changes RLHF makes, the KL penalty, the toolbox, and why RL keeps winning</small></span></a></li>
+    <li><a href="#s32"><span class="n">3.2</span><span>Canonical training recipes<small>InstructGPT, Tülu 3, DeepSeek R1, and multi-teacher on-policy distillation</small></span></a></li>
+    <li><a href="#since"><span class="n">+</span><span>Since the book<small>What MOPD reports appeared around the book, and one caveat about it</small></span></a></li>
+    <li><a href="#lines"><span class="n">≡</span><span>Recap<small>The chapter in seven lines. Chapter 3 has no suggested experiments, so this page has no exercises.</small></span></a></li>
+  </ol>
+</header>
+
+<!-- ============================================================ 3.1 -->
+<section id="s31">
+  <h2><span class="sec">3.1 · book pp. 21–27 · PDF pp. 21–27</span>Problem formulation</h2>
+  <p>RLHF borrows the standard RL setup and then pins several of its pieces down. The setup first. An agent in state <i>s<sub>t</sub></i> samples an action <i>a<sub>t</sub></i> from a <b>policy</b> <span class="c-q"><i>π</i>(<i>a<sub>t</sub></i> | <i>s<sub>t</sub></i>)</span>, a function from states to probability distributions over actions. The environment answers with a <span class="c-r">reward</span> <i>r</i>(<i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>) and moves to a new state according to its <b>dynamics</b> <span class="c-t"><i>p</i>(<i>s</i><sub><i>t</i>+1</sub> | <i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>)</span>, starting from an initial-state distribution <span class="c-t"><i>ρ</i><sub>0</sub>(<i>s</i><sub>0</sub>)</span>. Policy and dynamics together give every trajectory <i>τ</i> a probability: the product of the start, every action choice and every transition.</p>
+  <p class="eq"><i>p<sub>π</sub></i>(<i>τ</i>) = <span class="c-t"><i>ρ</i><sub>0</sub>(<i>s</i><sub>0</sub>)</span> <span style="font-size:1.3em">∏</span><sub><i>t</i>=0</sub><sup><i>T</i>−1</sup> <span class="c-q"><i>π</i>(<i>a<sub>t</sub></i> | <i>s<sub>t</sub></i>)</span> <span class="c-t"><i>p</i>(<i>s</i><sub><i>t</i>+1</sub> | <i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>)</span><span class="no">(1)</span></p>
+  <p>Over an episode of horizon <i>T</i>, the agent maximises the expected discounted sum of rewards, where the discount <i>γ</i> ∈ [0, 1] trades near rewards against later ones:</p>
+  <p class="eq">max<sub><i>π</i></sub> 𝔼<sub><i>τ</i>∼<i>p<sub>π</sub></i></sub> [ <span style="font-size:1.3em">Σ</span><sub><i>t</i>=0</sub><sup><i>T</i>−1</sup> <i>γ<sup>t</sup></i> <span class="c-r"><i>r</i>(<i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>)</span> ]<span class="no">(2)</span></p>
+  <p>The expected return of a policy is written <i>J</i>(<i>π</i>), and the best achievable is <i>J</i>* = max<sub><i>π</i></sub> <i>J</i>(<i>π</i>). For tasks with no end, <i>T</i> → ∞ and <i>γ</i> &lt; 1 keeps the sum finite. Chapter 6 covers the methods that optimise (2). The scene writes one episode of the book’s thermostat down in the terms of (1), factor by factor.</p>
+
+  <figure id="s-loop" class="wide"><figcaption><b>Scene 1</b>The RL loop of fig. 4, and the probability of one trajectory</figcaption></figure>
+
+  <h3>3.1.1 · A simple example: the thermostat</h3>
+  <p>A thermostat should hold a room at 70 °F. The <b>state</b> is the temperature, the <b>action</b> is heater on or off, the <span class="c-r">reward</span> is +1 when the room is within 2° of the target, and the <b>transition</b> is the room’s physics: it warms with the heater on and cools with it off, at rates the agent does not control. One policy it might learn is</p>
+  <p class="eq"><span class="c-q"><i>π</i>(<i>a<sub>t</sub></i> = on | <i>s<sub>t</sub></i>)</span> = 1 if <i>s<sub>t</sub></i> &lt; 70 °F, and 0 otherwise<span class="no">(3)</span></p>
+  <p>which, the book adds, may not be optimal: that depends on the exact dynamics. The book specifies no dynamics, so this page fixes some (all in <code>code/ch03_examples.py</code>). Temperatures are whole degrees. With the heater on, the room warms by 2° with probability 0.6 and by 1° otherwise; with it off, it cools by 1° with probability 0.7 and stays put otherwise. An episode is 30 steps and starts anywhere from 60 to 80 °F. That is small enough to compute every expected return exactly, by pushing the distribution of temperatures forward, and to find the optimal policy by dynamic programming. The figure does both live. Make the heater stronger and see when eq. (3) stops being optimal.</p>
+
+  <figure id="w-thermo" class="widget wide"><figcaption><b>Explore</b>The thermostat: a policy, the room’s physics, and the return they produce</figcaption></figure>
+
+  <p>The book then describes learning: the thermostat starts out flipping the heater at random, the room swings wildly, and over many episodes of trial and error it discovers that heating when cold and not when warm earns more reward. Here is that sentence run as an experiment. Each temperature gets its own probability of turning the heater on, all starting at ½, and REINFORCE (Chapter 6) adjusts them after every batch of 32 episodes.</p>
+
+  <figure id="w-reinforce" class="widget wide"><figcaption><b>Measured</b>A coin-flip thermostat learning by trial and error</figcaption></figure>
+
+  <div class="note box">
+    <span class="tag">Measured · exact returns and 5 learning runs · 2026-11-29</span>
+    <figure id="w-tbl-ch03-1" class="widget wide"><figcaption><b>Summary</b>Chapter reference comparison table</figcaption><div class="tablewrap"><table class="data">
+      <thead><tr><th>Policy (heater +2/+1)</th><th>Expected return, of 30</th></tr></thead>
+      <tbody>
+        <tr><td>coin flip, P(on) = ½ everywhere</td><td>5.34</td></tr>
+        <tr><td>eq. (3): on below 70 °F</td><td>26.39</td></tr>
+        <tr><td>optimal, by dynamic programming</td><td>26.39</td></tr>
+        <tr><td>learned by REINFORCE, 300 updates</td><td>25.85 ± 0.01 (s.e., 5 seeds)</td></tr>
+      </tbody>
+    </table></div></figure>
+    <p>With this heater eq. (3) is exactly optimal. With a stronger heater (+4/+3 °F a step) it overshoots the band and earns 23.41, while switching off one degree earlier earns the optimal 26.92: the book’s “may not be optimal” is a statement about the dynamics, and here it is one degree. The learned policy turns the heater on with probability 0.82 to 0.98 below 69 °F and 0.01 to 0.09 from 70 to 80 °F (0.69 at 69 °F, where on and off are equally good), close to eq. (3) but still a little random after 300 updates; the remaining gap of 0.54 is the cost of that randomness.</p>
+    <p class="src">Log: <code>data/ch03-training-2026-11-29.txt</code>. The expected returns are exact (no sampling), and the widget above recomputes them in the page; both agree to the printed digits.</p>
+  </div>
+
+  <h3>Implementation example: the thermostat as code</h3>
+  <p>The environment is three functions, and eq. (1) is a loop over the episode that adds one log-probability for the policy and one for the physics at every step.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch03_examples.py</code> · the thermostat and log <i>p</i>(<i>τ</i>)</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03_examples.py#thermostat">TEMPS = np.arange(55, 86)                  # every temperature the room can have, in °F: 31 states
+TARGET, BAND, T_STEPS = 70, 2, 30          # reward band 68..72 °F, episode length
+
+
+def rho0(s):
+    """Initial-state distribution: the room starts anywhere from 60 to 80 °F, uniformly."""
+    return 1 / 21 if 60 &lt;= s &lt;= 80 else 0.0
+
+
+def transition(s, a, heat=2):
+    """p(s' | s, a) as {s': prob}. Heater on: warms by `heat` (60%) or heat-1 (40%).
+    Heater off: cools by 1 (70%) or stays (30%). The agent controls a, never these numbers."""
+    moves = {heat: 0.6, heat - 1: 0.4} if a == 1 else {-1: 0.7, 0: 0.3}
+    out = {}
+    for d, p in moves.items():
+        s2 = int(np.clip(s + d, TEMPS[0], TEMPS[-1]))
+        out[s2] = out.get(s2, 0.0) + p
+    return out
+
+
+def reward(s, a):
+    return 1.0 if abs(s - TARGET) &lt;= BAND else 0.0       # +1 inside 68..72 °F, whatever the action
+
+
+def threshold_policy(s):
+    """Eq. (3) made slightly random: P(on | s) = 0.9 below 70 °F, 0.1 otherwise."""
+    return 0.9 if s &lt; TARGET else 0.1
+
+
+def log_prob_trajectory(states, actions, pi=threshold_policy):
+    """log p_pi(tau) of eq. (1): log rho0(s0) + sum_t [log pi(a_t|s_t) + log p(s_t+1|s_t,a_t)]."""
+    logp = math.log(rho0(states[0]))
+    for t, a in enumerate(actions):
+        p_on = pi(states[t])
+        logp += math.log(p_on if a == 1 else 1 - p_on)              # the policy's choice
+        logp += math.log(transition(states[t], a)[states[t + 1]])    # the room's physics
+    return logp</pre>
+  <p class="src">Self-test: the trajectory of Scene 1 has <i>p</i>(<i>τ</i>) = 3.149 × 10<sup>−3</sup>, equal to (1/21)(0.9<sup>4</sup>)(0.6)(0.6)(0.4)(0.7) by hand, and return 2. Log: <code>data/ch03-examples-2026-11-29.txt</code>.</p>
+  <p>The learner of the figure above, batched over 32 episodes with numpy. The policy is one logit per temperature, and the score function of a sigmoid policy is simply (action − probability), so the whole update is one <code>np.add.at</code>.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch03_examples.py</code> · REINFORCE on the thermostat</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03_examples.py#reinforce">def reinforce_thermostat(iters=300, batch=32, lr=0.1, seed=0, heat=2):
+    """Learn P(on | s) = sigmoid(theta[s]) from scratch (theta = 0: a coin flip) by REINFORCE.
+    The loop of section 3.1.1: observe a state, choose an action, receive a reward, update."""
+    rng = np.random.default_rng(seed)
+    theta = np.zeros(len(TEMPS))                        # one logit per temperature
+    curve = []
+    for _ in range(iters):
+        S = np.zeros((batch, T_STEPS), dtype=int)       # state indices      (B, T)
+        A = np.zeros((batch, T_STEPS), dtype=int)       # actions, 1 = on    (B, T)
+        R = np.zeros((batch, T_STEPS))                  # rewards            (B, T)
+        s = rng.integers(60, 81, batch)                 # s0 ~ rho0
+        for t in range(T_STEPS):
+            i = s - TEMPS[0]
+            p_on = 1 / (1 + np.exp(-theta[i]))
+            a = (rng.random(batch) &lt; p_on).astype(int)  # a_t ~ pi(. | s_t)
+            S[:, t], A[:, t], R[:, t] = i, a, np.abs(s - TARGET) &lt;= BAND
+            up = np.where(rng.random(batch) &lt; 0.6, heat, heat - 1)
+            down = np.where(rng.random(batch) &lt; 0.7, -1, 0)
+            s = np.clip(s + np.where(a == 1, up, down), TEMPS[0], TEMPS[-1])
+        G = R[:, ::-1].cumsum(1)[:, ::-1]               # reward-to-go, gamma = 1    (B, T)
+        adv = G - G.mean(0, keepdims=True)              # baseline: batch mean at each t
+        p_on = 1 / (1 + np.exp(-theta[S]))
+        score = A - p_on                                # d log pi(a|s) / d theta[s] for a sigmoid policy
+        grad = np.zeros_like(theta)
+        np.add.at(grad, S, adv * score)                 # sum over every (episode, step) that visited s
+        theta += lr * grad / batch                      # gradient ascent on expected return
+        curve.append(R.sum(1).mean())
+    return theta, np.array(curve)</pre>
+  <p>Where the difficulty lies: here the state space has 31 entries and the episode 30 steps, so exact evaluation is free and every gradient estimate is cheap. In RLHF the “state” is any prompt, the “action” any of an astronomical number of completions, nothing can be enumerated, and the whole art of Chapter 6 is getting a usable gradient from a few sampled completions per prompt.</p>
+
+  <h3>3.1.2 · Classic RL example: CartPole</h3>
+  <p>CartPole is the standard next step: a pole hinged on a cart that moves along a track. The state has four continuous numbers, the action is a fixed push left or right, and the dynamics are physics.</p>
+  <p class="eq"><i>s<sub>t</sub></i> = ( <i>x<sub>t</sub></i>, <i>ẋ<sub>t</sub></i>, <i>θ<sub>t</sub></i>, <i>θ̇<sub>t</sub></i> ) &nbsp;&nbsp;&nbsp; <span class="c-q"><i>a<sub>t</sub></i></span> ∈ { −<i>F</i>, +<i>F</i> }<span class="no">(4)</span></p>
+  <p>A simple reward pays <span class="c-r"><i>r<sub>t</sub></i> = 1</span> for every step the pole stays up and the cart stays on the track, |<i>x<sub>t</sub></i>| ≤ 2.4 and |<i>θ<sub>t</sub></i>| ≤ 12°; the episode ends when either is violated. Here the dynamics are deterministic, so <i>p</i> is a point mass, <i>s</i><sub><i>t</i>+1</sub> = <i>f</i>(<i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>), computed by an Euler step of Δ<i>t</i> with cart mass <i>m<sub>c</sub></i>, pole mass <i>m<sub>p</sub></i>, pole half-length <i>l</i> and gravity <i>g</i>:</p>
+  <p class="eq left">
+    <span class="c-t"><i>α</i></span> = <span class="fr"><span><i>a<sub>t</sub></i> + <i>m<sub>p</sub></i> <i>l</i> <i>θ̇<sub>t</sub></i><sup>2</sup> sin <i>θ<sub>t</sub></i></span><span><i>m<sub>c</sub></i> + <i>m<sub>p</sub></i></span></span><span class="no">(5)</span><br>
+    <span class="c-t"><i>θ̈<sub>t</sub></i></span> = <span class="fr"><span><i>g</i> sin <i>θ<sub>t</sub></i> − cos <i>θ<sub>t</sub></i> <i>α</i></span><span><i>l</i> ( 4/3 − <i>m<sub>p</sub></i> cos<sup>2</sup> <i>θ<sub>t</sub></i> / (<i>m<sub>c</sub></i> + <i>m<sub>p</sub></i>) )</span></span><span class="no">(6)</span><br>
+    <span class="c-t"><i>ẍ<sub>t</sub></i></span> = <i>α</i> − <span class="fr"><span><i>m<sub>p</sub></i> <i>l</i> <i>θ̈<sub>t</sub></i> cos <i>θ<sub>t</sub></i></span><span><i>m<sub>c</sub></i> + <i>m<sub>p</sub></i></span></span><span class="no">(7)</span><br>
+    <i>x</i><sub><i>t</i>+1</sub> = <i>x<sub>t</sub></i> + Δ<i>t</i> <i>ẋ<sub>t</sub></i>, &nbsp;&nbsp; <i>ẋ</i><sub><i>t</i>+1</sub> = <i>ẋ<sub>t</sub></i> + Δ<i>t</i> <i>ẍ<sub>t</sub></i><span class="no">(8)</span><br>
+    <i>θ</i><sub><i>t</i>+1</sub> = <i>θ<sub>t</sub></i> + Δ<i>t</i> <i>θ̇<sub>t</sub></i>, &nbsp;&nbsp; <i>θ̇</i><sub><i>t</i>+1</sub> = <i>θ̇<sub>t</sub></i> + Δ<i>t</i> <i>θ̈<sub>t</sub></i><span class="no">(9)</span></p>
+  <p>The usual constants, also Gymnasium’s, are <i>g</i> = 9.8, <i>m<sub>c</sub></i> = 1.0, <i>m<sub>p</sub></i> = 0.1, <i>l</i> = 0.5, <i>F</i> = 10 N and Δ<i>t</i> = 0.02 s. The scene works one step by hand and then runs two policies to the end.</p>
+
+  <figure id="s-cartpole" class="wide"><figcaption><b>Scene 2</b>One step of eqs. (5)–(9), then two policies</figcaption></figure>
+
+  <figure id="w-cartpole" class="widget wide"><figcaption><b>Explore</b>How much does the angular velocity matter?</figcaption></figure>
+
+  <div class="note box">
+    <span class="tag">Measured and checked · 500 starts per policy · 2026-11-29</span>
+    <p>Episode lengths from starts uniform in ±0.05, capped at 500 steps (under the book’s reward the return is one less when the episode ends in a fall; Gymnasium also pays the falling step): random pushes 22.0 ± 0.5 (median 18), pushing toward the lean 42.5 ± 0.4 (median 41), and sign(<i>θ</i> + 0.5 <i>θ̇</i>) 500 in every one of the 500 episodes. A sweep of the weight <i>k</i> in sign(<i>θ</i> + <i>k θ̇</i>) over 200 starts: mean length 43 at <i>k</i> = 0, 88 at 0.01, 496 at 0.02, and 500 for every start from 0.03 to 0.5; at <i>k</i> = 1, 19 of the 200 episodes end with the cart off the track.</p>
+    <p>The step function was checked against Gymnasium’s <code>CartPole-v1</code> (version 1.4.0), an independent implementation of the same physics: over 200 episodes and 52,188 steps, driven by the same actions from the same states, the largest difference in any state variable after a step was 1.1 × 10<sup>−16</sup> and the two never disagreed about when an episode ends. Eqs. (5)–(9) as printed are Gymnasium’s Euler integrator, with <i>l</i> the half-length.</p>
+    <p class="src">Logs: <code>data/ch03-training-2026-11-29.txt</code>, <code>data/ch03-cartpole-gym-2026-11-29.txt</code> (from <code>checks/ch03_cartpole_gym.py</code>).</p>
+  </div>
+
+  <h3>Implementation example: the CartPole step</h3>
+  <p class="listing-cap"><b>Code</b><code>code/ch03_examples.py</code> · eqs. (5)–(9)</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03_examples.py#cartpole">G, M_CART, M_POLE, HALF_LEN, FORCE, DT = 9.8, 1.0, 0.1, 0.5, 10.0, 0.02   # the usual CartPole constants
+
+
+def cartpole_step(state, a):
+    """One Euler step of eqs. (5)-(9). state = (x, x_dot, theta, theta_dot); a = +FORCE or -FORCE."""
+    x, x_dot, th, th_dot = state
+    total = M_CART + M_POLE
+    alpha = (a + M_POLE * HALF_LEN * th_dot ** 2 * math.sin(th)) / total                   # (5)
+    th_acc = (G * math.sin(th) - math.cos(th) * alpha) / (
+        HALF_LEN * (4 / 3 - M_POLE * math.cos(th) ** 2 / total))                           # (6)
+    x_acc = alpha - M_POLE * HALF_LEN * th_acc * math.cos(th) / total                      # (7)
+    x, x_dot = x + DT * x_dot, x_dot + DT * x_acc                                          # (8)
+    th, th_dot = th + DT * th_dot, th_dot + DT * th_acc                                    # (9)
+    done = abs(x) &gt; 2.4 or abs(th) &gt; 12 * math.pi / 180                                    # episode ends
+    return (x, x_dot, th, th_dot), 0.0 if done else 1.0, done</pre>
+  <p>Nobody writes this for a living any more; <code>gymnasium.make("CartPole-v1")</code> does it. What is worth carrying forward is the shape: an environment is a <code>step(state, action)</code> that returns the next state, a reward and a done flag. Agentic RL (Section 3.2.4, Chapter 13) trains against the same interface, with a sandbox or an API behind <code>step</code> instead of Newton’s laws.</p>
+
+  <h3>3.1.3 · Manipulating the standard RL setup</h3>
+  <p>For language models, RLHF fixes several pieces of the RL problem. The book names three changes:</p>
+  <ol>
+    <li><b>A reward model instead of a reward function.</b> A learned model of human preferences, <span class="c-r"><i>r<sub>θ</sub></i>(<i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>)</span>, or any other classifier, supplies the reward. In standard RL the reward is part of the environment and nobody edits it; here the designer controls it, at the cost of building and training it.</li>
+    <li><b>No state transitions.</b> Initial states are prompts sampled from a dataset and the action is the completion. The completion does not choose the next prompt, so one prompt and one completion form a whole episode, where classical RL has long chains of states and actions.</li>
+    <li><b>Response-level rewards and no discounting.</b> The reward is given for the whole sequence of generated tokens at once, which is why the setting is sometimes called a bandit problem. So that every token is treated as part of one action, implementations use <i>γ</i> = 1.</li>
+  </ol>
+
+  <figure id="s-rlhf" class="wide"><figcaption><b>Scene 3</b>From the RL loop of fig. 4 to the RLHF loop of fig. 7</figcaption></figure>
+
+  <div class="tablewrap"><table class="data prose">
+    <caption style="caption-side:top;text-align:left;font-family:var(--sans);font-size:13px;color:var(--muted);padding-bottom:6px">Table 1 of the book (p. 25): standard RL against RLHF for language models</caption>
+    <thead><tr><th>Aspect</th><th>Standard RL</th><th>RLHF (language models)</th></tr></thead>
+    <tbody>
+      <tr><td>Policy</td><td>learned from scratch (random initialisation)</td><td>fine-tuned from a pretrained language model</td></tr>
+      <tr><td>Reward signal</td><td>environment reward function <i>r</i>(<i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>)</td><td>learned reward or preference model <i>r<sub>θ</sub></i>(<i>x</i>, <i>y</i>) (prompt <i>x</i>, completion <i>y</i>)</td></tr>
+      <tr><td>State transition</td><td>yes: dynamics <i>p</i>(<i>s</i><sub><i>t</i>+1</sub> | <i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>)</td><td>typically no: prompts <i>x</i> come from a dataset; the completion does not define the next prompt</td></tr>
+      <tr><td>Action</td><td>a single environment action <i>a<sub>t</sub></i></td><td>a completion <i>y</i>, a sequence of tokens sampled from <i>π<sub>θ</sub></i>(· | <i>x</i>)</td></tr>
+      <tr><td>Reward granularity</td><td>often per step, fine-grained</td><td>usually response-level (bandit-style) over the full completion, usually no discounting (<i>γ</i> = 1)</td></tr>
+      <tr><td>Horizon</td><td>multi-step episode (<i>T</i> &gt; 1)</td><td>often single-step (<i>T</i> = 1), though multi-turn can be modelled as a longer horizon</td></tr>
+    </tbody>
+  </table></div>
+  <p>With one step and no discount, the sum and the <i>γ<sup>t</sup></i> of eq. (2) disappear and the reward model appears explicitly:</p>
+  <p class="eq">max<sub><i>π</i></sub> 𝔼<sub><i>τ</i>∼<i>π</i></sub> [ <span class="c-r"><i>r<sub>θ</sub></i>(<i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>)</span> ]<span class="no">(10)</span></p>
+  <p>RLHF is heavily inspired by RL’s optimisers and its way of stating problems, and its implementations still look very different from classical RL. The table switches to the <i>x</i>, <i>y</i> letters of later chapters; the meaning is the same.</p>
+
+  <h3>3.1.4 · Fine-tuning and regularization</h3>
+  <p>Classical RL starts from a random policy. RLHF starts from a strong pretrained model, and that prior has to be protected: an optimiser left alone will push the policy wherever the reward model is most generous, including places where the reward model is wrong (over-optimisation, Chapter 14). RLHF uses several kinds of regularisation; the most common adds a KL penalty between the current policy and the starting point, weighted by <span class="c-u"><i>β</i></span>. A larger <i>β</i> keeps the model closer to where it started; a smaller one lets it chase reward.</p>
+  <p class="eq">max<sub><i>π</i></sub> 𝔼<sub><i>τ</i>∼<i>π</i></sub> [ <span class="c-r"><i>r<sub>θ</sub></i>(<i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>)</span> ] − <span class="c-u"><i>β</i> 𝒟<sub>KL</sub></span>( <span class="c-q"><i>π</i>(·|<i>s<sub>t</sub></i>)</span> ‖ <span class="c-t"><i>π</i><sub>ref</sub>(·|<i>s<sub>t</sub></i>)</span> )<span class="no">(11)</span></p>
+  <p>Much of the study of RLHF is about how to spend a “KL budget”: how much reward each unit of distance from the initial model buys. For a single prompt with a handful of possible completions, (11) can be solved exactly. The maximiser reweights the reference by exponentiated reward, <i>π</i>*(<i>a</i>) ∝ <i>π</i><sub>ref</sub>(<i>a</i>) exp(<i>r</i>(<i>a</i>)/<i>β</i>), and the value at the optimum is <i>β</i> log <i>Z</i> with <i>Z</i> the normaliser (derived in Chapter 8). The scene lowers <i>β</i> step by step.</p>
+
+  <figure id="s-kl" class="wide"><figcaption><b>Scene 4</b>Spending a KL budget: five completions, β going down</figcaption></figure>
+
+  <figure id="w-kl" class="widget wide"><figcaption><b>Explore</b>Eq. (11) solved exactly: choose β, and how generous the reward model is to a rare completion</figcaption></figure>
+
+  <div class="note box">
+    <span class="tag">Checked · two routes · 2026-11-29</span>
+    <p>For <i>β</i> = 2, 0.5 and 0.2, plain gradient ascent on the five logits (200,000 steps from <i>π</i><sub>ref</sub>) reaches the same policy as the closed form, to 1.1 × 10<sup>−15</sup>, and the same objective. At <i>β</i> = 0.5, for example: E[<i>r</i>] = 1.336, KL = 0.828 nats, objective 0.9219 = <i>β</i> log <i>Z</i>. Log: <code>data/ch03-training-2026-11-29.txt</code>.</p>
+  </div>
+
+  <p>The closed form is four lines, and it is what the figure computes as you drag the sliders:</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch03_examples.py</code> · the exact maximiser of eq. (11) for one prompt</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03_examples.py#kl_optimum">def kl_regularised_optimum(r, pi_ref, beta):
+    """Exact maximiser of eq. (11) for one prompt with a finite set of completions:
+    pi*(a) is proportional to pi_ref(a) * exp(r(a) / beta). Returns pi*, E[r], KL, objective."""
+    logits = np.log(pi_ref) + r / beta
+    pi = np.exp(logits - logits.max())
+    pi /= pi.sum()
+    exp_r = float(pi @ r)
+    kl = float(pi @ (np.log(pi) - np.log(pi_ref)))          # reverse KL, sampled from pi
+    return pi, exp_r, kl, exp_r - beta * kl</pre>
+
+  <h3>Implementation example: eq. (11) inside a trainer</h3>
+  <p>No trainer computes a KL divergence over all completions. It has, for each sampled completion, the log-probability of every token under the policy and under the frozen reference, and the reward model’s one score. PPO-style RLHF implementations, for example OpenAI’s original lm-human-preferences code (Ziegler et al., 2019) and, today, the PPO trainers of TRL and OpenRLHF, turn these into a reward per token: the KL penalty on every token, the score on the last. Scene 5 steps through the listing below on one completion.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch03_examples.py</code> · per-token rewards and <i>γ</i> = 1 returns, in PyTorch</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03_examples.py#rlhf_reward">def per_token_rewards(scores, logprobs, ref_logprobs, mask, beta=0.1):
+    """Eq. (11) as most PPO-style RLHF trainers apply it: a KL penalty on every completion
+    token and the reward model's one scalar on the last one. gamma = 1, so the return at
+    token t is the plain sum of the rewards from t to the end.
+    scores: (B,)   logprobs, ref_logprobs, mask: (B, L)"""
+    kl = (logprobs - ref_logprobs) * mask                   # per-token log-ratio       (B, L)
+    rewards = -beta * kl                                    # the penalty, every token  (B, L)
+    L = mask.shape[-1]
+    last = L - 1 - mask.flip(-1).argmax(-1)                 # index of the final token  (B,)
+    rewards[torch.arange(len(scores)), last] += scores      # r_theta(s, a) lands once  (B, L)
+    returns = rewards.flip(-1).cumsum(-1).flip(-1) * mask   # reward-to-go, gamma = 1   (B, L)
+    return rewards, returns</pre>
+
+  <figure id="s-tokens" class="wide"><figcaption><b>Scene 5</b>One score per completion, a KL charge per token</figcaption></figure>
+
+  <p class="src">Self-test (the numbers of the scene): rewards −0.03, −0.01, +0.06, 0.00, +0.75; returns +0.77, +0.80, +0.81, +0.75, +0.75; the first token’s return equals 0.8 − 0.1 × 0.30. Log: <code>data/ch03-examples-2026-11-29.txt</code>.</p>
+  <p>Where it goes wrong in practice: finding the last token. With left-padded batches and a prompt in front, <code>mask.sum() − 1</code> points into the prompt; the first draft of this very function had that bug and the self-test caught it. The other recurring choice is whether the KL term goes into the reward, as here, or into the loss as a separate term, as GRPO does. Chapter 6 and Chapter 15 take that up.</p>
+
+  <h3>3.1.5 · Optimization tools</h3>
+  <p>The rest of the book is a catalogue of ways to solve (11) or approximate it. Modern models always start with instruction fine-tuning and then mix the others.</p>
+
+  <figure id="s-tools" class="wide"><figcaption><b>Scene 6</b>Five tools, five ways of wiring the same parts</figcaption></figure>
+
+  <h3>3.1.6 · Subtle advantages of RL in post-training</h3>
+  <p>Rejection sampling and DPO are far simpler to run than RL, and RL needs much more infrastructure. Yet RL-based methods keep winning. Part of that is visible (inference-time scaling with RLVR, Chapter 7). The book adds two effects that are hard to quantify but recur, in its own words the gradient updates “generally help the model a lot”:</p>
+  <ul>
+    <li><b>RL fixes rough edges.</b> An RL stage makes a model easier to chat with and more robust, which can include numerical stability with inference tools such as vLLM. Why is not well understood; RL’s growing share of post-training is the evidence that it happens.</li>
+    <li><b>RL is surgical.</b> It learns well where the prompt distribution lies and tends not to “squash” the model’s other capabilities. Tülu 3 was trained with RL on math prompts only and kept its scores across a broad evaluation suite.</li>
+  </ul>
+  <p>The book’s summary: RL losses on language models are robust, scalable, effective and flexible. Chapter 15 returns to the second point with the evidence that RL forgets less than supervised fine-tuning.</p>
+</section>
+
+<!-- ============================================================ 3.2 -->
+<section id="s32">
+  <h2><span class="sec">3.2 · book pp. 27–32 · PDF pp. 27–32</span>Canonical training recipes</h2>
+  <p>Certain models became reference recipes for post-training in their time. Each reflects the data practices and abilities of its moment; as a recipe ages, its results get cheaper to reach. The trend across them is more optimisation steps, with more algorithms, over more varied data and evaluations. The scene puts four of them in one picture.</p>
+
+  <figure id="s-recipes" class="wide"><figcaption><b>Scene 7</b>Four recipes, 2022 to 2026</figcaption></figure>
+
+  <h3>3.2.1 · InstructGPT: foundational RLHF tools</h3>
+  <p>Around ChatGPT’s release the accepted recipe had three steps on top of a base model (fig. 8): <b>instruction tuning</b> on about 10K examples, mostly human-written, to teach the question-and-answer format and basic skills; a <span class="c-r"><b>reward model</b></span> trained from the instruction-tuned checkpoint on about 100K prompts with ranked completions, capturing the values the final model should have; and <b>RLHF</b> of the instruction-tuned model against that reward model on a separate set of prompts, generating completions and receiving scores. Then the model was deployed.</p>
+  <div class="note box">
+    <span class="tag">The paper’s own numbers · Ouyang et al. 2022, Table 6</span>
+    <p>Training prompts: SFT 12,725 (11,295 written by labelers, 1,430 from API customers); reward model 33,207; PPO 31,144, all from customers. The book gives ~10K, ~100K and ~100K, with 33K and 31K in brackets. Read from the paper’s PDF (arXiv 2203.02155).</p>
+  </div>
+
+  <h3>3.2.2 · Tülu 3: introducing RLVR to instruct models</h3>
+  <p>Modern post-training runs many more model versions and stages, well over the five RLHF steps documented for Llama 2, often in rounds (fig. 9). The most complex models of this era, ChatGPT and Claude among them, have not published their full process; some train specialised models and merge their weights (Cohere’s Command A). A fully open example is Tülu 3 (fig. 10), in three stages: <b>instruction tuning on about 1M examples</b>, mostly synthetic, drawn from frontier models such as GPT-4o and Llama 3.1 405B; <b>on-policy preference data on about 1M pairs</b>, which raises chat quality (Arena, AlpacaEval 2) and the skills from the first stage; and <b>reinforcement learning with verifiable rewards on about 10K prompts</b>, a small RL run to lift mathematics and similar skills while keeping everything else, now seen as a precursor of reasoning-model training. The recipe has been applied to Llama 3.1, OLMo 2 and SmolLM.</p>
+
+  <h3>3.2.3 · DeepSeek R1: scaling RLVR for reasoning</h3>
+  <p>Reasoning models (OpenAI’s o1 first) moved compute between stages again. The best-documented recipe is DeepSeek R1 (fig. 11), mirrored by the larger Qwen 3 models and Xiaomi’s MiMo 7B. Four stages: a <b>cold start</b> of on-policy long-chain-of-thought samples, taken from the earlier RL-only checkpoint R1-Zero and heavily filtered, to fine-tune DeepSeek-V3-Base into a specific reasoning style; <b>large-scale RLVR</b> on reasoning problems “until convergence”; <b>rejection sampling and SFT</b>, which samples about 800K examples from the converged RL checkpoint and fine-tunes on a filtered mix of about ¾ reasoning and ¼ general queries; and a final <b>mixed RL</b> stage with verifiable rewards for reasoning and preference reward models for everything else. Many later models replace the cold start with heavily filtered chain-of-thought data distilled from existing models, a fast route to strong behaviour with SFT alone before RL.</p>
+  <div class="note book">
+    <span class="tag">Checked against the R1 paper · p. 29</span>
+    <p>The book says the cold start uses “100K+ on-policy reasoning samples”. The R1 paper describes something smaller: “a small amount of long CoT data”, built from “thousands of high-quality, diverse reasoning prompts” with several R1-Zero samples each (Nature supplementary information, §2.3.2; the arXiv preprint says “thousands of cold-start data”). Neither gives a total, so I cannot rule out a count near 100K, but I found no source for that number. The 800K figure checks out: 600K reasoning and 200K non-reasoning samples (§2.3.3; Supplementary Table 2 totals 804,745), so ¾ and ¼. Fig. 11 also shows this SFT applied to DeepSeek-V3-Base afresh, not to the RL checkpoint.</p>
+  </div>
+
+  <h3>3.2.4 · Transition to MOPD and agents</h3>
+  <p>Coding agents became the product that reasoning models fit, and the recipes changed twice more. First, <b>multi-teacher on-policy distillation</b> (MOPD, Chapter 12) became a popular way to merge many distinct skills into one final model. Second, simply, post-training compute kept growing, especially in the RL phases. Xiaomi’s MiMo-V2-Flash was the first technical report to document modern MOPD (fig. 12): a general SFT, then domain-specialised teachers (more SFT, extensive RL), then MOPD into one student. NVIDIA’s Nemotron 3 Ultra is similar with two consecutive MOPD phases and more than ten experts; Kimi K3 uses nine, DeepSeek V4 more than ten, and MiMo-V2 did not report its count. These recipes have less <b>depth</b> (iterative versions of one model) and more <b>breadth</b> (many specialists to train). Labs are not unanimous: GLM-5 runs three RL stages in sequence before an on-policy cross-stage distillation (fig. 13). As the toolkit grows, recipes vary more.</p>
+  <p>What “on-policy” and “multi-teacher” mean, token by token:</p>
+
+  <figure id="s-mopd" class="wide"><figcaption><b>Scene 8</b>Multi-teacher on-policy distillation on two prompts</figcaption></figure>
+
+  <figure id="w-recipes" class="widget wide"><figcaption><b>Explore</b>Six recipes from the chapter, stage by stage</figcaption></figure>
+
+  <h3>Implementation example: the MOPD loss</h3>
+  <p>The core of MOPD is short. The student’s own completions, a log-probability per token from the student and from the teacher its prompt is routed to, and a policy-gradient loss whose advantage is the teacher-minus-student gap. This is the form NVIDIA’s NeMo RL documents for its MOPD algorithm (token advantage sg[log <i>π</i><sub>teacher</sub> − log <i>π</i><sub>student</sub>], one teacher per sample, no averaging across teachers).</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch03_examples.py</code> · multi-teacher on-policy distillation, in PyTorch</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03_examples.py#mopd">def mopd_loss(student_logps, teacher_logps_by_name, teacher_of, mask):
+    """Multi-teacher on-policy distillation (section 3.2.4, Chapter 12). The student wrote these
+    completions; each one is scored, token by token, by the teacher of its prompt's domain.
+    student_logps: (B, L) log pi_student of the sampled tokens, with grad
+    teacher_logps_by_name: {name: (B, L)} the same tokens under each teacher, no grad
+    teacher_of: list of B teacher names (the routing)   mask: (B, L) 1 on completion tokens"""
+    teacher_logps = torch.stack([teacher_logps_by_name[n][i] for i, n in enumerate(teacher_of)])  # (B, L)
+    adv = (teacher_logps - student_logps).detach()          # per-token advantage, stop-grad   (B, L)
+    per_token = -adv * student_logps                        # REINFORCE form                   (B, L)
+    return (per_token * mask).sum() / mask.sum()            # mean over completion tokens</pre>
+  <p class="src">Self-test: on a six-token vocabulary, the expected gradient of this loss over the token the student samples equals the gradient of the exact reverse KL from student to teacher, to 6.0 × 10<sup>−8</sup>; the routed loss on Scene 8’s two prompts is 0.4125, as computed by hand. Log: <code>data/ch03-examples-2026-11-29.txt</code>.</p>
+  <p>The loss is the easy part. The engineering is in the teachers: several large models must score every student rollout, so they are served next to the trainer, often with only one resident on the accelerators at a time; prompts must carry a domain tag to be routed; and teacher and student must share a tokenizer, or the per-token log-probabilities do not line up.</p>
+</section>
+
+<!-- ============================================================ since -->
+<section id="since">
+  <h2><span class="sec">Beyond the book · written 2026-11-29</span>Since the book</h2>
+  <p class="src">Post-book developments and external citations below that were not opened locally are summarized from memory, not checked.</p>
+  <p>The PDF is dated 11 November 2026, eighteen days before this page, and Section 3.2.4 is the newest material in the whole book. What I checked, and what I found:</p>
+  <ul>
+    <li><b>The book’s own changelog.</b> rlhfbook.com was last built on 18 November 2026; its changelog has no entry after August 2026. Its errata notes list the expansion of Chapter 3’s recipes with MOPD and agentic examples (pull request #529) as a change of the web edition against the July 2026 print edition. This PDF already contains it.</li>
+    <li><b>MOPD spread beyond the labs the book names.</b> The standalone MOPD paper (Ma et al., arXiv 2606.30406, June 2026) reports that on Qwen3-30B-A3B, MOPD beats mixed-domain RL, cascaded RL, off-policy fine-tuning and parameter merging. Solar Open 2 (Park et al., arXiv 2607.20062, July 2026), a 250B-A15B mixture of experts, trains twelve domain specialists and merges them with MOPD. Motif 3 (Lim et al., arXiv 2608.09119, August 2026) distils from six RL-trained specialists plus one SFT-trained software-engineering teacher. NVIDIA’s NeMo RL ships MOPD as a training algorithm (documentation versions 0.7 and 0.8), with the per-token advantage used in the listing above.</li>
+    <li><b>A caveat.</b> Wang et al. (arXiv 2611.05609, 3 November 2026) find that on-policy distillation reaches 96–103% of its teachers’ scores on the training distribution, while out-of-distribution scores land 2.45–16.25% below the base model’s; on composed tasks MOPD stays 18–24% below the best teacher out of distribution. They also find it forgets less than their RL baselines on average. This bears on the book’s claim in 3.1.6 that RL is “surgical”: distillation appears to share some of that property, not all of it.</li>
+    <li><b>Did multi-teacher distillation stay standard?</b> Through the end of November 2026 I found no technical report published after the book’s date, in either direction. On the evidence above, MOPD went from frontier labs to mid-sized open efforts within a few months of MiMo-V2-Flash (arXiv 2601.02780, January 2026). That is my reading of a handful of reports, not a survey.</li>
+  </ul>
+  <p>Searches were made on 29 November 2026; every claim above names its arXiv number so it can be checked. I did not use the author’s lecture series for this page.</p>
+</section>
+
+<!-- ============================================================ recap -->
+<section id="lines">
+  <h2><span class="sec">Recap</span>The chapter in seven lines</h2>
+  <ol>
+    <li>RL maximises expected return, and a trajectory’s probability is the start, every policy choice and every transition multiplied (eqs. 1–2). Only the policy factors depend on the policy’s weights.</li>
+    <li>The thermostat and CartPole show the loop: observe, act, receive reward, improve. Whether a rule like eq. (3) is optimal depends on the dynamics.</li>
+    <li>RLHF changes three things: a learned reward model, no state transitions (prompt in, completion out, episode over), and one reward per completion with <i>γ</i> = 1 (eq. 10).</li>
+    <li>Because it starts from a pretrained model, RLHF adds a KL penalty to a frozen reference, weighted by <i>β</i> (eq. 11). Its optimum reweights the reference by exp(<i>r</i>/<i>β</i>).</li>
+    <li>In code, the penalty lands on every token and the score on the last, and returns are plain reversed sums.</li>
+    <li>The toolbox: instruction tuning, reward models, rejection sampling, policy gradients, direct alignment. RL keeps winning despite its cost.</li>
+    <li>Recipes went from three stages (InstructGPT) to rounds (Tülu 3) to one long RLVR stage (R1) to many specialists distilled into one (MOPD): less depth, more breadth.</li>
+  </ol>
+</section>
+
+<footer class="end">
+  <p>Companion to Chapter 3 of Nathan Lambert, <i>Reinforcement Learning from Human Feedback</i> (web edition of 11 November 2026; print edition Manning, 2026). The text paraphrases the book; Table 1 is reproduced from p. 25. Thermostat dynamics are this page’s own choice, since the book gives none. Measurements: <code>checks/ch03_training.py</code> (numpy 2.0.0) and <code>checks/ch03_cartpole_gym.py</code> (Gymnasium 1.4.0); examples: <code>code/ch03_examples.py</code> (PyTorch via uv); 2026-11-29.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/ch03-data.js"></script>
+<script src="assets/ch03.js"></script>
+<script src="assets/ch03-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Ch 8x1 · Worked Exercises 8A.1-8A.13 (Stabilizing Null-Dimension Jumps, Krylov Cycle Linear Independence, Direct Sum V = null T (+) range T <=> null T^2 = null T, Minimal-Polynomial Factor Bound dim null(T - lambda I)^m >= m, Subadditivity dim null T^m <= m dim null T With Official 8A.5 Hint Erratum, Decreasing Range Chains & Null-Range Stabilization Equivalence, Generalized Eigenvectors of Shift on C^2, Split Minimal Polynomial <=> Generalized Eigenvector Basis, All Nonzero Vectors Generalized Eigenvectors => T - lambda I Nilpotent & ST Nilpotent => TS Nilpotent): Axler LADR 4e Companion</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+.c-bd { color: #29ABCA; }
+.c-te { color: #49A88F; }
+.c-ge { color: #C78D46; }
+.w-auto-body { display: grid; gap: 12px; }
+.w-auto-body .controls label { display: inline-flex; gap: 8px; align-items: center; margin-right: 14px; flex-wrap: wrap; }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="index.html"><b>LADR 4e</b> · Ch 8x1 · Exercises 8A.1-8A.13</a>
+  <nav aria-label="Sections">
+    <a href="#s-overview"><span>8A.1-13</span>Overview & Strategy</a>
+    <a href="#exercises"><span>Ex</span>8A.1-8A.13</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Chapter 8 Exercises 8A.1-8A.13 · Section 8A · Book pp. 306-307 · PDF pp. 320-321</p>
+  <h1>Worked Exercises 8A.1-8A.13: Null-Chain Stabilization From dim null T^4 = 8 & dim null T^6 = 9, Krylov Cycle Linear Independence, V = null T (+) range T <=> null T^2 = null T, Minimal-Polynomial Power Bound dim null(T - lambda I)^m >= m, Subadditivity dim null T^m <= m dim null T (Including Official 28 Oct 2026 Hint Erratum), Decreasing Range Chains & Stabilization Equivalence, Generalized Eigenvectors, Split Minimal Polynomial Criterion, and ST Nilpotent => TS Nilpotent</h1>
+  <p class="lede">Complete rigorous proofs, official post-June-2026 erratum verification on Exercise 8A.5, and interactive null/range stabilization, Krylov cycle, and AB-vs-BA nilpotency explorers for Exercises 8A.1 through 8A.13 (Book pp. 306-307, PDF pp. 320-321) in Sheldon Axler's Linear Algebra Done Right (4th ed.).</p>
+  <p class="thesis">Verified Results Across Exercises 8A.1-8A.13 (Book pp. 306-307 · PDF pp. 320-321): &nbsp; <span class="c-n">8A.1-8A.5 Forced Stabilization <code>dim null T<sup>m</sup> = 9</code> (<code>m &ge; 5</code>), Krylov Cycle Independence <code>v, &hellip;, T<sup>m&minus;1</sup>v</code>, <code>V = null T &oplus; range T &hArr; null T<sup>2</sup> = null T</code>, <code>(z &minus; &lambda;)<sup>m</sup> | min poly &rArr; dim null(T &minus; &lambda;I)<sup>m</sup> &ge; m</code> &amp; <code>dim null T<sup>m</sup> &le; m dim null T</code> (Official Hint Erratum: Ex 3B.22)</span>, &nbsp; <span class="c-t">8A.6-8A.9 Decreasing Range Chain <code>range T<sup>k</sup> &supe; range T<sup>k+1</sup></code>, Stabilization by <code>m = dim V</code> &amp; Equivalence <code>null T<sup>m</sup> = null T<sup>m+1</sup> &hArr; range T<sup>m</sup> = range T<sup>m+1</sup></code></span>, &nbsp; and &nbsp; <span class="c-u">8A.10-8A.13 Shift Generalized Eigenvectors <code><b>C</b><sup>2</sup> &setminus; {(0, 0)}</code>, Basis of Generalized Eigenvectors <code>&hArr;</code> Split Minimal Polynomial, Single-Eigenvalue Collapse <code>T &minus; &lambda;I</code> Nilpotent &amp; <code>(TS)<sup>m+1</sup> = T(ST)<sup>m</sup>S = 0</code></span></p>
+  <p class="src">Colour key: <span class="c-q">vector <i>v</i> &isin; <i>V</i>, domain basis &amp; coordinates &#8499;(<i>v</i>) (blue)</span> · <span class="c-t">codomain vector <i>w</i> &isin; <i>W</i>, image <i>Tv</i> &amp; range <i>T</i> (teal)</span> · <span class="c-r">linear map / operator <i>T</i> &amp; matrix &#8499;(<i>T</i>) (gold)</span> · <span class="c-n">scalar in <b>F</b>, norm, inner product, dim &amp; rank (green)</span> · <span class="c-u">subspace <i>U</i>, sum <i>U</i><sub>1</sub> + <i>U</i><sub>2</sub>, eigenspace &amp; projection <i>P<sub>U</sub>v</i> (purple)</span> · <span class="c-e">eigenvalue &lambda;, singular value <i>s<sub>k</sub></i> &amp; polynomial zero (pink)</span> · <span class="c-h">polynomial <i>p</i>(<i>z</i>) &amp; operator polynomial <i>p</i>(<i>T</i>) (orange)</span> · <span class="c-pi">functional &phi; &isin; <i>V</i>&prime;, dual/adjoint <i>T</i>&prime;, <i>T</i><sup>&lowast;</sup> &amp; form (maroon)</span> · <span class="c-bad">null <i>T</i>, dependent vector, residual &amp; failed hypothesis (red)</span>.</p>
+</header>
+
+<section id="s-overview">
+  <h2><span class="sec">Exercises 8A.1-8A.13 · Section 8A · Book pp. 306-307 · PDF pp. 320-321</span>Mastering ascending null chains, descending range chains, Krylov cycles, split minimal polynomials, and product nilpotency</h2>
+  <p>Exercises <code>8A.1-8A.13</code> (Book pp. 306-307, PDF pp. 320-321; return to <a href="ch08.html#s8a-generalized-eigenvectors-and-nilpotent-operators">Ch 8 Section 8A</a>) build the structural machinery behind Theorem 8.4 and Theorem 8.9. Once an ascending null chain pauses for a single step, Theorem 8.2 freezes it forever, explaining why <code>dim null T<sup>4</sup> = 8</code> and <code>dim null T<sup>6</sup> = 9</code> uniquely force <code>dim null T<sup>m</sup> = 9</code> for all <code>m &ge; 5</code> (<code>8A.1</code>). We prove linear independence of any nilpotent orbit <code>v, Tv, &hellip;, T<sup>m&minus;1</sup>v</code> with <code>T<sup>m&minus;1</sup>v &ne; 0 = T<sup>m</sup>v</code> (<code>8A.2</code>), characterize when power <code>k = 1</code> already gives <code>V = null T &oplus; range T</code> via <code>null T<sup>2</sup> = null T</code> (<code>8A.3</code>), bound <code>dim null(T &minus; &lambda;I)<sup>m</sup> &ge; m</code> from minimal-polynomial divisibility (<code>8A.4</code>), and establish subadditivity <code>dim null T<sup>m</sup> &le; m dim null T</code> via Exercise <code>3B.22</code> (<code>8A.5</code>, incorporating Axler's 28 Oct 2026 official erratum). Exercises <code>8A.6-8A.9</code> develop the dual descending chain of ranges and connect its stabilization to null stabilization via rank-nullity; finally, Exercises <code>8A.10-8A.13</code> classify generalized eigenvectors on <code><b>C</b><sup>2</sup></code>, extend Theorem 8.9 over <b>R</b> whenever the minimal polynomial splits into linear factors, show that if every nonzero vector is a generalized eigenvector then <code>T &minus; &lambda;I</code> is nilpotent, and prove <i>ST</i> nilpotent implies <i>TS</i> nilpotent.</p>
+  <details class="scene-fold answer"><summary>Show Scene 1 (it gives away answers to 8A.1 to 8A.3)</summary><div>
+    <figure id="s-8a1-8a3-null-jump-krylov-and-index1-split" class="scene"><figcaption><b>Scene 1</b>8A.1-8A.3: Forcing <span class="keep">dim null T<sup>m</sup> = 9</span> for <span class="keep">m ≥ 5</span>, Krylov cycle independence, and <span class="keep">V = null T ⊕ range T</span></figcaption></figure>
+  </div></details>
+  <details class="scene-fold answer"><summary>Show Scene 2 (it gives away answers to 8A.4 and 8A.5)</summary><div>
+    <figure id="s-8a4-8a5-minpoly-bound-and-subadditivity" class="scene"><figcaption><b>Scene 2</b>8A.4-8A.5: <span class="keep">(z − λ)<sup>m</sup> |</span> min poly gives dim null(T <span class="keep">− λ I)<sup>m</sup> ≥ m; dim null T<sup>m</sup> ≤ m dim null T</span></figcaption></figure>
+  </div></details>
+  <details class="scene-fold answer"><summary>Show Scene 3 (it gives away answers to 8A.6 to 8A.9)</summary><div>
+    <figure id="s-8a6-8a9-range-chain-stabilization-duality" class="scene"><figcaption><b>Scene 3</b>8A.6-8A.9: The descending range chain, its stabilization by <span class="keep">k = dim V</span>, and the null-range equivalence</figcaption></figure>
+  </div></details>
+  <details class="scene-fold answer"><summary>Show Scene 4 (it gives away answers to 8A.10 and 8A.11)</summary><div>
+    <figure id="s-8a10-8a11-gen-eigvecs-and-split-minpoly" class="scene"><figcaption><b>Scene 4</b>8A.10-8A.11: Generalized eigenvectors of <span class="keep">T(w, z) = (z</span>, 0); a generalized eigenvector basis iff <span class="keep">p</span> splits</figcaption></figure>
+  </div></details>
+  <details class="scene-fold answer"><summary>Show Scene 5 (it gives away answers to 8A.12 and 8A.13)</summary><div>
+    <figure id="s-8a12-8a13-single-eig-nilpotent-and-st-ts" class="scene"><figcaption><b>Scene 5</b>8A.12-8A.13: One eigenvalue forces <span class="keep">T − λ</span> I nilpotent, and ST nilpotent implies TS nilpotent</figcaption></figure>
+  </div></details>
+  <details class="scene-fold answer wide"><summary>Show Widget 1 (it gives away answers to 8A.1, 8A.3 and 8A.5 to 8A.9)</summary><div>
+    <figure id="w-8a1-8a5-8a9-null-range-chain-analyzer" class="widget wide"><figcaption><b>8A.1, 8A.5 & 8A.6-8A.9 Null/Range Chain Analyzer</b>Exercises 8A.1, 8A.5 &amp; 8A.6-8A.9: Exploring Monotone Null/Range Dimension Profiles, Subadditivity <span class="keep">dim null T<sup>m</sup> ≤ m dim null T</span>, and Forced Stabilization</figcaption><div class="w-auto-body"></div></figure>
+  </div></details>
+  <details class="scene-fold answer wide"><summary>Show Widget 2 (it gives away answers to 8A.2 and 8A.4)</summary><div>
+    <figure id="w-8a2-8a4-krylov-cycle-and-minpoly-lab" class="widget wide"><figcaption><b>8A.2 & 8A.4 Krylov Orbit & Minimal-Poly Bound</b>Exercises 8A.2 &amp; 8A.4: Tracking Orbit Vectors <span class="keep">v, (T − λ I)v</span>, …, <span class="keep">(T − λ I)<sup>m−1</sup>v</span> and Testing Minimal-Polynomial Lower Bound dim null(T <span class="keep">− λ I)<sup>m</sup> ≥ m</span></figcaption><div class="w-auto-body"></div></figure>
+  </div></details>
+  <details class="scene-fold answer wide"><summary>Show Widget 3 (it gives away answers to 8A.13)</summary><div>
+    <figure id="w-8a13-st-vs-ts-nilpotency-explorer" class="widget wide"><figcaption><b>8A.13 ST vs TS Nilpotency Index Shift</b>Exercise 8A.13: Comparing Nilpotency Indices of ST and TS (Showing Index Can Differ by +-1 While <span class="keep">(TS)<sup>m+1</sup> = T(ST)<sup>m</sup> S = 0</span> Always Holds)</figcaption><div class="w-auto-body"></div></figure>
+  </div></details>
+  <details class="scene-fold answer wide"><summary>Show the table of solutions</summary><div>
+    <figure id="w-ch08x1-table" class="widget wide"><figcaption><b>Summary</b>Verified Solutions Matrix for Section 8A Exercises 8A.1-8A.13</figcaption><div class="tablewrap"><table class="data"><thead><tr><th>Exercises</th><th>Mathematical Scope</th><th>Verified Answer / Proof Mechanism</th></tr></thead><tbody id="ch08x1-summary-tbody"></tbody></table></div></figure>
+  </div></details>
+</section>
+
+<section id="exercises">
+  <h2><span class="sec">Worked Exercises 8A.1-8A.13 · Book pp. 306-307 · PDF pp. 320-321</span>Complete Worked Proofs and Solutions for Exercises 8A.1-8A.13</h2>
+  <article class="ex" id="ex-8a-1">
+    <h3><b>Exercise 8A.1</b>Deducing dim null T^m = 9 for All m >= 5 From dim null T^4 = 8 and dim null T^6 = 9 (Book p. 306 · PDF p. 320)</h3>
+    <p>Suppose <code>T &isin; &#8466;(V)</code>, <code>dim null T<sup>4</sup> = 8</code>, and <code>dim null T<sup>6</sup> = 9</code>. Find <code>dim null T<sup>m</sup></code> for all integers <code>m &ge; 5</code>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-8a1-8a3-null-jump-krylov-and-index1-split">Scene 1</a>, <a href="#w-8a1-8a5-8a9-null-range-chain-analyzer">Widget 1</a>.</p><p><b>1. Pinning Down <code>dim null T<sup>5</sup> = 9</code> via Theorem 8.1 and Theorem 8.2:</b> By Theorem 8.1, the null-space chain is nested: <code>null T<sup>4</sup> &sube; null T<sup>5</sup> &sube; null T<sup>6</sup></code>. Taking dimensions gives the integer sandwich:<br><code>8 = dim null T<sup>4</sup> &le; dim null T<sup>5</sup> &le; dim null T<sup>6</sup> = 9</code>,<br>so <code>dim null T<sup>5</sup></code> must equal either <code>8</code> or <code>9</code>. Suppose for contradiction that <code>dim null T<sup>5</sup> = 8</code>. Because <code>null T<sup>4</sup> &sube; null T<sup>5</sup></code> and both finite-dimensional subspaces have dimension <code>8</code>, Proposition 2.39 forces <code>null T<sup>4</sup> = null T<sup>5</sup></code>. Applying <b>Theorem 8.2</b> at <code>m = 4</code> then yields <code>null T<sup>4</sup> = null T<sup>4+k</sup></code> for every positive integer <i>k</i>; in particular, at <code>k = 2</code>, <code>null T<sup>4</sup> = null T<sup>6</sup></code>, so <code>dim null T<sup>6</sup> = 8 &ne; 9</code>, a contradiction. Therefore <b><code>dim null T<sup>5</sup> = 9</code></b>.</p>
+      <p><b>2. Freezing the Entire Tail <code>m &ge; 5</code>:</b> Now we have <code>null T<sup>5</sup> &sube; null T<sup>6</sup></code> with <code>dim null T<sup>5</sup> = 9 = dim null T<sup>6</sup></code>. By Proposition 2.39 again, <code>null T<sup>5</sup> = null T<sup>6</sup></code>. Applying <b>Theorem 8.2</b> at step <code>5</code> proves <code>null T<sup>5</sup> = null T<sup>5+k</sup></code> for every positive integer <i>k</i>, so <code>null T<sup>m</sup> = null T<sup>5</sup></code> for every integer <code>m &ge; 5</code>. Consequently, <b><code>dim null T<sup>m</sup> = 9</code> for all integers <code>m &ge; 5</code></b>. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-8a-2">
+    <h3><b>Exercise 8A.2</b>Proving Linear Independence of the Krylov Cycle v, Tv, .., T^{m-1}v When T^{m-1}v ≠ 0 and T^m v = 0 (Book p. 306 · PDF p. 320)</h3>
+    <p>Suppose <code>T &isin; &#8466;(V)</code>, <code>m</code> is a positive integer, and <code>v &isin; V</code> is such that <code>T<sup>m&minus;1</sup>v &ne; 0</code> and <code>T<sup>m</sup>v = 0</code>. Prove that <code>v, Tv, &hellip;, T<sup>m&minus;1</sup>v</code> is linearly independent.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-8a1-8a3-null-jump-krylov-and-index1-split">Scene 1</a>, <a href="#w-8a2-8a4-krylov-cycle-and-minpoly-lab">Widget 2</a>.</p><p><b>1. Setting Up a Linear Dependence Relation and Isolating the First Nonzero Coefficient:</b> Note first that for every integer <code>r &ge; m</code>, <code>T<sup>r</sup>v = T<sup>r&minus;m</sup>(T<sup>m</sup>v) = T<sup>r&minus;m</sup>(0) = 0</code>. Now suppose scalars <code>a<sub>0</sub>, a<sub>1</sub>, &hellip;, a<sub>m&minus;1</sub> &isin; <b>F</b></code> satisfy:<br><code>a<sub>0</sub>v + a<sub>1</sub>Tv + ⋯ + a<sub>m&minus;1</sub>T<sup>m&minus;1</sup>v = 0</code>.<br>Assume for contradiction that not all of <code>a<sub>0</sub>, &hellip;, a<sub>m&minus;1</sub></code> equal <code>0</code>, and let <code>k &isin; {0, 1, &hellip;, m &minus; 1}</code> be the <b>smallest</b> index such that <code>a<sub>k</sub> &ne; 0</code>. Then the relation simplifies to:<br><code>a<sub>k</sub>T<sup>k</sup>v + a<sub>k+1</sub>T<sup>k+1</sup>v + ⋯ + a<sub>m&minus;1</sub>T<sup>m&minus;1</sup>v = 0</code>.</p>
+      <p><b>2. Annihilating Higher Powers by Applying <code>T<sup>m&minus;1&minus;k</sup></code>:</b> Apply the operator <code>T<sup>m&minus;1&minus;k</sup></code> (noting <code>m &minus; 1 &minus; k &ge; 0</code>) to both sides of the simplified equation:<br><code>0 = T<sup>m&minus;1&minus;k</sup>(0) = a<sub>k</sub>T<sup>m&minus;1</sup>v + a<sub>k+1</sub>T<sup>m</sup>v + ⋯ + a<sub>m&minus;1</sub>T<sup>2m&minus;2&minus;k</sup>v</code>.<br>Every term after the first has exponent at least <code>m</code> on <i>T</i> and therefore vanishes because <code>T<sup>r</sup>v = 0</code> for all <code>r &ge; m</code>. Thus the equation collapses to:<br><code>a<sub>k</sub>T<sup>m&minus;1</sup>v = 0</code>.<br>Because <code>T<sup>m&minus;1</sup>v &ne; 0</code> by hypothesis, this forces <code>a<sub>k</sub> = 0</code>, contradicting the choice of <i>k</i>. Hence <code>a<sub>0</sub> = a<sub>1</sub> = ⋯ = a<sub>m&minus;1</sub> = 0</code>, proving <b><code>v, Tv, &hellip;, T<sup>m&minus;1</sup>v</code> is linearly independent</b>. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-8a-3">
+    <h3><b>Exercise 8A.3</b>Proving V = null T (+) range T If and Only If null T^2 = null T (Book p. 306 · PDF p. 320)</h3>
+    <p>Suppose <code>T &isin; &#8466;(V)</code>. Prove that <code>V = null T &oplus; range T</code> if and only if <code>null T<sup>2</sup> = null T</code>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-8a1-8a3-null-jump-krylov-and-index1-split">Scene 1</a>, <a href="#w-8a1-8a5-8a9-null-range-chain-analyzer">Widget 1</a>.</p><p><b>1. Forward Direction (<code>V = null T &oplus; range T &rArr; null T<sup>2</sup> = null T</code>):</b> Suppose <code>V = null T &oplus; range T</code>, so in particular <code>null T &cap; range T = {0}</code> (Theorem 1.46). By Theorem 8.1, <code>null T &sube; null T<sup>2</sup></code> always holds. Conversely, let <code>u &isin; null T<sup>2</sup></code>. Then <code>T(Tu) = T<sup>2</sup>u = 0</code>, which shows <code>Tu &isin; null T</code>. Because <code>Tu &isin; range T</code> by definition as well, we have <code>Tu &isin; null T &cap; range T = {0}</code>, so <code>Tu = 0</code>, i.e., <code>u &isin; null T</code>. Thus <code>null T<sup>2</sup> &sube; null T</code>, proving <code>null T<sup>2</sup> = null T</code>.</p>
+      <p><b>2. Converse Direction (<code>null T<sup>2</sup> = null T &rArr; V = null T &oplus; range T</code>):</b> Suppose <code>null T<sup>2</sup> = null T</code>. First check trivial intersection <code>null T &cap; range T = {0}</code>: let <code>w &isin; null T &cap; range T</code>. Then <code>Tw = 0</code> and <code>w = Tu</code> for some <code>u &isin; V</code>. Substituting <code>w = Tu</code> into <code>Tw = 0</code> gives <code>T<sup>2</sup>u = T(Tu) = Tw = 0</code>, so <code>u &isin; null T<sup>2</sup> = null T</code>; hence <code>w = Tu = 0</code>. Therefore <code>null T &cap; range T = {0}</code>, so the sum <code>null T + range T</code> is a direct sum <code>null T &oplus; range T</code> (Theorem 1.46). Finally, applying the Fundamental Theorem of Linear Maps (3.21) and Proposition 2.43 gives:<br><code>dim(null T &oplus; range T) = dim null T + dim range T = dim V</code>.<br>Because <code>null T &oplus; range T</code> is a subspace of finite-dimensional <i>V</i> having the same dimension as <i>V</i>, Proposition 2.39 yields <b><code>V = null T &oplus; range T</code></b>. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-8a-4">
+    <h3><b>Exercise 8A.4</b>Proving (z - lambda)^m Divides the Minimal Polynomial of T => dim null(T - lambda I)^m >= m (Book p. 306 · PDF p. 320)</h3>
+    <p>Suppose <code>T &isin; &#8466;(V)</code>, <code>m</code> is a positive integer, <code>&lambda; &isin; <b>F</b></code>, and <code>(z &minus; &lambda;)<sup>m</sup></code> divides the minimal polynomial of <i>T</i>. Prove that <code>dim null(T &minus; &lambda;I)<sup>m</sup> &ge; m</code>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-8a4-8a5-minpoly-bound-and-subadditivity">Scene 2</a>, <a href="#w-8a2-8a4-krylov-cycle-and-minpoly-lab">Widget 2</a>.</p><p><b>1. Factoring the Minimal Polynomial and Proving Strict Inclusion at Step <i>m</i>:</b> Let <code>p &isin; &#8473;(<b>F</b>)</code> denote the minimal polynomial of <i>T</i>. By hypothesis, <code>p(z) = (z &minus; &lambda;)<sup>m</sup>q(z)</code> for some monic polynomial <code>q &isin; &#8473;(<b>F</b>)</code>. Set <code>S = T &minus; &lambda;I &isin; &#8466;(V)</code>, so <code>S<sup>m</sup>q(T) = p(T) = 0</code>. We claim that <b><code>null S<sup>m&minus;1</sup> &ne; null S<sup>m</sup></code></b>. Suppose for contradiction that <code>null S<sup>m&minus;1</sup> = null S<sup>m</sup></code>. Then for every vector <code>v &isin; V</code>, <code>S<sup>m</sup>(q(T)v) = p(T)v = 0</code> implies <code>q(T)v &isin; null S<sup>m</sup> = null S<sup>m&minus;1</sup></code>, which means:<br><code>S<sup>m&minus;1</sup>q(T)v = (T &minus; &lambda;I)<sup>m&minus;1</sup>q(T)v = 0</code> &nbsp; for every <code>v &isin; V</code>.<br>Thus the monic polynomial <code>r(z) = (z &minus; &lambda;)<sup>m&minus;1</sup>q(z)</code> satisfies <code>r(T) = 0</code> and has <code>deg r = deg p &minus; 1 &lt; deg p</code>, contradicting the definition of <i>p</i> as the minimal polynomial of <i>T</i> (Definition 5.22). Hence <code>null S<sup>m&minus;1</sup> &ne; null S<sup>m</sup></code>.</p>
+      <p><b>2. Counting <i>m</i> Strict Dimension Jumps Along the Chain:</b> Consider the ascending chain (Theorem 8.1):<br><code>{0} = null S<sup>0</sup> &sube; null S<sup>1</sup> &sube; ⋯ &sube; null S<sup>m&minus;1</sup> &sube; null S<sup>m</sup></code>.<br>If equality <code>null S<sup>k</sup> = null S<sup>k+1</sup></code> occurred for any index <code>k &isin; {0, 1, &hellip;, m &minus; 1}</code>, then <b>Theorem 8.2</b> would force <code>null S<sup>k</sup> = null S<sup>j</sup></code> for all <code>j &ge; k</code>, and in particular <code>null S<sup>m&minus;1</sup> = null S<sup>m</sup></code>, contradicting Step 1. Therefore every single inclusion in the chain of <i>m</i> steps is <b>strict</b>. Because each strict subspace inclusion increases dimension by at least <code>1</code> (Proposition 2.39), summing the <i>m</i> jumps gives:<br><code>dim null(T &minus; &lambda;I)<sup>m</sup> = dim null S<sup>m</sup> &ge; 0 + 1 + ⋯ + 1 = m</code>. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-8a-5">
+    <h3><b>Exercise 8A.5</b>Proving Subadditivity dim null T^m <= m dim null T (Including Official 28 Oct 2026 Hint Erratum: Exercise 3B.22) (Book p. 306 · PDF p. 320)</h3>
+    <p>Suppose <code>T &isin; &#8466;(V)</code> and <code>m</code> is a positive integer. Prove that <code>dim null T<sup>m</sup> &le; m dim null T</code>. [<i>Official Erratum Note (28 Oct 2026): In the June 2026 printing, the Hint on Book p. 306 reads "Exercise 21 in Section 3B may be useful" and should read "Exercise 22 in Section 3B may be useful".</i>]</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-8a4-8a5-minpoly-bound-and-subadditivity">Scene 2</a>, <a href="#w-8a1-8a5-8a9-null-range-chain-analyzer">Widget 1</a>.</p><p><b>1. Recalling (and Re-Verifying in Two Lines) Exercise 3B.22:</b> Exercise 22 in Section 3B (Book p. 69; corrected from the typo "Exercise 21" in Sheldon Axler's 28 October 2026 errata entry) states that for composable linear maps <code>B : U &rarr; V</code> and <code>A : V &rarr; W</code> between finite-dimensional spaces, <b><code>dim null(AB) &le; dim null A + dim null B</code></b>. (Self-contained two-line proof: restrict <i>B</i> to <code>B<sub>0</sub> = B|<sub>null(AB)</sub> : null(AB) &rarr; V</code>; then <code>null B<sub>0</sub> = null B &cap; null(AB) = null B</code> and <code>range B<sub>0</sub> &sube; null A</code>, so rank-nullity 3.21 on <code>B<sub>0</sub></code> gives <code>dim null(AB) = dim null B<sub>0</sub> + dim range B<sub>0</sub> &le; dim null B + dim null A</code>.)</p>
+      <p><b>2. Induction on <code>m &ge; 1</code>:</b><br>&bull; <i>Base case (<code>m = 1</code>):</i> <code>dim null T<sup>1</sup> = dim null T &le; 1 &middot; dim null T</code> holds with equality.<br>&bull; <i>Inductive step:</i> Assume <code>m &ge; 2</code> and that <code>dim null T<sup>m&minus;1</sup> &le; (m &minus; 1) dim null T</code>. Factor <code>T<sup>m</sup> = T<sup>m&minus;1</sup>T</code> and apply Exercise 3B.22 with <code>A = T<sup>m&minus;1</sup></code> and <code>B = T</code>:<br><code>dim null T<sup>m</sup> = dim null(T<sup>m&minus;1</sup>T) &le; dim null T<sup>m&minus;1</sup> + dim null T &le; (m &minus; 1) dim null T + dim null T = m dim null T</code>.<br>By mathematical induction, <b><code>dim null T<sup>m</sup> &le; m dim null T</code></b> holds for every positive integer <i>m</i>. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-8a-6">
+    <h3><b>Exercise 8A.6</b>Proving the Descending Range Chain V = range T^0 >= range T^1 >= .. >= range T^k >= range T^{k+1} >= .. (Book p. 306 · PDF p. 320)</h3>
+    <p>Suppose <code>T &isin; &#8466;(V)</code>. Prove that <code>V = range T<sup>0</sup> &supe; range T<sup>1</sup> &supe; ⋯ &supe; range T<sup>k</sup> &supe; range T<sup>k+1</sup> &supe; ⋯</code>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-8a6-8a9-range-chain-stabilization-duality">Scene 3</a>.</p><p><b>1. Checking <code>range T<sup>0</sup> = V</code>:</b> By convention <code>T<sup>0</sup> = I</code> (the identity operator on <i>V</i>), so <code>range T<sup>0</sup> = range I = {Iv : v &isin; V} = V</code>.</p>
+      <p><b>2. Checking Arbitrary Step Inclusion <code>range T<sup>k+1</sup> &sube; range T<sup>k</sup></code>:</b> Let <code>k &ge; 0</code> be any nonnegative integer, and let <code>w &isin; range T<sup>k+1</sup></code>. By definition of range, there exists <code>v &isin; V</code> such that <code>w = T<sup>k+1</sup>v</code>. Rewriting <code>T<sup>k+1</sup>v = T<sup>k</sup>(Tv)</code> and noting that <code>u = Tv &isin; V</code> (because <i>T</i> is an operator from <i>V</i> into <i>V</i>) gives <code>w = T<sup>k</sup>u &isin; range T<sup>k</sup></code>. Thus <code>range T<sup>k+1</sup> &sube; range T<sup>k</sup></code> for every <code>k &ge; 0</code>, establishing the descending chain:<br><code>V = range T<sup>0</sup> &supe; range T<sup>1</sup> &supe; ⋯ &supe; range T<sup>k</sup> &supe; range T<sup>k+1</sup> &supe; ⋯</code>. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-8a-7">
+    <h3><b>Exercise 8A.7</b>Proving Stabilization of the Range Chain: range T^m = range T^{m+1} => range T^m = range T^{m+k} for All k >= 1 (Book p. 306 · PDF p. 320)</h3>
+    <p>Suppose <code>T &isin; &#8466;(V)</code> and <code>m</code> is a nonnegative integer such that <code>range T<sup>m</sup> = range T<sup>m+1</sup></code>. Prove that <code>range T<sup>m+1</sup> = range T<sup>m+2</sup> = range T<sup>m+3</sup> = ⋯</code>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-8a6-8a9-range-chain-stabilization-duality">Scene 3</a>.</p><p><b>1. One-Step Forward Propagation <code>range T<sup>j</sup> = range T<sup>j+1</sup> &rArr; range T<sup>j+1</sup> = range T<sup>j+2</sup></code>:</b> Notice first that for any nonnegative integer <i>r</i>, applying <i>T</i> to the subset <code>range T<sup>r</sup> = {T<sup>r</sup>v : v &isin; V}</code> yields:<br><code>T(range T<sup>r</sup>) = {T(T<sup>r</sup>v) : v &isin; V} = {T<sup>r+1</sup>v : v &isin; V} = range T<sup>r+1</sup></code>.<br>Therefore, whenever <code>range T<sup>j</sup> = range T<sup>j+1</sup></code> for some integer <code>j &ge; 0</code>, taking images of both equal sets under <i>T</i> immediately gives:<br><code>range T<sup>j+1</sup> = T(range T<sup>j</sup>) = T(range T<sup>j+1</sup>) = range T<sup>j+2</sup></code>.</p>
+      <p><b>2. Induction Along the Tail <code>k &ge; 1</code>:</b> Given <code>range T<sup>m</sup> = range T<sup>m+1</sup></code>, applying Step 1 at <code>j = m</code> gives <code>range T<sup>m+1</sup> = range T<sup>m+2</sup></code>; applying Step 1 inductively at <code>j = m + 1, m + 2, &hellip;</code> proves <code>range T<sup>m+k</sup> = range T<sup>m+k+1</sup></code> for every positive integer <i>k</i>, i.e., <b><code>range T<sup>m</sup> = range T<sup>m+1</sup> = range T<sup>m+2</sup> = range T<sup>m+3</sup> = ⋯</code></b>. (Notice this proof did not even require finite-dimensionality of <i>V</i>.) &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-8a-8">
+    <h3><b>Exercise 8A.8</b>Proving range T^{dim V} = range T^{dim V + 1} = range T^{dim V + 2} = .. (Book p. 306 · PDF p. 320)</h3>
+    <p>Suppose <code>T &isin; &#8466;(V)</code>. Let <code>n = dim V</code>. Prove that <code>range T<sup>n</sup> = range T<sup>n+1</sup> = range T<sup>n+2</sup> = ⋯</code>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-8a6-8a9-range-chain-stabilization-duality">Scene 3</a>, <a href="#w-8a1-8a5-8a9-null-range-chain-analyzer">Widget 1</a>.</p><p><b>1. Direct Proof via Descending Dimension Jumps:</b> By Exercise 8A.7, it suffices to prove that <code>range T<sup>n</sup> = range T<sup>n+1</sup></code>. Suppose for contradiction that <code>range T<sup>n</sup> &ne; range T<sup>n+1</sup></code>. Then equality cannot hold at <i>any</i> earlier step <code>k &isin; {0, 1, &hellip;, n &minus; 1}</code> either (since <code>range T<sup>k</sup> = range T<sup>k+1</sup></code> would imply <code>range T<sup>n</sup> = range T<sup>n+1</sup></code> by Exercise 8A.7). Consequently, every inclusion in the <code>(n + 1)</code>-step descending chain (Exercise 8A.6):<br><code>V = range T<sup>0</sup> &sup; range T<sup>1</sup> &sup; ⋯ &sup; range T<sup>n</sup> &sup; range T<sup>n+1</sup></code><br>is <b>strict</b>. Because each strict subspace drop decreases dimension by at least <code>1</code> (Proposition 2.39) starting from <code>dim range T<sup>0</sup> = dim V = n</code>, we obtain:<br><code>dim range T<sup>n+1</sup> &le; n &minus; (n + 1) = &minus;1</code>,<br>which is impossible because dimensions are nonnegative integers.</p>
+      <p><b>2. Concluding Stabilization From Step <code>n = dim V</code>:</b> Therefore <code>range T<sup>n</sup> = range T<sup>n+1</sup></code> must hold. Applying Exercise 8A.7 with <code>m = n</code> immediately gives <b><code>range T<sup>n</sup> = range T<sup>n+1</sup> = range T<sup>n+2</sup> = ⋯</code></b>. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-8a-9">
+    <h3><b>Exercise 8A.9</b>Proving null T^m = null T^{m+1} If and Only If range T^m = range T^{m+1} (Book p. 306 · PDF p. 320)</h3>
+    <p>Suppose <code>T &isin; &#8466;(V)</code> and <code>m</code> is a nonnegative integer. Prove that <code>null T<sup>m</sup> = null T<sup>m+1</sup></code> if and only if <code>range T<sup>m</sup> = range T<sup>m+1</sup></code>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-8a6-8a9-range-chain-stabilization-duality">Scene 3</a>, <a href="#w-8a1-8a5-8a9-null-range-chain-analyzer">Widget 1</a>.</p><p><b>1. Linking Dimensions via the Fundamental Theorem of Linear Maps (3.21):</b> Applying Theorem 3.21 to both <code>T<sup>m</sup> &isin; &#8466;(V)</code> and <code>T<sup>m+1</sup> &isin; &#8466;(V)</code> on finite-dimensional <i>V</i> gives:<br><code>dim null T<sup>m</sup> + dim range T<sup>m</sup> = dim V = dim null T<sup>m+1</sup> + dim range T<sup>m+1</sup></code>.<br>Subtracting from <code>dim V</code> shows that:<br><code>dim null T<sup>m</sup> = dim null T<sup>m+1</sup> &nbsp; &hArr; &nbsp; dim range T<sup>m</sup> = dim range T<sup>m+1</sup></code>.</p>
+      <p><b>2. Converting Dimension Equality Into Subspace Equality via Monotonicity:</b> By Theorem 8.1, <code>null T<sup>m</sup> &sube; null T<sup>m+1</sup></code>, and by Exercise 8A.6, <code>range T<sup>m+1</sup> &sube; range T<sup>m</sup></code>. Because all subspaces lie inside finite-dimensional <i>V</i>, Proposition 2.39 guarantees that a subspace equals an ambient finite-dimensional subspace iff their dimensions are equal:<br><code>null T<sup>m</sup> = null T<sup>m+1</sup> &nbsp; &hArr; &nbsp; dim null T<sup>m</sup> = dim null T<sup>m+1</sup> &nbsp; &hArr; &nbsp; dim range T<sup>m</sup> = dim range T<sup>m+1</sup> &nbsp; &hArr; &nbsp; range T<sup>m</sup> = range T<sup>m+1</sup></code>. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-8a-10">
+    <h3><b>Exercise 8A.10</b>Finding All Generalized Eigenvectors of T(w, z) = (z, 0) on C^2 (Book p. 306 · PDF p. 320)</h3>
+    <p>Define <code>T &isin; &#8466;(<b>C</b><sup>2</sup>)</code> by <code>T(w, z) = (z, 0)</code>. Find all generalized eigenvectors of <i>T</i>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-8a10-8a11-gen-eigvecs-and-split-minpoly">Scene 4</a>.</p><p><b>1. Finding the Eigenvalues and Nilpotency of <i>T</i>:</b> For every <code>(w, z) &isin; <b>C</b><sup>2</sup></code>:<br><code>T<sup>2</sup>(w, z) = T(z, 0) = (0, 0)</code>,<br>so <code>T<sup>2</sup> = 0</code>. Thus <i>T</i> is nilpotent; by Proposition 8.17(a) (and because <code>T(1, 0) = (0, 0)</code>), the <b>only</b> eigenvalue of <i>T</i> is <code>&lambda; = 0</code>.</p>
+      <p><b>2. Identifying All Generalized Eigenvectors (Definition 8.8):</b> By Definition 8.8, a vector <code>v &isin; <b>C</b><sup>2</sup></code> is a generalized eigenvector of <i>T</i> iff <code>v &ne; (0, 0)</code> and <code>(T &minus; &lambda;I)<sup>j</sup>v = 0</code> for some eigenvalue <code>&lambda;</code> of <i>T</i> and some positive integer <i>j</i>. Because <code>&lambda; = 0</code> is an eigenvalue of <i>T</i> and <code>(T &minus; 0I)<sup>2</sup>v = T<sup>2</sup>v = (0, 0)</code> holds for <i>every</i> vector <code>v &isin; <b>C</b><sup>2</sup></code>, every nonzero vector in <code><b>C</b><sup>2</sup></code> satisfies Definition 8.8 (with <code>&lambda; = 0</code> and <code>j = 2</code>). Meanwhile <code>(0, 0)</code> is excluded by Definition 8.8. Therefore the set of all generalized eigenvectors of <i>T</i> is:<br><b><code><b>C</b><sup>2</sup> &setminus; {(0, 0)} = {(w, z) &isin; <b>C</b><sup>2</sup> : (w, z) &ne; (0, 0)}</code></b> &nbsp; (contrast the ordinary eigenvectors, which are only <code>{(w, 0) : w &isin; <b>C</b> &setminus; {0}}</code>). &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-8a-11">
+    <h3><b>Exercise 8A.11</b>Proving V Has a Basis of Generalized Eigenvectors of T If and Only If the Minimal Polynomial of T Splits Into Linear Factors Over F (Book p. 306 · PDF p. 320)</h3>
+    <p>Suppose <code>T &isin; &#8466;(V)</code>. Prove that there is a basis of <i>V</i> consisting of generalized eigenvectors of <i>T</i> if and only if the minimal polynomial of <i>T</i> equals <code>(z &minus; &lambda;<sub>1</sub>)⋯(z &minus; &lambda;<sub>m</sub>)</code> for some <code>&lambda;<sub>1</sub>, &hellip;, &lambda;<sub>m</sub> &isin; <b>F</b></code>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-8a10-8a11-gen-eigvecs-and-split-minpoly">Scene 4</a>.</p><p><b>1. Forward Direction (<code>&rArr;</code>):</b> Suppose <code>v<sub>1</sub>, &hellip;, v<sub>n</sub></code> (<code>n = dim V</code>) is a basis of <i>V</i> consisting of generalized eigenvectors of <i>T</i>, with corresponding eigenvalues <code>&mu;<sub>1</sub>, &hellip;, &mu;<sub>n</sub> &isin; <b>F</b></code>. By Definition 8.8 and Theorem 8.3, <code>(T &minus; &mu;<sub>k</sub>I)<sup>n</sup>v<sub>k</sub> = 0</code> for each <code>k = 1, &hellip;, n</code>. Define the monic polynomial <code>q(z) = (z &minus; &mu;<sub>1</sub>)<sup>n</sup>⋯(z &minus; &mu;<sub>n</sub>)<sup>n</sup> &isin; &#8473;(<b>F</b>)</code>. Because the factors <code>(T &minus; &mu;<sub>j</sub>I)<sup>n</sup></code> commute, <code>q(T)v<sub>k</sub> = 0</code> for every basis vector <code>v<sub>k</sub></code>, so <code>q(T) = 0</code> on <i>V</i>. By Theorem 5.29, the minimal polynomial <i>p</i> of <i>T</i> divides <i>q</i> in <code>&#8473;(<b>F</b>)</code>: <code>q = pr</code>. When <code><b>F</b> = <b>C</b></code>, every monic polynomial of degree <code>m = deg p &ge; 1</code> splits as <code>(z &minus; &lambda;<sub>1</sub>)⋯(z &minus; &lambda;<sub>m</sub>)</code> by Theorem 4.14; when <code><b>F</b> = <b>R</b></code>, Theorem 4.17 says <i>p</i> factors into linear factors and irreducible quadratics <code>z<sup>2</sup> + bz + c</code> (<code>b<sup>2</sup> &lt; 4c</code>, having non-real complex roots), and any quadratic factor of <i>p</i> would divide <code>q(z) = &Pi;(z &minus; &mu;<sub>k</sub>)<sup>n</sup></code> and thus have non-real roots among the real numbers <code>&mu;<sub>1</sub>, &hellip;, &mu;<sub>n</sub></code>, impossible. Because <i>p</i> is monic and <code>deg p &ge; 1</code> (as <code>dim V &ge; 1</code>), <code>p(z) = (z &minus; &lambda;<sub>1</sub>)⋯(z &minus; &lambda;<sub>m</sub>)</code> for some <code>&lambda;<sub>1</sub>, &hellip;, &lambda;<sub>m</sub> &isin; <b>F</b></code>.</p>
+      <p><b>2. Converse Direction (<code>&lArr;</code>, by Induction on <code>n = dim V &ge; 1</code>):</b> If <code>n = 1</code>, <code>p(z) = z &minus; &lambda;<sub>1</sub></code> gives <code>T = &lambda;<sub>1</sub>I</code>, so any nonzero vector forms an eigenbasis. Now assume <code>n &gt; 1</code> and the claim holds for all nonzero spaces of dimension <code>&lt; n</code>, and suppose the minimal polynomial of <i>T</i> is <code>p(z) = (z &minus; &lambda;<sub>1</sub>)⋯(z &minus; &lambda;<sub>m</sub>)</code> with <code>&lambda;<sub>j</sub> &isin; <b>F</b></code>. By Theorem 5.27(a), <code>&lambda;<sub>1</sub></code> is an eigenvalue of <i>T</i>, so <code>dim null(T &minus; &lambda;<sub>1</sub>I)<sup>n</sup> &ge; 1</code>. Apply <b>Theorem 8.4</b> to <code>T &minus; &lambda;<sub>1</sub>I</code>:<br><code>V = null(T &minus; &lambda;<sub>1</sub>I)<sup>n</sup> &oplus; U</code>, &nbsp; where <code>U = range(T &minus; &lambda;<sub>1</sub>I)<sup>n</sup></code>.<br>Then <code>dim U = n &minus; dim null(T &minus; &lambda;<sub>1</sub>I)<sup>n</sup> &lt; n</code>. Every nonzero vector in <code>null(T &minus; &lambda;<sub>1</sub>I)<sup>n</sup></code> is a generalized eigenvector of <i>T</i> (for <code>&lambda;<sub>1</sub></code>), so if <code>U = {0}</code> any basis of <i>V</i> works. If <code>U &ne; {0}</code>, note <i>U</i> is <i>T</i>-invariant (because <i>T</i> commutes with <code>(T &minus; &lambda;<sub>1</sub>I)<sup>n</sup></code>), and by Theorem 5.31 the minimal polynomial <code>p<sub>U</sub></code> of <code>T|<sub>U</sub></code> divides <i>p</i> in <code>&#8473;(<b>F</b>)</code>. By the same factorization argument as in Step 1, monic <code>p<sub>U</sub></code> (of degree <code>&ge; 1</code> since <code>dim U &ge; 1</code>) is a product of a nonempty subcollection of the linear factors <code>(z &minus; &lambda;<sub>j</sub>)</code> of <i>p</i>. By the induction hypothesis applied to <code>T|<sub>U</sub></code> on <i>U</i> (<code>1 <= dim U < n</code>), <i>U</i> has a basis of generalized eigenvectors of <code>T|<sub>U</sub></code> (hence of <i>T</i>). Concatenating a basis of <code>null(T &minus; &lambda;<sub>1</sub>I)<sup>n</sup></code> with that basis of <i>U</i> produces a basis of <i>V</i> consisting of generalized eigenvectors of <i>T</i>. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-8a-12">
+    <h3><b>Exercise 8A.12</b>Proving That If Every Nonzero Vector in V Is a Generalized Eigenvector of T, Then T - lambda I Is Nilpotent for Some lambda in F (Book p. 306 · PDF p. 320)</h3>
+    <p>Suppose <code>T &isin; &#8466;(V)</code> is such that every nonzero vector in <i>V</i> is a generalized eigenvector of <i>T</i>. Prove that there exists <code>&lambda; &isin; <b>F</b></code> such that <code>T &minus; &lambda;I</code> is nilpotent.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-8a12-8a13-single-eig-nilpotent-and-st-ts">Scene 5</a>.</p><p><b>1. Ruling Out Two Distinct Eigenvalues via Theorem 8.12:</b> Because <i>V</i> is nonzero (Chapter 8 standing assumption), pick a nonzero vector <code>u &isin; V</code>. By hypothesis, <i>u</i> is a generalized eigenvector of <i>T</i> corresponding to some eigenvalue <code>&lambda; &isin; <b>F</b></code>. We claim that <code>&lambda;</code> is the <b>only</b> eigenvalue of <i>T</i>. Suppose for contradiction that <i>T</i> had another eigenvalue <code>&mu; &isin; <b>F</b></code> with <code>&mu; &ne; &lambda;</code>, and pick an eigenvector (hence generalized eigenvector) <code>w &ne; 0</code> for <code>&mu;</code>. By <b>Theorem 8.12</b>, <code>(u, w)</code> is linearly independent, which ensures in particular that <code>u + w &ne; 0</code>. By hypothesis, the nonzero vector <code>u + w</code> must also be a generalized eigenvector of <i>T</i> corresponding to some eigenvalue <code>&nu; &isin; <b>F</b></code>. Consider the identity:<br><code>(&minus;1)u + (&minus;1)w + 1(u + w) = 0</code>.<br>&bull; If <code>&nu; = &lambda;</code>, rewrite this as <code>(w) + ((u + w) &minus; u) = 0</code>; because <code>null(T &minus; &lambda;I)<sup>dim V</sup></code> is a subspace containing both <code>u + w</code> and <i>u</i>, the vector <code>v<sub>&lambda;</sub> := (u + w) &minus; u = &minus;w &ne; 0</code> is a generalized eigenvector for <code>&lambda;</code>, contradicting uniqueness of eigenvalue for <i>w</i> (Proposition 8.11).<br>&bull; Symmetrically, <code>&nu; = &mu;</code> makes <code>(u + w) &minus; w = u</code> a generalized eigenvector for <code>&mu;</code>, contradicting Proposition 8.11 on <i>u</i>.<br>&bull; If <code>&nu; &notin; {&lambda;, &mu;}</code>, then <code>u, w, u + w</code> are generalized eigenvectors for three <b>distinct</b> eigenvalues <code>&lambda;, &mu;, &nu;</code>, so Theorem 8.12 forces <code>u, w, u + w</code> to be linearly independent, contradicting <code>(&minus;1)u + (&minus;1)w + (u + w) = 0</code>.</p>
+      <p><b>2. Concluding <code>(T &minus; &lambda;I)<sup>dim V</sup> = 0</code>:</b> Thus every nonzero vector <code>v &isin; V</code> is a generalized eigenvector of <i>T</i> corresponding to the <b>same</b> scalar <code>&lambda; &isin; <b>F</b></code>. For each <code>v &isin; V &setminus; {0}</code>, Definition 8.8 gives <code>(T &minus; &lambda;I)<sup>j</sup>v = 0</code> for some <code>j &ge; 1</code>, and Theorem 8.3 (applied to <code>T &minus; &lambda;I</code>) forces <code>(T &minus; &lambda;I)<sup>dim V</sup>v = 0</code> (which also holds trivially at <code>v = 0</code>). Hence <code>(T &minus; &lambda;I)<sup>dim V</sup> = 0</code>, proving <b><code>T &minus; &lambda;I</code> is nilpotent</b>. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-8a-13">
+    <h3><b>Exercise 8A.13</b>Proving ST Nilpotent Implies TS Is Nilpotent (Book p. 307 · PDF p. 321)</h3>
+    <p>Suppose <code>S, T &isin; &#8466;(V)</code> and <i>ST</i> is nilpotent. Prove that <i>TS</i> is nilpotent.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-8a12-8a13-single-eig-nilpotent-and-st-ts">Scene 5</a>, <a href="#w-8a13-st-vs-ts-nilpotency-explorer">Widget 3</a>.</p><p><b>1. Re-Associating <code>(TS)<sup>m+1</sup></code> Around <code>(ST)<sup>m</sup></code>:</b> Because <code>ST &isin; &#8466;(V)</code> is nilpotent, Definition 8.14 gives a positive integer <i>m</i> such that <code>(ST)<sup>m</sup> = 0</code>. Now consider the positive integer <code>m + 1 &ge; 2</code> and expand <code>(TS)<sup>m+1</sup></code> by associativity of operator multiplication in <code>&#8466;(V)</code>:<br><code>(TS)<sup>m+1</sup> = ((TS)(TS)⋯(TS), m + 1 factors) = T ((ST)(ST)⋯(ST), m factors) S = T(ST)<sup>m</sup>S</code>.</p>
+      <p><b>2. Concluding Nilpotency of <i>TS</i> (and Sharp Exponent Shift):</b> Substituting <code>(ST)<sup>m</sup> = 0</code> into Step 1 yields:<br><code>(TS)<sup>m+1</sup> = T(0)S = 0</code>.<br>Because <code>m + 1</code> is a positive integer with <code>(TS)<sup>m+1</sup> = 0</code>, Definition 8.14 shows that <b><i>TS</i> is nilpotent</b>. (Furthermore, once <i>TS</i> is known to be nilpotent on finite-dimensional <i>V</i>, Theorem 8.16 also guarantees <code>(TS)<sup>dim V</sup> = 0</code>, even when <code>m = dim V</code>.) &#8718;</p>
+    </details>
+  </article>
+</section>
+
+<footer class="end">
+  <p>Verified by <code>checks/ch08x1_checks.py</code> (<code>data/ch08x1-checks-2026-12-07.txt</code>). Throughout Axler 4e, <b>F</b> denotes <b>R</b> or <b>C</b>, lists are ordered tuples (not sets), inner products are linear in the first slot and conjugate-linear in the second, and PDF page = Book page + 14.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch08x1-data.js"></script>
+<script src="assets/ch08x1.js"></script>
+<script src="assets/ch08x1-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

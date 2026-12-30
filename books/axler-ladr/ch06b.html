@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Ch 6b · Inner Product Spaces: Orthogonal Complements U^perp, Orthogonal Projections P_U, Best Subspace Approximation, Degree-5 Sine Fit & the Moore-Penrose Pseudoinverse T^dagger (Section 6C): Axler LADR 4e Companion</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+.c-bd { color: #29ABCA; }
+.c-te { color: #49A88F; }
+.c-ge { color: #C78D46; }
+.w-auto-body { display: grid; gap: 12px; }
+.w-auto-body .controls label { display: inline-flex; gap: 8px; align-items: center; margin-right: 14px; flex-wrap: wrap; }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="index.html"><b>LADR 4e</b> · Ch 6b · Projections, Minimization & Pseudoinverse</a>
+  <nav aria-label="Sections">
+    <a href="#s6c-complements-projections"><span>6C.1</span>Complements & P_U</a>
+    <a href="#s6c-minimization-sine-approximation"><span>6C.2</span>Minimization & Sine</a>
+    <a href="#s6c-pseudoinverse"><span>6C.3</span>Pseudoinverse T^dagger</a>
+    <a href="#impl"><span>Py</span>Code</a>
+    <a href="#ex-pages"><span>Ex</span>Pages</a>
+    <a href="#since"><span>+</span>Since 2024</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Chapter 6 Part B · Inner Product Spaces · Section 6C · Book pp. 211-226 · PDF pp. 225-240</p>
+  <h1>Orthogonal Complements U^perp & Direct-Sum Splitting V = U (+) U^perp, Double Complement (U^perp)^perp = U, Orthogonal Projections P_U & Complement Proof of Riesz Representation, Subspace Distance Minimization & L^2 Sine Approximation vs Taylor Series, and the Moore-Penrose Pseudoinverse T^dagger</h1>
+  <p class="lede">Completing Chapter 6 in Section 6C (Book pp. 211-226, PDF pp. 225-240), Axler turns orthonormal bases into global subspace decompositions and optimization engines: splitting V = U (+) U^perp for every finite-dimensional subspace U (6.46-6.54); defining the orthogonal projection P_U in L(V) with its nine structural identities (6.55-6.57) and a second geometric proof of the Riesz representation theorem via (null phi)^perp (6.58); solving best approximation min_{u in U} ||v - u|| uniquely at u = P_U v (6.61) to approximate sin x on [-pi, pi] 271x more accurately at x = 3 than degree-5 Taylor series (6.63-6.66); and defining the Moore-Penrose pseudoinverse T^dagger = (T|_{(null T)^perp})^{-1} P_{range T} (6.67-6.72) to solve inconsistent and underdetermined linear systems with minimum residual and minimum norm.</p>
+  <p class="thesis">Section 6C unifies subspace geometry, least-squares approximation, and generalized matrix inversion around a single Pythagorean split: <span class="c-u">every finite-dimensional subspace <code>U &sube; V</code> induces <code>V = U &oplus; U<sup>&perp;</sup></code> (6.49), <code>(U<sup>&perp;</sup>)<sup>&perp;</sup> = U</code> (6.52), and the orthogonal projection <code>P<sub>U</sub>v = &Sigma;&lang;v, e<sub>k</sub>&rang;e<sub>k</sub></code> (6.55-6.57)</span>; <span class="c-n">because <code>v &minus; P<sub>U</sub>v &isin; U<sup>&perp;</sup></code> and <code>P<sub>U</sub>v &minus; u &isin; U</code>, Pythagoras forces <code>&Vert;v &minus; u&Vert;<sup>2</sup> = &Vert;v &minus; P<sub>U</sub>v&Vert;<sup>2</sup> + &Vert;P<sub>U</sub>v &minus; u&Vert;<sup>2</sup></code>, making <code>u = P<sub>U</sub>v</code> the unique closest point in <i>U</i> (6.61)</span>; and <span class="c-r">restricting any <code>T &isin; &#8466;(V, W)</code> to <code>(null T)<sup>&perp;</sup></code> produces an invertible bijection onto <code>range T</code> (6.67), whose inverse composed with <code>P<sub>range T</sub></code> defines the pseudoinverse <code>T<sup>&dagger;</sup></code> delivering the unique minimum-norm least-squares solution to <code>Tv = w</code> (6.68-6.70)</span>.</p>
+  <p class="src">Colour key: <span class="c-q">vector <i>v</i> &isin; <i>V</i>, domain basis &amp; coordinates &#8499;(<i>v</i>) (blue)</span> · <span class="c-t">codomain vector <i>w</i> &isin; <i>W</i>, image <i>Tv</i> &amp; range <i>T</i> (teal)</span> · <span class="c-r">linear map / operator <i>T</i> &amp; matrix &#8499;(<i>T</i>) (gold)</span> · <span class="c-n">scalar in <b>F</b>, norm, inner product, dim &amp; rank (green)</span> · <span class="c-u">subspace <i>U</i>, sum <i>U</i><sub>1</sub> + <i>U</i><sub>2</sub>, eigenspace &amp; projection <i>P<sub>U</sub>v</i> (purple)</span> · <span class="c-e">eigenvalue &lambda;, singular value <i>s<sub>k</sub></i> &amp; polynomial zero (pink)</span> · <span class="c-h">polynomial <i>p</i>(<i>z</i>) &amp; operator polynomial <i>p</i>(<i>T</i>) (orange)</span> · <span class="c-pi">functional &phi; &isin; <i>V</i>&prime;, dual/adjoint <i>T</i>&prime;, <i>T</i><sup>&lowast;</sup> &amp; form (maroon)</span> · <span class="c-bad">null <i>T</i>, dependent vector, residual &amp; failed hypothesis (red)</span>.</p>
+</header>
+
+<section id="s6c-complements-projections">
+  <h2><span class="sec">Section 6C Part 1 · Orthogonal Complements, Direct Sums & Projections P_U (6.46-6.60) · Book pp. 211-217 · PDF pp. 225-231</span>Orthogonal Complements U^perp, V = U (+) U^perp for Finite-Dimensional U, Double Complement (U^perp)^perp = U, Nine Properties of Orthogonal Projection P_U, and Riesz Revisited</h2>
+  <p>For any subset <code>U &sube; V</code>, its <b>orthogonal complement</b> <b><code>U<sup>&perp;</sup> = {v &isin; V : &lang;u, v&rang; = 0 for every u &isin; U}</code></b> (6.46-6.47) is always a subspace of <i>V</i> satisfying <code>{0}<sup>&perp;</sup> = V</code>, <code>V<sup>&perp;</sup> = {0}</code>, <code>U &cap; U<sup>&perp;</sup> &sube; {0}</code>, and order-reversal <code>G &sube; H &rArr; H<sup>&perp;</sup> &sube; G<sup>&perp;</sup></code> (6.48). Whenever <i>U</i> is a <b>finite-dimensional</b> subspace of (possibly infinite-dimensional.) <i>V</i>, choosing an orthonormal basis <code>e<sub>1</sub>, &hellip;, e<sub>m</sub></code> of <i>U</i> (6.35) and writing <code>v = (&Sigma;&lang;v, e<sub>k</sub>&rang;e<sub>k</sub>) + (v &minus; &Sigma;&lang;v, e<sub>k</sub>&rang;e<sub>k</sub>)</code> (6.50) proves <b>Theorem 6.49: <code>V = U &oplus; U<sup>&perp;</sup></code></b>. Three immediate consequences follow: <b><code>dim U<sup>&perp;</sup> = dim V &minus; dim U</code></b> when <code>dim V &lt; &infin;</code> (6.51), <b><code>(U<sup>&perp;</sup>)<sup>&perp;</sup> = U</code></b> for finite-dimensional <i>U</i> (6.52), and <b><code>U<sup>&perp;</sup> = {0} &hArr; U = V</code></b> for finite-dimensional <i>U</i> (6.54: all three fail without finite-dimensionality of <i>U</i>, as shown on <code>C[&minus;1, 1]</code> by <code>U = {f : f(0) = 0}</code> in Exercise 6C.16.).</p>
+  <p>Using the unique decomposition <code>v = u + w</code> (<code>u in U, w in U^perp</code>, 6.49), Definition 6.55 defines the <b>orthogonal projection</b> <b><code>P<sub>U</sub> &isin; &#8466;(V)</code></b> onto finite-dimensional <i>U</i> by <code>P<sub>U</sub>v = u</code> (reducing to <code>P<sub>span(u)</sub>v = (&lang;v, u&rang;/&Vert;u&Vert;<sup>2</sup>)u</code> when <code>dim U = 1</code>, 6.56). <b>Theorem 6.57</b> packages all nine working properties of <code>P<sub>U</sub></code>: <b>(a) <code>P<sub>U</sub> &isin; &#8466;(V)</code>, (b) <code>P<sub>U</sub>u = u</code> on <i>U</i>, (c) <code>P<sub>U</sub>w = 0</code> on <code>U<sup>&perp;</sup></code>, (d) <code>range P<sub>U</sub> = U</code>, (e) <code>null P<sub>U</sub> = U<sup>&perp;</sup></code>, (f) <code>v &minus; P<sub>U</sub>v &isin; U<sup>&perp;</sup></code>, (g) idempotence <code>P<sub>U</sub><sup>2</sup> = P<sub>U</sub></code>, (h) contraction <code>&Vert;P<sub>U</sub>v&Vert; &le; &Vert;v&Vert;</code>, and (i) orthonormal-basis formula <code>P<sub>U</sub>v = &lang;v, e<sub>1</sub>&rang;e<sub>1</sub> + ⋯ + &lang;v, e<sub>m</sub>&rang;e<sub>m</sub></code></b>. Armed with 6.49, <b>Theorem 6.58</b> gives a basis-free geometric proof of the Riesz representation theorem: for nonzero <code>&phi; &isin; V&prime;</code>, <code>(null &phi;)<sup>&perp;</sup></code> is 1-dimensional, and picking any nonzero <code>w &isin; (null &phi;)<sup>&perp;</sup></code> and scaling <code>v = (conj(&phi;(w))/&Vert;w&Vert;<sup>2</sup>)w</code> (6.59-6.60) yields <code>&phi;(u) = &lang;u, v&rang;</code> across <i>V</i> (noting <code>v &mapsto; &phi;<sub>v</sub></code> is linear over <b>R</b> but conjugate-linear over <b>C</b>).</p>
+  <figure id="s-orthogonal-complement-direct-sum-646-654" class="scene"><figcaption><b>Scene 1</b>6.46-6.54: the orthogonal complement U<sup>⊥</sup>, the split V = U ⊕ U<sup>⊥</sup>, and (U<sup>⊥</sup>)<sup>⊥</sup> = U</figcaption></figure>
+  <figure id="s-orthogonal-projection-properties-655-657" class="scene"><figcaption><b>Scene 2</b>6.55-6.57: the orthogonal projection P<sub>U</sub>, its range and null space, P<sub>U</sub><sup>2</sup> = P<sub>U</sub>, and the ONB formula</figcaption></figure>
+  <figure id="s-riesz-revisited-null-perp-658-660" class="scene"><figcaption><b>Scene 3</b>6.58-6.60: a basis-free proof of the Riesz representation theorem through the line <span class="keep">(null φ)<sup>⊥</sup></span></figcaption></figure>
+  <figure id="w-r4-orthogonal-projection-complement-lab" class="widget wide"><figcaption><b>6.49 & 6.57 Projection Explorer</b>Section 6C (6.49, 6.57 &amp; Ex 6C.15): Orthogonal Decomposition <span class="keep">v = P<sub>U</sub> v + P<sub>U<sup>⊥</sup></sub> v</span> in R<sup>4</sup> onto U = span((1,1,0,0), (1,1,1,2))</figcaption><div class="w-auto-body"></div></figure>
+</section>
+<section id="s6c-minimization-sine-approximation">
+  <h2><span class="sec">Section 6C Part 2 · Subspace Minimization & Approximating sin x (6.61-6.66) · Book pp. 217-219 · PDF pp. 231-233</span>Unique Subspace Distance Minimization at u = P_U v and Degree-5 L^2 Polynomial Approximation of sin x on [-pi, pi] vs Degree-5 Taylor Polynomial</h2>
+  <p>Given a finite-dimensional subspace <code>U &sube; V</code> and a target vector <code>v &isin; V</code>, which vector <code>u &isin; U</code> minimizes the error norm <code>&Vert;v &minus; u&Vert;</code>? Because <code>v &minus; P<sub>U</sub>v &isin; U<sup>&perp;</sup></code> (6.57f) and <code>P<sub>U</sub>v &minus; u &isin; U</code> are orthogonal, the Pythagorean theorem (6.12) splits <code>&Vert;v &minus; u&Vert;<sup>2</sup> = &Vert;(v &minus; P<sub>U</sub>v) + (P<sub>U</sub>v &minus; u)&Vert;<sup>2</sup> = &Vert;v &minus; P<sub>U</sub>v&Vert;<sup>2</sup> + &Vert;P<sub>U</sub>v &minus; u&Vert;<sup>2</sup> &ge; &Vert;v &minus; P<sub>U</sub>v&Vert;<sup>2</sup></code> (6.62), proving <b>Theorem 6.61: <code>&Vert;v &minus; P<sub>U</sub>v&Vert; &le; &Vert;v &minus; u&Vert;</code> for every <code>u &isin; U</code>, with equality if and only if <code>u = P<sub>U</sub>v</code></b>. No multivariable calculus, partial derivatives, or Hessian tests are needed, and uniqueness is automatic.</p>
+  <p><b>Example 6.63</b> demonstrates the dramatic payoff of Theorem 6.61 over calculus Taylor polynomials: to approximate <code>v(x) = sin x</code> on <code>[&minus;&pi;, &pi;]</code> in <code>C[&minus;&pi;, &pi;]</code> with <code>&lang;f, g&rang; = &int;<sub>&minus;&pi;</sub><sup>&pi;</sup> fg</code> (6.64) by a polynomial <code>u &isin; U = &#8473;<sub>5</sub>(<b>R</b>)</code> minimizing <code>&int;<sub>&minus;&pi;</sub><sup>&pi;</sup> |sin x &minus; u(x)|<sup>2</sup> dx</code>, applying Gram-Schmidt to <code>1, x, &hellip;, x<sup>5</sup></code> on <code>[&minus;&pi;, &pi;]</code> and evaluating <code>P<sub>U</sub>v = &Sigma;<sub>k=1</sub><sup>6</sup> &lang;v, e<sub>k</sub>&rang;e<sub>k</sub></code> (derived symbolically in Listing 6.3 and Exercise 6C.18) gives:<br><b><code>u(x) = 0.987862x &minus; 0.155271x<sup>3</sup> + 0.00564312x<sup>5</sup></code> (6.65)</b>.<br>Compared against the degree-5 Maclaurin polynomial <code>p(x) = x &minus; x<sup>3</sup>/3! + x<sup>5</sup>/5.</code> (6.66), which optimizes derivatives only at <code>x = 0</code>, re-measurement confirms that at <code>x = 3</code> the projection error is <b><code>|sin 3 &minus; u(3)| = 0.001416</code></b> whereas the Taylor error is <b><code>|sin 3 &minus; p(3)| = 0.383880</code></b> (<b><code>271&times;</code></b> larger.), and the global <code>L<sup>2</sup></code> norm error drops from <code>0.34453</code> to <code>0.01078</code> (<code>32&times;</code> smaller).</p>
+  <figure id="s-subspace-distance-minimization-661-662" class="scene"><figcaption><b>Scene 4</b>6.61-6.62: Pythagoras shows that <span class="keep">u = P<sub>U</sub> v</span> is the unique closest point of U to <span class="keep">v</span></figcaption></figure>
+  <figure id="s-sine-l2-projection-vs-taylor-663-666" class="scene"><figcaption><b>Scene 5</b>6.63-6.66 &amp; Ex 6C.18: approximating <span class="keep">sin x</span> on [<span class="keep">−π, π]</span> in P<sub>5</sub>(R) by projection, against Taylor</figcaption></figure>
+  <figure id="w-sine-l2-vs-taylor-comparator-663-666" class="widget wide"><figcaption><b>6.63-6.66 & 6C.18 Sine Showdown</b>Section 6C (6.63-6.66 &amp; Ex 6C.18): Pointwise Comparison of <span class="keep">sin x</span> vs L<sup>2</sup> Best Degree-5 Projection <span class="keep">u(x)</span> and Taylor <span class="keep">p(x)</span> Across [<span class="keep">−π, π]</span></figcaption><div class="w-auto-body"></div></figure>
+  <figure id="w-constrained-polynomial-fit-ex6c17" class="widget wide"><figcaption><b>6.61 & 6C.17 Constrained Fit</b>Section 6C (6.61 &amp; Ex 6C.17): Minimizing <span class="keep">∫<sub>0</sub><sup>1</sup> |2 + 3x − p(x)|<sup>2</sup> dx</span> Over <span class="keep">U = {p ∈ P<sub>3</sub>(R)</span> : <span class="keep">p(0) = p′(0) = 0}</span></figcaption><div class="w-auto-body"></div></figure>
+</section>
+<section id="s6c-pseudoinverse">
+  <h2><span class="sec">Section 6C Part 3 · The Pseudoinverse T^dagger & Minimum-Norm Best Fit (6.67-6.72) · Book pp. 220-226 · PDF pp. 234-240</span>Bijective Restriction T|_{(null T)^perp} -> range T, Definition & Projection Identities of the Moore-Penrose Pseudoinverse T^dagger, Minimum-Norm Least Squares, and Computing T^dagger Explicitly</h2>
+  <p>How do we solve <code>Tv = w</code> as well as possible when <code>T &isin; &#8466;(V, W)</code> (<code>dim V < inf</code>) is neither injective nor surjective? The geometric key is <b>Lemma 6.67: restricting <i>T</i> to <code>(null T)<sup>&perp;</sup></code> yields an injective and surjective (hence invertible.) linear map <code>T|<sub>(null T)<sup>&perp;</sup></sub> : (null T)<sup>&perp;</sup> &rarr; range T</code></b> (<code>null T cap (null T)^perp = {0}</code> gives injectivity, and splitting <code>v = u + x</code> with <code>u in null T, x in (null T)^perp</code> gives <code>Tx = Tv</code> surjectivity). First projecting <code>w &isin; W</code> orthogonally onto <code>range T</code> and then inverting along <code>(null T)<sup>&perp;</sup></code> defines the <b>pseudoinverse (Moore-Penrose inverse)</b> <b><code>T<sup>&dagger;</sup> &isin; &#8466;(W, V)</code></b> (<b>Definition 6.68</b>):<br><b><code>T<sup>&dagger;</sup>w = (T|<sub>(null T)<sup>&perp;</sup></sub>)<sup>&minus;1</sup> P<sub>range T</sub>w</code></b>.</p>
+  <p><b>Theorem 6.69</b> establishes the fundamental projection laws: <b>(a) <code>T<sup>&dagger;</sup> = T<sup>&minus;1</sup></code> when <i>T</i> is invertible, (b) <code>TT<sup>&dagger;</sup> = P<sub>range T</sub></code> (= <code>I<sub>W</sub></code> iff <i>T</i> is surjective), and (c) <code>T<sup>&dagger;</sup>T = P<sub>(null T)<sup>&perp;</sup></sub></code> (= <code>I<sub>V</sub></code> iff <i>T</i> is injective)</b> (with <code>TT<sup>&dagger;</sup>T = T</code>, <code>T<sup>&dagger;</sup>TT<sup>&dagger;</sup> = T<sup>&dagger;</sup></code>, and <code>(T<sup>&dagger;</sup>)<sup>&dagger;</sup> = T</code> proved in Exercises 6C.22-23). Two Pythagorean decompositions then prove <b>Theorem 6.70</b>: <b>(a) <code>&Vert;T(T<sup>&dagger;</sup>w) &minus; w&Vert; &le; &Vert;Tv &minus; w&Vert;</code> for all <code>v &isin; V</code>, with equality iff <code>v &isin; T<sup>&dagger;</sup>w + null T</code></b> (every least-squares solution.), and <b>(b) among all <code>v &isin; T<sup>&dagger;</sup>w + null T</code>, <code>&Vert;T<sup>&dagger;</sup>w&Vert; &le; &Vert;v&Vert;</code> with equality iff <code>v = T<sup>&dagger;</sup>w</code></b> (the unique minimum-norm least-squares solution.). Example 6.71 executes Definition 6.68 on <code>T(a, b, c, d) = (a + b + c, 2c + d, 0)</code> from <code><b>F</b><sup>4</sup></code> to <code><b>F</b><sup>3</sup></code> by pairing <code>T(a, b, c, d) = (x, y, 0)</code> with orthogonality to a basis of <code>null T</code> to obtain <code>T<sup>&dagger;</sup>(x, y, z) = (1/11)(5x &minus; 2y, 5x &minus; 2y, x + 4y, &minus;2x + 3y)</code>.</p>
+  <figure id="s-four-subspace-bijection-pinv-667-669" class="scene"><figcaption><b>Scene 6</b>6.67-6.69: T maps <span class="keep">(null T)<sup>⊥</sup></span> bijectively onto <span class="keep">range T</span>, and the pseudoinverse T<sup>†</sup></figcaption></figure>
+  <figure id="s-pinv-min-norm-least-squares-670" class="scene"><figcaption><b>Scene 7</b>6.70: two Pythagoras splits show <span class="keep">T<sup>†</sup> w</span> is the minimum-norm least-squares solution of Tv <span class="keep">= w</span></figcaption></figure>
+  <figure id="s-pinv-worked-example-671-672" class="scene"><figcaption><b>Scene 8</b>6.71-6.72 &amp; Ex 6C.21: computing T<sup>†</sup> explicitly for maps F<sup>4</sup> → F<sup>3</sup> and F<sup>3</sup> → F<sup>2</sup></figcaption></figure>
+  <figure id="s-infinite-dim-complement-caution-6c16" class="scene"><figcaption><b>Scene 9</b>Ex 6C.16: why V = U ⊕ U<sup>⊥</sup> and (U<sup>⊥</sup>)<sup>⊥</sup> = U need a finite-dimensional U</figcaption></figure>
+  <figure id="w-pseudoinverse-4d-3d-solver-671" class="widget wide"><figcaption><b>6.70-6.71 Pseudoinverse Solver</b>Section 6C (6.70-6.71): Minimum-Norm Least-Squares Solution <span class="keep">v* = T<sup>†</sup>(x, y, z)</span> for <span class="keep">T(a, b, c, d) = (a + b + c, 2c + d</span>, 0)</figcaption><div class="w-auto-body"></div></figure>
+  <figure id="w-moore-penrose-subspace-router" class="widget wide"><figcaption><b>6.68-6.69 & 6C.19-23 Moore-Penrose</b>Section 6C (6.68-6.69 &amp; Ex 6C.19-23): Regime Table of T<sup>†</sup> Across Invertible, Injective, Surjective &amp; General Rank-Deficient Maps</figcaption><div class="w-auto-body"></div></figure>
+  <figure id="w-ch06b-table" class="widget wide"><figcaption><b>Summary</b>Verified Theorems, Projections, Approximations &amp; Pseudoinverse Laws Across Chapter 6 Part B (Section 6C)</figcaption><div class="tablewrap"><table class="data"><thead><tr><th>Section</th><th>Core Concept / Theorem</th><th>Verified Statement & Computational Meaning</th></tr></thead><tbody id="ch06b-summary-tbody"></tbody></table></div></figure>
+</section>
+
+<section id="impl">
+  <h2><span class="sec">Python & NumPy · Section 6C</span>Implementation examples</h2>
+  <p>Section 6C connects directly to two workhorses of scientific computing: <b>least-squares polynomial/basis approximation</b> via orthogonal bases (<code>6.61, 6.63</code>, avoiding normal-equation condition-number squaring <code>kappa(A^T A) = kappa(A)^2</code>) and the <b>Moore-Penrose pseudoinverse</b> (<code>np.linalg.pinv</code>, <code>scipy.linalg.lstsq</code>, computed numerically via Chapter 7's SVD <code>7.78</code> rather than solving normal equations):</p>
+  <p class="listing-cap"><b>Listing 6.3</b>Exact symbolic <code>Q(pi)</code> derivation and quadrature verification of the degree-5 <code>L^2</code> best approximation to <code>sin x</code> on <code>[-pi, pi]</code> vs degree-5 Taylor series (Examples 6.63-6.66 & Exercise 6C.18)</p>
+  <pre class="listing" data-lang="python" data-src="code/ch06b_examples.py#exact-sine-l2-projection-663-and-ex6c18">def exact_sine_p5_on_minus_pi_pi() -&gt; dict[str, object]:
+    """Derive &amp; verify exact Q(pi) coefficients of P_U(sin x) in P_5(R) on [-pi, pi] (Example 6.63 &amp; Exercise 6C.18).
+
+    Exact symbolic solution in Q(pi):
+      c_1 =  105 * (pi^4 - 153 pi^2 + 1485) / (8 pi^6)   ≈  0.9878621356
+      c_3 = -315 * (pi^4 - 125 pi^2 + 1155) / (4 pi^8)   ≈ -0.1552714106
+      c_5 =  693 * (pi^4 - 105 pi^2 +  945) / (8 pi^10)  ≈  0.0056431180
+    """
+    pi = math.pi
+    c1 = 105.0 * (pi**4 - 153.0 * pi**2 + 1485.0) / (8.0 * pi**6)
+    c3 = -315.0 * (pi**4 - 125.0 * pi**2 + 1155.0) / (4.0 * pi**8)
+    c5 = 693.0 * (pi**4 - 105.0 * pi**2 + 945.0) / (8.0 * pi**10)
+
+    grid = np.linspace(-pi, pi, 20001)
+    h = float(grid[1] - grid[0])
+    simpson = lambda y: float((h / 3.0) * (y[0] + y[-1] + 4.0 * np.sum(y[1:-1:2]) + 2.0 * np.sum(y[2:-2:2])))
+    u_vals = c1 * grid + c3 * grid**3 + c5 * grid**5
+    taylor_vals = grid - (grid**3) / 6.0 + (grid**5) / 120.0
+    max_orth_err = max(abs(simpson((np.sin(grid) - u_vals) * (grid**k))) for k in range(6))
+    assert max_orth_err &lt; 1e-9
+
+    l2_err_proj = math.sqrt(simpson((np.sin(grid) - u_vals) ** 2))
+    l2_err_taylor = math.sqrt(simpson((np.sin(grid) - taylor_vals) ** 2))
+    err_x3_proj = abs(math.sin(3.0) - (c1 * 3.0 + c3 * 27.0 + c5 * 243.0))
+    err_x3_taylor = abs(math.sin(3.0) - (3.0 - 27.0 / 6.0 + 243.0 / 120.0))
+    assert round(c1, 6) == 0.987862
+    assert round(c3, 6) == -0.155271
+    assert round(c5, 8) == 0.00564312
+
+    return {
+        "c1": c1,
+        "c3": c3,
+        "c5": c5,
+        "l2_err_proj": l2_err_proj,
+        "l2_err_taylor": l2_err_taylor,
+        "err_x3_proj": err_x3_proj,
+        "err_x3_taylor": err_x3_taylor,
+        "ratio_x3": err_x3_taylor / err_x3_proj,
+    }</pre>
+  <p>Re-measured numbers matching Book p. 218-219: <code>c_1 = 0.98786214</code>, <code>c_3 = -0.15527141</code>, <code>c_5 = 0.00564312</code>; at <code>x = 3</code>, <code>|sin 3 - u(3)| = 0.001416</code> (<code>~0.001</code>) whereas Taylor error is <code>0.383880</code> (<code>~0.4</code>, <code>271.1x</code> larger).</p>
+  <p class="listing-cap"><b>Listing 6.4</b>Exact verification of <code>T^dagger</code> on <code>F^4 -> F^3</code> (Example 6.71) and <code>F^3 -> F^2</code> (Exercise 6C.21), plus constrained subspace minimization in <code>R^4</code> and <code>P_3(R)</code> (Exercises 6C.15 & 6C.17)</p>
+  <pre class="listing" data-lang="python" data-src="code/ch06b_examples.py#pseudoinverse-and-constrained-minimization">def verify_pseudoinverses_671_and_6c21() -&gt; dict[str, object]:
+    """Verify Axler Example 6.71 (F^4 -&gt; F^3), Exercise 6C.17, and Exercise 6C.21 (F^3 -&gt; F^2)."""
+    # Example 6.71: T(a, b, c, d) = (a + b + c, 2c + d, 0)
+    A_671 = np.array([[1.0, 1.0, 1.0, 0.0], [0.0, 0.0, 2.0, 1.0], [0.0, 0.0, 0.0, 0.0]])
+    A_671_dag_exact = (1.0 / 11.0) * np.array(
+        [[5.0, -2.0, 0.0], [5.0, -2.0, 0.0], [1.0, 4.0, 0.0], [-2.0, 3.0, 0.0]]
+    )
+    assert np.allclose(np.linalg.pinv(A_671), A_671_dag_exact, atol=1e-14)
+    assert np.allclose(A_671 @ A_671_dag_exact, np.diag([1.0, 1.0, 0.0]), atol=1e-14)
+
+    # Exercise 6C.21: T(a, b, c) = (a + b + c, 2b + 3c), null T = span((1, -3, 2)) (||n||^2 = 14)
+    A_21 = np.array([[1.0, 1.0, 1.0], [0.0, 2.0, 3.0]])
+    pinv_21 = np.linalg.pinv(A_21)
+    num14 = np.rint(14.0 * pinv_21).astype(int)
+    assert np.allclose(pinv_21, num14 / 14.0, atol=1e-14)
+    # Check P_{(null T)^perp} = I_3 - n n^T / 14 matches T^dagger T (6.69c):
+    n_vec = np.array([[1.0], [-3.0], [2.0]])
+    P_null_perp = np.eye(3) - (n_vec @ n_vec.T) / 14.0
+    assert np.allclose(pinv_21 @ A_21, P_null_perp, atol=1e-14)
+    assert np.allclose(A_21 @ pinv_21, np.eye(2), atol=1e-14)
+
+    # Exercise 6C.15: U = span((1, 1, 0, 0), (1, 1, 1, 2)) in R^4, minimize ||u - (1, 2, 3, 4)||
+    e1_15 = np.array([1.0, 1.0, 0.0, 0.0]) / math.sqrt(2.0)
+    e2_15 = np.array([0.0, 0.0, 1.0, 2.0]) / math.sqrt(5.0)
+    v_15 = np.array([1.0, 2.0, 3.0, 4.0])
+    u_15 = np.dot(v_15, e1_15) * e1_15 + np.dot(v_15, e2_15) * e2_15
+    assert np.allclose(u_15, np.array([1.5, 1.5, 2.2, 4.4]))
+
+    # Exercise 6C.17: minimize int_0^1 |2 + 3x - p(x)|^2 dx over U = span(x^2, x^3)
+    a17 = Fraction(1260) * (Fraction(1, 7) * Fraction(17, 12) - Fraction(1, 6) * Fraction(11, 10))
+    b17 = Fraction(1260) * (-Fraction(1, 6) * Fraction(17, 12) + Fraction(1, 5) * Fraction(11, 10))
+    assert Fraction(2, 3) + Fraction(3, 4) - a17 * Fraction(1, 5) - b17 * Fraction(1, 6) == 0
+    assert Fraction(2, 4) + Fraction(3, 5) - a17 * Fraction(1, 6) - b17 * Fraction(1, 7) == 0
+
+    return {
+        "pinv_6c21_num14": num14.tolist(),
+        "ex6c15_u": u_15.tolist(),
+        "ex6c17_a": str(a17),
+        "ex6c17_b": str(b17),
+    }</pre>
+  <p>Numerical pitfalls: Never compute <code>A^dagger b</code> on ill-conditioned matrices via <code>(A^T A)^{-1} A^T b</code>: squaring <code>A</code> squares the condition number <code>kappa(A)^2</code>. Instead use QR (<code>scipy.linalg.lstsq(.., lapack_driver='gelsy')</code>) or SVD (<code>np.linalg.pinv</code>, previewing Theorem 7.78).</p>
+</section>
+
+<section id="ex-pages">
+  <h2><span class="sec">Exercises · Section 6C (23 Exercises)</span>Chapter Exercise Pages</h2>
+  <p>Complete rigorous proofs, infinite-dimensional counterexamples, exact symbolic <code>pi</code> derivations, and closed-form Moore-Penrose pseudoinverses for all 23 exercises in Section 6C appear across two dedicated pages:</p>
+  <ul class="book-list">
+    <li><a href="ch06x6.html"><b>Ch 6x6 · Exercises 6C.1-6C.12</b> · Span complements, GS splitting into U & U^perp ONBs, tight-frame Parseval converse, P_{U^perp}=I-P_U, P_X P_Y=0, intrinsic characterization of P_U, and P_U T = T P_U.</a></li>
+    <li><a href="ch06x7.html"><b>Ch 6x7 · Exercises 6C.13-6C.23</b> · Dim-count real Riesz proof, self-dual ONBs, C[-1,1] failure of V=U(+)U^perp, constrained P_3 fit, exact Q(pi) sine polynomial, P^dagger=P, explicit T^dagger, and (T^dagger)^dagger=T.</a></li>
+  </ul>
+</section>
+
+<section id="since">
+  <h2><span class="sec">Overparameterized Minimum-Norm Interpolation, Moore-Penrose SVD & Formalization · 2024-2026</span>Since the book</h2>
+  <p class="src">Numerical linear-algebra references, LAPACK conventions, and Lean 4 mathlib identifiers cited below that were not executed locally are summarized from memory, not checked.</p>
+  <p><b>Theorem 6.70(b) drives modern implicit regularization and double descent in machine learning.</b> When an overparameterized linear or kernel model <code>Tv = w</code> has more parameters than training samples (<code>dim V > dim W</code>, <code>null T ≠ {0}</code>), gradient descent initialized at <code>v_0 = 0</code> stays strictly inside <code>(null T)^perp = range(T^*)</code> at every step and converges to <code>v* = T^dagger w</code>: the exact minimum-Euclidean-norm interpolant of Theorem 6.70(b). Meanwhile, in embedded DSP and hardware math libraries (<code>libm</code>, Remez/minimax & Chebyshev-Legendre polynomial synthesis), Example 6.63's <code>L^2</code> projection replaces Taylor series for every elementary transcendental approximation.</p>
+  <p><b>Lean 4 mathlib formalization.</b> In Lean 4's <code>mathlib</code>, orthogonal complements <code>U^perp</code> (6.46) are <code>Submodule.orthogonal</code> (<code>Uᗮ</code>), orthogonal projections <code>P_U</code> onto complete/finite-dimensional subspaces (6.49, 6.55) are <code>Submodule.orthogonalProjection</code> in <code>Mathlib.Analysis.InnerProductSpace.Projection</code> (with Theorem 6.61 formalized as <code>Submodule.norm_sub_orthogonalProjection_le</code>), and the Moore-Penrose characterizations of Exercises 6C.22-23 connect to <code>LinearMap.IsProj</code> and star-ring Moore-Penrose inverses.</p>
+</section>
+
+<footer class="end">
+  <p>Verified by <code>checks/ch06b_checks.py</code> (<code>data/ch06b-checks-2026-12-07.txt</code>). Throughout Axler 4e, <b>F</b> denotes <b>R</b> or <b>C</b>, lists are ordered tuples (not sets), inner products are linear in the first slot and conjugate-linear in the second, and PDF page = Book page + 14.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch06b-data.js"></script>
+<script src="assets/ch06b.js"></script>
+<script src="assets/ch06b-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

@@ -1,0 +1,430 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>RLHF Chapter 6a Companion</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+  /* Chapter 6a only: the per-method loss list of p. 79. */
+  .losses { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 18px; align-items: baseline; margin: 14px auto 18px; }
+  table.t3 th, table.t3 td { text-align: left; white-space: normal; }
+  .losses[hidden] { display: none; }
+  p.eq:has(br) { line-height: 2.3; }
+  .losses dt { font-family: var(--sans); font-size: 13px; font-weight: 600; color: var(--fg); }
+  .losses dd { margin: 0; font-family: var(--serif); }
+  @media (max-width: 560px) { .losses { grid-template-columns: minmax(0, 1fr); gap: 2px 0; } .losses dd { margin-bottom: 10px; } }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>RLHF</b> · Chapter 6a</a>
+  <nav aria-label="Sections">
+    <a href="#s61"><span>6.1</span>Role of RL</a>
+    <a href="#s62"><span>6.2</span>Policy gradients</a>
+    <a href="#s623"><span>6.2.3</span>REINFORCE</a>
+    <a href="#s625"><span>6.2.5</span>PPO</a>
+    <a href="#s628"><span>6.2.8</span>GRPO</a>
+    <a href="#s6211"><span>6.2.11</span>Compared</a>
+    <a href="#since"><span>+</span>Since the book</a>
+    <a href="#lines"><span>≡</span>Recap</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Lambert, Reinforcement Learning from Human Feedback, web edition of 11 November 2026 · Chapter 6, sections 6.1–6.2 · book pp. 56–79 · PDF pp. 56–79</p>
+  <h1>Reinforcement learning: policy-gradient algorithms</h1>
+  <p class="lede">The reward model can score a completion. This chapter is about turning that score into a change of the policy’s weights. Every algorithm in it, from REINFORCE to PPO, GRPO, GSPO and CISPO, computes the same kind of step: find the direction that makes the sampled completion more likely, and scale it by how good the completion was. They differ in how they measure “how good” and in how they stop one batch from moving the model too far.</p>
+  <p class="thesis">Δ<i>θ</i> ∝ <span class="c-h"><i>Ψ<sub>t</sub></i></span> ∇<sub><i>θ</i></sub> log <span class="c-q"><i>π<sub>θ</sub></i>(<i>a<sub>t</sub></i> | <i>s<sub>t</sub></i>)</span><span class="no" style="float:none;margin-left:12px">(25)</span>
+    <small>direction that makes the action more likely × a score for how good it was. The rest of the chapter is ways to fill in <i>Ψ</i> and ways to keep the step small.</small></p>
+  <p>Every scene can be played, stepped or scrubbed: <b>Play</b> runs it, <b>Next</b> and <b>Back</b> move one idea at a time, and the arrow keys do the same once a figure has focus. The colours are the ones every page of this companion uses: <span class="c-q">the policy being trained <i>π<sub>θ</sub></i> and its log-probabilities are blue</span>, <span class="c-t">a frozen model (the reference <i>π</i><sub>ref</sub>, the old policy <i>π</i><sub><i>θ</i>old</sub>) is teal</span>, <span class="c-r">a reward or a return is gold</span>, <span class="c-h">an advantage and the weight <i>Ψ</i> are orange</span>, <span class="c-pi">a value, a baseline or a group mean is rose</span>, <span class="c-u">the KL term, <i>β</i> and the clip range <i>ε</i> are lavender</span>, <span class="c-n">a correct answer is green</span>, <span class="c-bad">a wrong answer is red</span>, <span class="c-e">sampling and the <i>G</i> rollouts of one prompt are pink</span>, and <span class="c-a">yellow marks what is being worked on now</span>. Prompt tokens and anything masked out of the loss are grey.</p>
+  <p><b>Notation in force.</b> This chapter uses the RL letters: the state <i>s</i> is the prompt (plus the tokens generated so far), the action <i>a</i> is a token <i>a<sub>t</sub></i> or a whole completion, and <i>θ</i> means the policy weights. Later chapters write the same pair as (<i>x</i>, <i>y</i>). The number of completions per prompt is <i>K</i> for RLOO and <i>G</i> for GRPO; they are the same thing. Every number on this page comes from <code>checks/ch06a_pg.py</code> (log <code>data/ch06a-pg-2026-11-29.txt</code>) or from <code>code/ch06a_examples.py</code> (log <code>data/ch06a-examples-2026-11-29.txt</code>), or is worked out where it appears. Section 6.3 onward (masking, KL estimators, GAE, asynchronous training and the suggested experiments) is the next page, <a href="ch06b.html">Chapter 6b</a>.</p>
+  <ol class="roadmap">
+    <li><a href="#s61"><span class="n">6.1</span><span>The role of reinforcement learning in RLHF<small>Figure 19 as an animation: three models, four for PPO, and the shaped reward</small></span></a></li>
+    <li><a href="#s62"><span class="n">6.2</span><span>Policy-gradient algorithms<small>Equation 25, returns and the objective, and the three lines of code you will see everywhere</small></span></a></li>
+    <li><a href="#s621"><span class="n">6.2.1</span><span>Deriving the policy gradient<small>The log-derivative trick, checked against finite differences; the six choices of <i>Ψ</i> and what each costs in variance</small></span></a></li>
+    <li><a href="#s622"><span class="n">6.2.2–4</span><span>Vanilla policy gradient, REINFORCE and RLOO<small>Baselines change the variance and never the mean; leave-one-out keeps it exactly unbiased</small></span></a></li>
+    <li><a href="#s625"><span class="n">6.2.5–7</span><span>PPO, its objective, and its value function<small>The importance ratio, Figure 23 as a tool, four gradient steps on one batch, and the critic listing of pp. 71–72</small></span></a></li>
+    <li><a href="#s628"><span class="n">6.2.8</span><span>GRPO<small>Group-relative advantages, Dr. GRPO, the RLOO identity, and what dividing by the standard deviation does to each prompt</small></span></a></li>
+    <li><a href="#s629"><span class="n">6.2.9–10</span><span>GSPO and CISPO<small>One ratio per sequence, or a clipped weight that never drops a token</small></span></a></li>
+    <li><a href="#s6211"><span class="n">6.2.11</span><span>Comparing algorithms<small>Table 3, the loss of every method, and a measured comparison of the advantage estimators</small></span></a></li>
+    <li><a href="#since"><span class="n">+</span><span>Since the book<small>What the open trainers default to in November 2026, and the GRPO successors</small></span></a></li>
+    <li><a href="#lines"><span class="n">≡</span><span>Recap<small>The chapter in eight lines. These sections have no suggested experiments; Chapter 6’s four are on the next page.</small></span></a></li>
+  </ol>
+</header>
+
+<!-- ============================================================ 6.1 -->
+<section id="s61">
+  <h2><span class="sec">6.1 · book pp. 56–58 · PDF pp. 56–58</span>The role of reinforcement learning in RLHF</h2>
+  <p>The algorithms that made RLHF work for language models are <b>policy-gradient</b> methods: PPO, GRPO and REINFORCE. They learn only from completions the current model has just generated, and throw them away after an update. Value-based methods such as DQN keep old experience in a replay buffer instead; they play no part here.</p>
+  <p>At its simplest the RL stage needs two models, the policy being trained and a reward model that scores its completions. A frozen copy of the policy from before RL, the <b>reference model</b>, is usually kept as well, to compute a KL penalty that stops the policy drifting far from where it started. PPO adds a fourth model, a learned <b>value function</b> that estimates how good each token was. The algorithms differ mainly in how they estimate the <b>advantage</b>, the measure of how much better a completion was than average, and in how they keep updates stable.</p>
+
+  <figure id="s-loop" class="wide"><figcaption><b>Scene 1</b>One turn of the RLHF loop (Figure 19), with numbers</figcaption></figure>
+
+  <p>The book gives the author’s practical ranking too: this step is the most complex part of RLHF, and still the data matters more than the algorithm. The scene’s penalty uses the simplest estimate of the KL distance, the sum over tokens of log <i>π<sub>θ</sub></i> − log <i>π</i><sub>ref</sub> on the sampled completion. Chapter 6b and Chapter 15 compare it with the other estimators in use.</p>
+  <div class="note next">
+    <span class="tag">Two notations</span>
+    <p>The book’s italic note on p. 58: the (<i>s</i>, <i>a</i>) framing comes from sequential decision problems where an action is taken at every step. Many RLHF implementations treat the whole completion as one action, and then (<i>x</i>, <i>y</i>) is just as valid. Both views appear below. REINFORCE, RLOO and GRPO give every token of a completion the same advantage, which is the one-action view; PPO with a value function gives each token its own, which is the per-token view.</p>
+  </div>
+</section>
+
+<!-- ============================================================ 6.2 -->
+<section id="s62">
+  <h2><span class="sec">6.2 · book pp. 58–79 · PDF pp. 58–79</span>Policy-gradient algorithms</h2>
+  <p>The whole chapter is about one shape of update, equation (25) in the hero above. It has two parts. ∇<sub><i>θ</i></sub> log <i>π<sub>θ</sub></i>(<i>a<sub>t</sub></i> | <i>s<sub>t</sub></i>) is the direction in weight space that makes action <i>a<sub>t</sub></i> more likely. <span class="c-h"><i>Ψ<sub>t</sub></i></span> is a number saying how good the action was. If <i>Ψ<sub>t</sub></i> &gt; 0 the step makes the action more likely, if <i>Ψ<sub>t</sub></i> &lt; 0 less likely, and its size sets how much.</p>
+
+  <figure id="s-shape" class="wide"><figcaption><b>Scene 2</b>Equation 25 on four possible answers</figcaption></figure>
+
+  <p>To say what the update is for, write down what is being maximised. The <b>return</b> from step <i>t</i> is the sum of the rewards that follow, each discounted by <i>γ</i> ∈ [0, 1] per step:</p>
+  <p class="eq"><span class="c-r"><i>G<sub>t</sub></i></span> = <i>r<sub>t</sub></i> + <i>γ r</i><sub><i>t</i>+1</sub> + ⋯ = <span style="font-size:1.3em">Σ</span><sub><i>k</i>=0</sub><sup>∞</sup> <i>γ<sup>k</sup> r</i><sub><i>t</i>+<i>k</i></sub><span class="no">(26)</span></p>
+  <p class="eq"><span class="c-r"><i>G<sub>t</sub></i></span> = <i>r<sub>t</sub></i> + <i>γ G</i><sub><i>t</i>+1</sub><span class="no">(27)</span></p>
+  <p>The <b>value</b> of a state is the return you expect from it, <span class="c-pi"><i>V</i>(<i>s</i>)</span> = 𝔼[<i>G<sub>t</sub></i> | <i>S<sub>t</sub></i> = <i>s</i>] (28). The objective is the value of the starting state, averaged over where episodes start: <i>J</i>(<i>θ</i>) = Σ<sub><i>s</i></sub> <i>d</i><sub>0</sub>(<i>s</i>) <i>V</i><sup><i>π<sub>θ</sub></i></sup>(<i>s</i>) (29). In RLHF the starting states are prompts from the dataset, so the estimate is an average over a batch of <i>B</i> prompts and one sampled completion each:</p>
+  <p class="eq"><i>Ĵ</i>(<i>θ</i>) = <span class="fr"><span>1</span><span><i>B</i></span></span> <span style="font-size:1.3em">Σ</span><sub><i>i</i>=1</sub><sup><i>B</i></sup> <span class="c-r"><i>R</i>(<i>x<sub>i</sub></i>, <i>y<sub>i</sub></i>)</span>,&nbsp;&nbsp;&nbsp; <i>y<sub>i</sub></i> ∼ <i>π<sub>θ</sub></i>(· | <i>x<sub>i</sub></i>)<span class="no">(30)</span></p>
+  <p>or, with a reward on every step, the double sum (31). RLHF sets <b><i>γ</i> = 1</b>: the unit being optimised is the whole completion, so there is no reason to prefer reward that comes at early tokens. Learning is gradient ascent with learning rate <i>α</i>, <i>θ</i> ← <i>θ</i> + <i>α</i> ∇<sub><i>θ</i></sub><i>J</i>(<i>θ</i>) (32). The rest of the chapter is how to compute that gradient.</p>
+
+  <p>In code the gradient is never written out. You write a loss whose gradient is the update, and let autograd differentiate it. The book prints the three lines you will see in almost every trainer (p. 61). The scene below runs them on a batch of two completions and shows what <code>loss.backward()</code> hands back.</p>
+
+  <figure id="s-snippet" class="wide"><figcaption><b>Scene 3</b>The three lines on p. 61, variable by variable</figcaption></figure>
+
+  <h3 id="s621">6.2.1 · Deriving the policy gradient <small>(pp. 59–61)</small></h3>
+  <p>Write the objective as an expectation over whole trajectories <i>τ</i> = (<i>s</i><sub>0</sub>, <i>a</i><sub>0</sub>, <i>s</i><sub>1</sub>, <i>a</i><sub>1</sub>, …): <i>J</i>(<i>θ</i>) = 𝔼<sub><i>τ</i>∼<i>p<sub>θ</sub></i></sub>[<i>R</i>(<i>τ</i>)] = ∫ <i>p<sub>θ</sub></i>(<i>τ</i>) <i>R</i>(<i>τ</i>) d<i>τ</i> (33, 34). The difficulty is that <i>θ</i> sits inside the distribution being averaged over, so you cannot simply move the gradient inside an average of samples. The derivation removes that obstacle in five moves.</p>
+
+  <figure id="s-deriv" class="wide"><figcaption><b>Scene 4</b>From the gradient of <i>J</i> to a sum of log-probability gradients (eq. 35–41)</figcaption></figure>
+
+  <p>The end point is eq. (41): ∇<sub><i>θ</i></sub><i>J</i> = 𝔼<sub><i>τ</i></sub>[ Σ<sub><i>t</i></sub> <i>R</i>(<i>τ</i>) ∇<sub><i>θ</i></sub> log <i>π<sub>θ</sub></i>(<i>a<sub>t</sub></i> | <i>s<sub>t</sub></i>) ]. Everything inside the expectation can be computed from a sampled completion: the reward, and the gradient of the log-probabilities of its own tokens. Average it over a batch and you have an unbiased estimate of the gradient. The environment’s dynamics have dropped out, which is why the method needs no model of them. For a language model they are trivial anyway: the next state is the old one with the chosen token appended, with probability 1.</p>
+  <p>The more general form replaces <i>R</i>(<i>τ</i>) by a weight <span class="c-h"><i>Ψ<sub>t</sub></i></span> (eq. 42). The book lists six choices, after Schulman et al. (2015):</p>
+  <ol>
+    <li><i>R</i>(<i>τ</i>), the total reward of the trajectory;</li>
+    <li>Σ<sub><i>t′</i>≥<i>t</i></sub> <i>r<sub>t′</sub></i>, the reward that follows <i>a<sub>t</sub></i>, which is the return <i>G<sub>t</sub></i>;</li>
+    <li>Σ<sub><i>t′</i>≥<i>t</i></sub> <i>r<sub>t′</sub></i> − <i>b</i>(<i>s<sub>t</sub></i>), the same with a <b>baseline</b> subtracted;</li>
+    <li><i>Q<sup>π</sup></i>(<i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>), the state–action value;</li>
+    <li><i>A<sup>π</sup></i>(<i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>) = <i>Q</i> − <i>V</i>, the <b>advantage</b>, which gives the lowest variance if it can be computed accurately;</li>
+    <li><i>r<sub>t</sub></i> + <i>γV<sup>π</sup></i>(<i>s</i><sub><i>t</i>+1</sub>) − <i>V<sup>π</sup></i>(<i>s<sub>t</sub></i>), the temporal-difference residual.</li>
+  </ol>
+  <p>For a language model the transitions are deterministic, so <i>Q</i>(<i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>) = <i>r<sub>t</sub></i> + <i>γV</i>(<i>s</i><sub><i>t</i>+1</sub>) exactly, and the advantage becomes the TD residual:</p>
+  <p class="eq"><span class="c-h"><i>A</i>(<i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>)</span> = <i>Q</i>(<i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>) − <span class="c-pi"><i>V</i>(<i>s<sub>t</sub></i>)</span> = <span class="c-r"><i>r<sub>t</sub></i></span> + <i>γ</i><span class="c-pi"><i>V</i>(<i>s</i><sub><i>t</i>+1</sub>)</span> − <span class="c-pi"><i>V</i>(<i>s<sub>t</sub></i>)</span><span class="no">(43)</span></p>
+  <p>In practice <i>V</i> is a learned estimate <i>V̂</i>, which is what PPO’s value network provides (Section 6.2.7).</p>
+
+  <div class="note box">
+    <span class="tag">Checked · exact enumeration of a two-token toy model · 2026-11-29</span>
+    <p>A language model with a vocabulary of three tokens writes two tokens, with a reward after each. That makes nine possible completions, few enough to sum over exactly. Its policy has twelve weights (three logits for the first token, three for the second given each first token). <code>checks/ch06a_pg.py</code> computes the true gradient of <i>J</i> by central finite differences and the expected value of each estimator by summing over the nine completions.</p>
+    <figure id="w-tbl-ch06a-1" class="widget wide"><figcaption><b>Summary</b>Chapter reference comparison table</figcaption><div class="tablewrap"><table class="data">
+      <thead><tr><th><i>Ψ<sub>t</sub></i></th><th>Largest |𝔼[estimate] − ∇<i>J</i>|</th><th>Total variance of one sample</th><th>Variance / |∇<i>J</i>|²</th></tr></thead>
+      <tbody>
+        <tr><td><i>R</i>(<i>τ</i>), the total reward (41)</td><td>1.1 × 10⁻¹⁰</td><td>0.773</td><td>5.5</td></tr>
+        <tr><td><i>G<sub>t</sub></i>, the reward from <i>t</i> on</td><td>1.1 × 10⁻¹⁰</td><td>1.027</td><td>7.3</td></tr>
+        <tr><td><i>G<sub>t</sub></i> − <i>V</i>(<i>s<sub>t</sub></i>), with a baseline</td><td>1.1 × 10⁻¹⁰</td><td>0.499</td><td>3.6</td></tr>
+        <tr><td><i>A</i>(<i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>) = <i>Q</i> − <i>V</i>, the true advantage</td><td>1.1 × 10⁻¹⁰</td><td>0.356</td><td>2.5</td></tr>
+      </tbody>
+    </table></div></figure>
+    <p class="src">|∇<i>J</i>| = 0.374. The remaining error is the rounding error of the finite difference. Log: <code>data/ch06a-pg-2026-11-29.txt</code>, part A.</p>
+    <p>All four have the same mean, the true gradient: the derivation holds. They differ only in noise, and the advantage has the least, as the book says. One line goes against the usual story: using the reward-to-go <i>G<sub>t</sub></i> made the variance <em>larger</em> here. It drops a term from the second token’s weight (the first token’s reward), and that term has mean zero, but it was negatively correlated with the rest (covariance −0.223 against its own variance 0.193), so removing it removed a cancellation. Reward-to-go usually helps; it is not guaranteed to. In RLHF the question rarely arises, because the reward arrives only at the end and <i>G<sub>t</sub></i> = <i>R</i>(<i>τ</i>) for every token. Averaging <i>N</i> samples shrinks the error as 1/√<i>N</i>: the measured root-mean-square error times √<i>N</i> stays at 0.84–0.88 from <i>N</i> = 10 to 10,000.</p>
+  </div>
+
+  <h3 id="s622">6.2.2 · Vanilla policy gradient <small>(p. 62)</small></h3>
+  <p>The simplest version uses the return from each step, ∇<sub><i>θ</i></sub><i>J</i> = 𝔼[ Σ<sub><i>t</i></sub> <i>G<sub>t</sub></i> ∇<sub><i>θ</i></sub> log <i>π<sub>θ</sub></i>(<i>a<sub>t</sub></i> | <i>s<sub>t</sub></i>) ] (44). Its weakness is variance: <i>G</i> is estimated from a few rollouts, and sampling at temperature above 0 makes them noisy. Rewards that are 0 or 1, as from a verifier, are noisier still than scores that cluster together. The cure is a <b>baseline</b>: subtract from <i>G<sub>t</sub></i> a number <i>b</i>(<i>s<sub>t</sub></i>) that depends on the state and not on the action. The expected update does not change, because</p>
+  <p class="eq">𝔼<sub><i>a</i>∼<i>π</i>(<i>a</i>|<i>s</i>)</sub>[ <span class="c-pi"><i>b</i>(<i>s</i>)</span> ∇<sub><i>θ</i></sub> log <i>π<sub>θ</sub></i>(<i>a</i> | <i>s</i>) ] = <i>b</i>(<i>s</i>) Σ<sub><i>a</i></sub> ∇<sub><i>θ</i></sub> <i>π<sub>θ</sub></i>(<i>a</i> | <i>s</i>) = <i>b</i>(<i>s</i>) ∇<sub><i>θ</i></sub> 1 = 0</p>
+  <p>(measured: 9.5 × 10⁻¹⁷ with <i>b</i> = 3.7). Only the variance changes. The simplest baselines are the batch average reward and a moving average. With the advantage as the weight, the gradient becomes ∇<sub><i>θ</i></sub><i>J</i> = 𝔼[ Σ<sub><i>t</i></sub> <i>A<sup>π<sub>θ</sub></sup></i>(<i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>) ∇<sub><i>θ</i></sub> log <i>π<sub>θ</sub></i>(<i>a<sub>t</sub></i> | <i>s<sub>t</sub></i>) ] (45), the form most algorithms in the chapter build on. Try a baseline yourself:</p>
+
+  <figure id="w-baseline" class="widget wide"><figcaption><b>Explore</b>A baseline moves the variance, never the mean</figcaption></figure>
+
+  <h3 id="s623">6.2.3 · REINFORCE <small>(pp. 62–63)</small></h3>
+  <p>Williams (1992) named the algorithm for its parts: “REward Increment = Nonnegative Factor × Offset Reinforcement × Characteristic Eligibility”. The nonnegative factor is the learning rate <i>α</i>; the offset reinforcement is the reward minus a baseline <i>b</i>; the characteristic eligibility <i>e</i> is what is now written ∇<sub><i>θ</i></sub> log <i>π<sub>θ</sub></i>(<i>a<sub>t</sub></i> | <i>s<sub>t</sub></i>). So the update is Δ<sub><i>θ</i></sub> = <i>α</i>(<i>r</i> − <i>b</i>)<i>e</i> (46), and in modern notation</p>
+  <p class="eq">∇<sub><i>θ</i></sub> <i>J</i>(<i>θ</i>) = 𝔼<sub><i>τ</i>∼<i>p<sub>θ</sub></i></sub>[ <span style="font-size:1.3em">Σ</span><sub><i>t</i>=0</sub><sup><i>T</i></sup> ( <span class="c-r"><i>G<sub>t</sub></i></span> − <span class="c-pi"><i>b</i>(<i>s<sub>t</sub></i>)</span> ) ∇<sub><i>θ</i></sub> log <span class="c-q"><i>π<sub>θ</sub></i>(<i>a<sub>t</sub></i> | <i>s<sub>t</sub></i>)</span> ]<br>= 𝔼[ <span style="font-size:1.3em">Σ</span><sub><i>t</i></sub> <span class="c-h"><i>A<sub>t</sub></i></span> ∇<sub><i>θ</i></sub> log <i>π<sub>θ</sub></i>(<i>a<sub>t</sub></i> | <i>s<sub>t</sub></i>) ]<span class="no">(47, 48)</span></p>
+  <p>REINFORCE is the Monte Carlo version: <i>G<sub>t</sub></i> is the observed return of the sampled completion, with no learned critic. Figure 20 of the book draws it for a language model: the policy samples <i>a<sub>t</sub></i>, the reward model and the reference model produce a shaped reward <i>r̃</i> = <i>r</i> − <i>β</i>·KL, which is Scene 1’s number, and that becomes the advantage after the baseline is subtracted.</p>
+  <h3>Implementation example: REINFORCE loss</h3>
+  <p>A REINFORCE loss on a batch, with the batch mean as baseline. The advantage is detached, so the baseline cannot leak a gradient of its own.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch06a_examples.py</code> · REINFORCE with a batch-mean baseline</p>
+  <pre class="listing" data-lang="py" data-src="code/ch06a_examples.py#reinforce">def reinforce_loss(per_token_logps, rewards, completion_mask):
+    """REINFORCE (eq. 47) with the batch-mean reward as baseline b, one reward per completion.
+
+    per_token_logps: (B, L) log pi_theta(a_t | s_t), with gradient
+    rewards:         (B,)   R(s, a), e.g. the reward-model score minus beta * KL
+    completion_mask: (B, L) 1 on completion tokens
+    """
+    advantages = (rewards - rewards.mean()).detach()                 # (B,)  G - b; no gradient through b
+    seq_logps = (per_token_logps * completion_mask).sum(-1)          # (B,)
+    return -(advantages * seq_logps).mean()                          # minimise -A log pi  =  ascend J</pre>
+  <p class="src">Self-test: on three completions with rewards 1, 0 and 0.5, the gradient on every token is −(<i>R</i> − 0.5)/3 = −0.167, +0.167 and 0, as the hand calculation says.</p>
+  <p>The loss is three lines; the difficulty is upstream. <code>per_token_logps</code> must be the log-probabilities of exactly the tokens that were sampled, computed by the training copy of the model with the same tokenisation and chat template, and the mask must cover exactly the completion. An off-by-one shift between logits and labels gives a loss that trains without error and learns nothing useful. Chapter 6b covers how the per-token terms are averaged, which is less innocent than it looks.</p>
+
+  <h3 id="s624">6.2.4 · REINFORCE leave-one-out (RLOO) <small>(pp. 63–64)</small></h3>
+  <p>RLOO samples <i>K</i> completions <i>a</i><sub>1</sub>, …, <i>a<sub>K</sub></i> of the same prompt and gives each one a baseline made of the <em>other</em> completions’ rewards (Kool et al. 2019; Ahmadian et al. 2024):</p>
+  <p class="eq"><span class="c-pi"><i>b</i>(<i>s</i>, <i>a<sub>k</sub></i>)</span> = <span class="fr"><span>1</span><span><i>K</i> − 1</span></span> <span style="font-size:1.3em">Σ</span><sub><i>i</i>≠<i>k</i></sub> <span class="c-r"><i>R</i>(<i>s</i>, <i>a<sub>i</sub></i>)</span>,<br><span class="c-h"><i>A</i>(<i>s</i>, <i>a<sub>k</sub></i>)</span> = <i>R</i>(<i>s</i>, <i>a<sub>k</sub></i>) − <i>b</i>(<i>s</i>, <i>a<sub>k</sub></i>) = <span class="fr"><span><i>K</i></span><span><i>K</i> − 1</span></span> ( <i>R</i>(<i>s</i>, <i>a<sub>k</sub></i>) − <span class="fr"><span>1</span><span><i>K</i></span></span> <span style="font-size:1.3em">Σ</span><sub><i>i</i></sub> <i>R</i>(<i>s</i>, <i>a<sub>i</sub></i>) )<span class="no">(49–51)</span></p>
+  <p>Leaving the sample out is what keeps the estimate exactly unbiased: the baseline of <i>a<sub>k</sub></i> is then independent of <i>a<sub>k</sub></i>, which is the condition the baseline argument above needs. It only works with several completions per prompt, which is now the norm.</p>
+
+  <figure id="s-rloo" class="wide"><figcaption><b>Scene 5</b>Four completions, four leave-one-out baselines</figcaption></figure>
+
+  <div class="note box">
+    <span class="tag">Checked · exact expectation over all 64 triples · 2026-11-29</span>
+    <p>One prompt, four possible completions with rewards 1, 0.3, 0 and 0.5, a soft-max policy, <i>K</i> = 3. Summing over every possible triple of samples: the expected update with no baseline and with the RLOO baseline both equal the true gradient (error 1 × 10⁻¹⁶). With the plain group mean as baseline, the sample’s own reward included, the expected update is <b>0.6667</b> times the true gradient, which is (<i>K</i> − 1)/<i>K</i> as predicted. That is a bias in the step’s length, not its direction, the same as a smaller learning rate. Eq. 51 holds to 1 × 10⁻¹⁶.</p>
+  </div>
+  <p>RLOO and GRPO (below) mostly differ in where the KL penalty goes and whether the PPO clip is used. RLOO and classic REINFORCE put the KL into the reward, summed over the completion and folded into one sequence score; GRPO keeps a sequence-level advantage and adds the KL as a separate term of the loss; PPO subtracts a per-token KL from each token’s reward before computing per-token advantages. In reasoning work with verifiable rewards the KL is now often switched off altogether.</p>
+  <h3>Implementation example: RLOO advantages</h3>
+  <p class="listing-cap"><b>Code</b><code>code/ch06a_examples.py</code> · RLOO advantages for a batch of prompts</p>
+  <pre class="listing" data-lang="py" data-src="code/ch06a_examples.py#rloo">def rloo_advantages(rewards):
+    """eq. 49-50: each completion's baseline is the mean reward of the other K - 1 completions of its prompt.
+
+    rewards: (num_prompts, K) -&gt; advantages: (num_prompts, K)
+    """
+    K = rewards.shape[-1]
+    baseline = (rewards.sum(-1, keepdim=True) - rewards) / (K - 1)  # leave-one-out mean
+    return rewards - baseline                                        # = K/(K-1) * (r - mean), eq. 51</pre>
+  <p class="src">Self-test: rewards 0.8, 0.2, 0.5, 0.9 give advantages 0.267, −0.533, −0.133, 0.400, matching Scene 5 and 4/3 × (<i>R</i> − 0.6).</p>
+  <p>The engineering cost of RLOO is in the sampler, not the formula: <i>K</i> completions per prompt multiplies generation, which already dominates the time of an RL step, and the <i>K</i> completions must be kept together in the batch so that each row of <code>rewards</code> is one prompt.</p>
+
+  <h3 id="s625">6.2.5 · Proximal Policy Optimization (PPO) <small>(pp. 64–67)</small></h3>
+  <p>REINFORCE uses each batch for one gradient step. PPO (Schulman et al. 2017) takes several steps on the same batch, which saves generation but creates a mismatch: after the first step the weights are no longer those that sampled the data. <b>Importance sampling</b> corrects for that by weighting each sample with the ratio of its probability under the current policy to its probability under the sampler, and PPO <b>clips</b> that ratio so no single batch can move the policy far:</p>
+  <p class="eq"><i>J</i>(<i>θ</i>) = min( <span class="c-a"><i>ρ</i></span> <span class="c-h"><i>A</i></span>, clip(<span class="c-a"><i>ρ</i></span>, 1 − <span class="c-u"><i>ε</i></span>, 1 + <span class="c-u"><i>ε</i></span>) <span class="c-h"><i>A</i></span> ),&nbsp;&nbsp;&nbsp; <span class="c-a"><i>ρ</i></span> = <span class="fr"><span><span class="c-q"><i>π<sub>θ</sub></i>(<i>a</i> | <i>s</i>)</span></span><span><span class="c-t"><i>π</i><sub><i>θ</i>old</sub>(<i>a</i> | <i>s</i>)</span></span></span><span class="no">(52, 56)</span></p>
+  <p>Written as an expectation over time steps, it is (54); for a language model it is computed per token and averaged over the completion’s tokens:</p>
+  <p class="eq"><i>J</i>(<i>θ</i>) = <span class="fr"><span>1</span><span>|<i>a</i>|</span></span> <span style="font-size:1.3em">Σ</span><sub><i>t</i></sub> min( <i>ρ<sub>t</sub></i> <i>A<sub>t</sub></i>, clip(<i>ρ<sub>t</sub></i>, 1 − <i>ε</i>, 1 + <i>ε</i>) <i>A<sub>t</sub></i> ),<br><i>ρ<sub>t</sub></i> = exp( log <i>π<sub>θ</sub></i>(<i>a<sub>t</sub></i> | <i>s<sub>t</sub></i>) − log <i>π</i><sub><i>θ</i>old</sub>(<i>a<sub>t</sub></i> | <i>s<sub>t</sub></i>) )<span class="no">(55)</span></p>
+  <p>The ratio is computed from the difference of log-probabilities and exponentiated, which is the stable way to divide two very small probabilities. The 1/|<i>a</i>| comes from common implementations, not from a derivation; Chapter 6b returns to it. The loss is the negative of this objective. Because of the min and the clip, PPO is written as an objective, not as a gradient: the gradient has a different form in each region of Figure 23. The ratio starts at exactly 1 on the first gradient step for a batch, since <i>π<sub>θ</sub></i> = <i>π</i><sub><i>θ</i>old</sub> there, and moves away on later steps; one to four steps per batch is common.</p>
+  <div class="note book">
+    <span class="tag">Checked against the page image · p. 66</span>
+    <p>Equation (55) sums from <i>t</i> = 0 to |<i>a</i>| and divides by |<i>a</i>|. That is |<i>a</i>| + 1 terms. The GRPO version, eq. (58) on p. 73, sums from <i>t</i> = 1 to |<i>a<sub>i</sub></i>|, which is the intended count.</p>
+  </div>
+
+  <h3 id="s626">6.2.6 · Understanding the PPO objective <small>(pp. 67–70)</small></h3>
+  <p>Figure 23 plots the objective against the ratio, once for a positive advantage and once for a negative one. Inside the <b>trust region</b> 1 − <i>ε</i> ≤ <i>ρ</i> ≤ 1 + <i>ε</i> it is plain policy gradient. Outside it, the clip makes the objective flat in exactly two places, both where the policy has <em>already</em> moved the action in the direction the advantage wants: <i>A</i> &gt; 0 with <i>ρ</i> &gt; 1 + <i>ε</i> (the action is already much more likely), and <i>A</i> &lt; 0 with <i>ρ</i> &lt; 1 − <i>ε</i> (already much less likely). In the other two outer regions the min picks the unclipped term, and the gradient flows. The book’s term-by-term lists of the six cases (pp. 69–70) are the readout of this tool.</p>
+
+  <figure id="w-clip" class="widget wide"><figcaption><b>Explore</b>Figure 23 as a tool: the clipped objective and the gradient it passes</figcaption></figure>
+
+  <div class="note box">
+    <span class="tag">Checked · autograd and finite differences · 2026-11-29</span>
+    <p>The six regions, with <i>ε</i> = 0.2 and ratios 0.6, 1.0, 1.4: d(objective)/d<i>ρ</i> is +1, +1, 0 for <i>A</i> = +1 and 0, −1, −1 for <i>A</i> = −1 (finite differences in <code>checks/ch06a_pg.py</code>). Through autograd on the loss of the listing below, the gradient with respect to the token’s log-probability is −0.60, −1.00, 0 and 0, +1.00, +1.40: −<i>A</i><i>ρ</i> where the gradient flows, because d<i>ρ</i>/d log <i>π</i> = <i>ρ</i>.</p>
+  </div>
+  <p>A plot of one ratio hides what happens when a batch holds several samples whose probabilities share one soft-max. The next scene runs four PPO gradient steps on a batch of two completions of the same prompt.</p>
+
+  <figure id="s-ppo" class="wide"><figcaption><b>Scene 6</b>Four gradient steps on one batch</figcaption></figure>
+
+  <h3>Implementation example: the clipped PPO loss</h3>
+  <p class="listing-cap"><b>Code</b><code>code/ch06a_examples.py</code> · the clipped surrogate, per token</p>
+  <pre class="listing" data-lang="py" data-src="code/ch06a_examples.py#ppo">def ppo_loss(per_token_logps, old_per_token_logps, advantages, completion_mask, eps=0.2):
+    """Clipped surrogate, per token (eq. 55), averaged over each completion's tokens, then over the batch.
+
+    per_token_logps:     (B, L) under pi_theta, with gradient
+    old_per_token_logps: (B, L) under pi_theta_old (the sampler), no gradient
+    advantages:          (B, L) per token (PPO with GAE), or (B, 1) one per completion (GRPO, RLOO)
+    """
+    ratio = torch.exp(per_token_logps - old_per_token_logps)                  # (B, L)  rho_t
+    pg_losses1 = -advantages * ratio                                           # (B, L)
+    pg_losses2 = -advantages * torch.clamp(ratio, 1.0 - eps, 1.0 + eps)        # (B, L)
+    pg_loss_max = torch.max(pg_losses1, pg_losses2)                            # = -min(rho A, clip(rho) A)
+    per_seq = (pg_loss_max * completion_mask).sum(-1) / completion_mask.sum(-1).clamp(min=1)   # (B,) 1/|a| sum_t
+    return per_seq.mean()</pre>
+  <p class="src">Self-test: the six regions above, by autograd. Log: <code>data/ch06a-examples-2026-11-29.txt</code>.</p>
+  <p>The variable names are the ones the book uses in its full PPO listing in Chapter 6b (<code>pg_losses1</code>, <code>pg_losses2</code>). Taking the max of two losses is the min of two objectives with the sign flipped. What is hard in practice is <code>old_per_token_logps</code>: they must come from the weights that generated the batch, and in modern systems generation runs in a separate inference engine (vLLM) whose numerics differ slightly from the trainer’s. Then the ratio is not exactly 1 even on the first step, which Chapter 6b treats under truncated importance sampling.</p>
+
+  <h3 id="s627">6.2.7 · Value functions and PPO <small>(pp. 70–72)</small></h3>
+  <p>PPO’s value function is another copy of the language model with a scalar head. It predicts, for every token, the return still to come from that point, after KL penalties: a learned baseline, where REINFORCE used a Monte Carlo average. PPO therefore has two losses, one that fits the value function and one that uses it. The canonical target is Generalized Advantage Estimation (GAE), covered in Chapter 6b; the book first gives the simpler Monte Carlo target, as a listing (pp. 71–72) that the scene below runs line by line on one completion.</p>
+
+  <figure id="s-value" class="wide"><figcaption><b>Scene 7</b>The critic listing of pp. 71–72, on “The answer is 5 .”</figcaption></figure>
+
+  <h3>Implementation example: the critic</h3>
+  <p>The book’s listing, wrapped in a function so it runs. Nothing is changed except that <code>v_pred</code> and <code>v_old</code> are the arguments themselves.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch06a_examples.py</code> · Monte Carlo value targets, clipped value loss, advantages</p>
+  <pre class="listing" data-lang="py" data-src="code/ch06a_examples.py#value">def value_loss_and_advantages(rewards, done_mask, completion_mask, values, old_values, gamma=1.0, epsilon_v=0.2):
+    """The book's critic listing (pp. 71-72): Monte Carlo returns, clipped value loss, advantages A_t = G_t - V(s_t).
+
+    rewards:     (B, L) per-token rewards after the KL penalty; the EOS position also holds the outcome score
+    done_mask:   (B, L) 1.0 at the terminal token
+    values:      (B, L) the critic's current predictions V_theta(s_t), with gradient
+    old_values:  (B, L) its predictions when the batch was sampled
+    """
+    B, L = rewards.shape
+    returns = torch.zeros_like(rewards)
+    running = torch.zeros(B, dtype=rewards.dtype)
+    for t in reversed(range(L)):                                   # 1) returns, from the last token back
+        running = rewards[:, t] + gamma * (1.0 - done_mask[:, t]) * running
+        returns[:, t] = running
+    targets = returns                                              # y_t = G_t
+
+    v_clip = torch.clamp(values, old_values - epsilon_v, old_values + epsilon_v)   # 2) value clipping
+    vf_unclipped = 0.5 * (values - targets) ** 2
+    vf_clipped = 0.5 * (v_clip - targets) ** 2
+    vf_loss_tok = torch.max(vf_unclipped, vf_clipped)              # (B, L)
+
+    denom = completion_mask.sum(dim=1).clamp_min(1)                # 3) completion tokens only
+    value_loss = ((vf_loss_tok * completion_mask).sum(dim=1) / denom).mean()
+    advantages = (targets - values).detach()                       # 4) for the policy loss
+    return value_loss, advantages</pre>
+  <p class="src">Self-test on Scene 7’s numbers: value loss 0.004925, the same as <code>checks/ch06a_pg.py</code>. The gradient with respect to the values is 0 on the two prompt positions and also at position 3, where the clipped term was the larger one; that is how value clipping stops one batch from moving a prediction more than <i>ε<sub>v</sub></i>.</p>
+  <p>The hard part of a value function is not this code. It is a second large model to keep in memory and train, initialised from the reward model or the policy, whose estimates are poor early in training exactly when PPO leans on them. That cost is the stated reason GRPO exists.</p>
+
+  <h3 id="s628">6.2.8 · Group Relative Policy Optimization (GRPO) <small>(pp. 72–75)</small></h3>
+  <p>GRPO, introduced with DeepSeekMath (Shao et al. 2024) and used for DeepSeek-V3 and DeepSeek-R1, keeps PPO’s clipped surrogate and replaces the value network by statistics of a group. Sample <i>G</i> completions of one prompt, score them, and normalise each score within its group:</p>
+  <p class="eq"><span class="c-h"><i>A<sub>i</sub></i></span> = <span class="fr"><span><span class="c-r"><i>r<sub>i</sub></i></span> − <span class="c-pi">mean(<i>r</i><sub>1</sub>, …, <i>r<sub>G</sub></i>)</span></span><span><span class="c-pi">std(<i>r</i><sub>1</sub>, …, <i>r<sub>G</sub></i>)</span></span></span><span class="no">(59)</span></p>
+  <p>Every token of completion <i>i</i> gets the same <i>A<sub>i</sub></i>. The objective is the PPO one, averaged over the group and over each completion’s tokens, with the KL to the reference written into the loss instead of the reward:</p>
+  <p class="eq"><i>J</i>(<i>θ</i>) = <span class="fr"><span>1</span><span><i>G</i></span></span> <span style="font-size:1.3em">Σ</span><sub><i>i</i></sub> <span class="fr"><span>1</span><span>|<i>a<sub>i</sub></i>|</span></span> <span style="font-size:1.3em">Σ</span><sub><i>t</i></sub> ( min( <i>ρ<sub>i,t</sub></i> <i>A<sub>i,t</sub></i>, clip(<i>ρ<sub>i,t</sub></i>, 1 − <i>ε</i>, 1 + <i>ε</i>) <i>A<sub>i,t</sub></i> )<br>− <span class="c-u"><i>β</i> 𝒟<sub>KL</sub>(<i>π<sub>θ</sub></i> ‖ <i>π</i><sub>ref</sub>)</span> )<span class="no">(57, 58)</span></p>
+  <p>Two gains are claimed: no value function to learn, which is hard to do well from a language-model backbone, and one fewer large model in memory. Many samples per prompt are natural for a language model, much more than for a robot that cannot reset to the same state, and the advantage is entirely about how a completion compares with its siblings.</p>
+
+  <figure id="s-grpo" class="wide"><figcaption><b>Scene 8</b>Six answers to one question, three ways to score them</figcaption></figure>
+
+  <p>The <b>Dr. GRPO</b> variant (Liu et al. 2025) drops the division by the standard deviation: <i>Ã<sub>i</sub></i> = <i>r<sub>i</sub></i> − mean(<i>r</i><sub>1</sub>, …, <i>r<sub>G</sub></i>) (60). Multiply it by <i>G</i>/(<i>G</i> − 1) and it is exactly the RLOO advantage <i>r<sub>i</sub></i> − (1/(<i>G</i> − 1)) Σ<sub><i>j</i>≠<i>i</i></sub> <i>r<sub>j</sub></i> (61), which the book shows in five lines of algebra (62): expand the mean, split <i>r<sub>i</sub></i> out of the sum, and the coefficients of <i>r<sub>i</sub></i> collect to <i>G</i>/(<i>G</i> − 1) − 1/(<i>G</i> − 1) = 1. Checked numerically for <i>G</i> = 2, 3, 4, 8, 16, 64: the largest difference is 1.1 × 10⁻¹⁶. So Dr. GRPO is RLOO with a slightly smaller learning rate, and the real difference between GRPO and the other two is the division by the standard deviation.</p>
+  <p>That division is a per-prompt rescaling. For 0/1 rewards the standard deviation is small when nearly all answers are right or nearly all wrong, so those prompts get larger advantages. The book names both sides: it biases training toward prompts with low reward variance, and those prompts can be exactly the hard ones where one rare correct answer carries the signal. Since rewards are 0/1, the effect can be computed exactly by summing over how many of the <i>G</i> answers are correct:</p>
+
+  <figure id="w-grpo" class="widget wide"><figcaption><b>Explore</b>How much each prompt is pushed, relative to its true gradient</figcaption></figure>
+
+  <div class="note book">
+    <span class="tag">A detail in the book · p. 74</span>
+    <p>The book says removing the standard deviation “also scales the advantage <em>up</em>”. For 0/1 rewards it is the other way round in absolute terms. The sample standard deviation of <i>G</i> such rewards is at most √(<i>G</i>/(4(<i>G</i> − 1))), which is 0.53 for <i>G</i> = 8, so GRPO multiplies every advantage by at least 1/0.53 = 1.87, and Dr. GRPO, which skips the division, gives smaller ones: in the figure above, Dr. GRPO’s weight is 0.875 for every prompt at <i>G</i> = 8, while GRPO’s is 1.74 for a prompt answered correctly half the time and 2.41 for one answered correctly 2% of the time. What Dr. GRPO does scale up, compared with GRPO, is the weight of the prompts with high reward variance <em>relative to</em> the others, which is the sense in which the book’s “equivalent to increasing the learning rate on samples with a variance in answer scores” holds. With rewards on a scale wider than 0/1 the absolute direction can go either way.</p>
+  </div>
+  <p>Two more points from the section. Eq. 59 is for outcome rewards, one score per completion; with process rewards, GRPO gives each step the sum of the normalised rewards of the steps that follow it. And the GRPO advantage can be used without the clip, with plain REINFORCE, though that is not the canonical form.</p>
+  <h3>Implementation example: GRPO advantages</h3>
+  <p class="listing-cap"><b>Code</b><code>code/ch06a_examples.py</code> · GRPO and Dr. GRPO advantages</p>
+  <pre class="listing" data-lang="py" data-src="code/ch06a_examples.py#grpo_adv">def group_advantages(rewards, scale="std", eps=1e-4):
+    """rewards: (num_prompts, G) -&gt; advantages: (num_prompts, G), the same for every token of a completion.
+
+    scale="std":  GRPO, eq. 59, (r - mean) / std.   torch.std is the sample std (divides by G - 1).
+    scale=None:   Dr. GRPO, eq. 60, r - mean.       Times G/(G-1) this is RLOO (eq. 62).
+    """
+    centred = rewards - rewards.mean(-1, keepdim=True)
+    if scale == "std":
+        return centred / (rewards.std(-1, keepdim=True) + eps)      # all-equal group: std 0, advantages 0
+    return centred</pre>
+  <p class="src">Self-test: Scene 8’s groups reproduce, Dr. GRPO × <i>G</i>/(<i>G</i> − 1) equals RLOO on both, and a group of identical rewards gets advantage 0 everywhere.</p>
+  <p>The last line of that self-test is the practical difficulty. A group where every answer is right, or every answer is wrong, contributes no gradient at all, and as a model gets better more and more groups end up all-correct. In the measured figure below, a quarter to two thirds of groups are all-equal when <i>G</i> = 2, and 22% are at <i>G</i> = 8 on a batch of mixed difficulty. That is a reason trainers sample many completions per prompt and filter prompts by difficulty, and the reason DAPO (Yu et al. 2025) resamples until a batch has enough groups with a mix of rewards.</p>
+
+  <h3 id="s629">6.2.9 · Group Sequence Policy Optimization (GSPO) <small>(pp. 75–76)</small></h3>
+  <p>The importance-sampling identity is 𝔼<sub><i>p</i></sub>[<i>f</i>(<i>x</i>)] = 𝔼<sub><i>q</i></sub>[<i>f</i>(<i>x</i>) <i>p</i>(<i>x</i>)/<i>q</i>(<i>x</i>)] (63): samples from <i>q</i>, reweighted, give expectations under <i>p</i> (checked: 0.752832 both ways, exactly, and 0.7502 from 200,000 samples of <i>q</i>). In policy gradients <i>p</i> = <i>π<sub>θ</sub></i> and <i>q</i> = <i>π</i><sub><i>θ</i>old</sub>. The mismatch arises from several gradient steps on one batch and from asynchronous systems where the inference engine runs slightly older weights than the trainer.</p>
+  <p>PPO and GRPO apply the correction per token and clip per token. A token whose ratio leaves [1 − <i>ε</i>, 1 + <i>ε</i>] in the protected direction gets no gradient, and for a rare token the model initially gave low probability, such as a key step of reasoning, that “token dropping” can stop it being learned. Per-token ratios are also erratic on long sequences and on mixture-of-experts models. <b>GSPO</b> (Zheng et al. 2025) uses one ratio per completion, the geometric mean of its token ratios, since the probability of a completion is the product of its token probabilities (64):</p>
+  <p class="eq"><i>ρ<sub>i</sub></i>(<i>θ</i>) = ( <span class="fr"><span><i>π<sub>θ</sub></i>(<i>a<sub>i</sub></i> | <i>s</i>)</span><span><i>π</i><sub><i>θ</i>old</sub>(<i>a<sub>i</sub></i> | <i>s</i>)</span></span> )<sup>1/|<i>a<sub>i</sub></i>|</sup><br>= exp( <span class="fr"><span>1</span><span>|<i>a<sub>i</sub></i>|</span></span> <span style="font-size:1.3em">Σ</span><sub><i>t</i></sub> log <span class="fr"><span><i>π<sub>θ</sub></i>(<i>a<sub>i,t</sub></i> | <i>s</i>, <i>a</i><sub><i>i</i>,&lt;<i>t</i></sub>)</span><span><i>π</i><sub><i>θ</i>old</sub>(<i>a<sub>i,t</sub></i> | <i>s</i>, <i>a</i><sub><i>i</i>,&lt;<i>t</i></sub>)</span></span> )<span class="no">(65)</span></p>
+  <p>and clips that, with GRPO’s group advantages: <i>J</i><sub>GSPO</sub> = 𝔼[ (1/<i>G</i>) Σ<sub><i>i</i></sub> min(<i>ρ<sub>i</sub>A<sub>i</sub></i>, clip(<i>ρ<sub>i</sub></i>, 1 − <i>ε</i>, 1 + <i>ε</i>)<i>A<sub>i</sub></i>) ] (66). Because the ratio is length-normalised, <i>ε</i> means the same thing for short and long completions. The book’s summary: GRPO with the importance-sampling granularity matched to the reward granularity.</p>
+
+  <h3 id="s6210">6.2.10 · Clipped Importance Sampling Policy Optimization (CISPO) <small>(pp. 76–77)</small></h3>
+  <p><b>CISPO</b> (MiniMax 2025) clips the importance <em>weight</em> instead of the objective, and stops its gradient, which brings back a REINFORCE-style loss:</p>
+  <p class="eq"><i>J</i><sub>CISPO</sub> = 𝔼[ <span class="fr"><span>1</span><span>Σ<sub><i>i</i></sub> |<i>a<sub>i</sub></i>|</span></span> <span style="font-size:1.3em">Σ</span><sub><i>i</i>, <i>t</i></sub> sg( <i>ρ̂<sub>i,t</sub></i> ) <span class="c-h"><i>A<sub>i,t</sub></i></span> log <span class="c-q"><i>π<sub>θ</sub></i>(<i>a<sub>i,t</sub></i> | <i>s</i>, <i>a</i><sub><i>i</i>,&lt;<i>t</i></sub>)</span> ],<br><i>ρ̂<sub>i,t</sub></i> = clip(<i>ρ<sub>i,t</sub></i>, 1 − <span class="c-u"><i>ε</i><sub>low</sub></span>, 1 + <span class="c-u"><i>ε</i><sub>high</sub></span>)<span class="no">(67, 68)</span></p>
+  <p>sg(·) is stop-gradient: the weight scales the update but is not differentiated. Every token keeps a gradient proportional to its advantage, and the clip only bounds how much the ratio can amplify or damp it. It is a bias–variance trade: the clipped weight is biased, its variance is bounded, and no token is dropped. CISPO allows <i>ε</i><sub>low</sub> ≠ <i>ε</i><sub>high</sub>, like DAPO’s “clip-higher”, which gives more room to tokens the model wants to make more likely. Tapered Off-Policy REINFORCE (TOPR) also clips the weights directly, at the sequence level and asymmetrically by the sign of the reward. Both GSPO and CISPO come from teams training very large mixture-of-experts models, where per-token ratios are least stable, and the book notes their benefit is less studied at small scale.</p>
+
+  <figure id="s-tokens" class="wide"><figcaption><b>Scene 9</b>One completion, six token ratios: PPO, GSPO and CISPO</figcaption></figure>
+
+  <h3>Implementation example: GSPO and CISPO losses</h3>
+  <p class="listing-cap"><b>Code</b><code>code/ch06a_examples.py</code> · GSPO: one ratio per completion</p>
+  <pre class="listing" data-lang="py" data-src="code/ch06a_examples.py#gspo">def gspo_loss(per_token_logps, old_per_token_logps, advantages, completion_mask, eps=0.2):
+    """GSPO (eq. 65-66): one length-normalised ratio per completion, clipped like PPO.
+
+    advantages: (B,) one per completion, from group_advantages
+    """
+    n = completion_mask.sum(-1).clamp(min=1)                                           # (B,) |a_i|
+    log_ratio = ((per_token_logps - old_per_token_logps) * completion_mask).sum(-1) / n  # (B,) mean log ratio
+    ratio = torch.exp(log_ratio)                                                       # geometric mean of rho_t
+    return -torch.min(ratio * advantages, torch.clamp(ratio, 1 - eps, 1 + eps) * advantages).mean()</pre>
+  <p class="listing-cap"><b>Code</b><code>code/ch06a_examples.py</code> · CISPO: a clipped, detached weight on REINFORCE</p>
+  <pre class="listing" data-lang="py" data-src="code/ch06a_examples.py#cispo">def cispo_loss(per_token_logps, old_per_token_logps, advantages, completion_mask, eps_low=0.2, eps_high=0.28):
+    """CISPO (eq. 67-68): clip the importance weight, stop its gradient, keep REINFORCE's log pi.
+
+    advantages: (B, 1) or (B, L). Every token keeps a gradient; the weight only scales it.
+    """
+    ratio = torch.exp(per_token_logps - old_per_token_logps)                       # (B, L)
+    weight = torch.clamp(ratio, 1 - eps_low, 1 + eps_high).detach()                # sg(clip(rho))
+    per_token = -weight * advantages * per_token_logps                             # (B, L)
+    return (per_token * completion_mask).sum() / completion_mask.sum()             # 1 / sum_i |a_i|</pre>
+  <p class="src">Self-test on Scene 9’s ratios with <i>A</i> = +1: GSPO’s ratio is 0.9874 and every token’s gradient is −0.9874/6 = −0.1646. PPO gives the token with ratio 1.31 a gradient of exactly 0; CISPO gives it −1.28/6 = −0.2133. Both numbers are in the log.</p>
+  <p>The real difficulty with all three is not the formula but which log-probabilities go into the ratio: the sampler’s or the trainer’s recomputation of the sampler’s weights, in which numeric precision, and whether a mixture-of-experts model routed the token to the same experts both times. GSPO was motivated by exactly that last problem.</p>
+
+  <h3 id="s6211">6.2.11 · Comparing algorithms <small>(pp. 77–79)</small></h3>
+  <p>All of them share the shape of eq. 25 and differ in the advantage and in how they control the step. REINFORCE: Monte Carlo reward and a baseline. RLOO: REINFORCE with several samples per prompt and a leave-one-out baseline. PPO: a learned value function and a clipped ratio. GRPO: PPO without the value function, advantages normalised within a group. CISPO: REINFORCE with clipped, stop-gradient importance weights, so every token gets a signal. GSPO: GRPO with one length-normalised ratio per completion. DPO, Chapter 8, is not RL at all: it optimises the same preference problem directly from pairs, without a reward model. All the RL methods are on-policy in derivation and run slightly off-policy in practice; all can use a learned reward model or a verifier; only PPO needs a value function; REINFORCE and RLOO have no importance ratio.</p>
+  <figure id="w-tbl-ch06a-2" class="widget wide"><figcaption><b>Summary</b>Chapter reference comparison table</figcaption><div class="tablewrap"><table class="data t3">
+    <thead><tr><th>Method</th><th>Importance sampling</th><th>Clipping</th><th>Advantage</th></tr></thead>
+    <tbody>
+      <tr><td><b>REINFORCE</b></td><td>none</td><td>none</td><td>Monte Carlo, with a baseline</td></tr>
+      <tr><td><b>RLOO</b></td><td>none</td><td>none</td><td>leave-one-out</td></tr>
+      <tr><td><b>PPO</b></td><td>token</td><td>objective (both sides)</td><td>learned value function</td></tr>
+      <tr><td><b>GRPO</b></td><td>token</td><td>objective (both sides)</td><td>group-relative</td></tr>
+      <tr><td><b>GSPO</b></td><td>sequence</td><td>objective (both sides)</td><td>group-relative</td></tr>
+      <tr><td><b>CISPO</b></td><td>token</td><td>weights (stop-gradient)</td><td>group-relative</td></tr>
+    </tbody>
+  </table></div></figure>
+  <p class="src">Table 3 of the book, p. 78.</p>
+  <p>The core loss of each, from p. 79 (negated objectives, to be minimised):</p>
+  <dl class="losses">
+    <dt>REINFORCE</dt><dd>− (1/<i>T</i>) Σ<sub><i>t</i></sub> log <i>π<sub>θ</sub></i>(<i>a<sub>t</sub></i> | <i>s<sub>t</sub></i>) (<i>G<sub>t</sub></i> − <i>b</i>(<i>s<sub>t</sub></i>))</dd>
+    <dt>RLOO</dt><dd>− (1/<i>K</i>) Σ<sub><i>i</i></sub> Σ<sub><i>t</i></sub> log <i>π<sub>θ</sub></i>(<i>a<sub>i,t</sub></i> | <i>s<sub>i,t</sub></i>) (<i>R<sub>i</sub></i> − (1/(<i>K</i> − 1)) Σ<sub><i>j</i>≠<i>i</i></sub> <i>R<sub>j</sub></i>)</dd>
+    <dt>CISPO</dt><dd>− Σ<sub><i>i,t</i></sub> sg(<i>ρ̂<sub>i,t</sub></i>) <i>A<sub>i,t</sub></i> log <i>π<sub>θ</sub></i>(<i>a<sub>i,t</sub></i> | <i>s<sub>i,t</sub></i>),&nbsp; <i>ρ̂<sub>i,t</sub></i> = clip(<i>ρ<sub>i,t</sub></i>, 1 − <i>ε</i><sub>low</sub>, 1 + <i>ε</i><sub>high</sub>)</dd>
+    <dt>PPO</dt><dd>− (1/<i>T</i>) Σ<sub><i>t</i></sub> min(<i>ρ<sub>t</sub>A<sub>t</sub></i>, clip(<i>ρ<sub>t</sub></i>, 1 − <i>ε</i>, 1 + <i>ε</i>) <i>A<sub>t</sub></i>),&nbsp; <i>ρ<sub>t</sub></i> = <i>π<sub>θ</sub></i>(<i>a<sub>t</sub></i> | <i>s<sub>t</sub></i>) / <i>π</i><sub><i>θ</i>old</sub>(<i>a<sub>t</sub></i> | <i>s<sub>t</sub></i>)</dd>
+    <dt>GRPO</dt><dd>− (1/<i>G</i>) Σ<sub><i>i</i></sub> min(<i>ρ<sub>i</sub>A<sub>i</sub></i>, clip(<i>ρ<sub>i</sub></i>, 1 − <i>ε</i>, 1 + <i>ε</i>) <i>A<sub>i</sub></i>),&nbsp; <i>A<sub>i</sub></i> = (<i>r<sub>i</sub></i> − mean(<i>r</i><sub>1:<i>G</i></sub>)) / std(<i>r</i><sub>1:<i>G</i></sub>)</dd>
+    <dt>GSPO</dt><dd>the GRPO line with <i>ρ<sub>i</sub></i> = (<i>π<sub>θ</sub></i>(<i>a<sub>i</sub></i> | <i>s</i>) / <i>π</i><sub><i>θ</i>old</sub>(<i>a<sub>i</sub></i> | <i>s</i>))<sup>1/|<i>a<sub>i</sub></i>|</sup></dd>
+    <dt>DPO</dt><dd>− 𝔼<sub>(<i>x</i>, <i>y<sup>w</sup></i>, <i>y<sup>l</sup></i>)</sub>[ log <i>σ</i>( <i>β</i>[Δ log <i>π<sub>θ</sub></i>(<i>x</i>) − Δ log <i>π</i><sub>ref</sub>(<i>x</i>)] ) ], Δ being chosen minus rejected (Chapter 8)</dd>
+  </dl>
+  <div class="note book">
+    <span class="tag">Checked against the page images · pp. 78–79</span>
+    <p>On p. 79 the GRPO line writes the ratio per completion, <i>ρ<sub>i</sub></i> = <i>π<sub>θ</sub></i>(<i>a<sub>i</sub></i> | <i>s</i>) / <i>π</i><sub><i>θ</i>old</sub>(<i>a<sub>i</sub></i> | <i>s</i>), a ratio of whole-sequence probabilities. Table 3 on the page before, and eq. 58, say GRPO’s ratio is per token. Read literally, the p. 79 GRPO line is GSPO without the length normalisation, a product of |<i>a<sub>i</sub></i>| token ratios that would leave [1 − <i>ε</i>, 1 + <i>ε</i>] almost always. Eq. 58 is the one to implement. The CISPO line on the same page also omits the 1/Σ<sub><i>i</i></sub>|<i>a<sub>i</sub></i>| of eq. 67, which changes only the scale.</p>
+  </div>
+
+  <h3>Measured: which advantage points the right way?</h3>
+  <p>The algorithms differ most in their advantage. A clean way to compare advantages is to ask how well one batch’s update points along the true gradient of the expected reward. I built two toy batches where the true gradient is known exactly: 16 prompts, each with 8 possible answers and a tabular soft-max policy over them. In the <b>scores</b> batch every answer has a fixed reward-model-like score between 0 and 1. In the <b>verifier</b> batch three of the eight answers are correct (reward 1) and the prompts range from 3% to 97% chance of a correct answer. For each group size <i>G</i>, <code>checks/ch06a_pg.py</code> draws 4,000 batches, forms the update with each advantage, and measures the cosine between that update and the exact gradient (1 is perfect). An all-equal group gives a zero update, counted as cosine 0 for that prompt’s contribution.</p>
+
+  <figure id="w-cos" class="widget wide"><figcaption><b>Measured</b>Cosine between one batch’s update and the exact gradient</figcaption></figure>
+
+  <div class="note box">
+    <span class="tag">Measured · 4,000 batches per point, the same draws for every estimator · 2026-11-29</span>
+    <ul>
+      <li><b>A baseline helps a lot.</b> With reward-model scores averaging 0.52, RLOO’s update is better aligned than no baseline’s at every <i>G</i>, by 0.22 to 0.27 in cosine for <i>G</i> = 4 to 16 (paired differences, standard error at most 0.002). Without a baseline every answer looks like good news and the update is mostly noise in the direction of whatever was sampled. The relative mean squared error at <i>G</i> = 8 is 2.49 without a baseline and 0.56 with RLOO.</li>
+      <li><b>Dr. GRPO and RLOO coincide exactly</b>, at every <i>G</i>, as eq. 62 says they must: the factor <i>G</i>/(<i>G</i> − 1) is the same for every prompt, and a cosine ignores scale.</li>
+      <li><b>GRPO points slightly away from the gradient of the mean reward</b>: by 0.034 to 0.086 in cosine on the scores batch and by 0.002 to 0.017 on the verifier batch for <i>G</i> ≥ 4 (paired, standard errors below 0.001). At <i>G</i> = 2 on the verifier batch the two are identical, because every group with one right and one wrong answer has the same standard deviation. That is the per-prompt reweighting of the figure above: it is a different objective, not noise. Whether it trains better is a separate question that this measurement does not answer; it says only that GRPO’s update is not an estimate of the gradient of the average reward.</li>
+      <li><b>All-equal groups</b> waste a large share of the verifier batch at small <i>G</i>: 67% of groups at <i>G</i> = 2, 22% at <i>G</i> = 8, 2% at <i>G</i> = 64.</li>
+    </ul>
+    <p class="src">Toy, tabular policies, not a language model. Log: <code>data/ch06a-pg-2026-11-29.txt</code>, part H.</p>
+  </div>
+</section>
+
+<!-- ============================================================ since -->
+<section id="since">
+  <h2><span class="sec">Beyond the book · written 2026-11-29</span>Since the book</h2>
+  <p class="src">Post-book developments and external citations below that were not opened locally are summarized from memory, not checked.</p>
+  <p>The PDF is from 11 November 2026, so little here is stale. What moves monthly is which of the chapter’s losses the open trainers use by default, and the stream of GRPO variants.</p>
+  <h3>What the open trainers default to (read 2026-11-29)</h3>
+  <ul>
+    <li><b>TRL</b> (Hugging Face), <code>GRPOConfig</code> in the main-branch documentation: <code>loss_type="dapo"</code> by default (the DAPO token-level normalisation of Yu et al. 2025), with <code>"dr_grpo"</code>, <code>"cispo"</code> and <code>"sapo"</code> among the options; <code>beta=0.0</code>, so by default there is no KL term and no reference model is loaded; <code>scale_rewards="group"</code>, which is GRPO’s division by the group standard deviation, switchable off (Dr. GRPO) or to the batch; <code>importance_sampling_level="token"</code>, with <code>"sequence"</code> giving GSPO; <code>epsilon=0.2</code>, with <code>epsilon_high</code> defaulting to the same value (the docs cite DAPO’s recommendation of 0.28); <code>num_generations=8</code>; and <code>num_iterations=1</code>.</li>
+    <li><b>verl</b> (ByteDance), configuration documentation: <code>adv_estimator</code> defaults to <code>gae</code>, that is PPO with a critic, with <code>grpo</code> and <code>reinforce_plus_plus</code> among the alternatives; <code>clip_ratio</code> 0.2; <code>use_kl_loss</code> off by default.</li>
+    <li><b>Open Instruct</b> (Ai2): I did not check its current defaults.</li>
+  </ul>
+  <p>One consequence of TRL’s <code>num_iterations=1</code>, which is my reading and follows from the algebra: with one gradient step per batch the ratio is exactly 1 when the gradient is taken, so the clip of Figure 23 never binds, and the objective’s gradient is REINFORCE’s with GRPO’s advantage. Clipping matters again when a batch is reused (Scene 6) or when rollouts come from an inference engine whose weights or numerics differ from the trainer’s, which is the case in every asynchronous system. That is the setting Chapter 6b and the GSPO and CISPO papers are about.</p>
+  <h3>GRPO’s successors</h3>
+  <ul>
+    <li><b>Dr. GRPO</b> (Liu et al. 2025): no standard-deviation scaling and no 1/|<i>a<sub>i</sub></i>| length normalisation, both called biases. Covered above.</li>
+    <li><b>DAPO</b> (Yu et al. 2025): asymmetric clip-higher (<i>ε</i><sub>high</sub> &gt; <i>ε</i><sub>low</sub>), dynamic sampling that drops all-equal groups, a token-level loss average, and a penalty for overlong answers. Now TRL’s default loss.</li>
+    <li><b>GSPO</b> (Zheng et al. 2025, Qwen) and <b>CISPO</b> (MiniMax 2025): covered above; both are options in TRL.</li>
+    <li><b>SAPO</b> (Qwen team, 2025): replaces the hard clip by a smooth, temperature-controlled gate, with separate temperatures for positive and negative advantages; an option in TRL (<code>sapo_temperature_pos</code>, <code>sapo_temperature_neg</code>).</li>
+    <li><b>VAPO</b> (ByteDance Seed, 2025): goes the other way and keeps a value model, arguing that a well-trained critic beats group baselines on long reasoning.</li>
+  </ul>
+  <p>The book’s planning notes also name MaxRL among the successors; I could not identify it with enough confidence to describe it, so I leave it out rather than guess.</p>
+  <h3>Changes to the book itself</h3>
+  <p>The changelog on <code>rlhfbook.com</code> (site last built 18 November 2026) has no dated entry after 11 November 2026. Its undated list of differences between the web and print editions names three Chapter 6 changes: a cleanup of RL notation (trajectory sampling distribution and time indexing, pull request 466), a corrected description of the reference model in the policy ratio (488), both carried into the first reprint, and a new subsection on “score centering” to remove drift from training–inference mismatch (538), not yet in print. The slips flagged on this page (eq. 55’s index range on p. 66; the GRPO ratio on p. 79) are not on that list.</p>
+</section>
+
+<!-- ============================================================ recap -->
+<section id="lines">
+  <h2><span class="sec">Recap</span>The chapter in eight lines</h2>
+  <ol>
+    <li>Every algorithm here takes the step Δ<i>θ</i> ∝ <i>Ψ</i> ∇ log <i>π<sub>θ</sub></i>(<i>a</i> | <i>s</i>): make what was sampled more likely, in proportion to how good it was.</li>
+    <li>The log-derivative trick turns ∇𝔼[<i>R</i>] into 𝔼[<i>R</i> ∇ log <i>p</i>], and the environment’s terms drop out. In code: <code>loss = -(seq_log_probs * advantages).mean()</code>.</li>
+    <li>A baseline that ignores the action leaves the expected update alone and changes only its variance. RLOO’s leave-one-out mean keeps it exactly unbiased.</li>
+    <li>PPO reuses a batch for several steps and weights each token by the ratio <i>ρ</i> = <i>π<sub>θ</sub></i>/<i>π</i><sub><i>θ</i>old</sub>. The clip zeroes a token’s gradient once it has moved past 1 ± <i>ε</i> in the direction its advantage wants; it does not cap the ratio.</li>
+    <li>PPO’s value function predicts the return to come at each token; its loss is clipped like the policy’s, and the advantage is the target minus the prediction.</li>
+    <li>GRPO replaces the value function by group statistics. Without the standard deviation it is RLOO up to a factor <i>G</i>/(<i>G</i> − 1); with it, prompts whose answers are nearly all right or all wrong are pushed harder.</li>
+    <li>GSPO uses one length-normalised ratio per completion; CISPO clips a detached weight so that no token loses its gradient.</li>
+    <li>The losses are a few lines each. The engineering is in the log-probabilities that go into them: the right tokens, the right mask, and the right weights for the old policy.</li>
+  </ol>
+  <p>Sections 6.1–6.2 have no suggested experiments. The chapter’s four are at the end of 6.5, on the <a href="ch06b.html">next page</a>.</p>
+</section>
+
+<footer class="end">
+  <p>Companion to Chapter 6 (sections 6.1–6.2) of Nathan Lambert, <i>Reinforcement Learning from Human Feedback</i>, web edition of 11 November 2026 (print: Manning, 2026). The text paraphrases the book; figures 19–25 are redrawn as scenes and tools. Checks: <code>checks/ch06a_pg.py</code> (numpy 2.0.0); examples: <code>code/ch06a_examples.py</code> (PyTorch); 2026-11-29.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/ch06a-data.js"></script>
+<script src="assets/ch06a.js"></script>
+<script src="assets/ch06a-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

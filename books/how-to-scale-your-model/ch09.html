@@ -1,0 +1,554 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>How to Scale Your Model · Chapter 9 Companion</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+  .btn-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+  .btn-row button { background: #141824; color: #c7cedd; border: 1px solid #2c3347; border-radius: 5px; padding: 4px 10px; font-size: 12px; cursor: pointer; }
+  .btn-row button:hover { border-color: #58c4dd; color: #ffffff; }
+  .btn-row button.on { background: #1f2a40; color: #ffffff; border-color: #58c4dd; font-weight: 600; }
+  .sel-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(168px, 1fr)); gap: 6px 12px; margin-bottom: 8px; }
+  .sel-grid label { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 12.5px; }
+  .sel-grid label > span, .rng-row label > span { white-space: nowrap; }
+  .sel-grid select { background: #141824; color: #e6eaf2; border: 1px solid #2c3347; border-radius: 4px; padding: 2px 6px; font-family: var(--mono); font-size: 12px; }
+  .rng-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(215px, 1fr)); gap: 8px 16px; margin-bottom: 8px; }
+  .rng-row label { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
+  .rng-row input[type=range] { flex: 1; width: auto; min-width: 0; }
+  .rng-row output { min-width: 46px; text-align: right; font-family: var(--mono); font-size: 12px; color: #e6eaf2; }
+  .chk-row { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; font-size: 12.5px; margin: 6px 0; }
+  .chk-row label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>Scaling TPUs</b> · Chapter 9</a>
+  <nav aria-label="Sections">
+    <a href="#s91"><span>9.1</span>TPU Stack</a>
+    <a href="#s92"><span>9.2</span>JAX Profiler</a>
+    <a href="#since"><span>+</span>Since the book</a>
+    <a href="#recap"><span>=</span>Recap</a>
+    <a href="#selfchecks"><span>?</span>Self-Checks</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Jacob Austin, Sholto Douglas, Roy Frostig et al., How to Scale Your Model (Google DeepMind, 2025) · Chapter 9 · book pp. 111–118 · PDF pp. 112–119</p>
+  <h1>Profiling</h1>
+  <p class="lede">Chapters 1 through 8 built analytical roofline models for compute, HBM, and ICI communication. Chapter 9 bridges theory and practice: how JAX lowers Python into StableHLO, XLA HLO, LLO, and TPU IMEM machine code, and how to read the Trace Viewer, XLA op layouts, Graph Viewer, and Memory Profile when real hardware falls short of roofline.</p>
+  <p class="thesis"><span class="c-q">JAX</span> &rarr; <span class="c-t">StableHLO</span> &rarr; <span class="c-u">XLA HLO</span> &rarr; <span class="c-h">LLO</span> &rarr; <span class="c-n">IMEM</span>, &nbsp;&nbsp; <span class="c-n"><i>T</i><sub>obs</sub> &approx; <i>T</i><sub>roofline</sub></span>
+    <small>Every XLA op encodes its exact dtype, shape, two-level tiling <code>T(8,128)(2,1)</code>, and memory space <code>S(0)/S(1)</code>; comparing each Trace Viewer bar against its roofline separates MXU fusions already near peak (98.6% MFU) from host bubbles, padding waste, exposed collectives, and fragmentation OOMs.</small></p>
+  <p>Every scene can be played, stepped, or scrubbed. Colours: <span class="c-n">green for compute-bound MXU fusions, roofline throughput <i>C</i>, and <i>T</i><sub>math</sub></span>, <span class="c-bad">red for HBM-bound regimes, padding waste, host bubbles, and OOM walls</span>, <span class="c-u">purple for model weights and XLA HLO compiler passes</span>, <span class="c-q">blue for activations, HBM bandwidth <i>W</i><sub>HBM</sub>, and Graph Viewer MXU matmuls</span>, <span class="c-h">orange for ICI collectives (<code>all-gather</code>, <code>reduce-scatter</code>) and LLO DMAs</span>, <span class="c-t">teal for on-chip VMEM <code>S(1)</code>, StableHLO, and VPU pointwise ops</span>, <span class="c-r">gold for tiling layouts, roofline ridge points <i>I</i><sub>crit</sub>, and static heap</span>, <span class="c-e">pink for XLA module spans</span>, <span class="c-pi">maroon for stack memory and rematerialization</span>, and <span class="c-a">yellow for active highlights and selected profile ops</span>.</p>
+  <div class="note box"><span class="tag">Where the numbers come from</span><p>Every lowering pass, fusion op count, paired eager vs jitted latency, tiling expansion factor, 8-device collective HLO check, rematerialization memory reduction, Section 9.2.4 roofline audit, and companion self-check is verified deterministically by <code>checks/ch09_checks.py</code> (log: <code>data/ch09-checks-2026-12-20.txt</code>) and <code>code/ch09_examples.py</code> (log: <code>data/ch09-examples-2026-12-20.txt</code>) locally on <b>Apple M3 Max (arm64)</b> using Python 3.13.9, NumPy 2.5.5, and <b>JAX 0.12.1</b> across 8 virtual XLA CPU devices. Hardware Cloud TPU v2/v5e/v5p XProf TensorBoard traces and LLO/IMEM schedules cannot run without a Cloud TPU VM; those wall-clock durations come directly from the book's verified Section 9.2.4 screenshots (pp. 116–118) and Chapter 2 specifications (p. 19), while all JAX StableHLO/HLO lowering, fusion, <code>memory_analysis()</code>, <code>cost_analysis()</code>, and 8-device sharded HLO inspections execute for real on local XLA CPU.</p></div>
+  <ol class="roadmap">
+    <li><a href="#s91"><span class="n">9.1</span><span>A Thousand-Foot View of the TPU Software Stack<small>JAX tracing to StableHLO, XLA HLO passes (fusion, layout, memory allocation, collective scheduling), LLO DMAs, IMEM, Pallas, and real JAX 0.12.1 fusion timings</small></span></a></li>
+    <li><a href="#s92"><span class="n">9.2</span><span>The JAX Profiler: Trace, XLA Ops, Graph, Example Audit, and Memory<small>Trace Viewer bubbles, HLO <code>T(8,128)(2,1)</code> tiling &amp; padding explorer, Graph Viewer <code>ReduceScatter</code> lowering, Section 9.2.4 TPUv2 roofline audit, and Memory Profile OOMs</small></span></a></li>
+    <li><a href="#selfchecks"><span class="n">9.3</span><span>Worked Problems Notice &amp; Companion Self-Checks<small>Online-only notice (book p. 118), 4-quadrant profiling triage map, and 3 folded companion self-checks on tiling waste, Q-projection rooflines, and fragmentation OOMs</small></span></a></li>
+  </ol>
+</header>
+
+<!-- ================================================================== 9.1 -->
+<section id="s91">
+  <h2><span class="sec">9.1 · book pp. 111–112 · PDF pp. 112–113</span>A Thousand-Foot View of the TPU Software Stack</h2>
+  <p>A back-of-the-envelope roofline predicts what a TPU <em>can</em> achieve, yet real programs routinely miss peak throughput because of compiler choices, extra memory copies, or broken fusion. Understanding where an optimization lives starts with the five-layer TPU compilation pipeline from high-level Python down to instruction memory (IMEM).</p>
+  <p>When you decorate a function with <code>jax.jit</code>, JAX traces abstract shapes and dtypes once and emits <b>StableHLO</b>, a portable ML intermediate representation. The <b>XLA compiler</b> lowers StableHLO into <b>HLO</b> through optimization passes that fuse pointwise ops, choose physical tensor layouts and tilings, assign buffers to HBM or VMEM, and schedule ICI collectives. Below HLO, the <b>Low-Level Optimizer (LLO)</b> programs hardware directly by scheduling HBM-to-VMEM DMA transfers and systolic array (MXU) push/pull instructions before emitting machine code into TPU <b>IMEM</b>. When XLA and LLO still generate a suboptimal schedule, practitioners drop down to custom <b>Pallas</b> kernels.</p>
+
+  <figure id="s-tpu-stack" class="wide"><figcaption><b>Scene 1</b>How book p. 111's <code>multiply(x, y)</code> travels through JAX, StableHLO, XLA HLO, LLO DMAs, and TPU IMEM, verified against local JAX 0.12.1 cost and memory analysis</figcaption></figure>
+
+  <p>Book p. 111 traces <code>jnp.einsum('bf,fd-&gt;db', x, y)</code> with <code>x: f32[128, 256]</code> and <code>y: bf16[256, 16]</code>. Two details stand out immediately in the compiled HLO. First, JAX's type promotion has inserted a <code>convert</code> op taking <code>y</code> from <code>bf16[256, 16]</code> (8,192 B) to <code>f32[256, 16]</code> (16,384 B). Second, rather than computing <code>[128, 16]</code> and transposing to <code>[16, 128]</code>, the einsum lowering has already swapped the operands (the StableHLO that JAX emits shows it, before any XLA pass) so <code>y</code> is the left-hand side with <code>lhs_contracting_dims={0}</code> and <code>rhs_contracting_dims={1}</code>, producing <code>f32[16, 128]</code> directly with zero trailing transpose.</p>
+
+  <h3>Implementation example: inspecting StableHLO, HLO, and memory analysis in JAX</h3>
+  <p class="listing-cap"><b>Listing 1</b> Lowering book p. 111's <code>multiply(x, y)</code> with <code>lower()</code> and <code>compile()</code> to inspect genuine StableHLO, HLO, <code>memory_analysis()</code>, and <code>cost_analysis()</code> locally on Apple M3 Max (<code>code/ch09_examples.py</code>).</p>
+  <pre class="listing" data-lang="py" data-src="code/ch09_examples.py#hlo_lowering">def inspect_book_multiply():
+    """Lower the Chapter 9.1 einsum (book p. 111) to StableHLO and XLA HLO."""
+    def multiply(x, y):
+        # f32[128, 256] (bf) contracted with bf16[256, 16] (fd) -&gt; f32[16, 128] (db)
+        return jnp.einsum("bf,fd-&gt;db", x, y)
+
+    x = jnp.ones((128, 256), dtype=jnp.float32)
+    y = jnp.ones((256, 16), dtype=jnp.bfloat16)
+
+    lowered = jax.jit(multiply).lower(x, y)
+    compiled = lowered.compile()
+
+    out = compiled(x, y)
+    out.block_until_ready()
+
+    return {
+        "stablehlo": lowered.as_text(),
+        "hlo": compiled.as_text(),
+        "memory": compiled.memory_analysis(),
+        "cost": compiled.cost_analysis(),
+        "out_shape": tuple(out.shape),
+        "out_dtype": str(out.dtype),
+        "out_val": float(out[0, 0]),
+    }</pre>
+  <p>Running <code>code/ch09_examples.py</code> on Apple M3 Max arm64 confirms the exact hand counts: <code>argument_size_in_bytes = 139,264 B</code> (131,072 B for <code>x</code> plus 8,192 B for <code>y</code>), <code>temp_size_in_bytes = 16,384 B</code> (the promoted <code>f32[256, 16]</code> buffer), <code>output_size_in_bytes = 8,192 B</code>, and <code>flops = 1,052,672</code> (1,048,576 matmul FLOPs plus 4,096 convert ops). The practical engineering difficulty is that XLA CPU emits host layouts like <code>{1,0}</code> without TPU hardware tiles, whereas a Cloud TPU target attaches <code>T(8,128)(2,1)</code> tilings and VMEM space annotations <code>S(1)</code> at the same HLO stage.</p>
+
+  <p>The single most impactful XLA pass for memory-bound ML code is <b>operator fusion</b>. Without fusion, a chain of elementwise ops (scaling, bias, SiLU, residual arithmetic, tanh) writes each intermediate tensor out to HBM and reads it right back on the next op. XLA collapses the entire chain into one loop fusion whose intermediates stay in vector registers.</p>
+
+  <figure id="s-xla-fusion" class="wide"><figcaption><b>Scene 2</b>XLA operator fusion collapsing 18 StableHLO ops into 1 HLO <code>kLoop</code> fusion with <code>temp_size_in_bytes = 0</code> and a 2.19&times; paired speedup measured on Apple M3 Max</figcaption></figure>
+
+  <h3>Implementation example: verifying operator fusion count and paired wall-clock speedup</h3>
+  <p class="listing-cap"><b>Listing 2</b> Counting StableHLO vs compiled HLO ENTRY ops and timing eager vs fused execution over 25 interleaved trials with <code>block_until_ready()</code> (<code>code/ch09_examples.py</code>).</p>
+  <pre class="listing" data-lang="py" data-src="code/ch09_examples.py#fusion_inspect">def inspect_elementwise_fusion(rows: int = 512, cols: int = 1024, repeats: int = 25):
+    """Compare unfused eager ops vs one XLA kLoop fusion op (HLO + timing)."""
+    def elem_chain(x, a, b):
+        # 18 StableHLO ops (mul, add, sigmoid/silu, sub, tanh, add, broadcasts)
+        h1 = x * a + b
+        h2 = jax.nn.silu(h1)
+        h3 = h2 * h1 - 0.25 * x
+        return jnp.tanh(h3) + h2
+
+    key = jax.random.key(9)
+    x = jax.random.normal(key, (rows, cols), dtype=jnp.float32)
+    a = jnp.linspace(0.5, 1.5, cols, dtype=jnp.float32)[None, :]
+    b = jnp.linspace(-0.2, 0.2, cols, dtype=jnp.float32)[None, :]
+
+    lowered = jax.jit(elem_chain).lower(x, a, b)
+    compiled = lowered.compile()
+
+    shlo_ops = sum(
+        1 for line in lowered.as_text().splitlines() if "stablehlo." in line
+    )
+    entry_block = compiled.as_text().split("ENTRY ")[1]
+    hlo_entry_ops = [
+        line.strip()
+        for line in entry_block.splitlines()
+        if "=" in line and "parameter(" not in line
+    ]
+
+    # Warm up both paths and check numerical agreement.
+    y_eager = elem_chain(x, a, b)
+    y_eager.block_until_ready()
+    y_jit = compiled(x, a, b)
+    y_jit.block_until_ready()
+    max_abs_err = float(jnp.max(jnp.abs(y_eager - y_jit)))
+
+    # Paired interleaved timing to cancel background jitter.
+    eager_us, jit_us = [], []
+    for _ in range(repeats):
+        t0 = time.perf_counter()
+        out_e = elem_chain(x, a, b)
+        out_e.block_until_ready()
+        eager_us.append((time.perf_counter() - t0) * 1e6)
+
+        t0 = time.perf_counter()
+        out_j = compiled(x, a, b)
+        out_j.block_until_ready()
+        jit_us.append((time.perf_counter() - t0) * 1e6)
+
+    ratios = [e / j for e, j in zip(eager_us, jit_us)]
+    return {
+        "stablehlo_ops": shlo_ops,
+        "hlo_entry_ops": len(hlo_entry_ops),
+        "temp_bytes": int(compiled.memory_analysis().temp_size_in_bytes),
+        "max_abs_err": max_abs_err,
+        "eager_median_us": statistics.median(eager_us),
+        "eager_iqr_us": float(np.subtract(*np.percentile(eager_us, [75, 25]))),
+        "jit_median_us": statistics.median(jit_us),
+        "jit_iqr_us": float(np.subtract(*np.percentile(jit_us, [75, 25]))),
+        "paired_speedup_median": statistics.median(ratios),
+    }</pre>
+  <p>On Apple M3 Max arm64 (log: <code>data/ch09-checks-2026-12-20.txt</code>), <code>elem_chain</code> lowers to <b>18 StableHLO ops</b> and compiles into <b>1 HLO ENTRY fusion</b> (<code>ROOT %tanh_add_fusion</code>) with <b>0 bytes</b> of temporary buffers and <code>max |eager &minus; jit| = 9.54 &times; 10<sup>&minus;7</sup></code>. Over 25 paired runs, median latency drops from <b>450.0 &mu;s</b> (IQR 64.2 &mu;s) eager to <b>218.6 &mu;s</b> (IQR 41.9 &mu;s) jitted, a <b>2.19&times;</b> median paired speedup (a likely combined effect of eliminating both Python per-op dispatch and intermediate cache/RAM round trips; this benchmark does not isolate dispatch overhead from bandwidth savings). Notice the explicit <code>block_until_ready()</code> calls: without them, JAX returns asynchronously while work is still queued, invalidating both wall-clock timings and profiler captures.</p>
+</section>
+
+<!-- ================================================================== 9.2 -->
+<section id="s92">
+  <h2><span class="sec">9.2 · book pp. 112–118 · PDF pp. 113–119</span>The JAX Profiler: A Multi-Purpose TPU Profiler</h2>
+  <p>To inspect what XLA actually ran on device, wrap the target code block in <code>with jax.profiler.trace("/tmp/tensorboard"):</code> and call <code>y.block_until_ready()</code> before exiting the context manager (book p. 112). Loading the resulting trace directory in TensorBoard exposes four primary diagnostic tabs (book p. 113):</p>
+
+  <div class="tablewrap">
+    <table class="data prose">
+      <thead><tr><th>TensorBoard Tab</th><th>What It Displays</th><th>Primary Bottleneck It Catches</th></tr></thead>
+      <tbody>
+        <tr><td><b>Trace Viewer</b> (<code>trace_viewer@</code>)</td><td>Chronological timeline of all XLA ops and host threads per TPU core</td><td>Host dispatch bubbles, low MXU duty cycle, exposed ICI collectives, straggler cores</td></tr>
+        <tr><td><b>Graph Viewer</b> (<code>graph_viewer</code>)</td><td>Visual directed graph of HLO fusions, operands, sharding, and source lines</td><td>Broken fusions, unexpected <code>convert</code>/<code>copy</code> nodes, collective lowering (<code>all-reduce</code> + <code>dynamic-slice</code>)</td></tr>
+        <tr><td><b>Memory Profile</b> (<code>memory_profile</code>)</td><td>Total HBM usage over time split into stack, heap, free space, and fragmentation %</td><td>Backward-pass OOM spikes, allocator fragmentation waste, underutilized HBM headroom</td></tr>
+        <tr><td><b>Memory Viewer</b> (<code>memory_viewer</code>)</td><td>Ranked inventory of individual HLO buffers alive at peak memory</td><td>Exact tensors (weights, optimizer states, cached activations) driving peak HBM</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>9.2.1 Trace Viewer <span class="sec">book pp. 113–114 · PDF pp. 114–115</span></h3>
+  <p>The Trace Viewer is the first stop in any profiling session. Each TPU core gets its own horizontal group of tracks, though in SPMD programs all cores execute the same compiled schedule so inspecting <code>TPU:0</code> (and checking <code>TPU:1</code> for lockstep alignment) tells most of the story. One crucial rule from book p. 114 governs how you read those tracks: the top <b>XLA Ops</b> row shows the <em>actual</em> hardware operations executed by the TPU (using HLO names such as <code>fusion.143</code> or <code>all-gather.10</code>), whereas every track beneath it (<code>XLA TraceMe</code>, <code>TensorFlow Name Scope</code>, <code>Source code</code>) is an approximate overlay derived from <code>jax.named_scope</code>, <code>jax.named_call</code>, and Python stack frames.</p>
+  <p>Repeating Transformer layers stand out immediately as periodic blocks containing attention (<code>Q, K, V, O</code>) followed by the MLP (<code>ffw</code>). Use video-game keyboard navigation (<code>W</code>/<code>S</code> to zoom in and out, <code>A</code>/<code>D</code> to pan left and right), click any XLA op to read its <code>Wall Duration</code>, exact HLO signature, and Python source line, and follow the inspector link straight to Graph Viewer.</p>
+
+  <figure id="s-trace-viewer" class="wide"><figcaption><b>Scene 3</b>Anatomy of the JAX Trace Viewer: real <code>XLA Ops</code> vs approximate Python scopes, clicking <code>fusion.16</code>, host-device dispatch bubbles, and exposed ICI collectives</figcaption></figure>
+
+  <h3>9.2.2 How to Read an XLA Op <span class="sec">book pp. 114–115 · PDF pp. 115–116</span></h3>
+  <p>When you click an op in Trace Viewer, the details pane prints a one-line HLO signature like book p. 114's example:</p>
+  <pre class="listing"><code>%fusion.3 = bf16[32,32,4096]{2,1,0:T(8,128)(2,1)S(1)} fusion(
+  bf16[32,32,8192]{2,1,0:T(8,128)(2,1)S(1)} %fusion.32),
+  kind=kCustom, calls=%all-reduce-scatter.3</code></pre>
+  <p>Reading this line from left to right exposes five concrete hardware facts. First, a <code>dot</code> or <code>fusion</code> op bundles <b>at most one MXU matrix multiplication</b> together with any number of pointwise VPU operations into a single HBM pass. Second, <code>bf16[32,32,4096]</code> states the output dtype (2 bytes/element) and logical shape. Third, <code>{2,1,0:T(8,128)(2,1)}</code> lists the physical dimension order from minor to major (here row-major: dim 2 varies fastest, dim 0 slowest) followed by two-level tiling. Fourth, <code>S(1)</code> places this tensor in on-chip <b>VMEM</b>, whereas <code>S(0)</code> (often omitted) denotes off-chip <b>HBM</b> and <code>S(2)</code>/<code>S(3)</code> denote auxiliary memory spaces. Fifth, the argument list identifies producer <code>%fusion.32</code> and the lowered collective <code>%all-reduce-scatter.3</code>.</p>
+
+  <figure id="s-hlo-anatomy" class="wide"><figcaption><b>Scene 4</b>Token-by-token breakdown of book p. 114's <code>%fusion.3</code> XLA op, mapping fusion rules, minor-to-major strides, two-level tiling, and VMEM vs HBM spaces</figcaption></figure>
+
+  <p>Tiling governs how an <i>N</i>-dimensional array is linearized in memory and how much HBM gets wasted on padding. For a 2D tile <code>T(<i>t</i><sub>0</sub>, <i>t</i><sub>1</sub>)</code> applied to the two most-minor dimensions (<i>d</i><sub>0</sub>, <i>d</i><sub>1</sub>), XLA rounds each dimension up to the next tile multiple:</p>
+  <p class="eq"><span class="c-r"><i>p</i><sub>0</sub> = &lceil;<i>d</i><sub>0</sub> / <i>t</i><sub>0</sub>&rceil; &middot; <i>t</i><sub>0</sub></span>, &nbsp;&nbsp; <span class="c-r"><i>p</i><sub>1</sub> = &lceil;<i>d</i><sub>1</sub> / <i>t</i><sub>1</sub>&rceil; &middot; <i>t</i><sub>1</sub></span>, &nbsp;&nbsp; <span class="c-bad">Expansion = <span class="fr"><span><i>p</i><sub>0</sub> &middot; <i>p</i><sub>1</sub></span><span><i>d</i><sub>0</sub> &middot; <i>d</i><sub>1</sub></span></span></span>.</p>
+  <p>Book p. 115 illustrates two cases. First, <code>f32[3,5]{1,0:T(2,2)}</code> pads shape <code>[3, 5]</code> (15 floats) to <code>[4, 6]</code> (24 floats), walking each <code>2 &times; 2</code> tile in row-major order <code>(0,0), (0,1), (1,0), (1,1)</code> and expanding memory usage by exactly 24 / 15 = <b>1.60&times;</b> (37.5% wasted slots). Second, <code>bf16[4,8]{1,0:T(2,4)(2,1)}</code> adds an inner <code>(2, 1)</code> vertical sub-tile inside each outer <code>(2, 4)</code> tile so every pair of 2-byte bfloat16 scalars packs into a 4-byte word load: addresses walk <code>(0,0)=0, (1,0)=1, (0,1)=2, (1,1)=3, ...</code> across indices 0 through 31. On real TPUs, the outer tile <code>T(8,128)</code> matches the 8 &times; 128 VPU vector register file, and <code>(2,1)</code> packs bf16 pairs into 32-bit words.</p>
+
+  <figure id="s-tiling-padding" class="wide"><figcaption><b>Scene 5</b>Visualizing book p. 115's <code>f32[3,5]{1,0:T(2,2)}</code> (1.60&times; padding), <code>bf16[4,8]{1,0:T(2,4)(2,1)}</code> word packing (0..31), the TPU <code>T(8,128)</code> padding cliff, and <code>Layout.AUTO</code></figcaption></figure>
+
+  <div class="tablewrap">
+    <table class="data">
+      <thead><tr><th>Tensor Example (bf16)</th><th>Logical Shape</th><th>Padded <code>T(8,128)</code></th><th>Logical Bytes</th><th>Padded Bytes</th><th>Expansion</th><th>Waste %</th></tr></thead>
+      <tbody>
+        <tr><td>Scalar-like flag</td><td><code>[1, 1]</code></td><td><code>[8, 128]</code></td><td>2 B</td><td>2,048 B</td><td><b>1,024.0&times;</b></td><td>99.9%</td></tr>
+        <tr><td>MoE router logits</td><td><code>[3, 50]</code></td><td><code>[8, 128]</code></td><td>300 B</td><td>2,048 B</td><td><b>6.83&times;</b></td><td>85.4%</td></tr>
+        <tr><td>Tiny feature map</td><td><code>[4, 64]</code></td><td><code>[8, 128]</code></td><td>512 B</td><td>2,048 B</td><td><b>4.00&times;</b></td><td>75.0%</td></tr>
+        <tr><td>Unaligned slab</td><td><code>[7, 130]</code></td><td><code>[8, 256]</code></td><td>1,820 B</td><td>4,096 B</td><td><b>2.25&times;</b></td><td>55.6%</td></tr>
+        <tr><td>GPT-2 vocab (batch 32)</td><td><code>[32, 50257]</code></td><td><code>[32, 50304]</code></td><td>3.216 MB</td><td>3.219 MB</td><td>1.001&times;</td><td>0.1%</td></tr>
+        <tr><td>FFW local shard</td><td><code>[8, 1024, 8192]</code></td><td><code>[8, 1024, 8192]</code></td><td>134.22 MB</td><td>134.22 MB</td><td><b>1.000&times;</b></td><td>0.0%</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <p>Even when shapes align cleanly to <code>(8, 128)</code>, XLA sometimes inserts hidden <code>copy</code> ops to retile or re-layout tensors whose input layout differs from what a downstream matmul prefers. Book p. 115 footnote 4 notes the fix: instead of passing default-layout mock inputs to <code>jax.jit</code>, specify <code>Layout.AUTO</code> so XLA selects and returns its preferred input layout, allowing tensors to be loaded directly without internal copy overhead.</p>
+
+  <figure id="w-tiling-explorer" class="widget wide">
+    <figcaption><b>Explore</b>XLA Tensor Tiling, Padding Waste, and Retile Copy Overhead Explorer</figcaption>
+    <div class="ctrl">
+      <div class="btn-row">
+        <button type="button" data-preset="book3x5" aria-pressed="false">Book f32[3,5] T(2,2)</button>
+        <button type="button" data-preset="book4x8" aria-pressed="false">Book bf16[4,8] T(2,4)(2,1)</button>
+        <button type="button" data-preset="moe3x50" aria-pressed="true" class="on">MoE [3,50] T(8,128)</button>
+        <button type="button" data-preset="tiny4x64" aria-pressed="false">Tiny [4,64] T(8,128)</button>
+        <button type="button" data-preset="vocab" aria-pressed="false">Unaligned [4,1025]</button>
+        <button type="button" data-preset="aligned" aria-pressed="false">Aligned [1024,8192]</button>
+      </div>
+      <div class="rng-row">
+        <label><span>2nd-minor <i>d</i><sub>0</sub></span> <input id="t-d0" type="range" min="1" max="1024" step="1" value="3"><output id="t-d0-out">3</output></label>
+        <label><span>Most-minor <i>d</i><sub>1</sub></span> <input id="t-d1" type="range" min="1" max="8192" step="1" value="50"><output id="t-d1-out">50</output></label>
+      </div>
+      <div class="sel-grid">
+        <label><span>Dtype</span> <select id="t-dtype"><option value="2" selected>bf16 (2 B)</option><option value="4">f32 (4 B)</option><option value="1">int8 (1 B)</option></select></label>
+        <label><span>Tile layout</span> <select id="t-tile"><option value="t8x128" selected>TPU T(8,128)(2,1)</option><option value="t2x2">Book T(2,2)</option><option value="t2x4">Book T(2,4)(2,1)</option></select></label>
+        <label><span>Retile chip</span> <select id="t-chip"><option value="v5e" selected>TPU v5e (810 GB/s)</option><option value="v5p">TPU v5p (2.8 TB/s)</option><option value="v2_core">TPU v2 core (300 GB/s)</option></select></label>
+      </div>
+    </div>
+    <div class="scroll"><svg viewBox="0 0 860 300" width="860" height="300" role="img" aria-label="XLA tensor tiling and padding footprint visualization"></svg></div>
+    <div class="readout"><p>Loading tiling metrics...</p></div>
+  </figure>
+
+  <h3>Implementation example: exact XLA tiling auditor and two-level offset mapper</h3>
+  <p class="listing-cap"><b>Listing 3</b> Closed-form <code>T(t0, t1)</code> padding auditor and exact two-level <code>T(o0,o1)(i0,i1)</code> linear address generator verified against both book p. 115 diagrams (<code>code/ch09_examples.py</code>).</p>
+  <pre class="listing" data-lang="py" data-src="code/ch09_examples.py#tiling_audit">def audit_xla_tiling(shape: tuple[int, ...], tile: tuple[int, int] = (8, 128),
+                     dtype_bytes: int = 2) -&gt; dict:
+    """Compute exact XLA 2D minor-dimension padding for T(t0, t1) layouts."""
+    if len(shape) &lt; 2:
+        raise ValueError("shape must have at least 2 dimensions for 2D tiling")
+    if any(d &lt;= 0 for d in shape):
+        raise ValueError("all shape dimensions must be positive")
+    t0, t1 = tile
+    if t0 &lt;= 0 or t1 &lt;= 0:
+        raise ValueError("tile dimensions must be positive")
+    if dtype_bytes &lt;= 0:
+        raise ValueError("dtype_bytes must be positive")
+    leading = shape[:-2]
+    d0, d1 = shape[-2], shape[-1]
+    p0 = math.ceil(d0 / t0) * t0
+    p1 = math.ceil(d1 / t1) * t1
+
+    lead_elems = math.prod(leading) if leading else 1
+    logical_elems = lead_elems * d0 * d1
+    padded_elems = lead_elems * p0 * p1
+    expansion = padded_elems / logical_elems
+    waste_frac = 1.0 - (logical_elems / padded_elems)
+    return {
+        "shape": shape,
+        "padded_shape": leading + (p0, p1),
+        "tile": tile,
+        "logical_bytes": logical_elems * dtype_bytes,
+        "padded_bytes": padded_elems * dtype_bytes,
+        "expansion": expansion,
+        "waste_pct": 100.0 * waste_frac,
+    }
+
+
+def two_level_tile_offsets(rows: int, cols: int, outer: tuple[int, int],
+                           inner: tuple[int, int] | None = None) -&gt; list[list[int]]:
+    """Map logical (r, c) coordinates to sequential memory indices.
+
+    Matches XLA row-major {1,0:T(o0,o1)(i0,i1)} layout on book p. 115:
+    outer tiles walk row-major; within each outer tile, inner tiles walk
+    row-major; inside each inner tile, elements walk row-major.
+    """
+    if rows &lt;= 0 or cols &lt;= 0:
+        raise ValueError("rows and cols must be positive")
+    o0, o1 = outer
+    i0, i1 = inner if inner is not None else (1, 1)
+    if o0 &lt;= 0 or o1 &lt;= 0 or i0 &lt;= 0 or i1 &lt;= 0:
+        raise ValueError("outer and inner tile dimensions must be positive")
+    if o0 % i0 != 0 or o1 % i1 != 0:
+        raise ValueError("inner tile must evenly divide outer tile")
+    p0 = math.ceil(rows / o0) * o0
+    p1 = math.ceil(cols / o1) * o1
+
+    grid = [[-1 for _ in range(p1)] for _ in range(p0)]
+    addr = 0
+    for tr in range(0, p0, o0):
+        for tc in range(0, p1, o1):
+            for ir in range(0, o0, i0):
+                for ic in range(0, o1, i1):
+                    for rr in range(i0):
+                        for cc in range(i1):
+                            grid[tr + ir + rr][tc + ic + cc] = addr
+                            addr += 1
+    return grid</pre>
+  <p>Both independent routes in <code>checks/ch09_checks.py</code> (closed-form ceiling product and full slot-by-slot tile enumeration) agree to machine precision: <code>f32[3,5] T(2,2)</code> gives exact expansion <code>1.6000&times;</code> (24 / 15), and <code>bf16[4,8] T(2,4)(2,1)</code> reproduces every single cell of book p. 115's 0..31 grid verbatim. In production models, the engineering catch is rarely the main transformer weights (which are multiples of 128), but rather small auxiliary tensors whose second-minor dimension drops below 8 or whose minor dimension is well under 128, such as small MoE expert batches or ragged KV slices.</p>
+
+  <h3>9.2.3 Graph Viewer <span class="sec">book pp. 115–116 · PDF pp. 116–117</span></h3>
+  <p>Complex HLO fusions are difficult to parse as text alone. Clicking the Graph Viewer link inside Trace Viewer renders the op's dataflow neighborhood as a directed graph. In book p. 116's <code>fusion.143</code> diagram, a large red box bounds the entire fused computation (executed in one HBM load/store pass), orange boxes mark incoming parameters, intermediate nodes show pointwise VPU ops (<code>broadcast</code>, <code>multiply</code>, <code>convert</code>), and a single blue box at the bottom marks the lone MXU matmul (<code>convolution</code> or <code>dot</code>). Hovering over any box displays the exact Python line that emitted it.</p>
+  <p>Graph Viewer also exposes how XLA lowers distributed collectives. Book p. 117 inspects <code>fusion.1</code> at the tail of an FFW down-projection and reveals an <code>all-reduce.17</code> on <code>bf16[8,1024,8192]</code> feeding into a <code>dynamic-slice.147</code> indexed by <code>partition-id.2</code> to output <code>bf16[8,1024,4096]</code>. TPU XLA recognizes that pattern and compiles it into a single fused <code>all-reduce-scatter.1</code>.</p>
+
+  <figure id="s-graph-viewer" class="wide"><figcaption><b>Scene 6</b>Graph Viewer anatomy of <code>fusion.143</code> (single MXU matmul inside one red HBM boundary) and <code>fusion.1</code> (<code>all-reduce</code> + <code>dynamic-slice</code> lowered to <code>ReduceScatter</code>, mirrored locally on 8 XLA CPU devices)</figcaption></figure>
+
+  <h3>9.2.4 Looking at a Real(ish) Example Profile <span class="sec">book pp. 116–118 · PDF pp. 117–119</span></h3>
+  <p>Section 9.2.4 walks through an annotated Transformer layer profile collected on <b>8 TPUv2 cores</b> (a 4 &times; 2 slice freely available on Google Colab; each TPUv2 core delivers <i>C</i><sub>core</sub> = 23 &times; 10<sup>12</sup> bf16 FLOPs/s, ~300 GB/s HBM bandwidth, and <i>W</i><sub>ICI,bidi</sub> = 1.2 &times; 10<sup>11</sup> B/s bidirectional ICI). The layer runs with global batch <i>B</i> = 32, sequence length <i>T</i> = 1,024, model width <i>D</i> = 8,192, MLP width <i>F</i> = 32,768, under <b>4-way DP</b> and <b>2-way MP</b> (so each core holds <i>B</i> / 4 = 8 sequences = 8,192 tokens and <i>F</i> / 2 = 16,384 MLP columns).</p>
+
+  <p><b>1. FFW Up-Projection (<code>fusion.16</code>, book p. 117):</b> Globally, the layer computes <code>X: bf16[32, 1024, 8192] &middot; W_in: bf16[8192, 32768] &rarr; Tmp: bf16[32, 1024, 32768]</code>. Locally on each core, the inputs are <code>bf16[8, 1024, 8192]</code> and <code>bf16[8192, 16384]</code>, producing <code>bf16[8, 1024, 16384]</code>. With 8,192 tokens per DP shard (far above the TPUv2 HBM ridge <i>I</i><sub>crit</sub> &approx; 77 FLOPs/B; actual <i>I</i> = 3,276.8 FLOPs/B), the op is deeply compute-bound:</p>
+  <p class="eq"><span class="c-n"><i>T</i><sub>math</sub>(FFW Up)</span> = <span class="fr"><span>2 &middot; 32 &middot; 1,024 &middot; 8,192 &middot; 32,768</span><span>8 &middot; 23 &times; 10<sup>12</sup></span></span> = <span class="fr"><span>1.7592 &times; 10<sup>13</sup></span><span>1.84 &times; 10<sup>14</sup></span></span> = <b>95.61 ms</b>.</p>
+  <p>The Trace Viewer screenshot on book p. 117 reports a <code>Wall Duration</code> of <code>96,994,547 ns</code> (<b>96.995 ms</b>), giving 95.610 / 96.995 = <b>98.57%</b> of bf16 peak roofline.</p>
+
+  <div class="note book"><span class="tag">Three slips on book p. 117</span><p>Checking the printed screenshot on book p. 117 (PDF p. 118) directly against the text catches three small slips. First, the prose below the screenshot writes that the local output shape is <code>bf16[32, 1024, 16384]</code>, whereas the HLO line in the screenshot right above it clearly reads <code>%fusion.16 = bf16[8,1024,16384]</code> (matching 4-way DP on <i>B</i> = 32). Second, the red callout arrow drawn on the screenshot reads <code>output shape is (8, 1024, 16384) which is (B // 2, T, F // 2)</code>; because <i>B</i> = 32 is sharded 4 ways along DP, 8 equals <code>B // 4</code>, not <code>B // 2</code>. Third, the text and the red label call the measured time 96 ms, while the selected bar and its Wall Duration both read 96.995 ms, which rounds to 97. The roofline calculation (95.61 ms) uses the true 4-way DP &times; 2-way MP shapes and is completely correct.</p></div>
+
+  <p><b>2. MP ReduceScatter (<code>fusion.1</code>, book pp. 117–118):</b> At the end of the FFW down-projection, each core holds an unreduced local activation <code>bf16[8, 1024, 8192]</code> of volume <i>V</i> = 2 &middot; 8 &middot; 1,024 &middot; 8,192 = <b>134,217,728 B</b> (134.22 MB). Across a 2-way MP axis on a bidirectional ICI link (<i>W</i><sub>bidi</sub> = 1.2 &times; 10<sup>11</sup> B/s, meaning 6.0 &times; 10<sup>10</sup> B/s per direction), each core sends <i>V</i> / 2 = 67.11 MB to its partner while simultaneously receiving 67.11 MB:</p>
+  <p class="eq"><span class="c-h"><i>T</i><sub>comms</sub>(RS)</span> = <span class="fr"><span><i>V</i> / 2</span><span><i>W</i><sub>bidi</sub> / 2</span></span> = <span class="fr"><span>134,217,728 B</span><span>1.2 &times; 10<sup>11</sup> B/s</span></span> = <b>1.1185 ms</b>.</p>
+  <p>The Trace Viewer reports <b>1.13 ms</b> for <code>fusion.1</code>, achieving <b>99.0%</b> of the ICI bandwidth roofline.</p>
+
+  <p><b>3. Inline Q-Projection Audit (book p. 118):</b> Book p. 118 invites the reader to run the same roofline audit on the attention Q-projection with weight <i>W</i><sub>Q</sub> of shape <code>[d_model = 8192, n_heads = 32, d_qkv = 256]</code> under Megatron head sharding (2-way MP, 4-way DP). Each core holds 32 / 2 = 16 heads (16 &middot; 256 = 4,096 output features), giving local matmul <code>[8, 1024, 8192] &middot; [8192, 4096]</code> (5.498 &times; 10<sup>11</sup> FLOPs/core, <i>I</i> = 2,048 FLOPs/B):</p>
+  <p class="eq"><span class="c-r"><i>T</i><sub>math</sub>(<i>Q</i>, 32 heads)</span> = <span class="fr"><span>2 &middot; 8 &middot; 1,024 &middot; 8,192 &middot; (16 &middot; 256)</span><span>23 &times; 10<sup>12</sup></span></span> = <b>23.90 ms</b> &nbsp;(= <i>T</i><sub>FFW</sub> / 4).</p>
+
+  <div class="note book"><span class="tag">Reconciling the book p. 118 screenshot (fusion.169)</span><p>Zooming into the Trace Viewer screenshot on book p. 118 (PDF p. 119) reveals that the selected op <code>%fusion.169</code> actually has local weight shape <code>bf16[8192, 8, 256, 1]</code> (annotated in red as <code>(d_model, num_kv_heads, qkv_dim)</code>) and a measured <code>Wall Duration</code> of <b>13.883 ms</b> (13,883,036 ns). With 8 local heads (8 &middot; 256 = 2,048 features, corresponding to 16 global heads under 2-way MP), per-core compute is 2.749 &times; 10<sup>11</sup> FLOPs and roofline time is <b>11.95 ms</b> (giving 11.95 / 13.88 = <b>86.1%</b> MFU). Thus the prose prompt specifies 32 global heads (23.90 ms roofline), while the captured trace bar runs a 16-global-head projection (11.95 ms roofline vs 13.88 ms measured).</p></div>
+
+  <figure id="s-example-profile" class="wide"><figcaption><b>Scene 7</b>Log-log TPUv2 core roofline audit of Section 9.2.4: FFW up-projection (98.6% MFU), ReduceScatter (99.0% ICI), 32-head Q-projection (23.90 ms), screenshot <code>fusion.169</code> (86.1% MFU), and single-token decode collapse</figcaption></figure>
+
+  <figure id="w-profile-analyzer" class="widget wide">
+    <figcaption><b>Explore</b>Interactive TPU Trace Roofline and Memory Profile Lifetime Analyzer</figcaption>
+    <div class="ctrl">
+      <div class="btn-row">
+        <button type="button" data-preset="ffw_v2" aria-pressed="true" class="on">Book FFW Up (8x TPUv2)</button>
+        <button type="button" data-preset="q32_v2" aria-pressed="false">Book Q-Proj 32h</button>
+        <button type="button" data-preset="qshot_v2" aria-pressed="false">Shot fusion.169 (16h)</button>
+        <button type="button" data-preset="decode" aria-pressed="false">Decode B=1 (HBM)</button>
+        <button type="button" data-preset="oom28" aria-pressed="false">16 GiB OOM (28L)</button>
+        <button type="button" data-preset="remat28" aria-pressed="false">Remat Rescue (28L)</button>
+      </div>
+      <div class="sel-grid">
+        <label><span>TPU chip</span> <select id="p-chip"><option value="v2_core" selected>TPU v2 core (23 TF, 8G)</option><option value="v5e">TPU v5e (197 TF, 16G)</option><option value="v5p">TPU v5p (459 TF, 96G)</option></select></label>
+        <label><span><i>d</i><sub>model</sub></span> <select id="p-d"><option value="1024">1024</option><option value="2048">2048</option><option value="4096">4096</option><option value="8192" selected>8192</option></select></label>
+        <label><span><i>F</i><sub>out</sub></span> <select id="p-f"><option value="4096">4096</option><option value="8192">8192</option><option value="16384">16384</option><option value="32768" selected>32768</option></select></label>
+        <label><span>DP shards</span> <select id="p-dp"><option value="1">1</option><option value="2">2</option><option value="4" selected>4</option><option value="8">8</option></select></label>
+        <label><span>MP shards</span> <select id="p-mp"><option value="1">1</option><option value="2" selected>2</option><option value="4">4</option></select></label>
+      </div>
+      <div class="rng-row">
+        <label><span>Batch <i>B</i></span> <input id="p-b" type="range" min="1" max="64" step="1" value="32"><output id="p-b-out">32</output></label>
+        <label><span>Seq len <i>T</i></span> <input id="p-t" type="range" min="1" max="2048" step="1" value="1024"><output id="p-t-out">1024</output></label>
+        <label><span>Layers <i>L</i></span> <input id="p-l" type="range" min="4" max="48" step="1" value="6"><output id="p-l-out">6</output></label>
+        <label><span>Frag %</span> <input id="p-frag" type="range" min="0" max="30" step="1" value="2"><output id="p-frag-out">2%</output></label>
+      </div>
+      <div class="chk-row">
+        <label><input id="p-remat" type="checkbox"> Enable <code>jax.checkpoint</code> rematerialization (1 checkpoint/layer + active recompute)</label>
+      </div>
+    </div>
+    <div class="scroll"><svg viewBox="0 0 860 320" width="860" height="320" role="img" aria-label="Interactive TPU Trace Roofline and Memory Profile Timeline"></svg></div>
+    <div class="readout"><p>Loading profile metrics...</p></div>
+  </figure>
+
+  <h3>9.2.5 Memory Profile <span class="sec">book p. 118 · PDF p. 119</span></h3>
+  <p>The Memory Profile tab plots chronological HBM consumption split into <b>stack</b> (runtime/program fixed buffers), <b>heap</b> (model parameters, optimizer states, and dynamic activations), <b>free</b> HBM, and a right-axis <b>fragmentation</b> percentage curve. In book p. 118's Memory Timeline Graph, roughly 1.7 GiB sits in stack and 5.8 GiB in static heap (~7.5 GiB total allocated), leaving ~8.5 to 10 GiB free on a 16 GiB chip: a clear sign that batch size can grow before touching HBM limits.</p>
+  <p>During full training steps, however, forward activations accumulate linearly with depth <i>L</i> and peak at the backward boundary alongside temporary gradient workspaces. Worse, allocator fragmentation leaves non-contiguous free holes between live allocations so a large contiguous request can OOM even when raw live bytes sit below the HBM ceiling. The profiler's own percentage is about the free space: 1 &minus; (largest free chunk) / (total free memory) (TensorFlow Profiler guide, read 2026-12-22), so it cannot be turned into bytes without knowing the chunk sizes. For a back-of-envelope budget this page uses a simpler number, the fraction <i>f</i> = (<i>M</i><sub>reserved</sub> &minus; <i>M</i><sub>live</sub>) / <i>M</i><sub>reserved</sub> of the dynamic heap that is lost to holes, which gives:</p>
+  <p class="eq"><span class="c-bad"><i>M</i><sub>reserved,dyn</sub> = <span class="fr"><span><i>M</i><sub>live,dyn</sub></span><span>1 &minus; <i>f</i></span></span></span>, &nbsp;&nbsp; <span class="c-pi"><i>M</i><sub>peak</sub> = <i>M</i><sub>static</sub> + <i>M</i><sub>reserved,dyn</sub> &le; <i>M</i><sub>HBM</sub></span>.</p>
+  <p>When <i>M</i><sub>peak</sub> breaches <i>M</i><sub>HBM</sub>, open <b>Memory Viewer</b> at the peak timestamp to rank the largest live buffers, then apply <b>rematerialization</b> (<code>jax.checkpoint</code>) to discard intra-layer intermediates during forward and recompute them on demand in backward.</p>
+
+  <figure id="s-memory-profile" class="wide"><figcaption><b>Scene 8</b>Memory Profile timeline: book p. 118's 7.5 GiB steady baseline, forward-backward activation climb, an 18% fragmentation OOM event, and <code>jax.checkpoint</code> rescue (verified 12.0&times; temp reduction in JAX 0.12.1)</figcaption></figure>
+
+  <h3>Implementation example: 8-device collective HLO and rematerialization memory analysis</h3>
+  <p class="listing-cap"><b>Listing 4</b> Verifying 8-device (<code>DP=4, MP=2</code>) <code>all-reduce</code> + <code>dynamic-slice</code> HLO lowering and <code>jax.checkpoint</code> temp-buffer savings locally on Apple M3 Max (<code>code/ch09_examples.py</code>).</p>
+  <pre class="listing" data-lang="py" data-src="code/ch09_examples.py#sharded_hlo_remat">def inspect_sharded_ffw_and_remat():
+    """Inspect 8-device (DP=4, MP=2) FFW HLO collectives and checkpoint memory."""
+    devices = jax.devices()
+    mesh = Mesh(np.array(devices[:8]).reshape(4, 2), ("dp", "mp"))
+
+    def ffw_block(x, w_in, w_out):
+        # Local DP=4 shards batch; MP=2 shards F so w_out triggers all-reduce + slice.
+        h = jax.nn.gelu(jnp.einsum("btd,df-&gt;btf", x, w_in))
+        return jnp.einsum("btf,fd-&gt;btd", h, w_out)
+
+    key = jax.random.key(909)
+    k1, k2, k3 = jax.random.split(key, 3)
+    x_host = jax.random.normal(k1, (16, 64, 128), dtype=jnp.float32) * 0.1
+    w1_host = jax.random.normal(k2, (128, 512), dtype=jnp.float32) * 0.1
+    w2_host = jax.random.normal(k3, (512, 128), dtype=jnp.float32) * 0.1
+
+    sx = NamedSharding(mesh, P("dp", None, None))
+    sw1 = NamedSharding(mesh, P(None, "mp"))
+    sw2 = NamedSharding(mesh, P("mp", None))
+    sout = NamedSharding(mesh, P("dp", None, "mp"))
+
+    x_sh = jax.device_put(x_host, sx)
+    w1_sh = jax.device_put(w1_host, sw1)
+    w2_sh = jax.device_put(w2_host, sw2)
+
+    comp_ffw = jax.jit(ffw_block, out_shardings=sout).lower(x_sh, w1_sh, w2_sh).compile()
+    hlo_text = comp_ffw.as_text()
+    y_sh = np.asarray(comp_ffw(x_sh, w1_sh, w2_sh))
+    y_ref = np.asarray(ffw_block(x_host, w1_host, w2_host))
+    ffw_err = float(np.max(np.abs(y_sh - y_ref)))
+
+    # Rematerialization: 12-layer MLP gradient peak temp_size_in_bytes
+    def deep_mlp(params, x, use_ckpt: bool):
+        def layer(h, w):
+            return jax.nn.silu(h @ w)
+        fn = jax.checkpoint(layer) if use_ckpt else layer
+        h = x
+        for w in params:
+            h = fn(h, w)
+        return jnp.sum(h * h)
+
+    ws = [jnp.full((256, 256), 0.01 * (i + 1) / 12.0, dtype=jnp.float32) for i in range(12)]
+    xin = jnp.ones((256, 256), dtype=jnp.float32) * 0.1
+
+    c_no = jax.jit(jax.grad(lambda p, x: deep_mlp(p, x, False))).lower(ws, xin).compile()
+    c_ck = jax.jit(jax.grad(lambda p, x: deep_mlp(p, x, True))).lower(ws, xin).compile()
+
+    g_no = c_no(ws, xin)
+    g_ck = c_ck(ws, xin)
+    grad_err = max(float(jnp.max(jnp.abs(a - b))) for a, b in zip(g_no, g_ck))
+
+    return {
+        "n_devices": len(devices),
+        "has_all_reduce": "all-reduce(" in hlo_text,
+        "has_dynamic_slice": "dynamic-slice" in hlo_text,
+        "ffw_max_abs_err": ffw_err,
+        "ffw_temp_bytes": int(comp_ffw.memory_analysis().temp_size_in_bytes),
+        "no_remat_temp_bytes": int(c_no.memory_analysis().temp_size_in_bytes),
+        "remat_temp_bytes": int(c_ck.memory_analysis().temp_size_in_bytes),
+        "remat_grad_max_err": grad_err,
+    }</pre>
+  <p>Locally across 8 virtual XLA CPU devices, the compiled FFW HLO emits both <code>all-reduce</code> (with <code>replica_groups=[4,2]&lt;=[8]</code>) and <code>dynamic-slice</code> (matching unsharded outputs to 5.36 &times; 10<sup>&minus;7</sup>), mirroring book p. 117's Graph Viewer before TPU fusion collapses them into <code>all-reduce-scatter</code>. On the 12-layer MLP gradient, <code>compiled.memory_analysis().temp_size_in_bytes</code> drops from <b>6,291,456 B</b> (6.00 MiB) without checkpointing to <b>524,288 B</b> (0.50 MiB) with <code>jax.checkpoint</code>, an exact <b>12.0&times;</b> reduction with 0.000 gradient discrepancy.</p>
+</section>
+
+<!-- ================================================================== SINCE -->
+<section id="since">
+  <h2><span class="sec">Beyond the book · reviewed December 2026</span>Since the book</h2>
+  <p>The source PDF was compiled in February 2025; several tooling and compiler components in the JAX/TPU profiling stack have evolved since publication (items marked "from memory" were not checked against release notes):</p>
+  <ul>
+    <li><b>Standalone XProf and Perfetto trace workflows (Google OpenXLA / XProf team, 2025, from memory, not checked):</b> Profiling no longer requires hosting a full TensorBoard server; standalone XProf web builds and direct Perfetto UI exports (already hinted at on book p. 113) have become standard for sharing multi-host TPU traces across teams.</li>
+    <li><b>Shardy (SDY) partitioner replacing legacy GSPMD:</b> JAX moved sharding propagation from GSPMD to the MLIR-based Shardy partitioner by default in 0.7.0 (July 2025), and 0.12.1 (November 2026) always uses it (JAX changelog).</li>
+    <li><b>Layout control API maturation (JAX team, 2025, from memory, not checked):</b> The experimental <code>Layout.AUTO</code> mechanism described in book p. 115 footnote 4 has evolved into more structured layout and memory-space specifications (<code>Format</code> / <code>Layout</code> objects passed to <code>jax.jit</code>) so users can eliminate retiling <code>copy</code> ops cleanly without relying on fragile private flags.</li>
+    <li><b>Pallas Mosaic TPU kernels in production (Google DeepMind / JAX team, 2025, from memory, not checked):</b> Writing custom Pallas kernels with explicit VMEM tiling and asynchronous DMA pipelines (book p. 112 escape hatch) is now routine for Flash Attention, ragged MoE token-dropping/Megablox matmuls, and quantized KV-cache decode kernels.</li>
+  </ul>
+</section>
+
+<!-- ================================================================== RECAP -->
+<section id="recap">
+  <h2><span class="sec">Recap</span>What Chapter 9 establishes</h2>
+  <ul>
+    <li><b>Compiler visibility boundary:</b> <code>jax.jit</code> lowers Python to StableHLO, then XLA HLO (observable in the profiler), then LLO (HBM/VMEM DMAs and MXU push/pull), then TPU IMEM. Always pair profiling and benchmarks with <code>.block_until_ready()</code> to capture asynchronous execution.</li>
+    <li><b>Fusion and tiling rules:</b> Each TPU XLA fusion executes at most one MXU matmul plus arbitrary pointwise VPU ops in one HBM pass. Minor dimensions pad up to <code>T(8,128)</code> with inner <code>(2,1)</code> 4-byte word packing for bf16; unaligned small tensors inflate HBM by &lceil;<i>d</i><sub>0</sub>/8&rceil;&middot;8&middot;&lceil;<i>d</i><sub>1</sub>/128&rceil;&middot;128 / (<i>d</i><sub>0</sub><i>d</i><sub>1</sub>), and layout mismatches trigger costly HBM retiling <code>copy</code> ops unless resolved with <code>Layout.AUTO</code>.</li>
+    <li><b>Roofline verification of real traces:</b> Under 4-way DP &times; 2-way MP on 8 TPUv2 cores (<i>B</i> = 32, <i>T</i> = 1,024, <i>D</i> = 8,192, <i>F</i> = 32,768, <i>C</i><sub>core</sub> = 23 TF/s, <i>W</i><sub>ICI,bidi</sub> = 120 GB/s), FFW up-projection achieves 98.6% MFU (95.61 vs 96.99 ms) and 2-way ReduceScatter achieves 99.0% ICI roofline (1.12 vs 1.13 ms). The matmul can get that close because its 3,277 FLOPs/B sits far above <i>I</i><sub>crit</sub> &approx; 77 FLOPs/B.</li>
+    <li><b>Memory Profile triage:</b> If a fraction <i>f</i> of the dynamic heap is lost to holes, reserved dynamic heap equals <i>M</i><sub>live,dyn</sub> / (1 &minus; <i>f</i>), so fragmentation can trigger OOMs even when live bytes fit inside HBM. Use Memory Viewer to locate dominant buffers and <code>jax.checkpoint</code> to cut peak activation memory by up to <i>O</i>(<i>L</i>) at the cost of one extra forward recomputation pass.</li>
+  </ul>
+</section>
+
+<!-- ================================================================== 9.3 -->
+<section id="selfchecks">
+  <h2><span class="sec">9.3 · book p. 118 · PDF p. 119</span>Worked Problems &amp; Companion Self-Checks</h2>
+  <p><b>Book Section 9.3 online-only notice (book p. 118, PDF p. 119):</b> Chapter 9 prints zero numbered exercises in the PDF and states verbatim: <em>&ldquo;Please view the online version of this book for these questions. A computer is necessary to work on them.&rdquo;</em> The chapter does include one inline calculation prompt on book p. 118 (auditing the attention Q-projection op). Below, Scene 9 summarizes the 4-quadrant profiling diagnostic map, followed by three self-contained companion self-checks covering every quantitative skill in Chapter 9.</p>
+
+  <figure id="s-selfchecks-visual" class="wide"><figcaption><b>Scene 9</b>Four-quadrant profiling diagnostic map: matching Trace Viewer gaps, slow HLO ops, exposed collectives, and Memory Profile peaks to actionable JAX fixes</figcaption></figure>
+
+  <h3>Companion self-checks (Ch 9 exercises are online-only in the PDF)</h3>
+
+  <article class="ex" id="ex91">
+    <h3><span class="num">Self-Check 9.1</span><span>Diagnosing an XLA <code>{1,0:T(8,128)(2,1)}</code> Padding &amp; Retiling Penalty</span><span class="where">Companion to Section 9.2.2 (book pp. 114–115)</span></h3>
+    <p class="q">You inspect an XLA HLO trace on a TPU v5e chip (<i>W</i><sub>HBM</sub> = 8.1 &times; 10<sup>11</sup> B/s, Chapter 2 p. 19) using row-major TPU tiling <code>{1,0:T(8,128)(2,1)}</code> in bfloat16 (2 bytes/element). Refer to <a href="#s-tiling-padding">Scene 5</a> and the <a href="#w-tiling-explorer">Tiling Explorer</a> to work all three parts before opening the fold:</p>
+    <ol>
+      <li>A small Mixture-of-Experts router logit tensor has logical shape <code>bf16[3, 50]</code>. Compute its padded shape, logical vs padded HBM bytes, exact expansion factor, and wasted percentage.</li>
+      <li>A small-batch GPT-2 vocabulary logit slice has logical shape <code>bf16[4, 50257]</code>. Compute its padded shape, expansion factor, and wasted percentage, and identify which dimension dominates the padding waste.</li>
+      <li>Later in the same step, XLA inserts a single retiling <code>%copy</code> op on an aligned activation tensor <code>bf16[32, 1024, 8192]</code> to convert between two mismatched layouts. Assuming the copy is HBM-bandwidth-bound and reads and writes the full tensor once, how many milliseconds does that single retiling copy add? How can you eliminate it in JAX?</li>
+    </ol>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>Part 1: MoE router tensor <code>bf16[3, 50]</code> under <code>T(8, 128)(2, 1)</code>.</b> The outer tile rounds the second-most-minor dimension up to a multiple of 8 and the most-minor dimension up to a multiple of 128 (the inner <code>(2, 1)</code> tile divides <code>(8, 128)</code> evenly and adds no further padding):</p>
+      <p class="eq"><i>p</i><sub>0</sub> = &lceil;3 / 8&rceil; &middot; 8 = 8, &nbsp;&nbsp; <i>p</i><sub>1</sub> = &lceil;50 / 128&rceil; &middot; 128 = 128.</p>
+      <p>The logical payload holds 3 &times; 50 = 150 elements = <b>300 B</b>, whereas the stored tile holds 8 &times; 128 = 1,024 elements = <b>2,048 B</b>. The exact expansion factor is 1,024 / 150 = <b>6.8267&times;</b>, meaning 1 &minus; 150 / 1,024 = <b>85.35%</b> of the stored HBM and VMEM vector lanes are dead padding zeros. Even though 2 KB is tiny in isolation, running thousands of tiny unaligned slices in a tight loop wastes 85% of VPU throughput.</p>
+      <p><b>Part 2: Vocabulary slice <code>bf16[4, 50257]</code>.</b> Applying the same ceiling rule to both minor dimensions:</p>
+      <p class="eq"><i>p</i><sub>0</sub> = &lceil;4 / 8&rceil; &middot; 8 = 8,</p>
+      <p class="eq"><i>p</i><sub>1</sub> = &lceil;50,257 / 128&rceil; &middot; 128 = 393 &times; 128 = 50,304.</p>
+      <p>Logical size is 4 &times; 50,257 &times; 2 B = <b>402.06 KB</b>, and padded size is 8 &times; 50,304 &times; 2 B = <b>804.86 KB</b>. The total expansion factor is (8 &middot; 50,304) / (4 &middot; 50,257) = <b>2.00187&times;</b> (<b>50.05%</b> waste). Notice which axis dominates: padding the vocabulary from 50,257 to 50,304 adds only 0.094% (47 extra columns), whereas having batch dimension 4 &lt; 8 doubles memory usage all by itself (2.00&times;). Batching real work up to 8 rows removes nearly the entire penalty; growing the vocabulary table to 50,304 removes only the 0.094%.</p>
+      <p><b>Part 3: Retiling <code>%copy</code> on <code>bf16[32, 1024, 8192]</code> on TPU v5e.</b> Both minor dimensions (1,024 and 8,192) divide 8 and 128 evenly, so padding is 0% and the tensor size is 32 &times; 1,024 &times; 8,192 &times; 2 B = <b>536,870,912 B</b> (536.87 MB). Because an out-of-place layout copy must read the source layout from HBM and write the retiled destination back to HBM, total HBM traffic is 2 &times; 536.87 MB = <b>1,073.74 MB</b>:</p>
+      <p class="eq"><i>T</i><sub>copy</sub> = <span class="fr"><span>1,073,741,824 B</span><span>8.1 &times; 10<sup>11</sup> B/s</span></span> = <b>1.3256 ms</b>.</p>
+      <p>Across an 80-layer model, even one stray retiling copy per layer would burn 106 ms of pure HBM traffic per step. To eliminate it in JAX (book p. 115 fn. 4), specify <code>Layout.AUTO</code> on <code>jax.jit</code> inputs so XLA chooses and reports its preferred tiled layout, and load weights and activations directly in that layout. Verified in <code>checks/ch09_checks.py</code> (Check 6).</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex92">
+    <h3><span class="num">Self-Check 9.2</span><span>Auditing the Inline Q-Projection Op &amp; the Prefill-to-Decode Roofline Cliff</span><span class="where">Inline prompt on book p. 118 (PDF p. 119)</span></h3>
+    <p class="q">Return to Section 9.2.4's 8-core TPUv2 profile (<i>C</i><sub>core</sub> = 23 &times; 10<sup>12</sup> bf16 FLOPs/s, <i>W</i><sub>HBM,core</sub> = 3.0 &times; 10<sup>11</sup> B/s, 4-way DP &times; 2-way MP, global activation <code>bf16[32, 1024, 8192]</code>). Consult <a href="#s-example-profile">Scene 7</a> and the <a href="#w-profile-analyzer">Profile Analyzer</a> and answer all three parts before opening the fold:</p>
+    <ol>
+      <li>For book p. 118's Q-projection matrix <i>W</i><sub>Q</sub> of shape <code>[d_model = 8192, n_heads = 32, d_qkv = 256]</code> with Megatron head sharding along the 2-way MP axis, compute the local per-core weight shape, per-core FLOPs, local HBM traffic (read <i>X</i>, read <i>W</i><sub>Q</sub>, write <i>Q</i>), arithmetic intensity <i>I</i>, and roofline time <i>T</i><sub>math</sub>.</li>
+      <li>Now compare your prediction against the screenshot's actual HLO op <code>%fusion.169</code> on book p. 118, which has local weight shape <code>bf16[8192, 8, 256, 1]</code> and measured wall duration <code>13.883 ms</code>. Explain the exact factor-of-2 difference and compute the measured MFU of <code>%fusion.169</code>.</li>
+      <li>Suppose the same 32-head Megatron-sharded Q-projection weight (<code>bf16[8192, 16, 256]</code> per core) runs single-token autoregressive decode (<i>B</i><sub>local</sub> = 1, <i>T</i> = 1). Recompute FLOPs, HBM bytes, arithmetic intensity <i>I</i>, <i>T</i><sub>math</sub>, and <i>T</i><sub>HBM</sub>. By what factor is the op now HBM-bound?</li>
+    </ol>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>Part 1: Book p. 118 prose Q-projection (32 global heads, 2-way MP).</b> Under 4-way DP, each TPUv2 core receives local input <i>X</i><sub>loc</sub> of shape <code>bf16[8, 1024, 8192]</code> (8,192 tokens). Under 2-way Megatron head sharding, 32 heads split into 32 / 2 = <b>16 local heads</b>, giving local weight <code>bf16[8192, 16, 256]</code> (effectively <code>[8192, 4096]</code>) and local output <code>bf16[8, 1024, 16, 256]</code>. Counting per-core FLOPs and bf16 HBM bytes:</p>
+      <p class="eq">FLOPs<sub>core</sub> = 2 &middot; 8 &middot; 1,024 &middot; 8,192 &middot; 4,096 = <b>5.4976 &times; 10<sup>11</sup> FLOPs</b>.</p>
+      <p class="eq">Bytes<sub>core</sub> = 2 &middot; (67.11M + 33.55M + 33.55M) = <b>268.44 MB</b>.</p>
+      <p>The arithmetic intensity is <i>I</i> = 5.4976 &times; 10<sup>11</sup> / 2.6844 &times; 10<sup>8</sup> = <b>2,048.0 FLOPs/B</b>, which sits 26.7&times; above the TPUv2 core ridge point <i>I</i><sub>crit</sub> = 23 &times; 10<sup>12</sup> / 3.0 &times; 10<sup>11</sup> = 76.7 FLOPs/B. Therefore the op is deeply compute-bound with roofline duration:</p>
+      <p class="eq"><i>T</i><sub>math</sub>(32h) = <span class="fr"><span>5.4976 &times; 10<sup>11</sup></span><span>23 &times; 10<sup>12</sup></span></span> = <b>23.902 ms</b>.</p>
+      <p>As a quick cross-check, 32 &times; 256 = 8,192 is exactly 1/4 of the FFW width 32,768, and 23.902 ms is exactly 1/4 of FFW up-projection's 95.610 ms.</p>
+      <p><b>Part 2: Reconciling screenshot <code>%fusion.169</code> (8 local heads).</b> The HLO in book p. 118's screenshot multiplies <code>bf16[8, 1024, 8192]</code> by <code>bf16[8192, 8, 256, 1]</code> (8 local heads = 2,048 output columns, corresponding to 16 global heads under 2-way MP, half the 32 heads stated in prose). Halving the output width halves FLOPs to <b>2.7488 &times; 10<sup>11</sup> FLOPs/core</b> (intensity 1,365.3 FLOPs/B) and halves roofline time to <b>11.951 ms</b>. Against the screenshot's measured wall duration of <b>13.883 ms</b>, the op achieves 11.951 / 13.883 = <b>86.09% MFU</b>, so about 14% of the bar is time that MXU math at peak does not explain. The trace alone does not say where it goes.</p>
+      <p><b>Part 3: Single-token decode (<i>B</i><sub>local</sub> = 1, <i>T</i> = 1).</b> Now the local matmul shrinks to <code>[1, 8192] &middot; [8192, 4096]</code>. FLOPs drop by 8,192&times; to 2 &middot; 8,192 &middot; 4,096 = <b>67.11 MFLOPs</b>, while HBM must still load the entire <code>bf16[8192, 4096]</code> weight matrix (67.11 MB) plus tiny input/output vectors (24.6 KB), totaling <b>67.133 MB</b>. Intensity collapses to <i>I</i> = <b>0.9996 FLOPs/B</b>:</p>
+      <p class="eq"><i>T</i><sub>math</sub> = <b>2.92 &mu;s</b>, &nbsp;&nbsp; <i>T</i><sub>HBM</sub> = <span class="fr"><span>67.133 MB</span><span>300 GB/s</span></span> = <b>223.78 &mu;s</b>.</p>
+      <p>The op is 223.78 / 2.92 = <b>76.7&times; HBM-bound</b> (matching <i>I</i><sub>crit</sub> / 1.0), leaving 98.7% of the MXU idle unless requests are batched across users. Verified in <code>checks/ch09_checks.py</code> (Check 6).</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex93">
+    <h3><span class="num">Self-Check 9.3</span><span>Reading a Memory Profile, Allocator Fragmentation, and Rematerialization OOMs</span><span class="where">Companion to Section 9.2.5 (book p. 118)</span></h3>
+    <p class="q">A 16 GiB TPU v5e chip starts a training step with a baseline matching book p. 118's Memory Profile: 1.70 GiB stack/runtime plus 5.80 GiB static parameter and optimizer heap (7.50 GiB total baseline, leaving 8.50 GiB free). You run an <i>L</i> = 24-layer Transformer with local microbatch <i>B</i><sub>local</sub> = 8, <i>T</i> = 1,024, <i>D</i> = 4,096 in bfloat16. Without rematerialization, each layer retains 4 activation buffers of shape <code>bf16[8, 1024, 4096]</code> across the forward pass, and backward adds a 512 MiB peak temporary gradient workspace. Assume <i>f</i> = 12% of the dynamic heap is lost to fragmentation, in this page's sense (<i>M</i><sub>reserved,dyn</sub> = <i>M</i><sub>live,dyn</sub> / (1 &minus; <i>f</i>)). Refer to <a href="#s-memory-profile">Scene 8</a> and the <a href="#w-profile-analyzer">Profile Analyzer</a> before opening the fold:</p>
+    <ol>
+      <li>Compute the exact size of one <code>bf16[8, 1024, 4096]</code> buffer in MiB, the peak live dynamic memory <i>M</i><sub>live,dyn</sub>, the fragmentation-inflated reserved dynamic memory <i>M</i><sub>reserved,dyn</sub>, and total peak HBM. Does <i>L</i> = 24 fit inside 16.00 GiB?</li>
+      <li>Holding everything else fixed (including 12% fragmentation), what is the exact maximum layer count <i>L</i><sub>max</sub> that fits before triggering an HBM OOM, and what total HBM does <i>L</i><sub>max</sub> + 1 demand?</li>
+      <li>Now enable <code>jax.checkpoint</code> rematerialization so each layer saves only 1 boundary checkpoint <code>bf16[8, 1024, 4096]</code> during forward and materializes 1 active layer's 4 buffers during backward recomputation (keeping the same 512 MiB gradient workspace and 12% fragmentation). Recompute peak total HBM for <i>L</i> = 24 and the new <i>L</i><sub>max</sub>.</li>
+    </ol>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>Part 1: Peak HBM at <i>L</i> = 24 without rematerialization.</b> One activation buffer holds 8 &times; 1,024 &times; 4,096 &times; 2 B = 67,108,864 B = <b>64.00 MiB</b> exactly (using binary MiB = 2<sup>20</sup> B and GiB = 2<sup>30</sup> B, matching XProf Memory Profile axes). Four buffers per layer require 4 &times; 64 = <b>256 MiB/layer</b> (0.25 GiB/layer). Across 24 layers plus the 512 MiB (0.50 GiB) backward workspace:</p>
+      <p class="eq"><i>M</i><sub>live,dyn</sub> = 24 &middot; 0.25 + 0.50 = <b>6.500 GiB</b>.</p>
+      <p class="eq"><i>M</i><sub>reserved,dyn</sub> = <span class="fr"><span>6.500 GiB</span><span>1 &minus; 0.12</span></span> = <b>7.386 GiB</b>,</p>
+      <p class="eq"><i>M</i><sub>peak</sub> = 7.500 + 7.386 = <b>14.886 GiB</b>.</p>
+      <p>Because 14.886 GiB &le; 16.000 GiB, <i>L</i> = 24 <b>fits</b> with <b>1.114 GiB</b> of free headroom. Notice that fragmentation alone consumes 7.386 &minus; 6.500 = 0.886 GiB of unusable holes.</p>
+      <p><b>Part 2: Exact OOM boundary <i>L</i><sub>max</sub> without rematerialization.</b> The free HBM budget above the 7.500 GiB baseline is 8.500 GiB. After accounting for 12% fragmentation, maximum allowable live dynamic memory is 8.500 &times; 0.88 = <b>7.480 GiB</b>. Subtracting the 0.500 GiB backward workspace leaves 6.980 GiB for layer activations:</p>
+      <p class="eq">0.25 &middot; <i>L</i> &le; 6.980 &nbsp;&rArr;&nbsp; <i>L</i> &le; 27.92 &nbsp;&rArr;&nbsp; <i>L</i><sub>max</sub> = <b>27 layers</b>.</p>
+      <p>Checking both sides explicitly: at <i>L</i> = 27, peak HBM is 7.500 + (6.75 + 0.50) / 0.88 = <b>15.739 GiB</b> (fits); at <i>L</i> = 28, live dynamic memory is 7.500 GiB (total raw live = 15.000 GiB, still 1.000 GiB under 16 GiB), yet fragmentation inflates reserved dynamic heap to 7.500 / 0.88 = 8.523 GiB and total demand to <b>16.023 GiB &gt; 16.000 GiB</b>, causing a classic fragmentation OOM.</p>
+      <p><b>Part 3: Rescue with <code>jax.checkpoint</code> rematerialization.</b> Saving 1 checkpoint per layer (64 MiB = 0.0625 GiB/layer) plus 1 active recompute layer (0.250 GiB) and the 0.500 GiB gradient workspace gives at <i>L</i> = 24:</p>
+      <p class="eq"><i>M</i><sub>live,dyn,ckpt</sub> = 24 &middot; 0.0625 + 0.250 + 0.500 = <b>2.250 GiB</b>.</p>
+      <p class="eq"><i>M</i><sub>peak,ckpt</sub> = 7.500 + <span class="fr"><span>2.250</span><span>0.88</span></span> = 7.500 + 2.557 = <b>10.057 GiB</b>.</p>
+      <p>This leaves <b>5.943 GiB</b> of free HBM headroom on the 16 GiB chip. Solving 0.0625 &middot; <i>L</i> + 0.750 &le; 7.480 gives <i>L</i> &le; 107.68, raising <i>L</i><sub>max</sub> nearly 4&times; from 27 to <b>107 layers</b> at the cost of recomputing each layer's forward activations once during backward (~33% extra matmul FLOPs). Verified in <code>checks/ch09_checks.py</code> (Check 6).</p>
+    </div></details>
+  </article>
+</section>
+
+<footer class="end">
+  <p>Companion to Jacob Austin, Sholto Douglas, Roy Frostig et al., <em>How to Scale Your Model: A Systems View of LLMs on TPUs</em> (Google DeepMind, PDF build Feb 16, 2025), Chapter 9: Profiling (book pp. 111–118, PDF pp. 112–119). Covers Sections 9.1, 9.2 (9.2.1–9.2.5), and 9.3 (online-only notice + inline Q-projection audit + 3 companion self-checks). Verified deterministically by <code>checks/ch09_checks.py</code> (<code>data/ch09-checks-2026-12-20.txt</code>) and <code>code/ch09_examples.py</code> (<code>data/ch09-examples-2026-12-20.txt</code>) on Apple M3 Max (arm64, JAX 0.12.1, 8 virtual XLA CPU devices); Cloud TPU hardware XProf traces and LLO schedules are audited analytically from the book's screenshots and hardware specifications.</p>
+</footer>
+</main>
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch09-data.js"></script>
+<script src="assets/ch09.js"></script>
+<script src="assets/ch09-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

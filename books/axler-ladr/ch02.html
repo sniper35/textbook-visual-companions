@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Ch 2 · Finite-Dimensional Vector Spaces (Span, Linear Independence, Linear Dependence Lemma, Bases & Dimension): Axler LADR 4e Companion</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+.c-bd { color: #29ABCA; }
+.c-te { color: #49A88F; }
+.c-ge { color: #C78D46; }
+.w-auto-body { display: grid; gap: 12px; }
+.w-auto-body .controls label { display: inline-flex; gap: 8px; align-items: center; margin-right: 14px; flex-wrap: wrap; }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="index.html"><b>LADR 4e</b> · Ch 2 · Finite-Dimensional Spaces</a>
+  <nav aria-label="Sections">
+    <a href="#s2a"><span>2A</span>Span & Independence</a>
+    <a href="#s2b"><span>2B</span>Bases</a>
+    <a href="#s2c"><span>2C</span>Dimension</a>
+    <a href="#impl"><span>Py</span>Code</a>
+    <a href="#ex-pages"><span>Ex</span>Pages</a>
+    <a href="#since"><span>+</span>Since 2024</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Chapter 2 · Finite-Dimensional Vector Spaces · Sections 2A-2C · Book pp. 27-50 · PDF pp. 41-64</p>
+  <h1>Linear Combinations & Span, Polynomial Spaces P_m(F) & P(F), Linear Independence & the Linear Dependence Lemma, Bases, Spanning Reduction & Basis Extension, Dimension Invariance, and Grassmann's Sum Formula</h1>
+  <p class="lede">Echoing Paul Halmos's 1942 Institute for Advanced Study classic Finite-Dimensional Vector Spaces (pictured on Book p. 27), Chapter 2 restricts general vector spaces to spaces spanned by a finite list, proves via the Linear Dependence Lemma (2.19) that no linearly independent list ever outnumbers a spanning list (2.22), extracts and extends bases constructively (2.30-2.33), defines dimension without determinants or row-echelon matrices (2.34-2.35), and derives the exact dimension formula for sums of two subspaces (2.43).</p>
+  <p class="thesis">Chapter 2 builds the entire architecture of finite-dimensional linear algebra from one constructive engine: <span class="c-u"><code>span(v<sub>1</sub>, &hellip;, v<sub>m</sub>)</code> is the smallest containing subspace (2.6, with <code>span(()) = {0}</code>)</span>; <span class="c-bad">the Linear Dependence Lemma (2.19) isolates the first redundant vector <code>v<sub>k</sub> &isin; span(v<sub>1</sub>, &hellip;, v<sub>k&minus;1</sub>)</code></span> so that <span class="c-n">every linearly independent list has length <code>&le;</code> every spanning list (2.22)</span>; <span class="c-q">spanning lists trim down to bases (2.30), independent lists extend to bases (2.32) yielding direct-sum complements <code>V = U &oplus; W</code> (2.33)</span>; and <span class="c-n">basis length is an invariant <code>dim V</code> (2.34-2.35)</span> obeying the right-length basis shortcuts (2.38, 2.42) and Grassmann's sum identity <code>dim(V<sub>1</sub> + V<sub>2</sub>) = dim V<sub>1</sub> + dim V<sub>2</sub> &minus; dim(V<sub>1</sub> &cap; V<sub>2</sub>)</code> (2.43).</p>
+  <p class="src">Colour key: <span class="c-q">vector <i>v</i> &isin; <i>V</i>, domain basis &amp; coordinates &#8499;(<i>v</i>) (blue)</span> · <span class="c-t">codomain vector <i>w</i> &isin; <i>W</i>, image <i>Tv</i> &amp; range <i>T</i> (teal)</span> · <span class="c-r">linear map / operator <i>T</i> &amp; matrix &#8499;(<i>T</i>) (gold)</span> · <span class="c-n">scalar in <b>F</b>, norm, inner product, dim &amp; rank (green)</span> · <span class="c-u">subspace <i>U</i>, sum <i>U</i><sub>1</sub> + <i>U</i><sub>2</sub>, eigenspace &amp; projection <i>P<sub>U</sub>v</i> (purple)</span> · <span class="c-e">eigenvalue &lambda;, singular value <i>s<sub>k</sub></i> &amp; polynomial zero (pink)</span> · <span class="c-h">polynomial <i>p</i>(<i>z</i>) &amp; operator polynomial <i>p</i>(<i>T</i>) (orange)</span> · <span class="c-pi">functional &phi; &isin; <i>V</i>&prime;, dual/adjoint <i>T</i>&prime;, <i>T</i><sup>&lowast;</sup> &amp; form (maroon)</span> · <span class="c-bad">null <i>T</i>, dependent vector, residual &amp; failed hypothesis (red)</span>.</p>
+</header>
+
+<section id="s2a">
+  <h2><span class="sec">Section 2A · Book pp. 28-38 · PDF pp. 42-52</span>Lists of Vectors, Linear Combinations & Span, Polynomial Spaces P(F) & P_m(F), Linear Independence, the Linear Dependence Lemma, and the Fundamental Length Inequality</h2>
+  <p>To prevent nested-parenthesis clutter when vectors themselves belong to <b>F</b><sup><i>n</i></sup>, <b>Notation 2.1</b> (Book p. 28, PDF p. 42) omits outer parentheses around lists of vectors: <code>(4, 1, 6), (9, 5, 7)</code> denotes a length-2 list of vectors in <b>R</b><sup>3</sup>. Given a list <code>v<sub>1</sub>, &hellip;, v<sub>m</sub></code> in <i>V</i>, a <b>linear combination</b> is any vector <code>a<sub>1</sub>v<sub>1</sub> + &hellip; + a<sub>m</sub>v<sub>m</sub></code> with scalars <code>a<sub>1</sub>, &hellip;, a<sub>m</sub> &isin; <b>F</b></code> (Definition 2.2), and their totality is the <b>span</b> <code>span(v<sub>1</sub>, &hellip;, v<sub>m</sub>)</code>, with the span of the empty list <code>()</code> defined to be <code>{0}</code> (Definition 2.4). In Example 2.3/2.5, <code>(17, &minus;4, 2) = 6(2, 1, &minus;3) + 5(1, &minus;2, 4)</code> lies in <code>span((2, 1, &minus;3), (1, &minus;2, 4))</code>, whereas changing the third coordinate to <code>5</code> forces an inconsistent system <code>2a<sub>1</sub> + a<sub>2</sub> = 17, a<sub>1</sub> &minus; 2a<sub>2</sub> = &minus;4 &rArr; (a<sub>1</sub>, a<sub>2</sub>) = (6, 5)</code> with <code>&minus;3(6) + 4(5) = 2 &ne; 5</code>. Result 2.6 proves that <code>span(v<sub>1</sub>, &hellip;, v<sub>m</sub>)</code> is always the <b>smallest subspace of <i>V</i> containing <code>v<sub>1</sub>, &hellip;, v<sub>m</sub></code></b>. Whenever <code>span(v<sub>1</sub>, &hellip;, v<sub>m</sub>) = V</code>, the list <b>spans <i>V</i></b> (2.7), and <i>V</i> is called <b>finite-dimensional</b> if <i>some</i> (necessarily finite) list spans <i>V</i> (Definition 2.9, as <code>e<sub>1</sub>, &hellip;, e<sub>n</sub></code> spans <b>F</b><sup><i>n</i></sup> in 2.8) and <b>infinite-dimensional</b> otherwise (2.13).</p>
+  <p>Definitions 2.10-2.12 introduce the canonical polynomial spaces: <code>&#8473;(<b>F</b>) &sube; <b>F</b><sup><b>F</b></sup></code> consists of all functions <code>p : <b>F</b> &rarr; <b>F</b></code> of the form <code>p(z) = a<sub>0</sub> + a<sub>1</sub>z + &hellip; + a<sub>m</sub>z<sup>m</sup></code> (using variable <i>z</i> uniformly whether <code><b>F</b> = <b>R</b></code> or <b>C</b>). Because coefficients are uniquely determined by the function values on the infinite field <b>F</b> (proved algebraically in 4.8), <code>deg p = m</code> is well-defined when <code>a<sub>m</sub> &ne; 0</code>, while the identically zero polynomial is assigned <b><code>deg 0 = &minus;&infin;</code></b> (2.11) so that <code>&minus;&infin; &lt; m</code> places <code>0</code> inside <code>&#8473;<sub>m</sub>(<b>F</b>) = {p &isin; &#8473;(<b>F</b>) : deg p &le; m} = span(1, z, &hellip;, z<sup>m</sup>)</code> (finite-dimensional, 2.12). By contrast, Example 2.14 proves <code>&#8473;(<b>F</b>)</code> is <b>infinite-dimensional</b>: any finite list of polynomials has some maximum finite degree <i>m</i>, so its span never reaches <code>z<sup>m+1</sup></code>.</p>
+  <p>Asking when representations <code>v = a<sub>1</sub>v<sub>1</sub> + &hellip; + a<sub>m</sub>v<sub>m</sub></code> are unique motivates <b>linear independence</b> (Definition 2.15, Book p. 32, PDF p. 46): <code>v<sub>1</sub>, &hellip;, v<sub>m</sub></code> is linearly independent iff <code>a<sub>1</sub>v<sub>1</sub> + &hellip; + a<sub>m</sub>v<sub>m</sub> = 0</code> forces <code>a<sub>1</sub> = &hellip; = a<sub>m</sub> = 0</code> (with <code>()</code> declared linearly independent); otherwise it is <b>linearly dependent</b> (2.17, e.g., any list containing <code>0</code>, or <code>(2, 3, 1), (1, &minus;1, 2), (7, 3, c)</code> at <code>c = 8</code> in 2.18). The workhorse of Chapter 2 is the <b>Linear Dependence Lemma (2.19)</b>: if <code>v<sub>1</sub>, &hellip;, v<sub>m</sub></code> is linearly dependent, there exists <code>k &isin; {1, &hellip;, m}</code> (namely the <i>largest</i> index with <code>a<sub>k</sub> &ne; 0</code> in a nontrivial zero combination, or the <i>smallest</i> redundant prefix index as in Example 2.21 where <code>k = 3</code> via <code>(15, 16, 17) = 3(1, 2, 3) + 2(6, 5, 4)</code>) such that <code>v<sub>k</sub> &isin; span(v<sub>1</sub>, &hellip;, v<sub>k&minus;1</sub>)</code>, and deleting <i>v<sub>k</sub></i> leaves the span unchanged. Iterating 2.19 <i>m</i> times by inserting independent vectors <code>u<sub>1</sub>, &hellip;, u<sub>m</sub></code> one by one at the front of a spanning list <code>w<sub>1</sub>, &hellip;, w<sub>n</sub></code> and ejecting one <i>w</i> at every step yields <b>Theorem 2.22 (Steinitz exchange without matrices)</b>: <i>in a finite-dimensional vector space, the length of every linearly independent list is <code>&le;</code> the length of every spanning list</i>. Immediately, without solving a single equation, no length-4 list in <b>R</b><sup>3</sup> is independent (2.23), no length-3 list spans <b>R</b><sup>4</sup> (2.24), and greedy expansion proves <b>every subspace of a finite-dimensional space is finite-dimensional</b> (2.25).</p>
+  <figure id="s-span-polynomials-infdim" class="scene"><figcaption><b>Scene 1</b>2.1-2.14: Linear combinations, span() = {0}, the smallest containing subspace, <span class="keep">P<sub>m</sub>(F)</span>, infinite dimension</figcaption></figure>
+  <figure id="s-independence-and-ldl-219" class="scene"><figcaption><b>Scene 2</b>2.15-2.21: Linear independence as a unique representation of 0, and the Linear Dependence Lemma</figcaption></figure>
+  <figure id="s-exchange-length-bound-222" class="scene"><figcaption><b>Scene 3</b>2.22-2.25: Independent length <span class="keep">m ≤</span> spanning length <span class="keep">n</span> via an m-step exchange, and its corollaries</figcaption></figure>
+  <figure id="w-span-ldl-inspector" class="widget wide"><figcaption><b>2.3-2.21 Span & LDL Lab</b>Section 2A (2.3-2.21 &amp; Exercises 2A.5-2A.6): Interactive Span Membership, Parameter Dependence &amp; Smallest-k Finder</figcaption><div class="w-auto-body"></div></figure>
+  <figure id="w-steinitz-exchange-stepper" class="widget wide"><figcaption><b>2.22 Exchange Stepper</b>Section 2A (Theorem 2.22): Step-by-Step Steinitz Exchange Inserting Independent <span class="keep">u<sub>1</sub>.u<sub>m</sub></span> Into Spanning <span class="keep">w<sub>1</sub>.w<sub>n</sub></span></figcaption><div class="w-auto-body"></div></figure>
+</section>
+<section id="s2b">
+  <h2><span class="sec">Section 2B · Book pp. 39-43 · PDF pp. 53-57</span>Bases, the Unique-Coordinate Criterion, Left-to-Right Spanning Reduction, Basis Extension, and Direct-Sum Complements</h2>
+  <p>A <b>basis</b> of <i>V</i> is a list of vectors in <i>V</i> that is simultaneously <i>linearly independent</i> (lean enough to avoid redundancy) and <i>spans V</i> (rich enough to reach every vector) (Definition 2.26, Book p. 39, PDF p. 53). Example 2.27 catalogs the touchstone bases: the <b>standard basis</b> <code>(1, 0, &hellip;, 0), &hellip;, (0, &hellip;, 0, 1)</code> of <b>F</b><sup><i>n</i></sup>, nonstandard bases such as <code>(1, 2), (3, 5)</code> of <b>F</b><sup>2</sup>, <code>(1, &minus;1, 0), (1, 0, &minus;1)</code> for the zero-sum plane <code>{x + y + z = 0} &sube; <b>F</b><sup>3</sup></code>, the <b>standard basis</b> <code>1, z, &hellip;, z<sup>m</sup></code> of <code>&#8473;<sub>m</sub>(<b>F</b>)</code>, and the empty list <code>()</code> for <code>{0}</code>. Result 2.28 (<b>criterion for basis</b>) captures why bases power coordinates: <code>v<sub>1</sub>, &hellip;, v<sub>n</sub></code> is a basis of <i>V</i> if and only if every <code>v &isin; V</code> can be written <i>uniquely</i> as <code>v = a<sub>1</sub>v<sub>1</sub> + &hellip; + a<sub>n</sub>v<sub>n</sub></code>.</p>
+  <p>Two constructive dual procedures convert partial information into a full basis. First, <b>Theorem 2.30 (every spanning list contains a basis)</b> scans a spanning list <code>v<sub>1</sub>, &hellip;, v<sub>n</sub></code> from left to right: delete <code>v<sub>1</sub></code> if <code>v<sub>1</sub> = 0</code>, and at step <i>k</i> delete <code>v<sub>k</sub></code> iff <code>v<sub>k</sub> &isin; span(v<sub>1</sub>, &hellip;, v<sub>k&minus;1</sub>)</code> (for instance, <code>(1, 2), (3, 6), (4, 7), (5, 9)</code> in <b>F</b><sup>2</sup> drops <code>(3, 6) = 3(1, 2)</code> and <code>(5, 9) = (1, 2) + (4, 7)</code>, leaving the basis <code>(1, 2), (4, 7)</code>); consequently <b>every finite-dimensional vector space has a basis</b> (Corollary 2.31).</p>
+  <p>Dually, <b>Theorem 2.32 (every linearly independent list extends to a basis)</b> takes any linearly independent list <code>u<sub>1</sub>, &hellip;, u<sub>m</sub></code> in finite-dimensional <i>V</i>, appends a spanning list <code>w<sub>1</sub>, &hellip;, w<sub>n</sub></code> to form <code>u<sub>1</sub>, &hellip;, u<sub>m</sub>, w<sub>1</sub>, &hellip;, w<sub>n</sub></code>, and runs Theorem 2.30's left-to-right scan: because <code>u<sub>1</sub>, &hellip;, u<sub>m</sub></code> is independent, <i>none of the u's is ever deleted</i>, and the surviving <i>w</i>'s complete a basis (extending <code>(2, 3, 4), (9, 6, 8)</code> via <code>e<sub>1</sub>, e<sub>2</sub>, e<sub>3</sub></code> keeps <code>e<sub>2</sub> = (0, 1, 0)</code> while discarding <code>e<sub>1</sub> = (4(9,6,8) &minus; 8(2,3,4))/20</code> and <code>e<sub>3</sub></code>). Applying 2.32 to a basis <code>u<sub>1</sub>, &hellip;, u<sub>m</sub></code> of any subspace <code>U &sube; V</code> and setting <code>W = span(w<sub>1</sub>, &hellip;, w<sub>n</sub>)</code> proves <b>Theorem 2.33</b>: <i>every subspace U of a finite-dimensional vector space V admits a complementary subspace W with <code>V = U &oplus; W</code></i>.</p>
+  <figure id="s-basis-unique-coords-228" class="scene"><figcaption><b>Scene 4</b>2.26-2.29: Bases, the standard bases of <span class="keep">F<sup>n</sup></span> and <span class="keep">P<sub>m</sub>(F)</span>, and unique coordinates</figcaption></figure>
+  <figure id="s-spanning-reduction-230" class="scene"><figcaption><b>Scene 5</b>2.30-2.31: Left-to-right reduction of (1,2),(3,6),(4,7),(5,9) to the basis (1,2),(4,7)</figcaption></figure>
+  <figure id="s-extension-direct-sum-232-233" class="scene"><figcaption><b>Scene 6</b>2.32-2.33: Extending an independent list to a basis, and a complement W with V = U ⊕ W</figcaption></figure>
+  <figure id="w-basis-reduction-extension-lab" class="widget wide"><figcaption><b>2.30-2.33 Basis Builder</b>Section 2B (2.30-2.33 &amp; Exercises 2B.3-2B.4): Interactive Spanning-List Reduction, Basis Extension &amp; Direct-Sum Complement Builder</figcaption><div class="w-auto-body"></div></figure>
+</section>
+<section id="s2c">
+  <h2><span class="sec">Section 2C · Book pp. 44-50 · PDF pp. 58-64</span>Invariance of Basis Length, Dimension dim V, Right-Length Basis Shortcuts, Subspace Equality, and Grassmann's Sum Formula</h2>
+  <p>Defining dimension as 'the length of a basis' is legitimate only after proving <b>Theorem 2.34 (basis length does not depend on basis)</b>: if <code>B<sub>1</sub></code> and <code>B<sub>2</sub></code> are two bases of finite-dimensional <i>V</i>, applying 2.22 with <code>B<sub>1</sub></code> independent and <code>B<sub>2</sub></code> spanning gives <code>len(B<sub>1</sub>) &le; len(B<sub>2</sub>)</code>, while swapping their roles gives <code>len(B<sub>2</sub>) &le; len(B<sub>1</sub>)</code>. Definition 2.35 therefore defines <b><code>dim V</code></b> as the length of any basis of <i>V</i>: <code>dim <b>F</b><sup>n</sup> = n</code>, <code>dim &#8473;<sub>m</sub>(<b>F</b>) = m + 1</code>, <code>dim {0} = 0</code>, and <code>dim {(x, y, z) &isin; <b>F</b><sup>3</sup> : x + y + z = 0} = 2</code> (2.36). As the margin note on Book p. 45 emphasizes, <b>dimension depends on the scalar field F</b>: as a real vector space <code>dim<sub><b>R</b></sub> <b>C</b> = 2</code> (basis <code>1, i</code>), whereas as a complex vector space <code>dim<sub><b>C</b></sub> <b>C</b> = 1</code> (basis <code>1</code>).</p>
+  <p>Once <code>dim V = n</code> is known, checking that a length-<i>n</i> list is a basis cuts its workload in half: <b>every linearly independent list of length <code>dim V</code> is automatically a basis</b> (Theorem 2.38, because extending via 2.32 adjoins zero vectors; e.g., <code>(5, 7), (4, 3)</code> in <b>F</b><sup>2</sup> in 2.40), and dually <b>every spanning list of length <code>dim V</code> is automatically a basis</b> (Theorem 2.42, because reducing via 2.30 deletes zero vectors). Combining <code>dim U &le; dim V</code> (2.37) with 2.38 yields <b>Result 2.39</b>: if <code>U &sube; V</code> is a subspace with <code>dim U = dim V</code>, then <code>U = V</code>. Example 2.41 showcases how 2.37-2.39 compute dimensions cleanly without row reduction: in <code>U = {p &isin; &#8473;<sub>3</sub>(<b>R</b>) : p&prime;(5) = 0}</code>, the length-3 list <code>1, (x &minus; 5)<sup>2</sup>, (x &minus; 5)<sup>3</sup> &isin; U</code> is independent by top-degree peeling, forcing <code>3 &le; dim U &le; dim &#8473;<sub>3</sub>(<b>R</b>) = 4</code>, and since <code>x &notin; U</code> rules out <code>dim U = 4</code> via 2.39, <code>dim U = 3</code> and <code>1, (x &minus; 5)<sup>2</sup>, (x &minus; 5)<sup>3</sup></code> is a basis of <i>U</i>.</p>
+  <p>Chapter 2 culminates in <b>Theorem 2.43 (dimension of a sum)</b>: for any subspaces <code>V<sub>1</sub>, V<sub>2</sub></code> of a finite-dimensional space, extending a basis <code>v<sub>1</sub>, &hellip;, v<sub>m</sub></code> of <code>V<sub>1</sub> &cap; V<sub>2</sub></code> separately to bases <code>v<sub>1</sub>, &hellip;, v<sub>m</sub>, u<sub>1</sub>, &hellip;, u<sub>j</sub></code> of <code>V<sub>1</sub></code> and <code>v<sub>1</sub>, &hellip;, v<sub>m</sub>, w<sub>1</sub>, &hellip;, w<sub>k</sub></code> of <code>V<sub>2</sub></code> produces a combined basis of length <code>m + j + k</code> for <code>V<sub>1</sub> + V<sub>2</sub></code>, proving <b><code>dim(V<sub>1</sub> + V<sub>2</sub>) = dim V<sub>1</sub> + dim V<sub>2</sub> &minus; dim(V<sub>1</sub> &cap; V<sub>2</sub>)</code></b>. Book p. 48 pairs finite-set cardinality <code>#S</code> with <code>dim V</code>, set union <code>S<sub>1</sub> &cup; S<sub>2</sub></code> with subspace sum <code>V<sub>1</sub> + V<sub>2</sub></code>, and disjoint unions with direct sums (<code>dim(V<sub>1</sub> &oplus; &hellip; &oplus; V<sub>m</sub>) = &Sigma; dim V<sub>k</sub></code>, proved for <code>m &ge; 3</code> in 3.94, though naive 3-set inclusion-exclusion fails for three subspaces in Exercise <code>2C.19</code>).</p>
+  <div class="note book"><span class="tag">Paul Halmos (1942) & Mary Shelley's Frankenstein on Book pp. 27 & 50</span><p>Chapter 2 opens on Book p. 27 (PDF p. 41) with the Institute for Advanced Study in Princeton, where Paul Halmos wrote <i>Finite-Dimensional Vector Spaces</i> (1942), the direct ancestor of Axler's coordinate-free approach, and closes on Book p. 50 (PDF p. 64) with Victor Frankenstein praising mathematics as <i>built upon secure foundations, and so worthy of my consideration</i>.</p></div>
+  <figure id="s-dimension-invariance-234" class="scene"><figcaption><b>Scene 7</b>2.34-2.37: All bases have equal length, the definition of <span class="keep">dim V</span>, why the field matters, <span class="keep">dim U ≤ dim V</span></figcaption></figure>
+  <figure id="s-right-length-shortcuts-238-242" class="scene"><figcaption><b>Scene 8</b>2.38-2.42: Length <span class="keep">dim V</span> halves the basis check, <span class="keep">dim U = dim V ⇒ U = V</span>, and <span class="keep">dim U = 3</span> in Example 2.41</figcaption></figure>
+  <figure id="s-grassmann-sum-formula-243" class="scene"><figcaption><b>Scene 9</b>2.43 &amp; Book p. 48: Proof of <span class="keep">dim(V<sub>1</sub> + V<sub>2</sub>) = dim V<sub>1</sub> + dim V<sub>2</sub> − dim(V<sub>1</sub> ∩ V<sub>2</sub>)</span>, and the analogy with sets</figcaption></figure>
+  <figure id="w-polynomial-subspace-dim-lab" class="widget wide"><figcaption><b>2.41 & 2C.3-7 P_4(F) Lab</b>Section 2C (2.41 &amp; Exercises 2C.3-2C.7): Polynomial Subspace Basis, Dimension &amp; Direct-Sum Complement Explorer</figcaption><div class="w-auto-body"></div></figure>
+  <figure id="w-grassmann-sum-intersection-calc" class="widget wide"><figcaption><b>2.43 Grassmann Calculator</b>Section 2C (Theorem 2.43 &amp; Exercises 2C.11-2C.15): Interactive Subspace Sum &amp; Intersection Dimension Bound Explorer</figcaption><div class="w-auto-body"></div></figure>
+  <figure id="w-ch02-table" class="widget wide"><figcaption><b>Summary</b>Verified Chapter 2 Theorems, Algorithms &amp; Dimension Identities Across Sections 2A-2C</figcaption><div class="tablewrap"><table class="data"><thead><tr><th>Section</th><th>Theorem / Constructive Procedure</th><th>Verified Statement & Canonical Example</th></tr></thead><tbody id="ch02-summary-tbody"></tbody></table></div></figure>
+</section>
+
+<section id="impl">
+  <h2><span class="sec">Python & NumPy · Sections 2A-2C</span>Implementation examples</h2>
+  <p>Translating Chapter 2's exact algebraic predicates (<code>v in span(..)</code>, linear independence, Theorem 2.30 spanning reduction, and Theorem 2.32 basis extension) into Python exposes the sharp divide between exact rational Gaussian elimination (<code>fractions.Fraction</code>) and IEEE-754 <code>float64</code> singular-value rank thresholds:</p>
+  <p class="listing-cap"><b>Listing 2.1</b>Exact rational span & rank test (<code>fractions.Fraction</code>) vs <code>numpy.linalg.matrix_rank</code> SVD tolerance on a <code>10^-15</code> perturbation</p>
+  <pre class="listing" data-lang="python" data-src="code/ch02_examples.py#span-and-independence">def exact_rank_q(cols: list[list[int | Fraction]]) -&gt; int:
+    """Exact rank of column vectors over Q (zero floating-point rounding)."""
+    if not cols:
+        return 0
+    m, k = len(cols[0]), len(cols)
+    mat = [[Fraction(cols[j][i]) for j in range(k)] for i in range(m)]
+    r = 0
+    for c in range(k):
+        piv = next((i for i in range(r, m) if mat[i][c] != 0), None)
+        if piv is None:
+            continue
+        mat[r], mat[piv] = mat[piv], mat[r]
+        pv = mat[r][c]
+        mat[r] = [x / pv for x in mat[r]]
+        for i in range(m):
+            if i != r and mat[i][c] != 0:
+                f = mat[i][c]
+                mat[i] = [mat[i][j] - f * mat[r][j] for j in range(k)]
+        r += 1
+    return r
+
+
+def in_span_q(vectors: list[list[int | Fraction]], target: list[int | Fraction]) -&gt; bool:
+    """v in span(v_1, ..., v_m) iff rank(v_1, ..., v_m, v) == rank(v_1, ..., v_m)."""
+    r0 = exact_rank_q(vectors)
+    return exact_rank_q(vectors + [target]) == r0
+
+
+# Near-dependent list in R^3 where v_3 = v_1 + v_2 + (0, 0, 1e-15)
+eps = Fraction(1, 10**15)
+v1 = [Fraction(1), Fraction(2), Fraction(3)]
+v2 = [Fraction(4), Fraction(5), Fraction(6)]
+v3 = [v1[i] + v2[i] + (eps if i == 2 else Fraction(0)) for i in range(3)]
+A_f64 = np.array([[float(c[i]) for c in (v1, v2, v3)] for i in range(3)])
+assert exact_rank_q([v1, v2, v3]) == 3
+assert int(np.linalg.matrix_rank(A_f64)) == 2</pre>
+  <p>Numerical pitfalls: (1) Python and NumPy use 0-based indexing (<code>cols[0]</code> corresponds to Axler's <code>v_1</code>) and pack vectors as matrix columns when comparing column spaces; (2) in exact arithmetic over Q or R, adding <code>(0, 0, 10^-15)</code> to <code>v_1 + v_2</code> jumps the rank from 2 to 3, whereas <code>numpy.linalg.matrix_rank</code> truncates singular values below <code>max(m, n) * eps * sigma_max</code> (<code>~1.6e-14</code> here) and reports numerical rank 2.</p>
+  <p class="listing-cap"><b>Listing 2.2</b>Constructive implementations of Axler Theorem 2.30 (left-to-right spanning reduction) and Theorem 2.32 (basis extension via <code>e_1.e_n</code>)</p>
+  <pre class="listing" data-lang="python" data-src="code/ch02_examples.py#basis-reduction-and-extension">def reduce_spanning_to_basis_230(vectors: list[list[int | Fraction]]) -&gt; list[int]:
+    """Axler Theorem 2.30 left-to-right scan returning kept 0-based indices.
+    Step 1 drops v_1 iff v_1 == 0; Step j drops v_j iff v_j in span(kept so far).
+    """
+    kept_indices: list[int] = []
+    kept_vecs: list[list[int | Fraction]] = []
+    for j, vj in enumerate(vectors):
+        if all(Fraction(x) == 0 for x in vj):
+            continue
+        if not in_span_q(kept_vecs, vj):
+            kept_indices.append(j)
+            kept_vecs.append(vj)
+    return kept_indices
+
+
+def extend_independent_to_basis_232(
+    indep: list[list[int | Fraction]], n: int
+) -&gt; list[list[Fraction]]:
+    """Axler Theorem 2.32: append standard basis e_1..e_n and reduce via 2.30."""
+    assert exact_rank_q(indep) == len(indep), "input list must be linearly independent"
+    std = [[Fraction(1 if i == j else 0) for i in range(n)] for j in range(n)]
+    combined = [[Fraction(x) for x in v] for v in indep] + std
+    idx = reduce_spanning_to_basis_230(combined)
+    return [combined[k] for k in idx]
+
+
+# Example 2.28 / 2.31 reduction in F^2: (1,2), (3,6), (4,7), (5,9) -&gt; keeps indices [0, 2]
+ex231 = [[1, 2], [3, 6], [4, 7], [5, 9]]
+assert reduce_spanning_to_basis_230(ex231) == [0, 2]
+
+# Exercise 2B.3 extension in R^5: U = {(3x_2, x_2, 7x_4, x_4, x_5)} -&gt; basis of U + e_1, e_3 -&gt; rank 5
+u_basis = [[3, 1, 0, 0, 0], [0, 0, 7, 1, 0], [0, 0, 0, 0, 1]]
+full_b = extend_independent_to_basis_232(u_basis, 5)
+assert len(full_b) == 5 and exact_rank_q(full_b) == 5</pre>
+  <p>Numerical pitfalls: While left-to-right exact elimination faithfully mirrors Theorems 2.30 and 2.32 over exact rationals (<code>ex231</code> keeps indices <code>[0, 2]</code>, i.e., <code>(1, 2)</code> and <code>(4, 7)</code>), running unpivoted sequential projection in <code>float64</code> suffers catastrophic cancellation on ill-conditioned lists; production numerical software uses column-pivoted rank-revealing QR (<code>scipy.linalg.qr(.., pivoting=True)</code>, LAPACK <code>xGEQP3</code>) instead.</p>
+</section>
+
+<section id="ex-pages">
+  <h2><span class="sec">Exercises · Sections 2A-2C (51 Exercises)</span>Chapter Exercise Pages</h2>
+  <p>Complete worked proofs, basis/complement constructions, and verified counterexamples for all 51 exercises of Chapter 2 appear across five dedicated pages:</p>
+  <ul class="book-list">
+    <li><a href="ch02x1.html"><b>Ch 2x1 · Exercises 2A.1-2A.10</b> · Zero-sum plane spanning list, difference & prefix-sum spans, length-1/2 independence, t=2 & c=8 thresholds, and 1+i, 1-i over R vs C.</a></li>
+    <li><a href="ch02x2.html"><b>Ch 2x2 · Exercises 2A.11-2A.20</b> · Termwise-sum counterexample, v_k + w shift lemma, prefix-sum independence, P_4(F) bounds, infinite-dimensional F^inf & C([0,1]), and p_k(2)=0.</a></li>
+    <li><a href="ch02x3.html"><b>Ch 2x3 · Exercises 2B.1-2B.11</b> · Unique-basis spaces, Example 2.27 proofs, R^5 & C^5 basis extensions & complements, missing-deg-2 & basis-subset counterexamples, and V_C bases.</a></li>
+    <li><a href="ch02x4.html"><b>Ch 2x4 · Exercises 2C.1-2C.10</b> · Geometric subspaces of R^2 & R^3, five P_4 subspace/complement problems (2C.3-2C.7), rank >= m-1 shift bound, graded & Bernstein bases.</a></li>
+    <li><a href="ch02x5.html"><b>Ch 2x5 · Exercises 2C.11-2C.20</b> · Grassmann intersection bounds in C^6, R^8, R^9, R^10, hyperplane intersections, 3-subspace inclusion-exclusion counterexample, and exact 1/3 formula.</a></li>
+  </ul>
+</section>
+
+<section id="since">
+  <h2><span class="sec">Numerical Rank, Randomized Range Finders & Formalization · 2024-2026</span>Since the book</h2>
+  <p class="src">Numerical linear-algebra references, LAPACK conventions, and Lean 4 mathlib identifiers cited below that were not executed locally are summarized from memory, not checked.</p>
+  <p><b>Numerical rank, SVD thresholds, rank-revealing QR, and randomized subspace sketching.</b> In finite-precision scientific computing, Chapter 2's sharp binary dichotomy between linearly independent (<code>sigma_min > 0</code>) and linearly dependent (<code>sigma_min = 0</code>) is replaced by the <i>numerical epsilon-rank</i> <code>rank_tol(A) = #{k : sigma_k(A) > tol}</code> implemented in <code>numpy.linalg.matrix_rank</code> via singular value decomposition (<code>LAPACK xGESDD</code>, Chapter 7E). When an explicit subset of columns forming a well-conditioned approximate basis of <code>span(v_1, .., v_m)</code> is needed (the numerical counterpart of Theorem 2.30), column-pivoted <b>rank-revealing QR</b> (<code>LAPACK xGEQP3</code>, Gu-Eisenstat strong RRQR) and <b>randomized range finders</b> (<code>Y = A Omega</code> with Gaussian or sparse sign test matrix <code>Omega</code>, Halko-Martinsson-Tropp 2011; <code>scipy.linalg.interpolative</code> and <code>sklearn.utils.extmath.randomized_svd</code>) extract near-optimal low-rank subspace bases in <code>O(mn k)</code> or pass-efficient streaming time.</p>
+  <p><b>Lean 4 mathlib formalization.</b> In Lean 4's <code>mathlib</code>, <code>span(v_1, .., v_m)</code> (2.4, 2.6) is <code>Submodule.span F s</code> (defined as the <code>sInf</code> of containing submodules), linear independence (2.15) is <code>LinearIndependent F v</code>, bases and unique coordinates (2.26, 2.28) are bundled as <code>Module.Basis ι F V</code> (<code>Basis.repr</code> giving the linear equivalence <code>V ≃ₗ[F] ι →₀ F</code>), finite-dimensionality (2.9) is <code>Module.Finite F V</code>, <code>dim V</code> (2.35) is <code>Module.finrank F V</code>, and Grassmann's identity (2.43) is <code>Submodule.finrank_sup_add_finrank_inf_eq</code>.</p>
+</section>
+
+<footer class="end">
+  <p>Verified by <code>checks/ch02_checks.py</code> (<code>data/ch02-checks-2026-12-07.txt</code>). Throughout Axler 4e, <b>F</b> denotes <b>R</b> or <b>C</b>, lists are ordered tuples (not sets), inner products are linear in the first slot and conjugate-linear in the second, and PDF page = Book page + 14.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch02-data.js"></script>
+<script src="assets/ch02.js"></script>
+<script src="assets/ch02-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

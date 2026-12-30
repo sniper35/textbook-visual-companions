@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Ch 3x7 · Worked Exercises 3C.10-3C.17 (2x2 Noncommutativity, Emil Artin's Matrix-Free Associativity Proof, A^3 Entries, Transpose Laws, Rank-1 Outer Products & 5-Way Operator Rank Equivalence): Axler LADR 4e Companion</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+.c-bd { color: #29ABCA; }
+.c-te { color: #49A88F; }
+.c-ge { color: #C78D46; }
+.w-auto-body { display: grid; gap: 12px; }
+.w-auto-body .controls label { display: inline-flex; gap: 8px; align-items: center; margin-right: 14px; flex-wrap: wrap; }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="index.html"><b>LADR 4e</b> · Ch 3x7 · Exercises 3C.10-3C.17</a>
+  <nav aria-label="Sections">
+    <a href="#s-overview"><span>3C.10-17</span>Overview & Tools</a>
+    <a href="#exercises"><span>Ex</span>3C.10-3C.17</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Chapter 3 Exercises 3C.10-3C.17 · Section 3C · Book pp. 80-81 · PDF pp. 94-95</p>
+  <h1>Worked Exercises 3C.10-3C.17: 2-by-2 Matrix Noncommutativity, Matrix Distributivity, Emil Artin's Matrix-Free Proof of Associativity (AB)C = A(BC), Double-Sum Formula for A^3, Linearity & Reverse-Product Law of Transpose, Rank-1 Outer Products, and the Five-Way Operator Injectivity-Rank Equivalence</h1>
+  <p class="lede">Complete rigorous proofs, Emil Artin's operator-first associativity argument, and interactive matrix-algebra, transpose, outer-product, and 5-way operator rank explorers for Exercises 3C.10 through 3C.17 (Book pp. 80-81, PDF pp. 94-95), completing Chapter 3 Part A of Sheldon Axler's Linear Algebra Done Right (4th ed.).</p>
+  <p class="thesis">Verified Results Across Exercises 3C.10-3C.17 (Book pp. 80-81 · PDF pp. 94-95): &nbsp; <span class="c-r">3C.10 <code>AB &ne; BA</code> in <code><b>F</b><sup>2,2</sup></code> | 3C.11-3C.12 Distributivity &amp; Artin's Matrix-Free Proof of <code>(AB)C = A(BC)</code> via 3.43</span>, &nbsp; <span class="c-n">3C.13 <code>(A<sup>3</sup>)<sub>j,k</sub> = &Sigma;<sub>p</sub>&Sigma;<sub>r</sub> A<sub>j,p</sub>A<sub>p,r</sub>A<sub>r,k</sub></code> | 3C.14-3C.15 <code>(AC)<sup>t</sup> = C<sup>t</sup>A<sup>t</sup></code></span>, &nbsp; and &nbsp; <span class="c-q">3C.16 <code>rank A = 1 &hArr; A<sub>j,k</sub> = c<sub>j</sub>d<sub>k</sub></code> | 3C.17 5-Way Injectivity / Column-Row Equivalence</span></p>
+  <p class="src">Colour key: <span class="c-q">vector <i>v</i> &isin; <i>V</i>, domain basis &amp; coordinates &#8499;(<i>v</i>) (blue)</span> · <span class="c-t">codomain vector <i>w</i> &isin; <i>W</i>, image <i>Tv</i> &amp; range <i>T</i> (teal)</span> · <span class="c-r">linear map / operator <i>T</i> &amp; matrix &#8499;(<i>T</i>) (gold)</span> · <span class="c-n">scalar in <b>F</b>, norm, inner product, dim &amp; rank (green)</span> · <span class="c-u">subspace <i>U</i>, sum <i>U</i><sub>1</sub> + <i>U</i><sub>2</sub>, eigenspace &amp; projection <i>P<sub>U</sub>v</i> (purple)</span> · <span class="c-e">eigenvalue &lambda;, singular value <i>s<sub>k</sub></i> &amp; polynomial zero (pink)</span> · <span class="c-h">polynomial <i>p</i>(<i>z</i>) &amp; operator polynomial <i>p</i>(<i>T</i>) (orange)</span> · <span class="c-pi">functional &phi; &isin; <i>V</i>&prime;, dual/adjoint <i>T</i>&prime;, <i>T</i><sup>&lowast;</sup> &amp; form (maroon)</span> · <span class="c-bad">null <i>T</i>, dependent vector, residual &amp; failed hypothesis (red)</span>.</p>
+</header>
+
+<section id="s-overview">
+  <h2><span class="sec">Exercises 3C.10-3C.17 · Section 3C · Book pp. 80-81 · PDF pp. 94-95</span>Proving matrix algebra laws cleanly via linear maps (Emil Artin's principle), outer products via A = CR, and unifying operator injectivity with column and row rank</h2>
+  <p>Exercises <code>3C.10-3C.17</code> (Book pp. 80-81, PDF pp. 94-95; return to <a href="ch03a.html#s3c">Ch 3a Section 3C</a>) bring Sections 3A, 3B, and 3C together into a unified synthesis: exhibiting noncommuting 2-by-2 matrices (<code>3C.10</code>), proving matrix distributivity and Emil Artin's famous quote (<i>proofs involving matrices can be shortened by 50% if one throws the matrices out</i>) by deducing <code>(AB)C = A(BC)</code> directly from function-composition associativity via Theorem 3.43 (<code>3C.11-3C.12</code>), expanding <code>(A<sup>3</sup>)<sub>j,k</sub></code> as a two-hop walk sum (<code>3C.13</code>), establishing linearity and the order-reversing product rule <code>(AC)<sup>t</sup> = C<sup>t</sup>A<sup>t</sup></code> for matrix transpose (<code>3C.14-3C.15</code>), characterizing nonzero rank-1 matrices as outer products <code>A<sub>j,k</sub> = c<sub>j</sub>d<sub>k</sub></code> via Theorem 3.56 (<code>3C.16</code>), and proving the five-way equivalence connecting injectivity of <code>T &isin; &#8466;(V)</code> to linear independence and spanning of both the columns and the rows of <code>&#8499;(T)</code> (<code>3C.17</code>).</p>
+  <details class="scene-fold answer"><summary>Show Scene 1 (it gives away answers to 3C.10 to 3C.12)</summary><div>
+    <figure id="s-3c10-3c12-artin-matrix-free-assoc" class="scene"><figcaption><b>Scene 1</b>3C.10-3C.12: 2-by-2 matrices with AB ≠ BA, distributivity, and Artin's matrix-free proof of (AB)C = A(BC)</figcaption></figure>
+  </div></details>
+  <details class="scene-fold answer"><summary>Show Scene 2 (it gives away answers to 3C.13)</summary><div>
+    <figure id="s-3c13-matrix-cube-walk-sum" class="scene"><figcaption><b>Scene 2</b>3C.13: entry <span class="keep">(j, k)</span> of A<sup>3</sup> is the double sum of <span class="keep">A<sub>j,p</sub>A<sub>p,r</sub>A<sub>r,k</sub></span>, one term per walk <span class="keep">j → p → r → k</span></figcaption></figure>
+  </div></details>
+  <details class="scene-fold answer"><summary>Show Scene 3 (it gives away answers to 3C.14 and 3C.15)</summary><div>
+    <figure id="s-3c14-3c15-transpose-reverse-law" class="scene"><figcaption><b>Scene 3</b>3C.14-3C.15: A <span class="keep">→ A<sup>t</sup></span> is a linear map <span class="keep">F<sup>m,n</sup> → F<sup>n,m</sup></span>, and <span class="keep">(AC)<sup>t</sup> = C<sup>t</sup> A<sup>t</sup></span> reverses the order</figcaption></figure>
+  </div></details>
+  <details class="scene-fold answer"><summary>Show Scene 4 (it gives away answers to 3C.16)</summary><div>
+    <figure id="s-3c16-rank-one-outer-product" class="scene"><figcaption><b>Scene 4</b>3C.16: a nonzero matrix A has rank 1 exactly when <span class="keep">A<sub>j,k</sub> = c<sub>j</sub> d<sub>k</sub></span>, via A = CR (3.56)</figcaption></figure>
+  </div></details>
+  <details class="scene-fold answer"><summary>Show Scene 5 (it gives away answers to 3C.17)</summary><div>
+    <figure id="s-3c17-five-way-operator-rank" class="scene"><figcaption><b>Scene 5</b>3C.17: T ∈ L(V) is injective iff the columns, or the rows, of M(T) are independent, iff they span</figcaption></figure>
+  </div></details>
+  <details class="scene-fold answer wide"><summary>Show Widget 1 (it gives away answers to 3C.10 to 3C.12)</summary><div>
+    <figure id="w-3c10-3c12-artin-associativity-lab" class="widget wide"><figcaption><b>3C.10 & 3C.12 Artin Lab</b>Exercises 3C.10-3C.12: Interactive <span class="keep">2x2</span> Commutator AB − BA and Emil Artin's Operator-Composition Associativity Check</figcaption><div class="w-auto-body"></div></figure>
+  </div></details>
+  <details class="scene-fold answer wide"><summary>Show Widget 2 (it gives away answers to 3C.15 and 3C.16)</summary><div>
+    <figure id="w-3c15-3c16-transpose-outer-lab" class="widget wide"><figcaption><b>3C.15 & 3C.16 Transpose / Rank-1</b>Exercises 3C.15 &amp; 3C.16: Live Verifier for <span class="keep">(AC)<sup>t</sup> = C<sup>t</sup> A<sup>t</sup></span> and Rank-1 Outer-Product Factorization <span class="keep">A<sub>j,k</sub> = c<sub>j</sub> d<sub>k</sub></span></figcaption><div class="w-auto-body"></div></figure>
+  </div></details>
+  <details class="scene-fold answer wide"><summary>Show Widget 3 (it gives away answers to 3C.17)</summary><div>
+    <figure id="w-3c17-five-way-equivalence-checker" class="widget wide"><figcaption><b>3C.17 5-Way Equivalence</b>Exercise 3C.17: Simultaneous Five-Condition Status Checker on Square Operator Matrix M(T) in F<sup>3,3</sup></figcaption><div class="w-auto-body"></div></figure>
+  </div></details>
+  <details class="scene-fold answer wide"><summary>Show the table of solutions</summary><div>
+    <figure id="w-ch03x7-table" class="widget wide"><figcaption><b>Summary</b>Verified Solutions Matrix for Section 3C Exercises 3C.10-3C.17</figcaption><div class="tablewrap"><table class="data"><thead><tr><th>Exercises</th><th>Mathematical Scope</th><th>Verified Answer / Proof Mechanism</th></tr></thead><tbody id="ch03x7-summary-tbody"></tbody></table></div></figure>
+  </div></details>
+</section>
+
+<section id="exercises">
+  <h2><span class="sec">Worked Exercises 3C.10-3C.17 · Book pp. 80-81 · PDF pp. 94-95</span>Complete Worked Proofs and Solutions for Exercises 3C.10-3C.17</h2>
+  <article class="ex" id="ex-3c-10">
+    <h3><b>Exercise 3C.10</b>Exhibiting Two 2-by-2 Matrices A and B With AB ≠ BA (Book p. 80 · PDF p. 94)</h3>
+    <p>Give an example of <code>2</code>-by-<code>2</code> matrices <i>A</i> and <i>B</i> such that <code>AB &ne; BA</code>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-3c10-3c12-artin-matrix-free-assoc">Scene 1</a>, <a href="#w-3c10-3c12-artin-associativity-lab">Widget 1</a>.</p><p><b>1. Explicit 2-by-2 Matrix Pair:</b> Choose the two elementary <code>0-1</code> matrices in <code><b>F</b><sup>2,2</sup></code>:<br><code>A = [[0, 1], [0, 0]]</code> &nbsp;&nbsp; and &nbsp;&nbsp; <code>B = [[0, 0], [1, 0]]</code>.</p>
+      <p><b>2. Computing <code>AB</code> Using Definition 3.41:</b><br>&bull; Entry <code>(1, 1)</code>: <code>0 &middot; 0 + 1 &middot; 1 = 1</code>; &nbsp; Entry <code>(1, 2)</code>: <code>0 &middot; 0 + 1 &middot; 0 = 0</code>.<br>&bull; Entry <code>(2, 1)</code>: <code>0 &middot; 0 + 0 &middot; 1 = 0</code>; &nbsp; Entry <code>(2, 2)</code>: <code>0 &middot; 0 + 0 &middot; 0 = 0</code>.<br>Thus <b><code>AB = [[1, 0], [0, 0]]</code></b>.</p>
+      <p><b>3. Computing <code>BA</code> and Comparing:</b><br>&bull; Entry <code>(1, 1)</code>: <code>0 &middot; 0 + 0 &middot; 0 = 0</code>; &nbsp; Entry <code>(1, 2)</code>: <code>0 &middot; 1 + 0 &middot; 0 = 0</code>.<br>&bull; Entry <code>(2, 1)</code>: <code>1 &middot; 0 + 0 &middot; 0 = 0</code>; &nbsp; Entry <code>(2, 2)</code>: <code>1 &middot; 1 + 0 &middot; 0 = 1</code>.<br>Thus <b><code>BA = [[0, 0], [0, 1]]</code></b>. Because entry <code>(1, 1)</code> of <code>AB</code> is <code>1</code> whereas entry <code>(1, 1)</code> of <code>BA</code> is <code>0</code> (<code>1 ≠ 0</code> in <b>F</b>), we have <code>AB &ne; BA</code>. <i>(Notice that <code>A</code> and <code>B</code> are literally the matrices <code>M(T)</code> and <code>M(S)</code> of Exercise <code>3A.16</code>'s noncommuting operators on <code>F^2</code>.)</i> &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-3c-11">
+    <h3><b>Exercise 3C.11</b>Size Compatibility and Proof of Matrix Distributivity: A(B + C) = AB + AC and (D + E)F = DF + EF (Book p. 80 · PDF p. 94)</h3>
+    <p>Suppose <i>A</i>, <i>B</i>, <i>C</i>, <i>D</i>, <i>E</i>, and <i>F</i> are matrices whose sizes are such that <code>A(B + C)</code> and <code>(D + E)F</code> make sense. Explain why <code>AB + AC</code> and <code>DF + EF</code> both make sense and prove that <code>A(B + C) = AB + AC</code> and <code>(D + E)F = DF + EF</code>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-3c10-3c12-artin-matrix-free-assoc">Scene 1</a>, <a href="#w-3c10-3c12-artin-associativity-lab">Widget 1</a>.</p><p><b>1. Explaining Why <code>AB + AC</code> and <code>DF + EF</code> Make Sense:</b><br>&bull; For <code>B + C</code> to be defined (Definition 3.34), <i>B</i> and <i>C</i> must have the exact same dimensions, say <i>n</i>-by-<i>p</i>, making <code>B + C</code> an <i>n</i>-by-<i>p</i> matrix. For <code>A(B + C)</code> to be defined (Definition 3.41), <i>A</i> must have <i>n</i> columns, so <i>A</i> is <i>m</i>-by-<i>n</i> for some <i>m</i>. Then both <code>AB</code> and <code>AC</code> are defined (<i>m</i>-by-<i>n</i> times <i>n</i>-by-<i>p</i>) and both have size <i>m</i>-by-<i>p</i>, so their sum <code>AB + AC</code> is defined and has size <i>m</i>-by-<i>p</i> (matching <code>A(B + C)</code>).<br>&bull; Symmetrically, <code>D + E</code> defined forces <i>D</i> and <i>E</i> to share size <i>q</i>-by-<i>r</i>, and <code>(D + E)F</code> defined forces <i>F</i> to have size <i>r</i>-by-<i>s</i>; then both <code>DF</code> and <code>EF</code> are defined of size <i>q</i>-by-<i>s</i>, so <code>DF + EF</code> makes sense.</p>
+      <p><b>2. Proof of Both Identities (Direct Sum Proof + Operator Proof):</b><br>&bull; <i>Left distributivity:</i> For any <code>1 &le; j &le; m</code> and <code>1 &le; k &le; p</code>, Definitions 3.34 and 3.41 plus scalar distributivity in <b>F</b> give:<br><code>(A(B + C))<sub>j,k</sub> = &Sigma;<sub>r=1</sub><sup>n</sup> A<sub>j,r</sub>(B + C)<sub>r,k</sub> = &Sigma;<sub>r=1</sub><sup>n</sup> A<sub>j,r</sub>(B<sub>r,k</sub> + C<sub>r,k</sub>) = &Sigma;<sub>r=1</sub><sup>n</sup> A<sub>j,r</sub>B<sub>r,k</sub> + &Sigma;<sub>r=1</sub><sup>n</sup> A<sub>j,r</sub>C<sub>r,k</sub> = (AB)<sub>j,k</sub> + (AC)<sub>j,k</sub> = (AB + AC)<sub>j,k</sub></code>.<br>&bull; <i>Right distributivity:</i> For any <code>1 &le; j &le; q</code> and <code>1 &le; k &le; s</code>:<br><code>((D + E)F)<sub>j,k</sub> = &Sigma;<sub>r=1</sub><sup>r<sub>0</sub></sup> (D<sub>j,r</sub> + E<sub>j,r</sub>)F<sub>r,k</sub> = &Sigma; D<sub>j,r</sub>F<sub>r,k</sub> + &Sigma; E<sub>j,r</sub>F<sub>r,k</sub> = (DF + EF)<sub>j,k</sub></code>.<br><i>(Equivalently, representing <code>A = M(R), B = M(S), C = M(T)</code> for standard-basis maps gives <code>A(B+C) = M(R)M(S+T) = M(R(S+T)) = M(RS+RT) = AB + AC</code> via 3.35, 3.43, and 3.8.)</i> &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-3c-12">
+    <h3><b>Exercise 3C.12</b>Emil Artin's Matrix-Free Proof of Matrix Associativity (AB)C = A(BC) via Linear-Map Composition (Book p. 80 · PDF p. 94)</h3>
+    <p>Suppose <i>A</i>, <i>B</i>, and <i>C</i> are matrices whose sizes are such that <code>(AB)C</code> makes sense. Explain why <code>A(BC)</code> makes sense and prove that <code>(AB)C = A(BC)</code>, illustrating Emil Artin's quote about throwing the matrices out.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-3c10-3c12-artin-matrix-free-assoc">Scene 1</a>, <a href="#w-3c10-3c12-artin-associativity-lab">Widget 1</a>.</p><p><b>1. Explaining Why <code>A(BC)</code> Makes Sense:</b> Suppose <i>A</i> has size <i>m</i>-by-<i>n</i>. For <code>AB</code> to make sense (Definition 3.41), <i>B</i> must have <i>n</i> rows, say size <i>n</i>-by-<i>p</i>, making <code>AB</code> an <i>m</i>-by-<i>p</i> matrix. For <code>(AB)C</code> to make sense, <i>C</i> must have <i>p</i> rows, say size <i>p</i>-by-<i>q</i>, making <code>(AB)C</code> an <i>m</i>-by-<i>q</i> matrix. Now inspect <code>A(BC)</code>: because <i>B</i> is <i>n</i>-by-<i>p</i> and <i>C</i> is <i>p</i>-by-<i>q</i>, <code>BC</code> is defined and has size <i>n</i>-by-<i>q</i>; then because <i>A</i> is <i>m</i>-by-<i>n</i> and <code>BC</code> is <i>n</i>-by-<i>q</i>, <code>A(BC)</code> is defined and has the exact same size <i>m</i>-by-<i>q</i>. <i>(If any of <code>m, n, p, q</code> equals <code>0</code>, both sides are the unique empty matrix of size <code>m</code>-by-<code>q</code>, so assume <code>m, n, p, q >= 1</code>.)</i></p>
+      <p><b>2. Throwing the Matrices Out (Proof via Theorem 3.43 and Result 3.8):</b> Endow <code><b>F</b><sup>q</sup>, <b>F</b><sup>p</sup>, <b>F</b><sup>n</sup>, <b>F</b><sup>m</sup></code> with their standard bases, and define the three linear maps <code>T &isin; &#8466;(<b>F</b><sup>q</sup>, <b>F</b><sup>p</sup>)</code>, <code>S &isin; &#8466;(<b>F</b><sup>p</sup>, <b>F</b><sup>n</sup>)</code>, and <code>R &isin; &#8466;(<b>F</b><sup>n</sup>, <b>F</b><sup>m</sup>)</code> (via Example 3.3 / Lemma 3.4) so that column <i>k</i> of each matrix records the image of the <i>k</i>-th standard basis vector:<br><code>&#8499;(R) = A, &nbsp;&nbsp; &#8499;(S) = B, &nbsp;&nbsp; and &nbsp;&nbsp; &#8499;(T) = C</code>.<br>Because function composition is effortlessly associative: <code>((RS)T)(x) = R(S(Tx)) = (R(ST))(x)</code> (Result 3.8): applying Theorem 3.43 (<code>&#8499;(XY) = &#8499;(X)&#8499;(Y)</code>) twice on each side yields in one line:<br><code>(AB)C = (&#8499;(R)&#8499;(S))&#8499;(T) = &#8499;(RS)&#8499;(T) = &#8499;((RS)T) = &#8499;(R(ST)) = &#8499;(R)&#8499;(ST) = &#8499;(R)(&#8499;(S)&#8499;(T)) = A(BC)</code>,<br>without writing a single double summation. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-3c-13">
+    <h3><b>Exercise 3C.13</b>Proving the Entry Formula for Matrix Cubes: (A^3)_{j,k} = sum_{p=1}^n sum_{r=1}^n A_{j,p} A_{p,r} A_{r,k} (Book p. 80 · PDF p. 94)</h3>
+    <p>Suppose <i>A</i> is an <i>n</i>-by-<i>n</i> matrix and <code>1 &le; j, k &le; n</code>. Show that the entry in row <i>j</i>, column <i>k</i>, of <code>A<sup>3</sup></code> (defined to mean <code>AAA</code>) is <code>&Sigma;<sub>p=1</sub><sup>n</sup> &Sigma;<sub>r=1</sub><sup>n</sup> A<sub>j,p</sub>A<sub>p,r</sub>A<sub>r,k</sub></code>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-3c13-matrix-cube-walk-sum">Scene 2</a>.</p><p><b>1. Well-Definedness of <code>A<sup>3</sup> = (AA)A = A(AA)</code>:</b> Because <i>A</i> is an <i>n</i>-by-<i>n</i> square matrix, <code>AA</code> is an <i>n</i>-by-<i>n</i> matrix, and by associativity of matrix multiplication (Exercise <code>3C.12</code>), <code>AAA</code> is unambiguously defined as <code>(AA)A = A(AA)</code>, an <i>n</i>-by-<i>n</i> matrix.</p>
+      <p><b>2. Two Successive Expansions via Definition 3.41:</b> Fix indices <code>j, k &isin; {1, &hellip;, n}</code>. Applying Definition 3.41 first to the product of the <i>n</i>-by-<i>n</i> matrix <i>A</i> and the <i>n</i>-by-<i>n</i> matrix <code>AA</code> using summation index <i>p</i> gives:<br><code>(A<sup>3</sup>)<sub>j,k</sub> = (A(AA))<sub>j,k</sub> = &Sigma;<sub>p=1</sub><sup>n</sup> A<sub>j,p</sub>(AA)<sub>p,k</sub></code>.<br>Now apply Definition 3.41 a second time to expand entry <code>(p, k)</code> of <code>AA</code> using summation index <i>r</i>:<br><code>(AA)<sub>p,k</sub> = &Sigma;<sub>r=1</sub><sup>n</sup> A<sub>p,r</sub>A<sub>r,k</sub></code>.</p>
+      <p><b>3. Distributing Scalar <code>A<sub>j,p</sub></code> Inside the Inner Sum:</b> Substituting the second identity into the first and applying distributivity of scalar multiplication over finite sums in the field <b>F</b> (1.3) yields:<br><code>(A<sup>3</sup>)<sub>j,k</sub> = &Sigma;<sub>p=1</sub><sup>n</sup> A<sub>j,p</sub>(&Sigma;<sub>r=1</sub><sup>n</sup> A<sub>p,r</sub>A<sub>r,k</sub>) = &Sigma;<sub>p=1</sub><sup>n</sup> &Sigma;<sub>r=1</sub><sup>n</sup> A<sub>j,p</sub>A<sub>p,r</sub>A<sub>r,k</sub></code>.<br><i>(Note: grouping as <code>((AA)A)_{j,k} = sum_r (sum_p A_{j,p} A_{p,r}) A_{r,k}</code> and exchanging the order of the two finite <code>1, .., n</code> sums gives the exact same formula.)</i> &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-3c-14">
+    <h3><b>Exercise 3C.14</b>Proving That Matrix Transposition A |-> A^t Is a Linear Map From F^{m,n} to F^{n,m} (Book p. 80 · PDF p. 94)</h3>
+    <p>Suppose <i>m</i> and <i>n</i> are positive integers. Prove that the function <code>A &mapsto; A<sup>t</sup></code> is a linear map from <code><b>F</b><sup>m,n</sup></code> to <code><b>F</b><sup>n,m</sup></code>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-3c14-3c15-transpose-reverse-law">Scene 3</a>.</p><p><b>1. Setting Up the Map <code>T : <b>F</b><sup>m,n</sup> &rarr; <b>F</b><sup>n,m</sup></code>:</b> By Result 3.40, both <code><b>F</b><sup>m,n</sup></code> and <code><b>F</b><sup>n,m</sup></code> are vector spaces over <b>F</b>. Define <code>T : <b>F</b><sup>m,n</sup> &rarr; <b>F</b><sup>n,m</sup></code> by <code>T(A) = A<sup>t</sup></code>. By Definition 3.54, for any <i>m</i>-by-<i>n</i> matrix <i>A</i>, <code>A<sup>t</sup></code> is an <i>n</i>-by-<i>m</i> matrix (so <code>T(A) &isin; <b>F</b><sup>n,m</sup></code>) with entries <code>(A<sup>t</sup>)<sub>k,j</sub> = A<sub>j,k</sub></code> for all <code>1 &le; k &le; n</code> and <code>1 &le; j &le; m</code>.</p>
+      <p><b>2. Verifying Additivity <code>(A + B)<sup>t</sup> = A<sup>t</sup> + B<sup>t</sup></code>:</b> Let <code>A, B &isin; <b>F</b><sup>m,n</sup></code>. Both <code>(A + B)<sup>t</sup></code> and <code>A<sup>t</sup> + B<sup>t</sup></code> belong to <code><b>F</b><sup>n,m</sup></code>. For every <code>1 &le; k &le; n</code> and <code>1 &le; j &le; m</code>, applying Definition 3.54, then Definition 3.34 on <code><b>F</b><sup>m,n</sup></code>, then Definition 3.54, and finally Definition 3.34 on <code><b>F</b><sup>n,m</sup></code> yields:<br><code>((A + B)<sup>t</sup>)<sub>k,j</sub> = (A + B)<sub>j,k</sub> = A<sub>j,k</sub> + B<sub>j,k</sub> = (A<sup>t</sup>)<sub>k,j</sub> + (B<sup>t</sup>)<sub>k,j</sub> = (A<sup>t</sup> + B<sup>t</sup>)<sub>k,j</sub></code>.<br>Hence <code>T(A + B) = T(A) + T(B)</code>.</p>
+      <p><b>3. Verifying Homogeneity <code>(&lambda;A)<sup>t</sup> = &lambda;A<sup>t</sup></code>:</b> Let <code>&lambda; &isin; <b>F</b></code> and <code>A &isin; <b>F</b><sup>m,n</sup></code>. For every <code>1 &le; k &le; n</code> and <code>1 &le; j &le; m</code>, Definitions 3.54 and 3.36 give:<br><code>((&lambda;A)<sup>t</sup>)<sub>k,j</sub> = (&lambda;A)<sub>j,k</sub> = &lambda;(A<sub>j,k</sub>) = &lambda;((A<sup>t</sup>)<sub>k,j</sub>) = (&lambda;A<sup>t</sup>)<sub>k,j</sub></code>.<br>Hence <code>T(&lambda;A) = &lambda;T(A)</code>, proving <code>A &mapsto; A<sup>t</sup></code> is a linear map in <code>&#8466;(<b>F</b><sup>m,n</sup>, <b>F</b><sup>n,m</sup>)</code>. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-3c-15">
+    <h3><b>Exercise 3C.15</b>Proving the Order-Reversing Transpose Law: (AC)^t = C^t A^t for Any m-by-n Matrix A and n-by-p Matrix C (Book p. 81 · PDF p. 95)</h3>
+    <p>Prove that if <i>A</i> is an <i>m</i>-by-<i>n</i> matrix and <i>C</i> is an <i>n</i>-by-<i>p</i> matrix, then <code>(AC)<sup>t</sup> = C<sup>t</sup>A<sup>t</sup></code>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-3c14-3c15-transpose-reverse-law">Scene 3</a>, <a href="#w-3c15-3c16-transpose-outer-lab">Widget 2</a>.</p><p><b>1. Verifying That Both Sides Are Well-Defined of Size <i>p</i>-by-<i>m</i>:</b><br>&bull; Because <i>A</i> is <i>m</i>-by-<i>n</i> and <i>C</i> is <i>n</i>-by-<i>p</i>, their product <code>AC</code> is an <i>m</i>-by-<i>p</i> matrix (Definition 3.41), so its transpose <code>(AC)<sup>t</sup></code> is a <b><i>p</i>-by-<i>m</i> matrix</b> (Definition 3.54).<br>&bull; Because <code>C<sup>t</sup></code> is <i>p</i>-by-<i>n</i> and <code>A<sup>t</sup></code> is <i>n</i>-by-<i>m</i>, the inner dimensions (both equal to <i>n</i>) match, so the reverse product <code>C<sup>t</sup>A<sup>t</sup></code> is defined and is also a <b><i>p</i>-by-<i>m</i> matrix</b>. (If any of <code>m, n, p</code> is <code>0</code>, both sides are the empty <i>p</i>-by-<i>m</i> matrix; assume <code>m, n, p &ge; 1</code>.)</p>
+      <p><b>2. Comparing Entry <code>(k, j)</code> for Arbitrary <code>1 &le; k &le; p</code> and <code>1 &le; j &le; m</code>:</b> Fix <code>k &isin; {1, &hellip;, p}</code> and <code>j &isin; {1, &hellip;, m}</code>. Unpacking the left-hand side via Definition 3.54 and Definition 3.41, then commuting scalars <code>A<sub>j,r</sub>C<sub>r,k</sub> = C<sub>r,k</sub>A<sub>j,r</sub></code> in the field <b>F</b> (1.3), and finally re-applying Definition 3.54 and Definition 3.41 gives:<br><code>((AC)<sup>t</sup>)<sub>k,j</sub> = (AC)<sub>j,k</sub> = &Sigma;<sub>r=1</sub><sup>n</sup> A<sub>j,r</sub>C<sub>r,k</sub> = &Sigma;<sub>r=1</sub><sup>n</sup> C<sub>r,k</sub>A<sub>j,r</sub> = &Sigma;<sub>r=1</sub><sup>n</sup> (C<sup>t</sup>)<sub>k,r</sub>(A<sup>t</sup>)<sub>r,j</sub> = (C<sup>t</sup>A<sup>t</sup>)<sub>k,j</sub></code>.<br>Because every <code>(k, j)</code>-entry matches, <code>(AC)<sup>t</sup> = C<sup>t</sup>A<sup>t</sup></code>. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-3c-16">
+    <h3><b>Exercise 3C.16</b>Rank-1 Outer-Product Theorem: Nonzero m-by-n Matrix A Has Rank 1 Iff A_{j,k} = c_j d_k (Book p. 81 · PDF p. 95)</h3>
+    <p>Suppose <i>A</i> is an <i>m</i>-by-<i>n</i> matrix with <code>A &ne; 0</code>. Prove that the rank of <i>A</i> is <code>1</code> if and only if there exist <code>(c<sub>1</sub>, &hellip;, c<sub>m</sub>) &isin; <b>F</b><sup>m</sup></code> and <code>(d<sub>1</sub>, &hellip;, d<sub>n</sub>) &isin; <b>F</b><sup>n</sup></code> such that <code>A<sub>j,k</sub> = c<sub>j</sub>d<sub>k</sub></code> for every <code>j = 1, &hellip;, m</code> and every <code>k = 1, &hellip;, n</code>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-3c16-rank-one-outer-product">Scene 4</a>, <a href="#w-3c15-3c16-transpose-outer-lab">Widget 2</a>.</p><p><b>1. Forward Direction <code>(&rArr;)</code> via Column-Row Factorization (Theorem 3.56):</b> Assume <code>rank A = 1</code>, which by Definition 3.58 means the column rank of <i>A</i> equals <code>c = 1 &ge; 1</code>. By Theorem 3.56 (column-row factorization), there exist an <i>m</i>-by-<code>1</code> matrix <i>C</i> and a <code>1</code>-by-<i>n</i> matrix <i>R</i> with entries in <b>F</b> such that <code>A = CR</code>. Define <code>c<sub>j</sub> = C<sub>j,1</sub></code> for <code>j = 1, &hellip;, m</code> and <code>d<sub>k</sub> = R<sub>1,k</sub></code> for <code>k = 1, &hellip;, n</code>. By Definition 3.41 (with inner summation length <code>1</code>), every entry of <i>A</i> satisfies:<br><code>A<sub>j,k</sub> = (CR)<sub>j,k</sub> = C<sub>j,1</sub>R<sub>1,k</sub> = c<sub>j</sub>d<sub>k</sub></code>.</p>
+      <p><b>2. Reverse Direction <code>(&lArr;)</code>:</b> Conversely, suppose <code>A &ne; 0</code> and there exist <code>(c<sub>1</sub>, &hellip;, c<sub>m</sub>) &isin; <b>F</b><sup>m</sup></code> and <code>(d<sub>1</sub>, &hellip;, d<sub>n</sub>) &isin; <b>F</b><sup>n</sup></code> such that <code>A<sub>j,k</sub> = c<sub>j</sub>d<sub>k</sub></code> for all <code>j, k</code>. Let <code>C &isin; <b>F</b><sup>m,1</sup></code> be the <i>m</i>-by-<code>1</code> column matrix with entries <code>C<sub>j,1</sub> = c<sub>j</sub></code>. Then for every <code>k &isin; {1, &hellip;, n}</code>, column <i>k</i> of <i>A</i> satisfies:<br><code>A<sub>&middot;,k</sub> = d<sub>k</sub>C &isin; span(C)</code>.<br>Because <code>span(A<sub>&middot;,1</sub>, &hellip;, A<sub>&middot;,n</sub>) &sube; span(C)</code> in <code><b>F</b><sup>m,1</sup></code>, and <code>span(C)</code> is spanned by a list of length <code>1</code>, Theorem 2.22/2.37 yields <code>rank A = dim span(A<sub>&middot;,1</sub>, &hellip;, A<sub>&middot;,n</sub>) &le; 1</code>. On the other hand, because <code>A &ne; 0</code>, at least one column <code>A<sub>&middot;,k</sub></code> is nonzero, so <code>span(A<sub>&middot;,1</sub>, &hellip;, A<sub>&middot;,n</sub>) &ne; {0}</code>, forcing <code>rank A &ge; 1</code>. Therefore <code>rank A = 1</code>. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-3c-17">
+    <h3><b>Exercise 3C.17</b>Five-Way Equivalence of Injectivity of T in L(V) With Independence and Spanning of the Columns and Rows of M(T) (Book p. 81 · PDF p. 95)</h3>
+    <p>Suppose <code>T &isin; &#8466;(V)</code>, and <code>u<sub>1</sub>, &hellip;, u<sub>n</sub></code> and <code>v<sub>1</sub>, &hellip;, v<sub>n</sub></code> are bases of <i>V</i>. Putting <code>&#8499;(T) = &#8499;(T, (u<sub>1</sub>, &hellip;, u<sub>n</sub>), (v<sub>1</sub>, &hellip;, v<sub>n</sub>))</code>, prove the equivalence of: (a) <i>T</i> is injective; (b) columns of <code>&#8499;(T)</code> are linearly independent in <code><b>F</b><sup>n,1</sup></code>; (c) columns of <code>&#8499;(T)</code> span <code><b>F</b><sup>n,1</sup></code>; (d) rows of <code>&#8499;(T)</code> span <code><b>F</b><sup>1,n</sup></code>; (e) rows of <code>&#8499;(T)</code> are linearly independent in <code><b>F</b><sup>1,n</sup></code>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-3c17-five-way-operator-rank">Scene 5</a>, <a href="#w-3c17-five-way-equivalence-checker">Widget 3</a>.</p><p><b>1. Equivalence <code>(a) &hArr; (b)</code> (Injectivity of <i>T</i> &hArr; Column Independence of <code>A = &#8499;(T)</code>):</b> By Definition 3.31, <code>Tu<sub>k</sub> = &Sigma;<sub>j=1</sub><sup>n</sup> A<sub>j,k</sub>v<sub>j</sub></code>. For any scalars <code>c<sub>1</sub>, &hellip;, c<sub>n</sub> &isin; <b>F</b></code>, expanding <code>T(c<sub>1</sub>u<sub>1</sub> + &hellip; + c<sub>n</sub>u<sub>n</sub>)</code> on the basis <code>v<sub>1</sub>, &hellip;, v<sub>n</sub></code> yields:<br><code>T(c<sub>1</sub>u<sub>1</sub> + &hellip; + c<sub>n</sub>u<sub>n</sub>) = &Sigma;<sub>j=1</sub><sup>n</sup> (c<sub>1</sub>A<sub>j,1</sub> + &hellip; + c<sub>n</sub>A<sub>j,n</sub>)v<sub>j</sub></code>.<br>Because <code>u<sub>1</sub>, &hellip;, u<sub>n</sub></code> and <code>v<sub>1</sub>, &hellip;, v<sub>n</sub></code> are bases of <i>V</i>, <code>T(c<sub>1</sub>u<sub>1</sub> + &hellip; + c<sub>n</sub>u<sub>n</sub>) = 0</code> holds if and only if <code>c<sub>1</sub>A<sub>&middot;,1</sub> + &hellip; + c<sub>n</sub>A<sub>&middot;,n</sub> = 0</code> in <code><b>F</b><sup>n,1</sup></code>. Therefore <code>null T = {0}</code> (<i>T</i> injective, Theorem 3.15) holds if and only if <code>c<sub>1</sub>A<sub>&middot;,1</sub> + &hellip; + c<sub>n</sub>A<sub>&middot;,n</sub> = 0 &rArr; c<sub>1</sub> = &hellip; = c<sub>n</sub> = 0</code>, i.e., if and only if the <i>n</i> columns of <i>A</i> are linearly independent in <code><b>F</b><sup>n,1</sup></code>.</p>
+      <p><b>2. Equivalences <code>(b) &hArr; (c) &hArr; (column rank A = n)</code>:</b> By Result 3.40, <code>dim <b>F</b><sup>n,1</sup> = n &middot; 1 = n</code>, and <i>A</i> has exactly <i>n</i> columns in <code><b>F</b><sup>n,1</sup></code>. By Theorems 2.38 and 2.42 (a list of length <code>dim W</code> in <i>W</i> is linearly independent iff it is a basis of <i>W</i> iff it spans <i>W</i>), <code>(b) &hArr; (</code>columns of <i>A</i> form a basis of <code><b>F</b><sup>n,1</sup>) &hArr; (c)</code>, and both are equivalent to <code>column rank(A) = n</code>.</p>
+      <p><b>3. Bridging Columns to Rows via Theorem 3.57: <code>(column rank A = n) &hArr; (d) &hArr; (e)</code>:</b> By Theorem 3.57 (<code>column rank = row rank</code>), <code>column rank(A) = n</code> holds if and only if <code>row rank(A) = n</code>. Finally, <i>A</i> has <i>n</i> rows in <code><b>F</b><sup>1,n</sup></code> and <code>dim <b>F</b><sup>1,n</sup> = 1 &middot; n = n</code> (Result 3.40), so Theorems 2.42 and 2.38 prove <code>(row rank A = n) &hArr; (d) &hArr; (e)</code>, completing the five-way equivalence. &#8718;</p>
+    </details>
+  </article>
+</section>
+
+<footer class="end">
+  <p>Verified by <code>checks/ch03x7_checks.py</code> (<code>data/ch03x7-checks-2026-12-07.txt</code>). Throughout Axler 4e, <b>F</b> denotes <b>R</b> or <b>C</b>, lists are ordered tuples (not sets), inner products are linear in the first slot and conjugate-linear in the second, and PDF page = Book page + 14.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch03x7-data.js"></script>
+<script src="assets/ch03x7.js"></script>
+<script src="assets/ch03x7-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

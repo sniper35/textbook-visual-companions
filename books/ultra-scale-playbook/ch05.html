@@ -1,0 +1,1133 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Ch 5 · Pipeline parallelism: AFAB, 1F1B, interleaving, and DualPipe · The Ultra-Scale Playbook</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+.ch05-sliders { display: grid; grid-template-columns: repeat(auto-fit, minmax(215px, 1fr)); gap: 10px 18px; align-items: center; }
+.ch05-sliders label { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ch05-sliders input[type="range"] { width: auto; min-width: 0; flex: 1; }
+.btn-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.btn-row button.on, .btn-row button[aria-pressed="true"] {
+  background: rgba(88, 196, 221, 0.22);
+  border-color: var(--blue);
+  color: #fff;
+}
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>Ultra-Scale</b> · Ch 5</a>
+  <nav aria-label="Sections">
+    <a href="#s1"><span>1</span>Layer split</a>
+    <a href="#s2"><span>2</span>AFAB</a>
+    <a href="#s3"><span>3</span>1F1B</a>
+    <a href="#s4"><span>4</span>Interleaving</a>
+    <a href="#s5"><span>5</span>ZB &amp; DualPipe</a>
+    <a href="#since">Since the book</a>
+    <a href="#recap">Recap</a>
+    <a href="#selfchecks">Self-checks</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Tazi et al., <i>The Ultra-Scale Playbook</i> (Hugging Face, 2025) · Chapter 5 · tiles 28–34</p>
+  <h1>Pipeline parallelism: AFAB, 1F1B, interleaving, and DualPipe</h1>
+  <p class="lede">When a 70B+ model overflows a single 8-GPU node, Tensor Parallelism cannot cross the low-bandwidth inter-node network without a severe throughput cliff. Pipeline Parallelism (PP) splits model layers sequentially across stages so only compact activation tensors cross node boundaries via point-to-point (P2P) links, shifting the core engineering problem from interconnect bandwidth to eliminating idle pipeline bubbles.</p>
+  <p class="thesis">
+    <span class="c-bad" style="white-space:nowrap;"><i>r</i><sub>bubble</sub> = (<i>p</i> − 1) / (<i>v</i> · <i>m</i>)</span>
+    &nbsp;&nbsp;|&nbsp;&nbsp;
+    <span class="c-n" style="white-space:nowrap;"><i>f</i><sub>bubble</sub> = (<i>p</i> − 1) / (<i>v</i> · <i>m</i> + <i>p</i> − 1)</span>
+    <small>From naive PP (<i>m</i> = 1) to AFAB, 1F1B, interleaved virtual stages (<i>v</i>, for <i>m</i> ≥ <i>p</i>), Zero Bubble (<i>B</i>/<i>W</i> split), and bidirectional DualPipe, every schedule trades bubble size against Stage-0 activations, P2P hops, and weight storage.</small>
+  </p>
+  <p>Colour key used across all scenes and widgets in this book: <span class="c-q">blue</span> marks parameters, weights <i>W</i>, and forward passes (<code>F</code>); <span class="c-h">orange</span> marks gradients and backward activation passes (<code>B</code>); <span class="c-u">purple</span> marks optimizer states and split weight-gradient passes (<code>W</code>); <span class="c-t">teal</span> marks activations, live HBM occupancy, and second virtual chunks or Stream 1 forwards; <span class="c-r">gold</span> marks P2P and collective communication; <span class="c-n">green</span> marks overlapped <code>F&amp;B</code> compute/communication and utilization gains; <span class="c-bad">red</span> marks the 80 GB HBM limit, idle pipeline bubbles, and OOM activation spikes; <span class="c-e">pink</span> marks second virtual chunks or Stream 1 backwards; <span class="c-pi">maroon</span> marks PP stage containers; and <span class="c-a">yellow</span> highlights active focus.</p>
+  <ol class="roadmap">
+    <li><a href="#s1"><span class="n">1</span><span>Inter-node bandwidth cliff and layer splitting<small>Why PP crosses nodes cleanly, 8B static vs activation memory, and P2P overlap math</small></span></a></li>
+    <li><a href="#s2"><span class="n">2</span><span>Naive PP and All-Forward-All-Backward (AFAB)<small>Microbatching, the two bubble conventions, and AFAB's <i>O</i>(<i>m</i>) activation explosion</small></span></a></li>
+    <li><a href="#s3"><span class="n">3</span><span>One-Forward-One-Backward (1F1B)<small>Warmup, steady 1F1B, Stage-0 cap at <i>p</i> microbatches, and H100 scaling benchmarks</small></span></a></li>
+    <li><a href="#s4"><span class="n">4</span><span>Interleaved stages and Llama 3.1 tuning<small><i>v</i> virtual stages, <i>v</i>× P2P trade-off, and depth-first versus breadth-first wave width <i>N</i></small></span></a></li>
+    <li><a href="#s5"><span class="n">5</span><span>Zero Bubble (<i>B</i>/<i>W</i> split) and DeepSeek-V3 DualPipe<small>Decoupling weight gradients, ZB-H1/ZB-H2, bidirectional <code>F&amp;B</code> overlap, and 2× weights</small></span></a></li>
+    <li><a href="#selfchecks"><span class="n">6</span><span>Companion self-checks<small>Three worked problems with folded step-by-step derivations</small></span></a></li>
+  </ol>
+</header>
+
+<section id="s1">
+  <h2><span class="sec">1 · tiles 28–29</span>Inter-node bandwidth cliff and layer splitting</h2>
+  <p>Chapters 3 and 4 established how Tensor Parallelism (TP) and Sequence/Context Parallelism (SP/CP) split matrix multiplications and long sequences across GPUs. Yet when the model parameters themselves exceed the memory of a single 8-GPU node (as in 70B+ models), TP cannot simply expand to 16 or 32 GPUs. As measured on the playbook's 8-H100-per-node cluster (tiles 28–29, 256 MB messages), median AllReduce bus bandwidth collapses by <strong>92.5%</strong> as node count grows from 1 node (<code>436.0 GB/s</code> over NVLink) to 2 nodes (<code>361.7 GB/s</code>), 4 nodes (<code>160.1 GB/s</code>), 8 nodes (<code>99.6 GB/s</code>), 16 nodes (<code>84.7 GB/s</code>), 32 nodes (<code>64.9 GB/s</code>), and 64 nodes (<code>32.9 GB/s</code>).</p>
+
+  <p><strong>Pipeline Parallelism (PP)</strong> resolves this bottleneck by partitioning model depth across <i>p</i> stages: Stage 0 holds layers 1 through <i>L</i>/<i>p</i>, Stage 1 holds the next <i>L</i>/<i>p</i> layers, and so on. Instead of executing four AllReduces per layer inside every Transformer block like TP, each stage computes its assigned layers completely locally and sends a single BF16 activation tensor of size 2 · <i>b</i> · <i>s</i> · <i>h</i> bytes point-to-point (P2P) to the next stage in forward, and one matching gradient tensor back in backward.</p>
+
+  <p class="eq"><i>V</i><sub>PP, fwd</sub> = 2 · <i>b</i> · <i>s</i> · <i>h</i> bytes per stage boundary <span class="no">(BF16 P2P, tile 67)</span></p>
+  <p class="eq"><span class="fr"><span><i>t</i><sub>comm, PP</sub></span><span><i>t</i><sub>compute, PP</sub></span></span> = <span class="fr"><span>2 · <i>b</i> · <i>s</i> · <i>h</i> / <i>B</i><sub>net</sub></span><span>32 · <i>b</i> · <i>s</i> · <i>h</i><sup>2</sup> · <i>L</i><sub>stage</sub> / <i>F</i></span></span></p>
+  <p class="eq"><span class="fr"><span><i>t</i><sub>comm, PP</sub></span><span><i>t</i><sub>compute, PP</sub></span></span> = <span class="fr"><span><i>F</i></span><span>16 · <i>h</i> · <i>L</i><sub>stage</sub> · <i>B</i><sub>net</sub></span></span> <span class="no">(BF16 GLU overlap)</span></p>
+
+  <p>Just as in TP, micro-batch size <i>b</i> and sequence length <i>s</i> cancel out, but the denominator carries an extra factor of <i>L</i><sub>stage</sub> = <i>L</i>/<i>p</i> layers and loses the (<i>t</i> − 1) ring multiplier. For a 70B GLU model (<i>L</i> = 80, <i>h</i> = 8,192) split across two nodes (<i>p</i> = 16, <i>L</i><sub>stage</sub> = 5 layers) over 45 GB/s EFA at 480 TFLOPS, PP's BF16 communication-to-compute ratio is just <code>0.0163</code>, compared to <code>4.883</code> for TP = 16 if its ring also ran at 45 GB/s (a <strong>300×</strong> overlap advantage and <strong>18.75×</strong> less traffic per 5 layers). That equal-bandwidth comparison is hard on TP. An AllReduce over two whole nodes uses all 16 network cards, and the playbook measured 361.7 GB/s for it. With that number the TP ratio is <code>0.607</code>, so the gap is about <strong>37×</strong>. PP keeps its large lead, but these are model ratios and not timings.</p>
+
+  <p>Look closely at the 8B memory bar chart on tile 29 (<code>No Parallelism</code> versus <code>PP = 8</code>): the three static parts shrink from about 90 GB to about 16 GB (read off the bars; the tile's unsplit bar holds about 11 bytes per parameter), while the orange activation bar stays at roughly <strong>1.0×</strong> its single-GPU height. Why? Although each GPU stores only <i>L</i>/<i>p</i> layers, keeping the pipeline fed under 1F1B forces Stage 0 to hold <i>p</i> micro-batches in flight simultaneously before its first backward arrives, yielding <i>p</i> × (<i>L</i>/<i>p</i>) = <i>L</i> layer-equivalents of activations. Scene 1 redraws the chart with this book's 16·Ψ count, which gives 128 GB and exactly 1/8 of it, 16 GB.</p>
+
+  <figure id="s-pp-interconnect" class="wide">
+    <figcaption><b>Scene 1</b>Inter-node collective bandwidth cliff, 8B static versus activation memory under PP = 8, and P2P boundary volume</figcaption>
+  </figure>
+
+  <div class="note book">
+    <span class="tag">Appendix A3 byte factor note (tile 67)</span>
+    <p>In Appendix A3 (<code>p-67.png</code>), the PP analysis first writes <code>2 · seq · mbs · h</code> bytes for a BF16 activation send, then omits the factor of 2 in <i>t</i><sub>comm</sub> = <code>seq · mbs · h / peak_bw</code>, arriving at <code>peak_flops / (32 · h · layers_in_next_pp · peak_bw)</code>. That expression holds verbatim for <strong>FP8</strong> (1 byte/element), whereas <strong>BF16/FP16</strong> (2 bytes/element) has a factor of 2 larger ratio: <code>peak_flops / (16 · h · L_stage · peak_bw)</code>. Both formulas yield ratios far below 1 on inter-node EFA (0.0163 in BF16 and 0.0081 in FP8 for 70B at <i>p</i> = 16).</p>
+  </div>
+
+  <div class="note box">
+    <span class="tag">Local verification scope</span>
+    <p>All multi-stage PyTorch AFAB, 1F1B, and <i>B</i>/<i>W</i>-split Zero-Bubble gradient parity tests, BF16 <code>saved_tensors_hooks</code> Stage-0 byte measurements, exhaustive discrete-event schedule validations (2,086 schedules across <i>p</i> ∈ [1, 8], <i>m</i> ∈ [1, 16], <i>v</i> ∈ [1, 4]), and overlap derivations on this page run locally on an <strong>Apple M3 Max (arm64 CPU)</strong> using PyTorch 2.15.0 and NumPy 2.5.5 (<code>code/ch05_examples.py</code>, <code>checks/ch05_checks.py</code>). All multi-node H100 throughput bars and inter-node collective bandwidth curves are quoted from the playbook (tiles 28–34) and clearly separated from local CPU execution.</p>
+  </div>
+</section>
+
+<section id="s2">
+  <h2><span class="sec">2 · tile 30</span>Naive PP and All-Forward-All-Backward (AFAB)</h2>
+  <p>Splitting layers across <i>p</i> GPUs keeps interconnect traffic tiny, but running one full batch sequentially through Stages 0 to <i>p</i> − 1 and back leaves <i>p</i> − 1 GPUs idle at every instant. Let <i>t</i><sub>f</sub> and <i>t</i><sub>b</sub> denote one micro-batch's forward and backward duration on one stage (typically <i>t</i><sub>b</sub> ≈ 2 · <i>t</i><sub>f</sub> because backward performs both input and weight GEMMs). Under naive single-batch execution (<i>m</i> = 1), ideal parallel compute time is <i>t</i><sub>id</sub> = <i>t</i><sub>f</sub> + <i>t</i><sub>b</sub> while idle pipeline bubble time is <i>t</i><sub>pb</sub> = (<i>p</i> − 1)(<i>t</i><sub>f</sub> + <i>t</i><sub>b</sub>).</p>
+
+  <p>To keep all <i>p</i> stages busy, <strong>All-Forward-All-Backward (AFAB, introduced in GPipe)</strong> splits the batch into <i>m</i> micro-batches and feeds them back-to-back into Stage 0. Once micro-batch 0 moves to Stage 1, Stage 0 immediately begins micro-batch 1. Ideal time scales by <i>m</i> to <i>t</i><sub>id</sub> = <i>m</i>(<i>t</i><sub>f</sub> + <i>t</i><sub>b</sub>), whereas the warmup and cooldown bubble stays fixed at <i>t</i><sub>pb</sub> = (<i>p</i> − 1)(<i>t</i><sub>f</sub> + <i>t</i><sub>b</sub>). Two distinct conventions appear in the literature and must never be conflated:</p>
+
+  <p class="eq"><i>r</i><sub>bubble</sub> = <span class="fr"><span><i>t</i><sub>pb</sub></span><span><i>t</i><sub>id</sub></span></span> = <span class="fr"><span>(<i>p</i> − 1)(<i>t</i><sub>f</sub> + <i>t</i><sub>b</sub>)</span><span><i>m</i>(<i>t</i><sub>f</sub> + <i>t</i><sub>b</sub>)</span></span> = <span class="fr"><span><i>p</i> − 1</span><span><i>m</i></span></span> <span class="no">(playbook convention, tile 30)</span></p>
+  <p class="eq"><i>f</i><sub>bubble</sub> = <span class="fr"><span><i>t</i><sub>pb</sub></span><span><i>t</i><sub>id</sub> + <i>t</i><sub>pb</sub></span></span> = <span class="fr"><span><i>p</i> − 1</span><span><i>m</i> + <i>p</i> − 1</span></span> = <span class="fr"><span><i>r</i><sub>bubble</sub></span><span>1 + <i>r</i><sub>bubble</sub></span></span> <span class="no">(wall-clock idle fraction)</span></p>
+
+  <p>The playbook's <i>r</i><sub>bubble</sub> = (<i>p</i> − 1)/<i>m</i> measures wasted time <em>relative to ideal compute time</em>, so it can exceed 1.0 (for naive <i>p</i> = 4, <i>m</i> = 1, <i>r</i><sub>bubble</sub> = 3.00, meaning idle time is 3× larger than compute time). The wall-clock idle fraction <i>f</i><sub>bubble</sub> = (<i>p</i> − 1)/(<i>m</i> + <i>p</i> − 1) always lies in [0, 1) and directly gives GPU utilization 1 − <i>f</i><sub>bubble</sub> = <i>m</i>/(<i>m</i> + <i>p</i> − 1). At <i>p</i> = 4, <i>m</i> = 8, AFAB cuts <i>r</i><sub>bubble</sub> from 3.00 to <code>0.375</code> and wall-clock idle from <code>75.0%</code> down to <code>27.3%</code>.</p>
+
+  <p>AFAB preserves clean, sequential forward-then-backward training loops, yet suffers a fatal memory flaw: because <em>no</em> backward runs until <em>all</em> <i>m</i> forwards finish, every stage must keep all <strong><i>m</i> micro-batches</strong> of saved activations resident in HBM simultaneously. Pushing <i>m</i> large enough to suppress (<i>p</i> − 1)/<i>m</i> causes an <i>O</i>(<i>m</i>) activation memory explosion and immediate OOM.</p>
+
+  <figure id="s-naive-afab" class="wide">
+    <figcaption><b>Scene 2</b>From naive PP (75.0% idle) to AFAB (27.3% idle) and Stage-0's <i>O</i>(<i>m</i>) activation ramp</figcaption>
+  </figure>
+</section>
+
+<section id="s3">
+  <h2><span class="sec">3 · tile 31</span>One-Forward-One-Backward (1F1B)</h2>
+  <p>To eliminate AFAB's activation explosion, <strong>One-Forward-One-Backward (1F1B)</strong> begins backward passes as soon as the first micro-batch reaches the final stage, freeing each micro-batch's activations immediately before admitting another forward micro-batch. Every stage <i>r</i> ∈ {0, …, <i>p</i> − 1} executes three distinct phases: a <strong>warmup</strong> of <i>w</i><sub><i>r</i></sub> = min(<i>m</i>, <i>p</i> − <i>r</i>) forward passes, a <strong>steady state</strong> alternating one backward pass (popping the oldest saved activation) with one forward pass, and a <strong>cooldown</strong> draining the remaining <i>w</i><sub><i>r</i></sub> backwards.</p>
+
+  <p>Because Stage 0 never starts forward micro-batch <i>p</i> until backward micro-batch 0 completes and releases its saved graph, peak live activation storage on Stage 0 is capped at <strong>min(<i>m</i>, <i>p</i>)</strong> micro-batches (and <i>p</i> − <i>r</i> on later stages <i>r</i>), completely decoupled from <i>m</i>. Surprisingly, 1F1B's makespan (<i>m</i> + <i>p</i> − 1)(<i>t</i><sub>f</sub> + <i>t</i><sub>b</sub>) and bubble fraction (<i>p</i> − 1)/(<i>m</i> + <i>p</i> − 1) are <strong>mathematically identical</strong> to AFAB. Its practical throughput win comes indirectly: capping memory at <i>p</i> lets you safely raise <i>m</i> ≫ <i>p</i> − 1 without hitting OOM.</p>
+
+  <figure id="s-1f1b-trace" class="wide">
+    <figcaption><b>Scene 3</b>Side-by-side 1F1B worker loop trace, 4-GPU Gantt chart, and Stage-0 activation cap versus AFAB</figcaption>
+  </figure>
+
+  <h3>Implementation example: Multi-stage PyTorch AFAB and 1F1B execution</h3>
+  <p>Listing 1 executes both AFAB and 1F1B on a 4-stage PyTorch residual MLP stack (<i>p</i> = 4, <i>m</i> = 8) while tracking live saved graphs per stage. Verified on Apple M3 Max CPU (<code>data/ch05-examples-2026-12-20.txt</code>, <code>data/ch05-checks-2026-12-20.txt</code>), both schedules match unpipelined full-batch autograd gradients to a maximum relative error of <code>6.78e-7</code> in FP32 and <code>1.50e-15</code> in FP64. Exact peak in-flight micro-batch counts are <code>[8, 8, 8, 8]</code> for AFAB versus <code>[4, 3, 2, 1]</code> for 1F1B, and BF16 <code>saved_tensors_hooks</code> (deduplicated by <code>untyped_storage().data_ptr()</code>) confirm Stage-0 activation storage drops by an exact <strong>2.00×</strong> (from <code>655,360 B</code> down to <code>327,680 B</code>).</p>
+  <p class="listing-cap"><b>Listing 1</b>Runnable 4-stage PyTorch AFAB and 1F1B pipeline execution with exact gradient parity (<code>code/ch05_examples.py#afab_1f1b_step</code>)</p>
+  <pre class="listing" data-lang="py" data-src="code/ch05_examples.py#afab_1f1b_step">class PipelineStage(nn.Module):
+    """One pipeline stage holding a contiguous slice of residual MLP blocks."""
+
+    def __init__(self, d_model: int, d_ff: int, n_layers: int = 2) -&gt; None:
+        super().__init__()
+        self.blocks = nn.ModuleList([
+            nn.Sequential(
+                nn.Linear(d_model, d_ff, bias=True),
+                nn.GELU(),
+                nn.Linear(d_ff, d_model, bias=True),
+            )
+            for _ in range(n_layers)
+        ])
+
+    def forward(self, x: torch.Tensor) -&gt; torch.Tensor:
+        for blk in self.blocks:
+            x = x + 0.25 * blk(x)
+        return x
+
+
+def run_pipeline_afab(
+    stages: list[PipelineStage],
+    microbatches: list[torch.Tensor],
+    targets: list[torch.Tensor],
+) -&gt; tuple[float, list[int]]:
+    """All-Forward-All-Backward (AFAB / GPipe) across p stages and m microbatches.
+
+    Returns (mean_loss, peak_live_per_stage). Every stage retains all m activation
+    graphs until the backward sweep begins, so peak_live[r] == m for all stages r.
+    """
+    p, m = len(stages), len(microbatches)
+    for st in stages:
+        st.zero_grad(set_to_none=True)
+
+    # saved[r] stores (input_leaf, output_tensor) for every in-flight microbatch on stage r.
+    saved: list[list[tuple[torch.Tensor, torch.Tensor]]] = [[] for _ in range(p)]
+    live = [0] * p
+    peak = [0] * p
+    losses: list[torch.Tensor] = []
+
+    # Phase 1: All m microbatches run forward across stages 0 .. p-1.
+    for mb in range(m):
+        act = microbatches[mb]
+        for r in range(p):
+            inp = act.detach().requires_grad_(r &gt; 0)
+            out = stages[r](inp)
+            saved[r].append((inp, out))
+            live[r] += 1
+            peak[r] = max(peak[r], live[r])
+            act = out
+        losses.append(F.mse_loss(act, targets[mb]) / m)
+
+    # Phase 2: All m microbatches run backward across stages p-1 .. 0.
+    total_loss = sum(float(l.item()) for l in losses)
+    for mb in range(m):
+        inp_last, out_last = saved[p - 1][mb]
+        losses[mb].backward()
+        grad_in = inp_last.grad
+        live[p - 1] -= 1
+        for r in range(p - 2, -1, -1):
+            inp_r, out_r = saved[r][mb]
+            out_r.backward(grad_in)
+            grad_in = inp_r.grad
+            live[r] -= 1
+    return total_loss, peak
+
+
+def run_pipeline_1f1b(
+    stages: list[PipelineStage],
+    microbatches: list[torch.Tensor],
+    targets: list[torch.Tensor],
+) -&gt; tuple[float, list[int]]:
+    """One-Forward-One-Backward (1F1B) across p stages and m microbatches.
+
+    Stage r runs warmup_r = min(m, p - r) forwards before entering steady-state 1F1B,
+    capping peak live microbatch activations on Stage 0 at min(m, p) instead of m.
+    """
+    p, m = len(stages), len(microbatches)
+    for st in stages:
+        st.zero_grad(set_to_none=True)
+
+    # Inter-stage P2P buffers (forward activations going r -&gt; r+1, grads going r+1 -&gt; r).
+    fwd_in: list[deque[torch.Tensor]] = [deque() for _ in range(p)]
+    bwd_in: list[deque[torch.Tensor]] = [deque() for _ in range(p)]
+    saved: list[deque[tuple[torch.Tensor, torch.Tensor]]] = [deque() for _ in range(p)]
+    for mb in range(m):
+        fwd_in[0].append(microbatches[mb])
+
+    fwd_done = [0] * p
+    bwd_done = [0] * p
+    peak = [0] * p
+    losses: deque[torch.Tensor] = deque()
+    total_loss = 0.0
+
+    # Round-robin step simulator executing ready 1F1B transitions on every stage.
+    while min(bwd_done) &lt; m:
+        progressed = False
+        for r in range(p):
+            cap = p - r  # Stage r caps in-flight microbatches at p - r.
+            can_bwd = (bwd_done[r] &lt; fwd_done[r]) and (r == p - 1 or len(bwd_in[r]) &gt; 0)
+            can_fwd = (fwd_done[r] &lt; m) and (len(fwd_in[r]) &gt; 0) and (len(saved[r]) &lt; cap)
+            if can_bwd and (len(saved[r]) &gt;= cap or not can_fwd):
+                inp_r, out_r = saved[r].popleft()
+                if r == p - 1:
+                    losses.popleft().backward()
+                else:
+                    out_r.backward(bwd_in[r].popleft())
+                if r &gt; 0:
+                    bwd_in[r - 1].append(inp_r.grad)
+                bwd_done[r] += 1
+                progressed = True
+            elif can_fwd:
+                act = fwd_in[r].popleft()
+                inp = act.detach().requires_grad_(r &gt; 0)
+                out = stages[r](inp)
+                saved[r].append((inp, out))
+                peak[r] = max(peak[r], len(saved[r]))
+                if r == p - 1:
+                    loss = F.mse_loss(out, targets[fwd_done[r]]) / m
+                    total_loss += float(loss.item())
+                    losses.append(loss)
+                else:
+                    fwd_in[r + 1].append(out)
+                fwd_done[r] += 1
+                progressed = True
+        assert progressed, "1F1B scheduler stalled unexpectedly"
+    return total_loss, peak</pre>
+  <p>Notice the main engineering hurdle highlighted on tile 31: whereas AFAB keeps a single outer forward loop followed by a backward loop, 1F1B forces every rank to run its own rank-dependent warmup count <code>p - r</code> and interleave P2P send/receive primitives across forward and backward boundaries (matching Picotron's non-blocking <code>isend</code>/<code>irecv</code> pairs to avoid send-receive deadlocks).</p>
+
+  <h3>Playbook 1F1B H100 scaling benchmarks (tile 31)</h3>
+  <p>The playbook benchmarks 1F1B on an 8-H100-per-node cluster in two regimes: setting <i>m</i> = <i>p</i> − 1 (which fixes theoretical bubble at <i>r</i><sub>bubble</sub> = 1.00 and <i>f</i><sub>bubble</sub> = 50% for every <i>p</i> ≥ 2) versus fixing <i>m</i> = 32. Under <i>m</i> = <i>p</i> − 1, throughput stays between about 7,300 and 8,000 tok/s/GPU inside one node (bar heights read off the chart) and drops only <strong>14.9%</strong> when crossing from 1 node (<i>p</i> = 8) to 2 nodes (<i>p</i> = 16), against about 43% for TP. Under <i>m</i> = 32, low-PP throughput doubles to 15,300 tok/s/GPU at <i>p</i> = 2 (3.0% bubble), yet each doubling of <i>p</i> costs more: 32.4% from <i>p</i> = 8 to 16 and 52.4% from 16 to 32. The growing bubble explains only part of this. <i>f</i><sub>bubble</sub> climbs to <code>49.2%</code>, so utilization alone would fall by 17.0% and 25.4% in those two steps. The left chart shows the same extra loss: its bubble is 50% at every <i>p</i>, yet throughput falls by 44.3% from <i>p</i> = 16 to 32. The playbook does not say what causes the rest.</p>
+
+  <figure id="s-1f1b-scaling" class="wide">
+    <figcaption><b>Scene 4</b>Playbook 1F1B H100 throughput scaling for <i>m</i> = <i>p</i> − 1 versus <i>m</i> = 32 overlaid with theoretical utilization</figcaption>
+  </figure>
+
+  <figure id="w-pp-schedule" class="widget wide">
+    <figcaption><b>Explore 1</b>Interactive Pipeline Schedule Gantt &amp; Stage-0 Activation Memory Explorer (AFAB, 1F1B, Interleaved, Zero-Bubble, and DualPipe)</figcaption>
+    <div class="controls">
+      <div class="btn-row" role="group" aria-label="Pipeline schedule mode">
+        <button type="button" data-mode="afab" aria-pressed="false">AFAB (GPipe)</button>
+        <button type="button" data-mode="1f1b" class="on" aria-pressed="true">1F1B</button>
+        <button type="button" data-mode="interleaved" aria-pressed="false">Interleaved 1F1B</button>
+        <button type="button" data-mode="zb_h1" aria-pressed="false">Zero-Bubble (ZB-H1)</button>
+        <button type="button" data-mode="zb_h2" aria-pressed="false">Zero-Bubble (ZB-H2)</button>
+        <button type="button" data-mode="dualpipe" aria-pressed="false">DualPipe</button>
+      </div>
+      <div class="btn-row" id="pp-order-row" role="group" aria-label="Interleaved wave ordering" style="display:none;">
+        <button type="button" data-order="depth" aria-pressed="false">Depth-first (N = 1)</button>
+        <button type="button" data-order="megatron" class="on" aria-pressed="true">Megatron (N = p)</button>
+        <button type="button" data-order="breadth" aria-pressed="false">Breadth-first (N = m)</button>
+      </div>
+      <div class="ch05-sliders">
+        <label for="pp-p"><span>Stages <i>p</i>: <b id="pp-p-val">4</b></span><input id="pp-p" type="range" min="2" max="8" step="1" value="4"></label>
+        <label for="pp-m"><span>Microbatches <i>m</i>: <b id="pp-m-val">8</b></span><input id="pp-m" type="range" min="1" max="16" step="1" value="8"></label>
+        <label id="pp-v-wrap" for="pp-v"><span>Virtual stages <i>v</i>: <b id="pp-v-val">2</b></span><input id="pp-v" type="range" min="1" max="4" step="1" value="2"></label>
+        <label for="pp-tb"><span><i>t</i><sub>b</sub> / <i>t</i><sub>f</sub> ratio: <b id="pp-tb-val">2.0×</b></span><input id="pp-tb" type="range" min="1.0" max="3.0" step="0.5" value="2.0"></label>
+      </div>
+    </div>
+    <div class="scroll"><div id="pp-gantt-svg"></div></div>
+    <div class="readout" id="pp-schedule-readout"><p>Adjust schedule mode, stages, microbatches, or virtual chunks to inspect bubbles and Stage-0 activations.</p></div>
+  </figure>
+</section>
+
+<section id="s4">
+  <h2><span class="sec">4 · tiles 32–33</span>Interleaved stages and Llama 3.1 depth/breadth tuning</h2>
+  <p>Because global batch size constrains <i>m</i>, 1F1B alone still leaves substantial bubbles whenever <i>p</i> grows large. <strong>Interleaved 1F1B</strong> (Narayanan et al., 2021; tile 32) breaks that barrier by assigning each GPU <strong><i>v</i> non-contiguous model chunks</strong> ("virtual stages") instead of one contiguous block. For example, across 4 GPUs with <i>v</i> = 2 and 16 layers, GPU 0 holds layers 1–2 (chunk 0) and layers 9–10 (chunk 4), GPU 1 holds layers 3–4 and 11–12, and so on. Each micro-batch loops around the ring <i>v</i> times during forward and <i>v</i> times during backward.</p>
+
+  <p>Because each virtual stage executes only 1/<i>v</i> of a GPU's layers, its compute durations shrink to <i>t</i><sub>f</sub>/<i>v</i> and <i>t</i><sub>b</sub>/<i>v</i>. Provided <strong><i>m</i> ≥ <i>p</i></strong> (and <i>m</i> is a multiple of <i>p</i> in classic Megatron-LM Interleaved 1F1B so every GPU fills a full <i>p</i>-microbatch wave before looping back), warmup and cooldown bubble time drops by 1/<i>v</i> while Stage-0 peak activations remain <i>O</i>(<i>p</i>) at <i>p</i>(1 + (<i>p</i> − 1)/(<i>p</i><i>v</i>)):</p>
+
+  <p class="eq"><i>t</i><sub>pb</sub> = <span class="fr"><span>(<i>p</i> − 1)(<i>t</i><sub>f</sub> + <i>t</i><sub>b</sub>)</span><span><i>v</i></span></span>, &nbsp;&nbsp; <i>r</i><sub>bubble</sub> = <span class="fr"><span><i>p</i> − 1</span><span><i>v</i> · <i>m</i></span></span> <span class="no">(<i>m</i> ≥ <i>p</i>, tile 32)</span></p>
+  <p class="eq"><i>f</i><sub>bubble</sub> = <span class="fr"><span><i>p</i> − 1</span><span><i>v</i> · <i>m</i> + <i>p</i> − 1</span></span>, &nbsp;&nbsp; P2P hops / mb = 2(<i>v</i> · <i>p</i> − 1) <span class="no">(bubble vs P2P)</span></p>
+
+  <p>This creates a sharp trade-off: raising <i>v</i> (among exact integer divisors of <i>L</i>/<i>p</i> so every virtual chunk holds an integer layer count) shrinks the pipeline bubble by 1/<i>v</i> without growing the global batch size, while increasing inter-stage P2P boundary crossings from 2(<i>p</i> − 1) to 2(<i>v</i> · <i>p</i> − 1) (roughly <strong><i>v</i>×</strong> more P2P volume and latency hops). On the playbook's <i>p</i> = 8 bubble spectrum (tile 32), varying (<i>m</i>, <i>v</i>) drives <i>r</i><sub>bubble</sub> from <code>7.00</code> (naive <i>m</i> = 1, <i>v</i> = 1) down to <code>0.03</code> (<i>m</i> = 32, <i>v</i> = 8, wall-clock idle <code>2.7%</code>), with valid <i>m</i> ≥ <i>p</i> iso-bubble pairs such as (<i>m</i> = 16, <i>v</i> = 1) and (<i>m</i> = 8, <i>v</i> = 2) both giving <i>r</i><sub>bubble</sub> = <code>0.44</code> (<code>30.4%</code> idle).</p>
+
+  <figure id="s-interleaved" class="wide">
+    <figcaption><b>Scene 5</b>Megatron-LM Interleaved 1F1B (<i>v</i> = 2), genuine steady-state B/F overlap cutting bubble to 15.8%, and the PP = 8 spectrum</figcaption>
+  </figure>
+
+  <h3>Llama 3.1 tunable depth-first versus breadth-first scheduling (tiles 32–33)</h3>
+  <p>Once each GPU owns <i>v</i> > 1 virtual stages, a scheduling choice opens whenever multiple stages are ready at once: should the GPU advance earlier micro-batches through deeper virtual stages first (<strong>depth-first</strong>, closing their forward-backward loops quickly to release HBM), or run later micro-batches through earlier stages first (<strong>breadth-first</strong>, Lamy-Poirier 2023, filling the pipeline as wide as possible)? Llama 3.1 (Dubey et al., 2024; Figure 6 on tile 33) unifies both extremes with a single tunable knob <strong><i>N</i> ∈ [1, <i>m</i>]</strong>, the number of consecutive micro-batches processed per virtual stage before switching chunks.</p>
+
+  <p>Our discrete-event simulator makes this frontier concrete on <i>p</i> = 4, <i>m</i> = 8, <i>v</i> = 2 (and generalizes without deadlocks to arbitrary <i>m</i> not divisible by <i>p</i>): <strong>depth-first (<i>N</i> = 1)</strong> holds Stage-0 peak activations strictly at <code>4.0</code> micro-batch equivalents (= <i>p</i>) at the cost of wave stalls (makespan <code>38.0</code>, <code>36.8%</code> idle); <strong>Megatron Interleaved 1F1B (<i>N</i> = <i>p</i> = 4)</strong> hits the exact theoretical bound makespan <code>28.5</code> (<i>r</i><sub>bubble</sub> = <code>0.1875</code>, <code>15.8%</code> idle) while keeping Stage-0 peak memory decoupled from <i>m</i> at <code>5.5</code> micro-batch equivalents (matching Narayanan et al.'s <i>p</i>(1 + (<i>p</i> − 1)/(<i>p</i><i>v</i>)), staying <code>5.5</code> even at <i>m</i> = 16); and <strong>breadth-first (<i>N</i> = <i>m</i> = 8)</strong> matches makespan <code>28.5</code> (<code>15.8%</code> idle) with fewer virtual-stage context switches (improving FSDP/DP overlap) at <i>O</i>(<i>m</i>) peak memory <code>8.0</code>. Note a minor spelling slip on tile 32 printing "Breadth-Fist Pipeline" for Lamy-Poirier's 2023 "Breadth-First Pipeline Parallelism" paper.</p>
+
+  <figure id="s-llama3-df-bf" class="wide">
+    <figcaption><b>Scene 6</b>Llama 3.1 tunable wave width <i>N</i> tracing the Pareto frontier between Stage-0 activation memory and bubble size</figcaption>
+  </figure>
+
+  <h3>Implementation example: Deadlock-free interleaved dataflow scheduler</h3>
+  <p>Static Megatron interleaved loops assume <i>m</i> is an exact multiple of <i>p</i> and stall otherwise. Listing 2 models the pipeline as an event-driven DAG over virtual stages 0 … <i>p</i><i>v</i> − 1, gating only brand-new micro-batch admission on Stage 0 while allowing already-admitted micro-batches to advance freely. Verified in <code>checks/ch05_checks.py</code> across all <strong>2,086 schedules</strong> on <i>p</i> ∈ [1, 8], <i>m</i> ∈ [1, 16], <i>v</i> ∈ [1, 4], it produces zero deadlocks, zero GPU overlaps, and zero dependency violations, hitting exact closed-form bounds for AFAB, 1F1B, and breadth-first interleaved schedules (even when <i>m</i> mod <i>p</i> ≠ 0).</p>
+  <p class="listing-cap"><b>Listing 2</b>Deadlock-free discrete-event pipeline scheduler supporting AFAB, 1F1B, Interleaved (all <i>p</i>, <i>m</i>, <i>v</i>, <i>N</i>), ZB, and DualPipe (<code>code/ch05_examples.py#interleaved_dataflow_sim</code>)</p>
+  <pre class="listing" data-lang="py" data-src="code/ch05_examples.py#interleaved_dataflow_sim">@dataclass(frozen=True)
+class PipeOp:
+    """One scheduled pipeline operation on a GPU."""
+    gpu: int
+    t0: float
+    t1: float
+    kind: str      # 'F', 'B', 'W', or 'FB'
+    mb: int
+    vstage: int    # global virtual stage 0 .. p*v - 1
+    stream: int = 0  # 0 for forward-direction stream, 1 for reverse stream in DualPipe
+
+
+def simulate_pipeline(
+    mode: str,
+    p: int,
+    m: int,
+    v: int = 1,
+    tb_ratio: float = 2.0,
+    chunk_n: int | None = None,
+) -&gt; dict:
+    """Deadlock-free discrete-event pipeline schedule simulator.
+
+    Supported modes:
+      'naive'       Single-batch pipeline (equivalent to AFAB with m=1).
+      'afab'        All-Forward-All-Backward (GPipe).
+      '1f1b'        One-Forward-One-Backward (activation cap = p - r on stage r).
+      'interleaved' Interleaved 1F1B with v virtual stages per GPU and Llama 3.1 chunk
+                    width chunk_n (1 = depth-first, p = Megatron, m = breadth-first).
+                    Handles ALL (p, m, v) including m % p != 0 with zero deadlocks.
+      'zb_h1'       Zero-Bubble ZB-H1 (B/W split, same peak activation cap as 1F1B).
+      'zb_h2'       Zero-Bubble ZB-H2 (B/W split, relaxed warmup cap for near-zero bubble).
+      'dualpipe'    DeepSeek-V3 bidirectional pipeline (p even, m even, 2 streams).
+    """
+    assert p &gt;= 1 and m &gt;= 1 and v &gt;= 1
+    if mode == "naive":
+        return simulate_pipeline("afab", p=p, m=1, v=1, tb_ratio=tb_ratio)
+
+    if mode == "dualpipe":
+        return _simulate_dualpipe(p=p, m=m, tb_ratio=tb_ratio)
+
+    if mode in ("zb_h1", "zb_h2"):
+        return _simulate_zero_bubble(mode=mode, p=p, m=m, tb_ratio=tb_ratio)
+
+    v_eff = v if mode == "interleaved" else 1
+    n_vstages = p * v_eff
+    tf = 1.0 / v_eff
+    tb = tb_ratio / v_eff
+    # Llama 3.1 wave size N: default Megatron N = p, clamped to [1, m].
+    n_wave = m if mode == "afab" else max(1, min(m, p if chunk_n is None else chunk_n))
+
+    ops_done: dict[tuple[str, int, int], float] = {}
+    gpu_busy_until = [0.0] * p
+    scheduled: list[PipeOp] = []
+    live_mb_chunk: list[set[tuple[int, int]]] = [set() for _ in range(p)]
+    peak_live_chunks = [0] * p
+
+    # Wave-ordered per-GPU queues for F (chunks 0..v-1) and B (chunks v-1..0).
+    pending_f: list[list[tuple[int, int]]] = [[] for _ in range(p)]
+    pending_b: list[list[tuple[int, int]]] = [[] for _ in range(p)]
+    n_waves = math.ceil(m / n_wave)
+    for g in range(p):
+        for w in range(n_waves):
+            mbs = range(w * n_wave, min(m, (w + 1) * n_wave))
+            for c in range(v_eff):
+                s = c * p + g
+                for mb in mbs:
+                    pending_f[g].append((mb, s))
+            for c in range(v_eff - 1, -1, -1):
+                s = c * p + g
+                for mb in mbs:
+                    pending_b[g].append((mb, s))
+
+    total_ops = 2 * m * n_vstages
+    eps = 1e-12
+
+    def f_ready(mb: int, s: int, t: float) -&gt; bool:
+        if s &gt; 0 and ops_done.get(("F", mb, s - 1), math.inf) &gt; t + eps:
+            return False
+        if mb &gt; 0 and ops_done.get(("F", mb - 1, s), math.inf) &gt; t + eps:
+            return False
+        return True
+
+    def b_ready(mb: int, s: int, t: float) -&gt; bool:
+        if ops_done.get(("F", mb, s), math.inf) &gt; t + eps:
+            return False
+        if s &lt; n_vstages - 1 and ops_done.get(("B", mb, s + 1), math.inf) &gt; t + eps:
+            return False
+        if mb &gt; 0 and ops_done.get(("B", mb - 1, s), math.inf) &gt; t + eps:
+            return False
+        if mode == "afab" and len(pending_f[s % p]) &gt; 0:
+            return False
+        return True
+
+    # Exact Megatron-LM Interleaved 1F1B warmup &amp; chunk caps (Narayanan et al., 2021):
+    #   N = p (Megatron): warmup_g = (v - 1)*p + 2*(p - 1 - g) + 1 -&gt; exact (p-1)/(vm) &amp; peak 5.5 at p=4,v=2.
+    #   N &lt; p (Depth-first): tight cap (p - g)*v holds Stage-0 peak at p microbatch equivalents.
+    #   N = m (Breadth-first): runs full wave F before B (O(m) memory).
+    if mode == "interleaved":
+        if n_wave &gt;= m:
+            warmup = [len(pending_f[g]) for g in range(p)]
+            chunk_cap = [len(pending_f[g]) for g in range(p)]
+        elif n_wave &lt; p:
+            warmup = [min(len(pending_f[g]), (p - g) * v_eff) for g in range(p)]
+            chunk_cap = [max(v_eff, (p - g) * v_eff) for g in range(p)]
+        else:
+            warmup = [min(len(pending_f[g]), (v_eff - 1) * p + 2 * (p - 1 - g) + 1) for g in range(p)]
+            chunk_cap = [max(v_eff, (v_eff - 1) * p + 2 * (p - 1 - g) + 1) for g in range(p)]
+    else:
+        warmup = [0] * p
+        chunk_cap = [m * v_eff] * p
+
+    f_done_cnt = [0] * p
+    last_kind = ["F"] * p
+
+    # Event-driven discrete-event loop: advances to next ready/free timestamp.
+    t = 0.0
+    events: set[float] = {0.0}
+    while len(scheduled) &lt; total_ops:
+        t = min(ev for ev in events if ev &gt;= t - eps)
+        events.discard(t)
+
+        # Free completed live activations at time t before picking next ops.
+        for op in scheduled:
+            if op.kind == "B" and abs(op.t1 - t) &lt;= eps:
+                live_mb_chunk[op.gpu].discard((op.mb, op.vstage))
+
+        for g in range(p):
+            if gpu_busy_until[g] &gt; t + eps:
+                continue
+
+            pick_kind = None
+            pick_pair = None
+
+            if mode == "afab":
+                r_f = [(mb, s) for (mb, s) in pending_f[g] if f_ready(mb, s, t)]
+                r_b = [(mb, s) for (mb, s) in pending_b[g] if b_ready(mb, s, t)]
+                if r_f:
+                    r_f.sort(key=lambda x: (x[1], x[0]))
+                    pick_kind, pick_pair = "F", r_f[0]
+                elif r_b:
+                    r_b.sort(key=lambda x: (-x[1], x[0]))
+                    pick_kind, pick_pair = "B", r_b[0]
+            elif mode == "1f1b":
+                cap = p - g
+                r_f = [(mb, s) for (mb, s) in pending_f[g] if f_ready(mb, s, t)]
+                r_b = [(mb, s) for (mb, s) in pending_b[g] if b_ready(mb, s, t)]
+                if r_b and (len(live_mb_chunk[g]) &gt;= cap or not r_f):
+                    r_b.sort(key=lambda x: x[0])
+                    pick_kind, pick_pair = "B", r_b[0]
+                elif r_f and len(live_mb_chunk[g]) &lt; cap:
+                    r_f.sort(key=lambda x: x[0])
+                    pick_kind, pick_pair = "F", r_f[0]
+            else:
+                # Interleaved 1F1B (warmup -&gt; alternating steady 1F1B -&gt; cooldown).
+                # Gate only new chunk-0 admissions by chunk_cap so already-in-flight microbatches
+                # always reach B (zero deadlocks for all p, m, v, N including m % p != 0).
+                b_cand = next((x for x in pending_b[g] if b_ready(x[0], x[1], t)), None)
+                f_cand = next(
+                    (
+                        x for x in pending_f[g]
+                        if f_ready(x[0], x[1], t)
+                        and not (n_wave &lt; m and x[1] &lt; p and len(live_mb_chunk[g]) &gt;= chunk_cap[g])
+                    ),
+                    None,
+                )
+                if f_done_cnt[g] &lt; warmup[g]:
+                    if f_cand is not None:
+                        pick_kind, pick_pair = "F", f_cand
+                    elif b_cand is not None:
+                        pick_kind, pick_pair = "B", b_cand
+                elif last_kind[g] == "F":
+                    if b_cand is not None:
+                        pick_kind, pick_pair = "B", b_cand
+                    elif f_cand is not None:
+                        pick_kind, pick_pair = "F", f_cand
+                else:
+                    if f_cand is not None:
+                        pick_kind, pick_pair = "F", f_cand
+                    elif b_cand is not None:
+                        pick_kind, pick_pair = "B", b_cand
+
+            if pick_kind is not None and pick_pair is not None:
+                mb, s = pick_pair
+                dur = tf if pick_kind == "F" else tb
+                t1 = round(t + dur, 9)
+                scheduled.append(PipeOp(g, round(t, 9), t1, pick_kind, mb, s))
+                ops_done[(pick_kind, mb, s)] = t1
+                gpu_busy_until[g] = t1
+                events.add(t1)
+                last_kind[g] = pick_kind
+                if pick_kind == "F":
+                    pending_f[g].remove((mb, s))
+                    f_done_cnt[g] += 1
+                    live_mb_chunk[g].add((mb, s))
+                    peak_live_chunks[g] = max(peak_live_chunks[g], len(live_mb_chunk[g]))
+                else:
+                    pending_b[g].remove((mb, s))
+
+        if len(scheduled) &lt; total_ops:
+            future = [ev for ev in events if ev &gt; t + eps]
+            assert future, f"Deadlock detected in {mode} (p={p}, m={m}, v={v_eff})"
+            t = min(future)
+
+    makespan = max(op.t1 for op in scheduled)
+    t_ideal = m * (1.0 + tb_ratio)
+    t_bubble = max(0.0, makespan - t_ideal)
+    r_bubble = t_bubble / t_ideal
+    f_bubble = t_bubble / makespan
+    # Peak Stage-0 activations measured in full-stage microbatch equivalents (chunks / v).
+    peak_s0_mb_equiv = peak_live_chunks[0] / v_eff
+    p2p_hops_per_mb = 2 * (n_vstages - 1)  # forward crossings + backward crossings
+    return {
+        "mode": mode, "p": p, "m": m, "v": v_eff, "chunk_n": n_wave,
+        "makespan": makespan, "t_ideal": t_ideal, "t_bubble": t_bubble,
+        "r_bubble": r_bubble, "f_bubble": f_bubble,
+        "peak_s0_chunks": peak_live_chunks[0],
+        "peak_s0_mb_equiv": peak_s0_mb_equiv,
+        "peak_per_gpu_chunks": peak_live_chunks,
+        "p2p_hops_per_mb": p2p_hops_per_mb,
+        "ops": scheduled,
+    }
+
+
+def _simulate_zero_bubble(mode: str, p: int, m: int, tb_ratio: float = 2.0) -&gt; dict:
+    """Zero-Bubble ZB-H1 and ZB-H2 discrete-event scheduler (Qi et al., 2024 Fig 3).
+
+    Pending-B activation count (F_done - B_done) is capped at (p - g) in ZB-H1 (matching
+    1F1B's forward-to-backward activation bound while deferring W into cooldown bubbles)
+    and at (2*p - 1 - g) in ZB-H2 so Stage 0 fills its warmup gap for zero steady-state
+    staggered bubble across consecutive iterations.
+    """
+    tf = 1.0
+    tb = tb_ratio / 2.0
+    tw = tb_ratio / 2.0
+    eps = 1e-12
+
+    ops_done: dict[tuple[str, int, int], float] = {}
+    gpu_busy = [0.0] * p
+    scheduled: list[PipeOp] = []
+    live_fb: list[set[int]] = [set() for _ in range(p)]
+    peak_fb = [0] * p
+
+    pending_f = [list(range(m)) for _ in range(p)]
+    pending_b = [list(range(m)) for _ in range(p)]
+    pending_w = [list(range(m)) for _ in range(p)]
+    total_ops = 3 * m * p
+
+    def f_ready(mb: int, g: int, t: float) -&gt; bool:
+        if g &gt; 0 and ops_done.get(("F", mb, g - 1), math.inf) &gt; t + eps:
+            return False
+        if mb &gt; 0 and ops_done.get(("F", mb - 1, g), math.inf) &gt; t + eps:
+            return False
+        return True
+
+    def b_ready(mb: int, g: int, t: float) -&gt; bool:
+        if ops_done.get(("F", mb, g), math.inf) &gt; t + eps:
+            return False
+        if g &lt; p - 1 and ops_done.get(("B", mb, g + 1), math.inf) &gt; t + eps:
+            return False
+        if mb &gt; 0 and ops_done.get(("B", mb - 1, g), math.inf) &gt; t + eps:
+            return False
+        return True
+
+    def w_ready(mb: int, g: int, t: float) -&gt; bool:
+        if ops_done.get(("B", mb, g), math.inf) &gt; t + eps:
+            return False
+        if mb &gt; 0 and ops_done.get(("W", mb - 1, g), math.inf) &gt; t + eps:
+            return False
+        return True
+
+    t = 0.0
+    events: set[float] = {0.0}
+    while len(scheduled) &lt; total_ops:
+        t = min(ev for ev in events if ev &gt;= t - eps)
+        events.discard(t)
+        # B frees the full forward activation graph needed for dX; W only retains slim input tensors.
+        for op in scheduled:
+            if op.kind == "B" and abs(op.t1 - t) &lt;= eps:
+                live_fb[op.gpu].discard(op.mb)
+
+        for g in range(p):
+            if gpu_busy[g] &gt; t + eps:
+                continue
+            r_b = [mb for mb in pending_b[g] if b_ready(mb, g, t)]
+            r_f = [mb for mb in pending_f[g] if f_ready(mb, g, t)]
+            r_w = [mb for mb in pending_w[g] if w_ready(mb, g, t)]
+
+            cap_fb = (p - g) if mode == "zb_h1" else (2 * p - 1 - g)
+            pick_kind, pick_mb = None, None
+            if r_b:
+                pick_kind, pick_mb = "B", r_b[0]
+            elif r_f and len(live_fb[g]) &lt; cap_fb:
+                pick_kind, pick_mb = "F", r_f[0]
+            elif r_w:
+                pick_kind, pick_mb = "W", r_w[0]
+
+            if pick_kind is not None and pick_mb is not None:
+                dur = tf if pick_kind == "F" else (tb if pick_kind == "B" else tw)
+                t1 = round(t + dur, 9)
+                scheduled.append(PipeOp(g, round(t, 9), t1, pick_kind, pick_mb, g))
+                ops_done[(pick_kind, pick_mb, g)] = t1
+                gpu_busy[g] = t1
+                events.add(t1)
+                if pick_kind == "F":
+                    pending_f[g].remove(pick_mb)
+                    live_fb[g].add(pick_mb)
+                    peak_fb[g] = max(peak_fb[g], len(live_fb[g]))
+                elif pick_kind == "B":
+                    pending_b[g].remove(pick_mb)
+                else:
+                    pending_w[g].remove(pick_mb)
+
+        if len(scheduled) &lt; total_ops:
+            future = [ev for ev in events if ev &gt; t + eps]
+            assert future, f"Deadlock detected in {mode} (p={p}, m={m})"
+            t = min(future)
+
+    makespan = max(op.t1 for op in scheduled)
+    t_ideal = m * (tf + tb + tw)
+    # Staggered iteration period = max_g (t_end(g) - t_start(g)); equals t_ideal (0% steady bubble) in ZB-H2!
+    per_gpu_span = [
+        max(op.t1 for op in scheduled if op.gpu == g) - min(op.t0 for op in scheduled if op.gpu == g)
+        for g in range(p)
+    ]
+    steady_period = max(per_gpu_span)
+    t_bubble = max(0.0, makespan - t_ideal)
+    t_bubble_steady = max(0.0, steady_period - t_ideal)
+    return {
+        "mode": mode, "p": p, "m": m, "v": 1, "chunk_n": 1,
+        "makespan": makespan, "steady_period": steady_period,
+        "t_ideal": t_ideal, "t_bubble": t_bubble,
+        "r_bubble": t_bubble / t_ideal, "f_bubble": t_bubble / makespan,
+        "f_bubble_steady": t_bubble_steady / steady_period,
+        "peak_s0_chunks": peak_fb[0], "peak_s0_mb_equiv": float(peak_fb[0]),
+        "peak_per_gpu_chunks": peak_fb,
+        "p2p_hops_per_mb": 2 * (p - 1),
+        "ops": scheduled,
+    }
+
+
+def _simulate_dualpipe(p: int, m: int, tb_ratio: float = 2.0) -&gt; dict:
+    """Bidirectional DualPipe scheduler (DeepSeek-V3 style, p &gt;= 2, two opposite streams).
+
+    Stream 0 traverses GPUs 0 -&gt; 1 -&gt; ... -&gt; p-1; Stream 1 traverses p-1 -&gt; ... -&gt; 0.
+    Each stream caps pending-B activations at (p - s) on stage s, bounding total Stage-0
+    peak activations at O(p) (&lt;= p + 1, decoupled from m) while overlapping F, B, and W.
+    """
+    m0 = (m + 1) // 2
+    m1 = m // 2
+    tf = 1.0
+    tb = tb_ratio / 2.0
+    tw = tb_ratio / 2.0
+    eps = 1e-12
+
+    def gpu_of(stream: int, stage: int) -&gt; int:
+        return stage if stream == 0 else (p - 1 - stage)
+
+    ops_done: dict[tuple[str, int, int, int], float] = {}
+    gpu_busy = [0.0] * p
+    scheduled: list[PipeOp] = []
+    live_fb_stream: list[list[set[int]]] = [[set(), set()] for _ in range(p)]
+    peak_fb = [0] * p
+
+    pending_f: list[list[tuple[int, int, int]]] = [[] for _ in range(p)]
+    pending_b: list[list[tuple[int, int, int]]] = [[] for _ in range(p)]
+    pending_w: list[list[tuple[int, int, int]]] = [[] for _ in range(p)]
+
+    for s in range(p):
+        for mb in range(m0):
+            g = gpu_of(0, s)
+            pending_f[g].append((0, mb, s))
+            pending_b[g].append((0, mb, s))
+            pending_w[g].append((0, mb, s))
+        for mb in range(m1):
+            g = gpu_of(1, s)
+            pending_f[g].append((1, mb, s))
+            pending_b[g].append((1, mb, s))
+            pending_w[g].append((1, mb, s))
+
+    total_ops = 3 * (m0 + m1) * p
+
+    def f_ready(st: int, mb: int, s: int, t: float) -&gt; bool:
+        if s &gt; 0 and ops_done.get(("F", st, mb, s - 1), math.inf) &gt; t + eps:
+            return False
+        if mb &gt; 0 and ops_done.get(("F", st, mb - 1, s), math.inf) &gt; t + eps:
+            return False
+        return True
+
+    def b_ready(st: int, mb: int, s: int, t: float) -&gt; bool:
+        if ops_done.get(("F", st, mb, s), math.inf) &gt; t + eps:
+            return False
+        if s &lt; p - 1 and ops_done.get(("B", st, mb, s + 1), math.inf) &gt; t + eps:
+            return False
+        if mb &gt; 0 and ops_done.get(("B", st, mb - 1, s), math.inf) &gt; t + eps:
+            return False
+        return True
+
+    def w_ready(st: int, mb: int, s: int, t: float) -&gt; bool:
+        if ops_done.get(("B", st, mb, s), math.inf) &gt; t + eps:
+            return False
+        if mb &gt; 0 and ops_done.get(("W", st, mb - 1, s), math.inf) &gt; t + eps:
+            return False
+        return True
+
+    t = 0.0
+    events: set[float] = {0.0}
+    while len(scheduled) &lt; total_ops:
+        t = min(ev for ev in events if ev &gt;= t - eps)
+        events.discard(t)
+        for op in scheduled:
+            if op.kind == "B" and abs(op.t1 - t) &lt;= eps:
+                live_fb_stream[op.gpu][op.stream].discard(op.mb)
+
+        for g in range(p):
+            if gpu_busy[g] &gt; t + eps:
+                continue
+            r_b = [x for x in pending_b[g] if b_ready(*x, t)]
+            r_f = [
+                x for x in pending_f[g]
+                if f_ready(*x, t) and len(live_fb_stream[g][x[0]]) &lt; (p - x[2])
+            ]
+            r_w = [x for x in pending_w[g] if w_ready(*x, t)]
+
+            # Prioritize deeper-stage F/B first so both streams meet at the center fast,
+            # deferring W into bubbles; tie-break by local entry stream.
+            pref_stream = 0 if g &lt; p // 2 else 1
+            pick_kind, pick_item = None, None
+            if r_b:
+                r_b.sort(key=lambda x: (x[1], -x[2], 0 if x[0] != pref_stream else 1))
+                pick_kind, pick_item = "B", r_b[0]
+            elif r_f:
+                r_f.sort(key=lambda x: (x[1], -x[2], 0 if x[0] == pref_stream else 1))
+                pick_kind, pick_item = "F", r_f[0]
+            elif r_w:
+                r_w.sort(key=lambda x: (x[1], 0 if x[0] == pref_stream else 1))
+                pick_kind, pick_item = "W", r_w[0]
+
+            if pick_kind is not None and pick_item is not None:
+                st, mb, s = pick_item
+                dur = tf if pick_kind == "F" else (tb if pick_kind == "B" else tw)
+                t1 = round(t + dur, 9)
+                mb_global = mb if st == 0 else (m0 + mb)
+                scheduled.append(PipeOp(g, round(t, 9), t1, pick_kind, mb_global, s, st))
+                ops_done[(pick_kind, st, mb, s)] = t1
+                gpu_busy[g] = t1
+                events.add(t1)
+                if pick_kind == "F":
+                    pending_f[g].remove(pick_item)
+                    live_fb_stream[g][st].add(mb_global)
+                    tot_live = len(live_fb_stream[g][0]) + len(live_fb_stream[g][1])
+                    peak_fb[g] = max(peak_fb[g], tot_live)
+                elif pick_kind == "B":
+                    pending_b[g].remove(pick_item)
+                else:
+                    pending_w[g].remove(pick_item)
+
+        if len(scheduled) &lt; total_ops:
+            future = [ev for ev in events if ev &gt; t + eps]
+            assert future, f"Deadlock detected in dualpipe (p={p}, m={m})"
+            t = min(future)
+
+    makespan = max(op.t1 for op in scheduled)
+    t_ideal = (m0 + m1) * (tf + tb + tw)
+    t_bubble = max(0.0, makespan - t_ideal)
+    return {
+        "mode": "dualpipe", "p": p, "m": m, "v": 1, "chunk_n": 1,
+        "makespan": makespan, "t_ideal": t_ideal, "t_bubble": t_bubble,
+        "r_bubble": t_bubble / t_ideal, "f_bubble": t_bubble / makespan,
+        "peak_s0_chunks": peak_fb[0], "peak_s0_mb_equiv": float(peak_fb[0]),
+        "peak_per_gpu_chunks": peak_fb,
+        "p2p_hops_per_mb": 2 * (p - 1),
+        "ops": scheduled,
+    }</pre>
+  <p>In production systems such as Megatron-LM and TorchTitan, scheduling logic is paired with asynchronous P2P ring buffers and explicit CUDA stream synchronization so that P2P activation sends overlap with adjacent virtual-stage GEMMs without stalling the compute stream.</p>
+
+  <figure id="w-pp-comm-tradeoff" class="widget wide">
+    <figcaption><b>Explore 2</b>Pipeline Bubble versus Inter-Node P2P Transfer &amp; Latency Trade-Off Calculator across virtual stages <i>v</i></figcaption>
+    <div class="controls">
+      <div class="btn-row" role="group" aria-label="Model scale presets">
+        <button type="button" data-preset="8b" aria-pressed="false">8B (L=32, h=4096)</button>
+        <button type="button" data-preset="70b" class="on" aria-pressed="true">70B (L=80, h=8192)</button>
+        <button type="button" data-preset="405b" aria-pressed="false">405B (L=128, h=16384)</button>
+      </div>
+      <div class="ch05-sliders">
+        <label for="tr-L"><span>Layers <i>L</i>: <b id="tr-L-val">80</b></span><input id="tr-L" type="range" min="16" max="128" step="8" value="80"></label>
+        <label for="tr-h"><span>Hidden <i>h</i>: <b id="tr-h-val">8192</b></span><input id="tr-h" type="range" min="2048" max="16384" step="1024" value="8192"></label>
+        <label for="tr-p"><span>Stages <i>p</i>: <b id="tr-p-val">8</b></span><input id="tr-p" type="range" min="2" max="16" step="2" value="8"></label>
+        <label for="tr-m"><span>Microbatches <i>m</i>: <b id="tr-m-val">16</b></span><input id="tr-m" type="range" min="4" max="64" step="4" value="16"></label>
+        <label for="tr-bw"><span>P2P BW <i>B</i><sub>net</sub>: <b id="tr-bw-val">25 GB/s</b></span><input id="tr-bw" type="range" min="10" max="400" step="5" value="25"></label>
+        <label for="tr-lat"><span>Latency <i>α</i>: <b id="tr-lat-val">15 µs</b></span><input id="tr-lat" type="range" min="2" max="50" step="1" value="15"></label>
+      </div>
+    </div>
+    <div class="scroll"><div id="tr-chart-svg"></div></div>
+    <div class="readout" id="tr-readout"><p>Adjust model width, stage count, and inter-node P2P bandwidth to locate the optimal virtual-stage count <i>v</i><sup>*</sup>.</p></div>
+  </figure>
+</section>
+
+<section id="s5">
+  <h2><span class="sec">5 · tiles 33–34</span>Zero Bubble (<i>B</i>/<i>W</i> split) and DeepSeek-V3 DualPipe</h2>
+  <p>Even interleaved 1F1B treats every layer's backward pass as one atomic block of duration <i>t</i><sub>b</sub> ≈ 2 · <i>t</i><sub>f</sub>. <strong>Zero Bubble Pipeline Parallelism</strong> (Qi et al., 2024; tiles 33–34) observes that backward through every linear transformation <i>z</i> = <i>W</i><i>x</i>, <i>y</i> = σ(<i>z</i>) actually consists of two independent matrix multiplications of roughly equal cost (<i>t</i><sub>B</sub> ≈ <i>t</i><sub>W</sub> ≈ <i>t</i><sub>f</sub>):</p>
+
+  <p class="eq"><b><i>B</i> (critical path):</b> &nbsp; ∇<sub><i>z</i></sub><i>L</i> = σ′(<i>z</i>) ⊙ ∇<sub><i>y</i></sub><i>L</i>, &nbsp; ∇<sub><i>x</i></sub><i>L</i> = <i>W</i><sup>T</sup> ∇<sub><i>z</i></sub><i>L</i> <span class="no">(must unblock stage <i>r</i> − 1)</span></p>
+  <p class="eq"><b><i>W</i> (flexible):</b> &nbsp; ∇<sub><i>W</i></sub><i>L</i> = ∇<sub><i>z</i></sub><i>L</i> · <i>x</i><sup>T</sup> <span class="no">(only needed before optimizer step)</span></p>
+
+  <p>Because Stage <i>r</i> − 1 waits only for ∇<sub><i>x</i></sub><i>L</i> (computed by <strong><i>B</i></strong>) and never for ∇<sub><i>W</i></sub><i>L</i> (computed by <strong><i>W</i></strong>), decoupling <i>B</i> from <i>W</i> delivers two immediate gains. First, backward propagation across stages runs 2× faster (<i>t</i><sub>B</sub> = 1 instead of <i>t</i><sub>b</sub> = 2), bringing <i>B</i><sub>0</sub> back to Stage 0 at <i>t</i> = 7 instead of <i>t</i> = 10 on <i>p</i> = 4. Second, once <i>B</i> frees each micro-batch's full intermediate forward graph, deferred purple <strong><i>W</i></strong> blocks pack directly into cooldown bubbles (note that while full <i>F</i>→<i>B</i> activation graphs remain strictly <i>O</i>(<i>p</i>)-capped, cooldown-deferred GPUs still retain slim linear-layer <i>F</i>→<i>W</i> inputs across deferred <i>W</i> tasks, scaling as <i>O</i>(<i>m</i>) slim inputs on later stages). Under <strong>ZB-H1</strong> (preserving 1F1B's pending-<i>B</i> activation cap of <i>p</i> micro-batches on Stage 0), makespan on <i>p</i> = 4, <i>m</i> = 8 drops from <code>33.0</code> to <code>27.0</code> (wall-clock idle from <code>27.3%</code> down to <code>11.1%</code>) and at <i>p</i> = 8, <i>m</i> = 20 from <code>25.9%</code> down to <code>10.4%</code> (7/67 = 10.45%). Under <strong>ZB-H2</strong>, injecting extra warmup forwards fills Stage 0's post-warmup gap completely so every GPU runs <i>t</i><sub>id</sub> contiguous ticks with zero interior idle (staggered multi-iteration period = <i>t</i><sub>id</sub>, <strong><code>0.0%</code> steady-state bubble</strong>, with a single-iteration span of <code>27.0</code> / <code>67.0</code> only from the initial (<i>p</i> − 1)<i>t</i><sub>f</sub> warmup ramp). Note a minor layout slip on tile 33 where the prose refers to ZB-H2 as "on the top right", whereas Figure 3 on tile 34 stacks ZB-H1 on top and ZB-H2 on the bottom.</p>
+
+  <figure id="s-zero-bubble" class="wide">
+    <figcaption><b>Scene 7</b>Zero-Bubble <i>B</i>/<i>W</i> computation graph decomposition and schedule progression from 1F1B to ZB-H1 and ZB-H2</figcaption>
+  </figure>
+
+  <h3>Implementation example: Decoupled <i>B</i>/<i>W</i> linear backward in PyTorch</h3>
+  <p>Listing 3 implements <code>SplitBWLinear</code> explicitly separating <code>backward_input</code> (critical-path <i>B</i>) from <code>backward_weight</code> (deferred <i>W</i> queued in FIFO order) and executes a 4-stage ZB-H1 schedule. Verified on Apple M3 Max CPU (<code>data/ch05-examples-2026-12-20.txt</code>), weight and bias gradients match single-device PyTorch autograd to <code>4.16e-7</code> (FP32) and <code>1.09e-15</code> (FP64) while deferring <code>4</code> trailing <i>W</i> blocks directly into cooldown slots.</p>
+  <p class="listing-cap"><b>Listing 3</b>PyTorch <code>SplitBWLinear</code> decoupling <i>B</i> and <i>W</i> with exact autograd parity (<code>code/ch05_examples.py#zb_bw_split</code>)</p>
+  <pre class="listing" data-lang="py" data-src="code/ch05_examples.py#zb_bw_split">class SplitBWLinear:
+    """Linear layer y = x @ W^T + b with explicit B (input-grad) and W (weight-grad) split.
+
+    B computes grad_x = grad_y @ W immediately on the backward critical path so the
+    previous pipeline stage can start without waiting for W.
+    W computes grad_W = grad_y^T @ x and grad_b = sum(grad_y) asynchronously in any
+    later idle pipeline slot before the optimizer step.
+    """
+
+    def __init__(self, weight: torch.Tensor, bias: torch.Tensor) -&gt; None:
+        self.weight = weight  # (out_f, in_f)
+        self.bias = bias      # (out_f,)
+        self.grad_w = torch.zeros_like(weight)
+        self.grad_b = torch.zeros_like(bias)
+        self.w_queue: deque[tuple[torch.Tensor, torch.Tensor]] = deque()
+
+    def forward(self, x: torch.Tensor) -&gt; torch.Tensor:
+        return F.linear(x, self.weight, self.bias)
+
+    def backward_input(self, x_saved: torch.Tensor, grad_y: torch.Tensor) -&gt; torch.Tensor:
+        """Critical-path B step: returns grad_x and enqueues (x_saved, grad_y) for W."""
+        self.w_queue.append((x_saved, grad_y))
+        return grad_y @ self.weight
+
+    def backward_weight(self) -&gt; None:
+        """Off-critical-path W step: accumulates grad_W and grad_b from oldest queued B."""
+        x_saved, grad_y = self.w_queue.popleft()
+        x2d = x_saved.reshape(-1, x_saved.shape[-1])
+        g2d = grad_y.reshape(-1, grad_y.shape[-1])
+        self.grad_w += g2d.t() @ x2d
+        self.grad_b += g2d.sum(dim=0)
+
+
+def run_zb_h1_mlp_pipeline(
+    layers: list[SplitBWLinear],
+    microbatches: list[torch.Tensor],
+    targets: list[torch.Tensor],
+) -&gt; tuple[float, int]:
+    """Execute a p-stage linear+tanh stack with decoupled B (critical path) and deferred W.
+
+    Returns (mean_loss, w_deferred_into_tail) where w_deferred_into_tail counts W steps
+    executed after the stage's last B step (filling the cooldown bubble).
+    """
+    p, m = len(layers), len(microbatches)
+    for lyr in layers:
+        lyr.grad_w.zero_()
+        lyr.grad_b.zero_()
+        lyr.w_queue.clear()
+
+    saved_x: list[deque[tuple[torch.Tensor, torch.Tensor]]] = [deque() for _ in range(p)]
+    fwd_in: list[deque[torch.Tensor]] = [deque() for _ in range(p)]
+    bwd_in: list[deque[torch.Tensor]] = [deque() for _ in range(p)]
+    for mb in range(m):
+        fwd_in[0].append(microbatches[mb])
+
+    f_done, b_done, w_done = [0] * p, [0] * p, [0] * p
+    total_loss = 0.0
+    w_in_tail = 0
+
+    while min(w_done) &lt; m:
+        progressed = False
+        for r in range(p):
+            cap = p - r
+            live = f_done[r] - w_done[r]
+            can_b = (b_done[r] &lt; f_done[r]) and (r == p - 1 or len(bwd_in[r]) &gt; 0)
+            can_f = (f_done[r] &lt; m) and (len(fwd_in[r]) &gt; 0) and (live &lt; cap)
+            can_w = len(layers[r].w_queue) &gt; 0
+
+            # Priority: critical-path B first, then F within memory cap, then deferred W.
+            if can_b:
+                x_s, y_s = saved_x[r].popleft()
+                if r == p - 1:
+                    n_el = y_s.numel()
+                    grad_y = (2.0 / (m * n_el)) * (y_s - targets[b_done[r]])
+                else:
+                    grad_y = bwd_in[r].popleft()
+                # Derivative of tanh(z) = 1 - y^2 applied before SplitBWLinear.backward_input.
+                grad_z = grad_y * (1.0 - y_s * y_s) if r &lt; p - 1 else grad_y
+                grad_x = layers[r].backward_input(x_s, grad_z)
+                if r &gt; 0:
+                    bwd_in[r - 1].append(grad_x)
+                b_done[r] += 1
+                progressed = True
+            elif can_f:
+                x_in = fwd_in[r].popleft()
+                z = layers[r].forward(x_in)
+                y = torch.tanh(z) if r &lt; p - 1 else z
+                saved_x[r].append((x_in, y))
+                if r == p - 1:
+                    total_loss += float(F.mse_loss(y, targets[f_done[r]]).item()) / m
+                else:
+                    fwd_in[r + 1].append(y)
+                f_done[r] += 1
+                progressed = True
+            elif can_w:
+                layers[r].backward_weight()
+                if b_done[r] == m:
+                    w_in_tail += 1
+                w_done[r] += 1
+                progressed = True
+        assert progressed, "ZB-H1 split scheduler stalled unexpectedly"
+    return total_loss, w_in_tail</pre>
+  <p>In real LLM training, splitting <i>B</i> from <i>W</i> requires replacing standard <code>nn.Linear</code> autograd backwards with custom hooks or manual backward queues, plus handling optimizer-step synchronization (such as Qi et al.'s post-validation rollback for gradient clipping and NaN checks) and solving an integer linear program (ILP) over measured kernel times <i>T</i><sub>F</sub>, <i>T</i><sub>B</sub>, <i>T</i><sub>W</sub>.</p>
+
+  <h3>DeepSeek-V3 DualPipe: bidirectional streams and <code>F&amp;B</code> overlap (tile 34)</h3>
+  <p>Zero Bubble still feeds micro-batches from one end of the cluster, leaving a warmup triangle across GPUs 0 to <i>p</i> − 1. <strong>DualPipe</strong> (DeepSeek-V3 technical report, Dec 2024; Figure 5 on tile 34) eliminates even that asymmetry by launching <strong>two symmetric micro-batch streams simultaneously from both ends of the pipeline</strong>: Stream 0 traverses GPUs 0 → <i>p</i> − 1 while Stream 1 traverses GPUs <i>p</i> − 1 → 0. GPU <i>r</i> therefore stores two mirrored stage chunks (stage <i>r</i> for Stream 0 and stage <i>p</i> − 1 − <i>r</i> for Stream 1).</p>
+
+  <p>DualPipe unlocks two decisive advantages at once. First, feeding from both ends halves the warmup and leaves fewer stalls, which split <i>W</i> blocks then fill. Our own greedy two-stream schedule reaches a wall-clock bubble of <code>4.0%</code> on <i>p</i> = 4, <i>m</i> = 8 and <code>4.8%</code> on <i>p</i> = 8, <i>m</i> = 20, the size of DeepSeek-V3's Figure 5 (1F1B: <code>25.9%</code>). It is not DeepSeek's schedule. Table 2 of their report gives a bubble of (<i>p</i>/2 − 1)(<i>F&amp;B</i> + <i>B</i> − 3<i>W</i>). With an overlapped pair counted as <i>F</i> + <i>B</i> = 3 units, that is 2 and 6 units, or 7.7% and 9.1%, because it always runs forward and backward in pairs. Second, during steady state, every GPU pairs an active forward chunk from one stream with a backward chunk from the opposite stream (enclosed in shared borders in Figure 5), overlapping both inter-node PP P2P sends and Mixture-of-Experts <strong>All-to-All dispatch/combine</strong> communication inside opposite-stream compute for what DeepSeek-V3 calls "near-zero all-to-all communication overhead". The engineering price is <strong>2× weight storage per GPU</strong> (for both mirrored stages), DeepSeek-V3 reports that this hardly raised memory in its case, because its large expert-parallel size already spreads the expert weights over many GPUs. ZeRO-1 sharding of the optimizer states is another way to pay for it.</p>
+
+  <figure id="s-dualpipe" class="wide">
+    <figcaption><b>Scene 8</b>DeepSeek-V3 DualPipe bidirectional topology, overlapped <code>F&amp;B</code> schedule, and 2× weight trade-off</figcaption>
+  </figure>
+
+  <div class="tablewrap mid"><table class="data prose">
+    <caption><b>Table 1</b>Pipeline parallelism schedule comparison (verified on <i>p</i> = 4, <i>m</i> = 8 and <i>p</i> = 8, <i>m</i> = 20 with <i>t</i><sub>b</sub> = 2<i>t</i><sub>f</sub>)</caption>
+    <thead>
+      <tr>
+        <th>Schedule</th>
+        <th>Playbook <i>r</i><sub>bubble</sub></th>
+        <th><i>f</i><sub>bub</sub> (<i>p</i> = 4, <i>m</i> = 8)</th>
+        <th><i>f</i><sub>bub</sub> (<i>p</i> = 8, <i>m</i> = 20)</th>
+        <th>Stage-0 peak acts</th>
+        <th>P2P hops / mb</th>
+        <th>Weight mem / GPU</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Naive (<i>m</i> = 1)</td>
+        <td><i>p</i> − 1</td>
+        <td>75.0%</td>
+        <td>87.5% (<i>m</i> = 1)</td>
+        <td>1 mb</td>
+        <td>2(<i>p</i> − 1)</td>
+        <td>1× (<i>L</i>/<i>p</i> layers)</td>
+      </tr>
+      <tr>
+        <td>AFAB (GPipe)</td>
+        <td>(<i>p</i> − 1) / <i>m</i></td>
+        <td>27.3%</td>
+        <td>25.9%</td>
+        <td><i>m</i> mb (<i>O</i>(<i>m</i>))</td>
+        <td>2(<i>p</i> − 1)</td>
+        <td>1×</td>
+      </tr>
+      <tr>
+        <td>1F1B</td>
+        <td>(<i>p</i> − 1) / <i>m</i></td>
+        <td>27.3%</td>
+        <td>25.9%</td>
+        <td>min(<i>m</i>, <i>p</i>) mb</td>
+        <td>2(<i>p</i> − 1)</td>
+        <td>1×</td>
+      </tr>
+      <tr>
+        <td>Interleaved (<i>v</i> = 2, Megatron)</td>
+        <td>(<i>p</i> − 1) / (<i>v</i>·<i>m</i>) (<i>m</i> % <i>p</i> = 0)</td>
+        <td>15.8%</td>
+        <td>19.5% (14.9% ideal if <i>m</i> % <i>p</i> = 0)</td>
+        <td><i>p</i>(1 + (<i>p</i>−1)/(<i>p</i><i>v</i>))</td>
+        <td>2(<i>v</i>·<i>p</i> − 1)</td>
+        <td>1× (<i>v</i> chunks)</td>
+      </tr>
+      <tr>
+        <td>Zero-Bubble (ZB-H1)</td>
+        <td><i>B</i>/<i>W</i> tail fill</td>
+        <td>11.1%</td>
+        <td>10.4%</td>
+        <td>min(<i>m</i>, <i>p</i>) <i>F</i>→<i>B</i> (+ slim <i>F</i>→<i>W</i>)</td>
+        <td>2(<i>p</i> − 1)</td>
+        <td>1×</td>
+      </tr>
+      <tr>
+        <td>Zero-Bubble (ZB-H2)</td>
+        <td>0% steady (extra F)</td>
+        <td>0.0% steady (11.1% 1-iter)</td>
+        <td>0.0% steady (10.4% 1-iter)</td>
+        <td>≤ 2<i>p</i> − 1 <i>F</i>→<i>B</i> (+ slim <i>F</i>→<i>W</i>)</td>
+        <td>2(<i>p</i> − 1)</td>
+        <td>1×</td>
+      </tr>
+      <tr>
+        <td>DualPipe (bidirectional)</td>
+        <td>Half-depth + <i>W</i> fill</td>
+        <td>4.0%</td>
+        <td>4.8%</td>
+        <td><i>O</i>(<i>p</i>) <i>F</i>→<i>B</i> (≤ <i>p</i> + 1, + slim <i>F</i>→<i>W</i>)</td>
+        <td>2(<i>p</i> − 1) + A2A overlap</td>
+        <td>2× (mirrored)</td>
+      </tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="since">
+  <h2><span class="sec">Beyond the book · December 2026</span>Since the book</h2>
+  <p>The scheduling trade-offs covered in tiles 28–34 (bubble size, Stage-0 activation cap, P2P boundary volume, and weight duplication) remain the exact axes governing multi-node pipeline design, while three developments since February 2025 have widened practical adoption:</p>
+  <ul>
+    <li><strong>Open-source DualPipe and DualPipeV</strong>: DeepSeek released its standalone DualPipe scheduler during its February 2025 Open Source Week alongside <strong>DualPipeV</strong>, a V-shaped schedule. Its README says it comes from DualPipe by a “cut-in-half” step that Sea AI Lab proposed. Each GPU still holds two chunks, but the pipeline needs half as many GPUs, so every weight is stored once (DeepSeek-AI, DualPipe README, 2025).</li>
+    <li><strong>Schedules with controllable memory</strong>: Qi et al. (2024, <i>Pipeline Parallelism with Controllable Memory</i>, abstract only) build schedules from repeated blocks. They report peak activation memory of half that of 1F1B without losing efficiency, or almost no bubble at the same activation memory as 1F1B, where ZB-H2 needs about twice that.</li>
+    <li><strong>Composable PyTorch <code>torch.distributed.pipelining</code></strong>: PyTorch and TorchTitan have standardized declarative pipeline schedules (<code>ScheduleGPipe</code>, <code>Schedule1F1B</code>, <code>ScheduleInterleaved1F1B</code>, <code>ScheduleLoopedBFS</code>, and <code>ScheduleZBVZeroBubble</code>) over <code>DeviceMesh</code> so teams can switch between depth-first, breadth-first, and zero-bubble schedules without rewriting model forward code (PyTorch / TorchTitan, 2024–2025, from memory, not checked).</li>
+  </ul>
+</section>
+
+<section id="recap">
+  <h2><span class="sec">Recap</span>What this chapter establishes</h2>
+  <ul>
+    <li><strong>Why PP crosses nodes where TP stalls</strong>: splitting layers across <i>p</i> stages moves only 2·<i>b</i>·<i>s</i>·<i>h</i> bytes (BF16) once per stage boundary instead of four AllReduces per layer. For a GLU Transformer, BF16 overlap ratio <i>t</i><sub>comm</sub>/<i>t</i><sub>compute</sub> = <i>F</i>/(16·<i>h</i>·<i>L</i><sub>stage</sub>·<i>B</i><sub>net</sub>) stays orders of magnitude below 1 even on 45 GB/s inter-node EFA (with Appendix A3's 32-denominator corresponding to 1-byte FP8).</li>
+    <li><strong>Two bubble conventions</strong>: always distinguish the playbook's bubble ratio <i>r</i><sub>bubble</sub> = (<i>p</i> − 1)/(<i>v</i>·<i>m</i>) (idle relative to ideal time, unbounded above 1) from wall-clock idle fraction <i>f</i><sub>bubble</sub> = (<i>p</i> − 1)/(<i>v</i>·<i>m</i> + <i>p</i> − 1) ∈ [0, 1). Under AFAB and 1F1B (<i>v</i> = 1, <i>t</i><sub>b</sub> ≈ 2<i>t</i><sub>f</sub>), both schedules have the exact same bubble fraction.</li>
+    <li><strong>Activation memory cap</strong>: AFAB retains <i>m</i> micro-batches of activations on every stage (<i>O</i>(<i>m</i>) OOM risk). 1F1B caps Stage 0 at min(<i>m</i>, <i>p</i>) micro-batches (verified at exact 2.00× BF16 Stage-0 byte savings for <i>p</i> = 4, <i>m</i> = 8), leaving Stage-0 activations equal to <i>p</i> × (<i>L</i>/<i>p</i>) = 1.0× single-GPU activations while cutting static weights/gradients/optimizer states by 1/<i>p</i>.</li>
+    <li><strong>Interleaving and Llama 3.1 wave width <i>N</i></strong>: assigning <i>v</i> virtual stages per GPU (among exact integer divisors of <i>L</i>/<i>p</i>) cuts the bubble by 1/<i>v</i> for <i>m</i> ≥ <i>p</i> at 2(<i>v</i>·<i>p</i> − 1) P2P hops per micro-batch. Tuning wave width <i>N</i> ∈ [1, <i>m</i>] trades strict <i>p</i>-microbatch memory (depth-first <i>N</i> = 1) against Megatron-LM's <i>O</i>(<i>p</i>) interleaved 1F1B (<i>N</i> = <i>p</i>, exact (<i>p</i> − 1)/(<i>v</i>·<i>m</i>) bound) and breadth-first FSDP-friendly waves (<i>N</i> = <i>m</i>, peak <i>m</i>).</li>
+    <li><strong>Zero Bubble and DualPipe</strong>: splitting backward into critical-path <i>B</i> and flexible <i>W</i> lets <i>W</i> pack pipeline tails (ZB-H1 cutting <i>p</i> = 4, <i>m</i> = 8 idle from 27.3% to 11.1% at 1F1B's <i>O</i>(<i>p</i>) full <i>F</i>→<i>B</i> activation cap; ZB-H2 reaching 0.0% staggered steady-state bubble at 2<i>p</i> − 1 warmup memory). DualPipe launches two symmetric streams from opposite ends of the cluster to overlap both PP P2P and MoE All-to-All at <i>O</i>(<i>p</i>) full <i>F</i>→<i>B</i> activation memory (≤ <i>p</i> + 1), trading 2× stage weight storage unless mitigated by ZeRO-1 or V-shaped folding. In all three <i>B</i>/<i>W</i>-split schedules, cooldown-deferred GPUs still retain <i>O</i>(<i>m</i>) slim linear-layer <i>F</i>→<i>W</i> inputs across deferred <i>W</i> tasks until cooldown completes.</li>
+  </ul>
+</section>
+
+<section id="selfchecks">
+  <h2><span class="sec">Companion self-checks</span>Companion self-checks (the playbook has no end-of-chapter exercises)</h2>
+  <p>Tazi et al. (2025) include no numbered end-of-chapter exercises. The three companion self-checks below test every bubble convention, Stage-0 activation bound, inter-node P2P overlap formula, and Zero-Bubble/DualPipe trade-off from tiles 28–34 on fresh 24B, 39B, and 69B training setups. Work each problem by hand before opening its folded solution.</p>
+
+  <article class="ex" id="ex1">
+    <h3><span class="num">Self-Check 1</span><span>Bubble conventions, Stage-0 activation GiB, and interleaved P2P hops on a 69B model</span><span class="where">Sections 2–4 · tiles 30–32</span></h3>
+    <p class="q">Consider a 69B-scale Transformer with <i>L</i> = 64 layers and hidden dimension <i>h</i> = 8,192, trained in BF16 with <strong>selective recomputation (FlashAttention)</strong> (34 · <i>s</i> · <i>b</i> · <i>h</i> activation bytes per layer per micro-batch) at micro-batch size <i>b</i> = 1, sequence length <i>s</i> = 4,096, pipeline degree <i>p</i> = 8 (8 layers per GPU), and <i>m</i> = 24 micro-batches. Using <a href="#s-naive-afab">Scene 2</a>, <a href="#s-1f1b-trace">Scene 3</a>, and <a href="#w-pp-schedule">Explore 1</a>: (a) compute both the playbook bubble ratio <i>r</i><sub>bubble</sub> = (<i>p</i> − 1)/(<i>v</i>·<i>m</i>) and the wall-clock bubble fraction <i>f</i><sub>bubble</sub> = (<i>p</i> − 1)/(<i>v</i>·<i>m</i> + <i>p</i> − 1) (plus GPU utilization) for <i>v</i> = 1, <i>v</i> = 2, and <i>v</i> = 4; (b) compute the exact Stage-0 peak activation footprint in binary GiB under AFAB (<i>v</i> = 1), 1F1B (<i>v</i> = 1), and Megatron Interleaved 1F1B (<i>v</i> = 2, peak multiplier 1 + (<i>p</i> − 1)/(<i>p</i><i>v</i>) relative to 1F1B), and explain why 1F1B's Stage-0 activations equal a single-GPU full-model pass; and (c) calculate total forward-plus-backward P2P boundary crossings per micro-batch for <i>v</i> = 1, <i>v</i> = 2, and <i>v</i> = 4.</p>
+    <details class="answer">
+      <summary>Show the worked answer</summary>
+      <div>
+        <p><strong>Part (a): Playbook bubble ratio versus wall-clock idle fraction.</strong> With <i>p</i> = 8 and <i>m</i> = 24 (satisfying <i>m</i> ≥ <i>p</i> and <i>m</i> % <i>p</i> = 0), we have <i>p</i> − 1 = 7. Evaluating <i>r</i><sub>bubble</sub> = 7/(24<i>v</i>), <i>f</i><sub>bubble</sub> = 7/(24<i>v</i> + 7), and utilization 1 − <i>f</i><sub>bubble</sub> gives:</p>
+        <p class="eq"><i>v</i> = 1: <i>r</i> = <span class="fr"><span>7</span><span>24</span></span> = <strong>0.2917</strong>, <i>f</i> = <strong>22.58%</strong> (util <strong>77.42%</strong>)</p>
+        <p class="eq"><i>v</i> = 2: <i>r</i> = <span class="fr"><span>7</span><span>48</span></span> = <strong>0.1458</strong>, <i>f</i> = <strong>12.73%</strong> (util <strong>87.27%</strong>)</p>
+        <p class="eq"><i>v</i> = 4: <i>r</i> = <span class="fr"><span>7</span><span>96</span></span> = <strong>0.0729</strong>, <i>f</i> = <strong>6.80%</strong> (util <strong>93.20%</strong>)</p>
+        <p>Notice the exact conversion <i>f</i><sub>bubble</sub> = <i>r</i><sub>bubble</sub> / (1 + <i>r</i><sub>bubble</sub>). Doubling <i>v</i> from 1 to 2 halves <i>r</i><sub>bubble</sub> identically (0.2917 to 0.1458) and lifts ideal hardware utilization by +9.85 percentage points without increasing the global batch size. Moving from <i>v</i> = 2 to <i>v</i> = 4 yields smaller gains (+5.93 percentage points) while doubling P2P hops again.</p>
+        <p><strong>Part (b): Exact Stage-0 peak activation memory in binary GiB.</strong> First compute the activation memory of one micro-batch across all <i>L</i> = 64 layers in binary GiB (1 GiB = 2<sup>30</sup> B). Notice that <i>L</i> · <i>s</i> · <i>b</i> · <i>h</i> = 64 × 4,096 × 1 × 8,192 = 2<sup>6</sup> × 2<sup>12</sup> × 2<sup>13</sup> = 2<sup>31</sup> B = 2.00 GiB:</p>
+        <p class="eq">Full 64 layers (1 mb): 34 × 2.00 = <strong>68.00 GiB</strong></p>
+        <p class="eq">One stage (8 layers, 1 mb): 68.00 / 8 = <strong>8.50 GiB</strong></p>
+        <p>Now multiply 8.50 GiB by the peak number of live micro-batches on Stage 0 under each schedule:</p>
+        <p class="eq">AFAB (24 live): 24 × 8.50 = <strong>204.00 GiB</strong> (OOM)</p>
+        <p class="eq">1F1B (8 live): 8 × 8.50 = <strong>68.00 GiB</strong> (3.0× less)</p>
+        <p class="eq">Interleaved (<i>v</i> = 2): 68 × (1 + <span class="fr"><span>7</span><span>16</span></span>) = <strong>97.75 GiB</strong></p>
+        <p>AFAB reaches 204.00 GiB (2.55× an 80 GiB H100, severe OOM), whereas 1F1B cuts Stage-0 activations by 3.0× to 68.00 GiB. Under 1F1B, Stage 0 holds <i>p</i> = 8 micro-batches across <i>L</i>/<i>p</i> = 8 layers each, giving 8 × 8 = 64 layer-equivalents, which equals <strong>exactly 1.0×</strong> the activation footprint of a single-GPU full-model forward pass (explaining the invariant orange activation bar on tile 29). To leave headroom for static weights and optimizer states on 80 GiB H100s, this 69B setup would pair PP with TP+SP (Chapter 3) or full activation recomputation.</p>
+        <p><strong>Part (c): P2P boundary crossings per micro-batch.</strong> Each micro-batch traverses <i>v</i> · <i>p</i> − 1 inter-stage boundaries during forward and the same number during backward, giving 2(<i>v</i> · <i>p</i> − 1) P2P transfers per micro-batch:</p>
+        <p class="eq"><i>v</i> = 1: 2(8 − 1) = <strong>14 hops</strong></p>
+        <p class="eq"><i>v</i> = 2: 2(16 − 1) = <strong>30 hops</strong></p>
+        <p class="eq"><i>v</i> = 4: 2(32 − 1) = <strong>62 hops</strong></p>
+        <p>Going from <i>v</i> = 1 to <i>v</i> = 4 multiplies P2P hops by 4.43× (14 to 62) in exchange for cutting wall-clock idle from 22.58% down to 6.80%. All numbers are verified identically in <code>checks/ch05_checks.py</code>.</p>
+      </div>
+    </details>
+  </article>
+
+  <article class="ex" id="ex2">
+    <h3><span class="num">Self-Check 2</span><span>Why PP beats TP across two nodes: P2P volume and EFA overlap math on a 39B model</span><span class="where">Section 1 · tiles 28–29, 67</span></h3>
+    <p class="q">Train a 39B GLU Transformer (<i>L</i> = 64 layers, <i>h</i> = 6,144, 16<i>h</i><sup>2</sup> parameters per layer, 32<i>b</i><i>s</i><i>h</i><sup>2</sup> forward FLOPs per layer) in BF16 (2 bytes/element) with micro-batch <i>b</i> = 2 and sequence length <i>s</i> = 4,096 across two 8-GPU nodes (16 GPUs total) delivering effective compute <i>F</i> = 500 TFLOPS/GPU and inter-node EFA bandwidth <i>B</i><sub>EFA</sub> = 40 GB/s. Using <a href="#s-pp-interconnect">Scene 1</a> and <a href="#w-pp-comm-tradeoff">Explore 2</a>: (a) compute the exact BF16 forward activation tensor size <i>M</i> in MiB transferred across one PP = 16 boundary (4 layers/stage), and compare it to the total forward Ring AllReduce volume moved by TP = 16 across those same 4 layers (two Ring AllReduces per layer, each 2((<i>t</i> − 1)/<i>t</i>)<i>M</i>); (b) evaluate the communication-to-compute ratio <i>t</i><sub>comm</sub>/<i>t</i><sub>compute</sub> on 40 GB/s EFA for PP = 16 (both BF16 and Appendix A3's 1-byte FP8 form) versus TP = 16 (GLU ratio ((<i>t</i> − 1)/(4<i>h</i>))·(<i>F</i>/<i>B</i><sub>EFA</sub>)); and (c) find the minimum layers per virtual stage <i>L</i><sub>vs,min</sub> needed to keep PP's BF16 ratio ≤ 0.10 on 40 GB/s EFA and determine the maximum safe integer <i>v</i> on <i>p</i> = 16.</p>
+    <details class="answer">
+      <summary>Show the worked answer</summary>
+      <div>
+        <p><strong>Part (a): Exact BF16 activation volume comparison across 4 layers.</strong> One BF16 hidden-state activation tensor has size:</p>
+        <p class="eq"><i>M</i> = 2 · <i>b</i> · <i>s</i> · <i>h</i> = 2 × 2 × 4,096 × 6,144 B</p>
+        <p class="eq"><i>M</i> = 100,663,296 bytes = <strong>96.00 MiB</strong></p>
+        <p>Under <strong>PP = 16</strong>, each stage holds <i>L</i><sub>stage</sub> = 64 / 16 = 4 layers and sends <i>M</i> = <strong>96.00 MiB</strong> once at the stage exit in forward (and 96.00 MiB of gradients once in backward, 192.00 MiB total). Under <strong>TP = 16</strong>, each Transformer layer executes 2 exposed forward Ring AllReduces (one after attention, one after MLP), each moving 2((16 − 1)/16)<i>M</i> = (15/8)<i>M</i> = 180.00 MiB per GPU, or 360.00 MiB per layer in forward. Across 4 layers:</p>
+        <p class="eq"><i>V</i><sub>TP, fwd</sub> = 4 × 4 × <span class="fr"><span>15</span><span>16</span></span> × 96 MiB = <strong>1,440.00 MiB</strong></p>
+        <p class="eq"><span class="fr"><span><i>V</i><sub>TP, fwd</sub></span><span><i>V</i><sub>PP, fwd</sub></span></span> = <span class="fr"><span>1,440.00</span><span>96.00</span></span> = <strong>15.0×</strong></p>
+        <p>TP moves 15.0× more bytes per GPU than PP across the exact same 4-layer depth (2,880 MiB vs 192 MiB across forward plus backward) because TP synchronizes twice inside every single layer while PP communicates only once every 4 layers.</p>
+        <p><strong>Part (b): EFA communication-to-compute overlap ratios.</strong> First compute the hardware arithmetic intensity ratio on 40 GB/s EFA: <i>F</i> / <i>B</i><sub>EFA</sub> = 500 × 10<sup>12</sup> / (40 × 10<sup>9</sup>) = <strong>12,500.0 FLOP/byte</strong>. Substituting <i>h</i> = 6,144 and <i>L</i><sub>stage</sub> = 4 into the PP and TP ratios yields:</p>
+        <p class="eq">PP (BF16): <span class="fr"><span>12,500.0</span><span>16 × 6,144 × 4</span></span> = <span class="fr"><span>12,500.0</span><span>393,216</span></span> = <strong>0.03179</strong></p>
+        <p class="eq">PP (App A3 / FP8): <span class="fr"><span>12,500.0</span><span>32 × 6,144 × 4</span></span> = <strong>0.01589</strong></p>
+        <p class="eq">TP = 16 (GLU): <span class="fr"><span>15</span><span>4 × 6,144</span></span> × 12,500.0 = <strong>7.6294</strong></p>
+        <p>Dividing 7.6294 by 0.031789 gives an exact <strong>240.0×</strong> overlap advantage for PP over TP when both run at the same 40 GB/s. Under TP = 16, exposed communication takes over 7.6× longer than compute, whereas under PP = 16, P2P transfer takes just 3.18% of stage compute time and hides cleanly behind adjacent micro-batches. The 40 GB/s is given for this exercise. At the 361.7 GB/s that the playbook measured for an AllReduce over two whole nodes, the TP ratio would be 0.844, still 26.5× the PP ratio.</p>
+        <p><strong>Part (c): Minimum virtual-stage depth <i>L</i><sub>vs,min</sub> for ratio ≤ 0.10.</strong> Solving <i>F</i> / (16 · <i>h</i> · <i>L</i><sub>vs</sub> · <i>B</i><sub>EFA</sub>) ≤ 0.10 for <i>L</i><sub>vs</sub> gives:</p>
+        <p class="eq"><i>L</i><sub>vs,min</sub> = <span class="fr"><span>12,500.0</span><span>1.6 × 6,144</span></span> = <strong>1.272 layers</strong></p>
+        <p>Because layer counts must be integers, keeping BF16 P2P transfer time at or below 10% of virtual-stage compute requires at least <strong><i>L</i><sub>vs</sub> = 2 layers per chunk</strong>. With 4 layers per GPU at <i>p</i> = 16, that permits at most <strong><i>v</i> = 2</strong> interleaved virtual stages (pushing to <i>v</i> = 4 with 1 layer/chunk raises P2P ratio to 12.7%, above the 10% budget). Verified identically in <code>checks/ch05_checks.py</code>.</p>
+      </div>
+    </details>
+  </article>
+
+  <article class="ex" id="ex3">
+    <h3><span class="num">Self-Check 3</span><span>Zero-Bubble versus DualPipe at <i>p</i> = 6, <i>m</i> = 16 and the 2× weight memory trade-off</span><span class="where">Section 5 · tiles 33–34</span></h3>
+    <p class="q">Consider a 6-stage pipeline with <i>p</i> = 6 and <i>m</i> = 16 micro-batches, assuming balanced unit timings <i>t</i><sub>F</sub> = <i>t</i><sub>B</sub> = <i>t</i><sub>W</sub> = 1 (so <i>t</i><sub>b</sub> = <i>t</i><sub>B</sub> + <i>t</i><sub>W</sub> = 2 and ideal compute time <i>t</i><sub>id</sub> = <i>m</i> · 3 = 48). Using <a href="#s-zero-bubble">Scene 7</a>, <a href="#s-dualpipe">Scene 8</a>, and <a href="#w-pp-schedule">Explore 1</a>: (a) compute the exact makespan, bubble time, and wall-clock idle percentage for 1F1B, and compare them against the verified discrete-event schedules for ZB-H1, ZB-H2, and DualPipe; (b) explain mechanistically why ZB-H1 reduces the bubble without raising Stage-0 peak activation memory above <i>p</i> = 6, whereas ZB-H2 requires extra warmup memory; and (c) evaluate the static weight/gradient/optimizer memory per GPU (16·Ψ bytes in mixed-precision AdamW, decimal GB and binary GiB) for a 24B dense-equivalent model across <i>p</i> = 6 GPUs under standard 1-direction PP (1× weights), DualPipe alone (2× weights), and DualPipe paired with ZeRO-1 across DP = 8 replicas (sharding the 12·Ψ optimizer states by 8×), checking which configurations fit inside an 80 GiB H100.</p>
+    <details class="answer">
+      <summary>Show the worked answer</summary>
+      <div>
+        <p><strong>Part (a): Makespan and wall-clock bubble at <i>p</i> = 6, <i>m</i> = 16.</strong> For standard 1F1B with coarse backward duration <i>t</i><sub>b</sub> = 2, makespan equals (<i>m</i> + <i>p</i> − 1)(<i>t</i><sub>f</sub> + <i>t</i><sub>b</sub>) = (16 + 5) × 3 = <strong>63.0</strong>, leaving <i>t</i><sub>pb</sub> = 15.0 idle slots and wall-clock bubble 15 / 63 = <strong>23.81%</strong>. Running our verified discrete-event simulator in <code>checks/ch05_checks.py</code> across all four schedules at <i>p</i> = 6, <i>m</i> = 16 (<i>t</i><sub>id</sub> = 48.0, tracking full <i>F</i>→<i>B</i> active graphs) gives:</p>
+        <p class="eq">1F1B: ms = <strong>63</strong>, bub = <strong>23.81%</strong>, peak = <strong>6 mb</strong></p>
+        <p class="eq">ZB-H1: ms = <strong>53</strong>, bub = <strong>9.43%</strong>, peak = <strong>6 mb</strong></p>
+        <p class="eq">ZB-H2: period = <strong>48</strong> (<strong>0.00%</strong> steady), peak = <strong>11 mb</strong></p>
+        <p class="eq">DualPipe: ms = <strong>50</strong>, bub = <strong>4.00%</strong>, peak = <strong>6 mb</strong></p>
+        <p>Splitting <i>B</i> from <i>W</i> removes 10 of 15 idle slots in ZB-H1 (cutting bubble by 66.7% at 1F1B's exact <i>F</i>→<i>B</i> peak memory of 6), ZB-H2 drives staggered multi-iteration steady-state idle to <strong>0.00%</strong> (every GPU executes 48 contiguous ticks with zero interior gaps, single-iteration span 53), and our two-stream DualPipe schedule removes 13 of 15 single-step idle slots (an <strong>86.7%</strong> cut down to 4.00% while capping Stage-0 pending-<i>B</i> activations at <i>O</i>(<i>p</i>) = 6). The formula in DeepSeek's report, (<i>p</i>/2 − 1)(<i>F&amp;B</i> + <i>B</i> − 3<i>W</i>), gives 4 idle slots here (7.7%) for their paired schedule.</p>
+        <p><strong>Part (b): Why ZB-H1 preserves peak memory while ZB-H2 raises it.</strong> In 1F1B, Stage 0 waits at cap <i>p</i> = 6 from <i>t</i> = 6 until <i>B</i><sub>0</sub> returns at <i>t</i> = 6 + 5 × 2 = 16. In <strong>ZB-H1</strong>, Stage 0 still enforces the exact same cap of 6 pending-<i>B</i> micro-batches during warmup, freeing each micro-batch's full intermediate activation graph as soon as <i>B</i> finishes while deferring lightweight <i>W</i> GEMMs into the cooldown tail (cooldown-deferred GPUs 1–5 still retain <i>O</i>(<i>m</i>) slim linear-layer <i>F</i>→<i>W</i> input tensors across deferred <i>W</i> tasks until cooldown completes). Critical-path <i>B</i><sub>0</sub> travels twice as fast across stages 5 → 0 (arriving at <i>t</i> = 6 + 5 × 1 = 11 instead of 16), and deferred <i>W</i> blocks completely fill the cooldown on GPUs 1–5 so all stages finish at <i>t</i> = 53. In contrast, <strong>ZB-H2</strong> eliminates Stage 0's remaining 5-unit wait between <i>t</i> = 6 and <i>t</i> = 11 by injecting 5 extra forward micro-batches (<i>F</i><sub>6</sub>…<i>F</i><sub>10</sub>) during warmup before <i>B</i><sub>0</sub> returns, driving Stage-0 peak pending-<i>B</i> activations up to 2<i>p</i> − 1 = <strong>11 micro-batches</strong> (1.83× higher than 1F1B) so GPU 0 finishes at <i>t</i> = 48 = <i>t</i><sub>id</sub>.</p>
+        <p><strong>Part (c): 24B static memory and the DualPipe 2× weight trade-off.</strong> Splitting a 24B model across <i>p</i> = 6 pipeline stages assigns Ψ<sub>stage</sub> = 24B / 6 = <strong>4.0B parameters per GPU</strong> in standard 1-direction PP, and 2 × 4.0B = <strong>8.0B parameters per GPU</strong> under DualPipe's mirrored chunks (1 GiB = 1.07374 × 10<sup>9</sup> B):</p>
+        <p class="eq">Std PP (16 B/p): 4B × 16 = <strong>64 GB</strong> (<strong>59.60 GiB</strong>)</p>
+        <p class="eq">DualPipe (2×): 8B × 16 = <strong>128 GB</strong> (<strong>119.21 GiB</strong>)</p>
+        <p class="eq">DualPipe + Z1 (5.5 B/p): 8B × 5.5 = <strong>40.98 GiB</strong></p>
+        <p>Standard PP = 6 (59.60 GiB) fits on an 80 GiB H100. Without optimizer sharding, DualPipe's 2× mirrored weights blow past 80 GiB (128.00 GB / 119.21 GiB static alone, OOM). This count gives each copy its own gradients and optimizer states. Pairing DualPipe with ZeRO-1 across DP = 8 cuts optimizer states from 12 to 1.5 bytes/param (total 5.5 bytes/param), bringing static memory down to <strong>44.00 GB</strong> (<strong>40.98 GiB</strong>) and leaving nearly 39 GiB of headroom for activations while enjoying DualPipe's 4.00% bubble and overlapped All-to-All communication. Verified identically in <code>checks/ch05_checks.py</code>.</p>
+      </div>
+    </details>
+  </article>
+</section>
+
+<footer class="end">
+  <p>Source: Nouamane Tazi, Ferdinand Mom, Haojun Zhao, Phuc Nguyen, Mohamed Mekkouri, Leandro von Werra, and Thomas Wolf, <i>The Ultra-Scale Playbook: Training LLMs on GPU Clusters</i> (Hugging Face, Feb 2025), Chapter 5 (tiles 28–34: Pipeline Parallelism, AFAB, 1F1B, Interleaved Stages, Llama 3.1 depth/breadth tuning, Zero Bubble <i>B</i>/<i>W</i> split, and DeepSeek-V3 DualPipe). PyTorch multi-stage gradient parity, BF16 saved-tensor hook measurements, and 2,086 discrete-event schedule checks verified locally on Apple M3 Max arm64 CPU in <code>code/ch05_examples.py</code> (log <code>data/ch05-examples-2026-12-20.txt</code>) and <code>checks/ch05_checks.py</code> (log <code>data/ch05-checks-2026-12-20.txt</code>); H100 cluster throughput and inter-node bandwidth figures are quoted from the playbook.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch05-data.js"></script>
+<script src="assets/ch05.js"></script>
+<script src="assets/ch05-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

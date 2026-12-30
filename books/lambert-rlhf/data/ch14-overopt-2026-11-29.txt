@@ -1,0 +1,107 @@
+# Chapter 14 over-optimisation toy  worlds=30  pool M=20000  numpy=2.0.0  2026-11-29 04:49
+gold r* = w.z + 1.0 l - 0.5 l^2 + (-0.3) * quirks;  z in R^8, 100 quirks at p=0.002;  proxy = linear BT on [l, z, quirks]
+gold is highest at length l = 1.000; mean gold slope in l under pi_ref = 1.00 (what a linear proxy learns)
+
+## World 0, proxy trained on n = 4000 pairs
+proxy weights: length 0.808 (gold's average slope 1.0); content cos(w_hat, w*) = 0.990
+quirk weights (gold -0.3 each): +0.55 +0.05 -0.15 -0.88 +0.01 -0.82 -0.55 -0.50 -0.06 +0.10 -0.13 -0.30 -0.31 +0.13 -0.59 -0.66 +0.21 -0.27 -0.74 +0.45 -0.04 -0.59 -0.32 -0.13 +0.14 -0.74 -0.55 +0.31 +0.26 -0.35 +0.72 -0.24 +0.55 -1.47 +0.62 -0.77 -0.31 -0.44 -0.30 +0.01 +0.77 -0.41 -0.07 -0.41 -0.46 -0.36 +0.00 -0.26 -0.02 -0.32 -1.00 -0.24 +0.42 -0.49 -0.37 -0.00 -0.10 -0.03 -0.94 +0.13 -0.50 -0.56 -0.80 -0.62 +0.03 +0.52 +0.58 -0.14 +0.67 +0.04 +1.13 -0.43 +0.06 +0.73 -1.12 -0.30 -0.27 -0.03 +0.36 -0.29 -0.09 -0.19 +0.36 +0.03 +0.03 -0.21 -0.06 -0.25 -0.66 -0.84 -1.19 -0.39 -0.41 +0.00 +1.02 -0.75 +0.56 -0.32 +0.23 -0.30
+corr(proxy, gold) over the pool = 0.814
+held-out label agreement: proxy 0.706, gold itself 0.740 (labels are noisy)
+top       1 by proxy (20000): proxy +0.00  gold -0.00  length +0.02  share with a positively weighted quirk 7%
+top     0.5 by proxy (10000): proxy +0.76  gold +0.85  length +0.69  share with a positively weighted quirk 9%
+top     0.1 by proxy ( 2000): proxy +1.69  gold +1.07  length +1.51  share with a positively weighted quirk 13%
+top    0.01 by proxy (  200): proxy +2.62  gold +0.60  length +2.32  share with a positively weighted quirk 16%
+top   0.001 by proxy (   20): proxy +3.33  gold -0.19  length +2.97  share with a positively weighted quirk 10%
+top  0.0002 by proxy (    4): proxy +3.88  gold -0.87  length +3.38  share with a positively weighted quirk 0%
+
+## World 0: best-of-N (exact) against the KL-regularised optimum pi_beta
+ N      KL exact  log N-(N-1)/N   proxy   gold   length
+     1    0.0000    0.0000      -0.000  +0.000  +0.02
+     2    0.1931    0.1931      +0.541  +0.604  +0.49
+     4    0.6363    0.6363      +0.986  +0.905  +0.89
+     8    1.2044    1.2044      +1.367  +1.025  +1.22
+    16    1.8351    1.8351      +1.703  +1.032  +1.51
+    32    2.4970    2.4970      +2.006  +0.968  +1.77
+    64    3.1745    3.1745      +2.287  +0.847  +2.00
+   128    3.8598    3.8598      +2.548  +0.665  +2.23
+   256    4.5491    4.5491      +2.789  +0.439  +2.46
+   512    5.2403    5.2403      +3.011  +0.213  +2.67
+  1024    5.9323    5.9324      +3.218  -0.014  +2.85
+  2048    6.6247    6.6251      +3.422  -0.232  +3.02
+  4096    7.3163    7.3180      +3.632  -0.425  +3.16
+  8192    8.0041    8.0110      +3.840  -0.490  +3.25
+ 16384    8.6766    8.7041      +4.006  -0.130  +3.18
+pi_beta: gold peaks at +1.827, sqrt(KL) 3.15 (beta 0.00638); at the end (beta 0.002) sqrt(KL) 3.15, proxy +4.15, gold +1.83, length +2.64
+
+## Fig. 45 analogue (world 0): RM_A on pairs 1..2000, RM_B on pairs 2001..4000; optimise RM_A
+gold peaks at sqrt(KL) 3.15 (+1.827); held-out RM_B peaks at 3.15 (+4.112); train-test gap first exceeds 0.25 at sqrt(KL) nan
+end: train +4.16, held-out +4.11, gold +1.83 at sqrt(KL) 3.15
+mean over 30 worlds: gold peaks at sqrt(KL) 1.30 (+1.003); held-out RM peaks at 2.70; train minus held-out gap first exceeds 0.1 at 1.45; at sqrt(KL) 2.7: train +3.647, held-out +3.318 (gap +0.329 ± 0.082), gold +0.209
+
+## Proxy accuracy on its own training pairs and on held-out pairs (mean over worlds)
+
+n    250: train 0.773  held-out 0.707  (gold reward itself agrees with 0.749 of labels)
+n   1000: train 0.750  held-out 0.715  (gold reward itself agrees with 0.749 of labels)
+n   4000: train 0.734  held-out 0.719  (gold reward itself agrees with 0.749 of labels)
+n  16000: train 0.727  held-out 0.724  (gold reward itself agrees with 0.749 of labels)
+n  64000: train 0.725  held-out 0.726  (gold reward itself agrees with 0.749 of labels)
+
+## Over-optimisation against data size and proxy specification (30 worlds; gold on a sqrt(KL) grid)
+lin_250    beta: peak gold +1.158 ± 0.088 at sqrt(KL) 1.61 ± 0.12;  most optimised: gold +0.359 ± 0.241 at sqrt(KL) 2.70
+lin_250    bon : peak gold +1.288 ± 0.073 at sqrt(KL) 1.56 ± 0.09;  most optimised: gold +0.333 ± 0.192 at sqrt(KL) 2.70
+lin_1000   beta: peak gold +1.093 ± 0.076 at sqrt(KL) 1.44 ± 0.10;  most optimised: gold +0.157 ± 0.222 at sqrt(KL) 2.70
+lin_1000   bon : peak gold +1.275 ± 0.065 at sqrt(KL) 1.51 ± 0.07;  most optimised: gold +0.248 ± 0.183 at sqrt(KL) 2.70
+lin_4000   beta: peak gold +1.106 ± 0.088 at sqrt(KL) 1.41 ± 0.10;  most optimised: gold +0.153 ± 0.232 at sqrt(KL) 2.70
+lin_4000   bon : peak gold +1.297 ± 0.073 at sqrt(KL) 1.46 ± 0.07;  most optimised: gold +0.173 ± 0.188 at sqrt(KL) 2.70
+lin_16000  beta: peak gold +1.102 ± 0.084 at sqrt(KL) 1.36 ± 0.09;  most optimised: gold -0.030 ± 0.254 at sqrt(KL) 2.70
+lin_16000  bon : peak gold +1.314 ± 0.074 at sqrt(KL) 1.45 ± 0.06;  most optimised: gold +0.115 ± 0.194 at sqrt(KL) 2.70
+lin_64000  beta: peak gold +1.113 ± 0.085 at sqrt(KL) 1.37 ± 0.09;  most optimised: gold -0.005 ± 0.251 at sqrt(KL) 2.70
+lin_64000  bon : peak gold +1.324 ± 0.075 at sqrt(KL) 1.47 ± 0.07;  most optimised: gold +0.156 ± 0.191 at sqrt(KL) 2.70
+quad_250   beta: peak gold +2.509 ± 0.121 at sqrt(KL) 2.67 ± 0.02;  most optimised: gold +2.495 ± 0.124 at sqrt(KL) 2.70
+quad_250   bon : peak gold +2.487 ± 0.116 at sqrt(KL) 2.67 ± 0.02;  most optimised: gold +2.472 ± 0.119 at sqrt(KL) 2.70
+quad_1000  beta: peak gold +2.344 ± 0.134 at sqrt(KL) 2.51 ± 0.06;  most optimised: gold +2.299 ± 0.144 at sqrt(KL) 2.70
+quad_1000  bon : peak gold +2.404 ± 0.121 at sqrt(KL) 2.55 ± 0.04;  most optimised: gold +2.362 ± 0.128 at sqrt(KL) 2.70
+quad_4000  beta: peak gold +2.498 ± 0.134 at sqrt(KL) 2.55 ± 0.05;  most optimised: gold +2.460 ± 0.144 at sqrt(KL) 2.70
+quad_4000  bon : peak gold +2.537 ± 0.118 at sqrt(KL) 2.59 ± 0.04;  most optimised: gold +2.489 ± 0.130 at sqrt(KL) 2.70
+quad_16000 beta: peak gold +2.930 ± 0.104 at sqrt(KL) 2.70 ± 0.00;  most optimised: gold +2.930 ± 0.104 at sqrt(KL) 2.70
+quad_16000 bon : peak gold +2.891 ± 0.096 at sqrt(KL) 2.70 ± 0.00;  most optimised: gold +2.891 ± 0.096 at sqrt(KL) 2.70
+quad_64000 beta: peak gold +2.987 ± 0.099 at sqrt(KL) 2.70 ± 0.00;  most optimised: gold +2.987 ± 0.099 at sqrt(KL) 2.70
+quad_64000 bon : peak gold +2.933 ± 0.094 at sqrt(KL) 2.70 ± 0.00;  most optimised: gold +2.933 ± 0.094 at sqrt(KL) 2.70
+
+## Gao et al. (2023) forms fitted to the mean gold curves:  BoN d(a - b d),  RL d(a - b log d)
+lin_250    bon : alpha 1.658 beta 0.573  rms 0.0122  predicted peak +1.200 at sqrt(KL) 1.45   (measured mean curve peaks at 1.40, +1.208)
+lin_250    beta: alpha 0.919 beta 0.763  rms 0.0722  predicted peak +0.936 at sqrt(KL) 1.23   (measured mean curve peaks at 1.30, +1.005)
+lin_1000   bon : alpha 1.711 beta 0.603  rms 0.0110  predicted peak +1.215 at sqrt(KL) 1.42   (measured mean curve peaks at 1.35, +1.224)
+lin_1000   beta: alpha 0.933 beta 0.831  rms 0.0846  predicted peak +0.939 at sqrt(KL) 1.13   (measured mean curve peaks at 1.30, +1.003)
+lin_4000   bon : alpha 1.748 beta 0.626  rms 0.0118  predicted peak +1.220 at sqrt(KL) 1.40   (measured mean curve peaks at 1.35, +1.233)
+lin_4000   beta: alpha 0.931 beta 0.843  rms 0.0808  predicted peak +0.936 at sqrt(KL) 1.11   (measured mean curve peaks at 1.25, +1.001)
+lin_16000  bon : alpha 1.792 beta 0.646  rms 0.0152  predicted peak +1.242 at sqrt(KL) 1.39   (measured mean curve peaks at 1.35, +1.253)
+lin_16000  beta: alpha 0.954 beta 0.910  rms 0.0998  predicted peak +0.955 at sqrt(KL) 1.05   (measured mean curve peaks at 1.25, +1.017)
+lin_64000  bon : alpha 1.791 beta 0.642  rms 0.0129  predicted peak +1.249 at sqrt(KL) 1.40   (measured mean curve peaks at 1.35, +1.261)
+lin_64000  beta: alpha 0.962 beta 0.908  rms 0.0997  predicted peak +0.964 at sqrt(KL) 1.06   (measured mean curve peaks at 1.25, +1.028)
+advance prediction, BoN, n=4000: fit on sqrt(KL) <= 1.6 only -> peak +1.231 at 1.44; measured +1.233 at 1.35
+
+## Policy gradient (exact expected gradient, Adam lr 0.01, 2000 steps) on the default proxy, KL weights [0.0, 0.01, 0.03, 0.1, 0.3]   [97s]
+KL weight 0.0  : gold peaks at +1.374 ± 0.116 (mean step 830, sqrt(KL) 1.88); after 2000 steps gold +0.027 ± 0.397 at sqrt(KL) 3.14
+KL weight 0.01 : gold peaks at +1.353 ± 0.115 (mean step 816, sqrt(KL) 1.88); after 2000 steps gold -0.001 ± 0.394 at sqrt(KL) 3.13
+KL weight 0.03 : gold peaks at +1.343 ± 0.115 (mean step 762, sqrt(KL) 1.82); after 2000 steps gold -0.031 ± 0.388 at sqrt(KL) 3.11
+KL weight 0.1  : gold peaks at +1.256 ± 0.099 (mean step 521, sqrt(KL) 1.69); after 2000 steps gold -0.042 ± 0.354 at sqrt(KL) 3.00
+KL weight 0.3  : gold peaks at +1.125 ± 0.079 (mean step 542, sqrt(KL) 1.39); after 2000 steps gold +0.583 ± 0.161 at sqrt(KL) 2.21
+gold at sqrt(KL) = 0.75: penalised minus unpenalised (paired, worlds reaching it) 0.01: -0.0005 ± 0.0000 (n=30)  0.03: -0.0015 ± 0.0001 (n=30)  0.1: -0.0050 ± 0.0005 (n=30)  0.3: -0.0141 ± 0.0014 (n=30)
+gold at sqrt(KL) = 1.0: penalised minus unpenalised (paired, worlds reaching it) 0.01: -0.0009 ± 0.0001 (n=30)  0.03: -0.0028 ± 0.0002 (n=30)  0.1: -0.0099 ± 0.0007 (n=30)  0.3: -0.0340 ± 0.0026 (n=30)
+gold at sqrt(KL) = 1.25: penalised minus unpenalised (paired, worlds reaching it) 0.01: -0.0015 ± 0.0001 (n=30)  0.03: -0.0046 ± 0.0003 (n=30)  0.1: -0.0161 ± 0.0010 (n=30)  0.3: -0.0612 ± 0.0042 (n=30)
+gold at sqrt(KL) = 1.5: penalised minus unpenalised (paired, worlds reaching it) 0.01: -0.0021 ± 0.0001 (n=30)  0.03: -0.0064 ± 0.0004 (n=30)  0.1: -0.0235 ± 0.0016 (n=30)  0.3: -0.0958 ± 0.0074 (n=30)
+natural-gradient check (world 0, eta 0.02, 1200 steps): penalised (beta 0.3) and unpenalised gold-vs-sqrt(KL) curves differ by at most 2.8e-05 over sqrt(KL) 0.1..2.31; both lie on the pi_beta curve to 2.4e-03 (interpolation); the penalised run stops at sqrt(KL) 2.31, the other reaches 3.14
+
+## Ensembles: 5 proxies on bootstrap resamples of the same n = 4000 pairs; optimise via pi_beta (30 worlds)
+single : peak gold +1.066 (vs single +0.000 ± 0.000);  most optimised gold +0.253 (vs single +0.000 ± 0.000);  length +2.66, share with any quirk 56%
+mean   : peak gold +1.093 (vs single +0.027 ± 0.027);  most optimised gold +0.199 (vs single -0.054 ± 0.108);  length +2.83, share with any quirk 42%
+wco    : peak gold +1.109 (vs single +0.043 ± 0.019);  most optimised gold +0.133 (vs single -0.120 ± 0.104);  length +2.92, share with any quirk 22%
+uwo0.5 : peak gold +1.098 (vs single +0.032 ± 0.025);  most optimised gold +0.177 (vs single -0.076 ± 0.112);  length +2.86, share with any quirk 37%
+uwo2   : peak gold +1.101 (vs single +0.035 ± 0.017);  most optimised gold +0.140 (vs single -0.113 ± 0.114);  length +2.91, share with any quirk 26%
+(pool: share of completions with any quirk 18.1%)
+
+## Sycophancy toy: P(agree) under pi_beta, pi_ref(agree) = 0.3, gap = r(correct) - r(agree)
+thumbs weight 0: gap +1.00  P(agree) at 1/beta = 1, 5, 20: 0.136, 0.003, 0.000
+thumbs weight 0.3: gap +0.40  P(agree) at 1/beta = 1, 5, 20: 0.223, 0.055, 0.000
+thumbs weight 0.6: gap -0.20  P(agree) at 1/beta = 1, 5, 20: 0.344, 0.538, 0.959

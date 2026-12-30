@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Ch 7b · Operators on Inner Product Spaces: Isometries, Unitary Operators, QR & Cholesky Factorizations, the Singular Value Decomposition, Operator Norms, Eckart-Young Best Rank-k Approximation, Polar Decomposition & Volume (Sections 7D-7F): Axler LADR 4e Companion</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+.c-bd { color: #29ABCA; }
+.c-te { color: #49A88F; }
+.c-ge { color: #C78D46; }
+.w-auto-body { display: grid; gap: 12px; }
+.w-auto-body .controls label { display: inline-flex; gap: 8px; align-items: center; margin-right: 14px; flex-wrap: wrap; }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="index.html"><b>LADR 4e</b> · Ch 7b · Isometries, Factorizations, SVD & Polar</a>
+  <nav aria-label="Sections">
+    <a href="#s7d-isometries-unitary-qr-cholesky"><span>7D</span>Unitary, QR & Cholesky</a>
+    <a href="#s7e-singular-value-decomposition"><span>7E</span>Singular Values & SVD</a>
+    <a href="#s7f-norms-lowrank-polar-ellipsoids-volume"><span>7F</span>Norms, Polar & Volume</a>
+    <a href="#impl"><span>Py</span>Code</a>
+    <a href="#ex-pages"><span>Ex</span>Pages</a>
+    <a href="#since"><span>+</span>Since 2024</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Chapter 7 Part B · Operators on Inner Product Spaces · Sections 7D-7F · Book pp. 258-296 · PDF pp. 272-310</p>
+  <h1>Isometries & Unitary Operators, Unique QR & Cholesky Matrix Factorizations, Singular Values & the Linear-Map / Matrix SVD, Operator Norms ||T|| = s_1, Eckart-Young Best Rank-k Compression, Polar Decomposition T = S sqrt(T^* T), and Ellipsoids, Boxes & Volume Scaling s_1 .. s_n</h1>
+  <p class="lede">Completing Chapter 7 across Sections 7D-7F (Book pp. 258-296, PDF pp. 272-310), Axler harvests the Spectral Theorem and positive square roots into the flagship factorizations and geometric theorems of linear algebra: characterizing norm-preserving isometries S^* S = I (7.44-7.50) and unitary operators S^* S = S S^* = I (7.51-7.57) to prove unique QR (A = QR, 7.58-7.60) and Cholesky (B = R^* R, 7.61-7.63) matrix factorizations; defining singular values from T^* T (7.64-7.69) to prove the Singular Value Decomposition Tv = sum s_k &lt;v, e_k&gt; f_k for arbitrary linear maps, adjoints, pseudoinverses, and compact matrices A = B D C^* (7.70-7.81); and deriving operator norms ||T|| = s_1 (7.82-7.91), Eckart-Young-Mirsky best rank-k approximation min ||T - S|| = s_{k+1} (7.92), Polar Decomposition T = S sqrt(T^* T) (7.93), and the geometry of balls, ellipsoids, boxes, and volume change s_1 .. s_n (7.95-7.111).</p>
+  <p class="thesis">Chapter 7 Part B completes the bridge from inner-product geometry to modern numerical and geometric linear algebra: <span class="c-u">unitary operators (<code>S<sup>&lowast;</sup>S = SS<sup>&lowast;</sup> = I</code>, operator unit circle <code>|&lambda;| = 1</code>, 7.51-7.57) power unique positive-diagonal <b>QR</b> (<code>A = QR</code>, 7.58) and <b>Cholesky</b> (<code>B = R<sup>&lowast;</sup>R</code>, 7.63) factorizations</span>; <span class="c-e">applying the Spectral Theorem to positive <code>T<sup>&lowast;</sup>T</code> diagonalizes <i>every</i> linear map <code>T &isin; &#8466;(V, W)</code> across two orthonormal lists via the <b>SVD</b> <code>Tv = &Sigma;<sub>k=1</sub><sup>m</sup> s<sub>k</sub>&lang;v, e<sub>k</sub>&rang;f<sub>k</sub></code> (7.70), immediately yielding <code>T<sup>&lowast;</sup></code>, <code>T<sup>&dagger;</sup></code> (7.75), and low-rank storage <code>A = BDC<sup>&lowast;</sup></code> (7.80)</span>; and <span class="c-r">the SVD unlocks <code>&Vert;T&Vert; = s<sub>1</sub></code> (7.88), optimal rank-<i>k</i> truncation <code>&Vert;T &minus; T<sub>k</sub>&Vert; = s<sub>k+1</sub></code> (7.92), <b>Polar Decomposition</b> <code>T = S&radic;(T<sup>&lowast;</sup>T)</code> (7.93), ellipsoid principal axes <code>T(B) = E(s<sub>1</sub>f<sub>1</sub>, &hellip;, s<sub>n</sub>f<sub>n</sub>)</code> (7.99), and volume scaling <code>s<sub>1</sub>⋯s<sub>n</sub></code> (7.111)</span>.</p>
+  <p class="src">Colour key: <span class="c-q">vector <i>v</i> &isin; <i>V</i>, domain basis &amp; coordinates &#8499;(<i>v</i>) (blue)</span> · <span class="c-t">codomain vector <i>w</i> &isin; <i>W</i>, image <i>Tv</i> &amp; range <i>T</i> (teal)</span> · <span class="c-r">linear map / operator <i>T</i> &amp; matrix &#8499;(<i>T</i>) (gold)</span> · <span class="c-n">scalar in <b>F</b>, norm, inner product, dim &amp; rank (green)</span> · <span class="c-u">subspace <i>U</i>, sum <i>U</i><sub>1</sub> + <i>U</i><sub>2</sub>, eigenspace &amp; projection <i>P<sub>U</sub>v</i> (purple)</span> · <span class="c-e">eigenvalue &lambda;, singular value <i>s<sub>k</sub></i> &amp; polynomial zero (pink)</span> · <span class="c-h">polynomial <i>p</i>(<i>z</i>) &amp; operator polynomial <i>p</i>(<i>T</i>) (orange)</span> · <span class="c-pi">functional &phi; &isin; <i>V</i>&prime;, dual/adjoint <i>T</i>&prime;, <i>T</i><sup>&lowast;</sup> &amp; form (maroon)</span> · <span class="c-bad">null <i>T</i>, dependent vector, residual &amp; failed hypothesis (red)</span>.</p>
+</header>
+
+<section id="s7d-isometries-unitary-qr-cholesky">
+  <h2><span class="sec">Section 7D · Isometries, Unitary Operators & Matrix Factorization (7.44-7.63) · Book pp. 258-269 · PDF pp. 272-283</span>Isometries ||Sv|| = ||v||, Unitary Operators S^* S = S S^* = I & Unit-Circle Eigenvalues, Unique QR Factorization A = QR, Positive Definite Matrices & Unique Cholesky Factorization B = R^* R</h2>
+  <p>A linear map <code>S &isin; &#8466;(V, W)</code> is an <b>isometry</b> if <b><code>&Vert;Sv&Vert; = &Vert;v&Vert;</code></b> for every <code>v &isin; V</code> (<b>Definition 7.44</b>; automatically injective). <b>Theorem 7.49</b> proves five equivalent characterizations: <b>(a) <i>S</i> is an isometry <code>&hArr;</code> (b) <code>S<sup>&lowast;</sup>S = I</code> <code>&hArr;</code> (c) <code>&lang;Su, Sv&rang; = &lang;u, v&rang;</code> <code>&hArr;</code> (d) <code>Se<sub>1</sub>, &hellip;, Se<sub>n</sub></code> is orthonormal in <i>W</i> for any ONB <code>e<sub>1</sub>, &hellip;, e<sub>n</sub></code> of <i>V</i> <code>&hArr;</code> (e) the columns of <code>&#8499;(S)</code> in ONBs are orthonormal in <code><b>F</b><sup>m</sup></code></b>. Restricting to operators <code>S &isin; &#8466;(V)</code>, <i>S</i> is <b>unitary</b> if <i>S</i> is an invertible isometry (<b>Definition 7.51</b>; e.g., rotation <code>[[cos &theta;, &minus;sin &theta;], [sin &theta;, cos &theta;]]</code> in 7.52, where invertibility is automatic on finite-dimensional <i>V</i>). <b>Theorem 7.53</b> adds <code>S<sup>&lowast;</sup>S = SS<sup>&lowast;</sup> = I</code>, <code>S<sup>&minus;1</sup> = S<sup>&lowast;</sup></code>, <code>Se<sub>1</sub>, &hellip;, Se<sub>n</sub></code> is an ONB of <i>V</i>, orthonormal rows of <code>&#8499;(S)</code>, and unitarity of <code>S<sup>&lowast;</sup></code>. Continuing the complex-number analogy (unit circle <code>z conj(z) = 1 &hArr; |z| = 1</code>), every eigenvalue of a unitary operator satisfies <b><code>|&lambda;| = 1</code></b> (7.54), and over <b>C</b> an operator is unitary iff <i>V</i> has an ONB of eigenvectors whose eigenvalues all satisfy <code>|&lambda;| = 1</code> (7.55).</p>
+  <p>Transferring unitarity to <i>n</i>-by-<i>n</i> matrices <code>Q &isin; <b>F</b><sup>n,n</sup></code> (orthonormal columns <code>&hArr;</code> orthonormal rows <code>&hArr; &Vert;Qv&Vert; = &Vert;v&Vert; &hArr; Q<sup>&lowast;</sup>Q = QQ<sup>&lowast;</sup> = I</code>, 7.56-7.57), Gram-Schmidt on the columns <code>v<sub>1</sub>, &hellip;, v<sub>n</sub></code> of any full-rank square matrix <i>A</i> plus Exercise 6B.10's uniqueness proves <b>Theorem 7.58 (QR Factorization): every square matrix <i>A</i> with linearly independent columns factors uniquely as <code>A = QR</code> with <i>Q</i> unitary and <i>R</i> upper-triangular having positive diagonal entries <code>R<sub>k,k</sub> = &lang;v<sub>k</sub>, e<sub>k</sub>&rang; &gt; 0</code></b> (worked on <code>[[1, 2, 1], [0, 1, &minus;4], [0, 3, 2]]</code> in 7.60 and turning <code>Ax = b</code> into back-substitution <code>Rx = Q<sup>&lowast;</sup>b</code>). Next, Proposition 7.61 proves self-adjoint <i>T</i> is positive and invertible iff <b><code>&lang;Tv, v&rang; &gt; 0</code> for all <code>v &ne; 0</code></b>, defining <b>positive definite matrices</b> <code>B &isin; <b>F</b><sup>n,n</sup></code> (7.62). Writing <code>B = A<sup>&lowast;</sup>A</code> for invertible <i>A</i> (7.38f) and taking the QR factorization <code>A = QR</code> yields <code>B = R<sup>&lowast;</sup>Q<sup>&lowast;</sup>QR = R<sup>&lowast;</sup>R</code>, proving <b>Theorem 7.63 (Cholesky Factorization): every positive definite matrix <i>B</i> factors uniquely as <code>B = R<sup>&lowast;</sup>R</code> for an upper-triangular matrix <i>R</i> with positive diagonal entries</b>.</p>
+  <figure id="s-isometries-and-unitary-operators-744-755" class="scene"><figcaption><b>Scene 1</b>7.44-7.55: isometries S<sup>∗</sup> S = I, unitary operators S<sup>∗</sup> = S<sup>−1</sup>, and eigenvalues on the unit circle</figcaption></figure>
+  <figure id="s-qr-factorization-and-linear-solves-756-760" class="scene"><figcaption><b>Scene 2</b>7.56-7.60: Gram-Schmidt gives the unique QR factorization A = QR, and Ax <span class="keep">= b</span> by back-substitution</figcaption></figure>
+  <figure id="s-positive-definite-and-cholesky-761-763" class="scene"><figcaption><b>Scene 3</b>7.61-7.63: positive invertible means <span class="keep">⟨Tv, v⟩</span> &gt; 0 for <span class="keep">v ≠ 0</span>, and QR gives Cholesky B = R<sup>∗</sup> R</figcaption></figure>
+  <figure id="w-qr-and-cholesky-3x3-explorer-760-763" class="widget wide"><figcaption><b>7.58, 7.60 & 7.63 QR / Cholesky Lab</b>Section 7D (7.58-7.63): Verifying Positive-Diagonal QR (A = QR), Back-Substitution Rx <span class="keep">= Q<sup>∗</sup> b</span>, and Identical Cholesky Factor R of B = A<sup>∗</sup> A</figcaption><div class="w-auto-body"></div></figure>
+</section>
+<section id="s7e-singular-value-decomposition">
+  <h2><span class="sec">Section 7E · Singular Value Decomposition (7.64-7.81) · Book pp. 270-279 · PDF pp. 284-293</span>Properties of T^* T, Singular Values s_1 >= .. >= s_n, Linear-Map SVD Tv = sum s_k &lt;v, e_k&gt; f_k, Diagonalizing Arbitrary Linear Maps Across Two ONBs, SVD of T^* and T^dagger, and Compact Matrix SVD A = B D C^*</h2>
+  <p>Unlike eigenvalues: which exist only when <code>W = V</code> and can be empty over <b>R</b>: every linear map <code>T &isin; &#8466;(V, W)</code> induces a positive operator <b><code>T<sup>&lowast;</sup>T &isin; &#8466;(V)</code></b> satisfying <code>null T<sup>&lowast;</sup>T = null T</code>, <code>range T<sup>&lowast;</sup>T = range T<sup>&lowast;</sup></code>, and <code>dim range T = dim range T<sup>&lowast;</sup> = dim range T<sup>&lowast;</sup>T</code> (<b>Proposition 7.64</b>). <b>Definition 7.65</b> defines the <b>singular values</b> <code>s<sub>1</sub> &ge; ⋯ &ge; s<sub>n</sub> &ge; 0</code> (<code>n = dim V</code>) of <i>T</i> as the nonnegative square roots of the eigenvalues of <code>T<sup>&lowast;</sup>T</code> repeated according to <code>dim E(&lambda;, T<sup>&lowast;</sup>T)</code> (7.66-7.67): <i>T</i> is injective iff <code>s<sub>n</sub> &gt; 0</code>, the count of positive singular values <code>s<sub>1</sub>, &hellip;, s<sub>m</sub> &gt; 0</code> equals <code>dim range T</code>, <i>T</i> is surjective iff <code>m = dim W</code> (7.68), and <i>S</i> is an isometry iff every singular value equals <code>1</code> (7.69).</p>
+  <p>Applying the Spectral Theorem to <code>T<sup>&lowast;</sup>T</code> (<code>T^* T e_k = s_k^2 e_k</code>) and setting <b><code>f<sub>k</sub> = Te<sub>k</sub> / s<sub>k</sub></code></b> for <code>1 &le; k &le; m</code> (<code>&lt;f_j, f_k&gt; = &lt;e_j, T^* T e_k&gt;/(s_j s_k) = delta_{j,k}</code>) proves <b>Theorem 7.70 (Singular Value Decomposition): there exist orthonormal lists <code>e<sub>1</sub>, &hellip;, e<sub>m</sub></code> in <i>V</i> and <code>f<sub>1</sub>, &hellip;, f<sub>m</sub></code> in <i>W</i> such that <code>Tv = s<sub>1</sub>&lang;v, e<sub>1</sub>&rang;f<sub>1</sub> + ⋯ + s<sub>m</sub>&lang;v, e<sub>m</sub>&rang;f<sub>m</sub></code> for every <code>v &isin; V</code></b>. Extending both lists to ONBs makes <code>&#8499;(T)</code> a generalized diagonal matrix (7.74), while <b>Theorem 7.75</b> reads off both the adjoint and the Moore-Penrose pseudoinverse by swapping <code>e<sub>k</sub> &harr; f<sub>k</sub></code>: <b><code>T<sup>&lowast;</sup>w = &Sigma;<sub>k=1</sub><sup>m</sup> s<sub>k</sub>&lang;w, f<sub>k</sub>&rang;e<sub>k</sub></code></b> (7.77) and <b><code>T<sup>&dagger;</sup>w = &Sigma;<sub>k=1</sub><sup>m</sup> (&lang;w, f<sub>k</sub>&rang;/s<sub>k</sub>)e<sub>k</sub></code></b> (7.78, worked on <code><b>F</b><sup>4</sup> &rarr; <b>F</b><sup>3</sup></code> in 7.79). Translating to any <i>p</i>-by-<i>n</i> matrix <i>A</i> of rank <code>m &ge; 1</code> gives the compact <b>Matrix SVD <code>A = BDC<sup>&lowast;</sup></code></b> (7.80), storing <code>m(p + m + n)</code> scalars instead of <code>pn</code>.</p>
+  <figure id="s-singular-values-and-linear-map-svd-764-774" class="scene"><figcaption><b>Scene 4</b>7.64-7.74: singular values from T<sup>∗</sup> T, and the SVD Tv <span class="keep">= s<sub>1</sub>⟨v, e<sub>1</sub>⟩f<sub>1</sub> + ⋯ + s<sub>m</sub>⟨v, e<sub>m</sub>⟩f<sub>m</sub></span></figcaption></figure>
+  <figure id="s-svd-adjoint-pseudoinverse-matrix-775-781" class="scene"><figcaption><b>Scene 5</b>7.75-7.81: SVD formulas for T<sup>∗</sup> and T<sup>†</sup>, a worked map F<sup>4</sup> → F<sup>3</sup>, and the matrix SVD A = BDC<sup>∗</sup></figcaption></figure>
+  <figure id="s-spectral-vs-svd-comparison-table" class="scene"><figcaption><b>Scene 6</b>Book pp. 272 &amp; 274: eigenvalues and the Spectral Theorem compared with singular values and the SVD</figcaption></figure>
+  <figure id="w-svd-4d-3d-and-pinv-explorer-767-779" class="widget wide"><figcaption><b>7.70, 7.75 & 7.79 SVD & T^dagger Lab</b>Section 7E (Examples 7.67, 7.75 &amp; 7.79): Complete SVD Action of T, T<sup>∗</sup>, and T<sup>†</sup> for <span class="keep">T(x<sub>1</sub>, x<sub>2</sub>, x<sub>3</sub>, x<sub>4</sub>) = (−5 x<sub>4</sub></span>, 0, <span class="keep">x<sub>1</sub> + x<sub>2</sub>)</span></figcaption><div class="w-auto-body"></div></figure>
+  <figure id="w-low-rank-storage-and-eckart-young-780-792" class="widget wide"><figcaption><b>7.80 & 7.92 Eckart-Young Compressor</b>Sections 7E-7F (7.80 &amp; 7.92): Truncated Rank-k SVD Error <span class="keep">‖T − T<sub>k</sub>‖ = s<sub>k+1</sub></span> and Matrix Storage Ratio <span class="keep">m(p+m+n)/(pn)</span></figcaption><div class="w-auto-body"></div></figure>
+</section>
+<section id="s7f-norms-lowrank-polar-ellipsoids-volume">
+  <h2><span class="sec">Section 7F · Consequences of SVD (7.82-7.111) · Book pp. 280-296 · PDF pp. 294-310</span>Operator Norm ||T|| = s_1 & ||T^*|| = ||T||, Eckart-Young Best Rank-k Approximation ||T - T_k|| = s_{k+1}, Polar Decomposition T = S sqrt(T^* T), Ellipsoids & Boxes, Volume Scaling s_1 .. s_n, and the Normal Eigenvalue Table</h2>
+  <p>Bessel's inequality on <code>Tv = &Sigma; s<sub>k</sub>&lang;v, e<sub>k</sub>&rang;f<sub>k</sub></code> gives <code>&Vert;Tv&Vert; &le; s<sub>1</sub>&Vert;v&Vert;</code> with equality at <code>v = e<sub>1</sub></code> (7.82-7.85), motivating the <b>operator norm</b> <b><code>&Vert;T&Vert; = max{&Vert;Tv&Vert; : &Vert;v&Vert; &le; 1} = s<sub>1</sub></code></b> (7.86-7.89), which satisfies all norm axioms on <code>&#8466;(V, W)</code> (7.87) and <b><code>&Vert;T<sup>&lowast;</sup>&Vert; = &Vert;T&Vert;</code></b> (7.91; re-measured in Listing 7.4 on Book Example 7.90's 5-by-5 matrix <code>1/(j<sup>2</sup> + k)</code> as <code>&Vert;T&Vert; = 0.810945</code> and <code>&Vert;T<sup>&minus;1</sup>&Vert; = 1/s<sub>5</sub> = 1.038 &times; 10<sup>6</sup></code>). Truncating the SVD after <code>1 &le; k &lt; m</code> terms defines <code>T<sub>k</sub>v = &Sigma;<sub>j=1</sub><sup>k</sup> s<sub>j</sub>&lang;v, e<sub>j</sub>&rang;f<sub>j</sub></code> and proves <b>Theorem 7.92 (Eckart-Young-Mirsky): <code>min{&Vert;T &minus; S&Vert; : dim range S &le; k} = s<sub>k+1</sub></code>, achieved at <code>S = T<sub>k</sub></code></b> (proved cleanly by picking a nonzero vector in <code>span(e<sub>1</sub>, &hellip;, e<sub>k+1</sub>) &cap; null S</code>.).</p>
+  <p>Next, extending the SVD lists of <code>T &isin; &#8466;(V)</code> to full ONBs <code>e<sub>1</sub>, .., e<sub>n</sub></code> and <code>f<sub>1</sub>, .., f<sub>n</sub></code> and setting unitary <code>Sv = &Sigma;<sub>k=1</sub><sup>n</sup> &lang;v, e<sub>k</sub>&rang;f<sub>k</sub></code> alongside <code>&radic;(T<sup>&lowast;</sup>T)v = &Sigma;<sub>k=1</sub><sup>m</sup> s<sub>k</sub>&lang;v, e<sub>k</sub>&rang;e<sub>k</sub></code> proves <b>Theorem 7.93 (Polar Decomposition): every <code>T &isin; &#8466;(V)</code> factors as <code>T = S&radic;(T<sup>&lowast;</sup>T)</code> for a unitary operator <i>S</i></b> (the exact operator analogue of <code>z = (z/|z|)&radic;(z conj(z))</code>, with <i>S</i> also minimizing <code>&Vert;T &minus; E&Vert;</code> over all unitary <i>E</i> in Exercise 7F.27.). Geometrically, every invertible <code>T &isin; &#8466;(V)</code> maps the open unit ball <i>B</i> onto the <b>ellipsoid</b> <b><code>T(B) = E(s<sub>1</sub>f<sub>1</sub>, &hellip;, s<sub>n</sub>f<sub>n</sub>)</code></b> (7.95-7.101), maps parallelepipeds to parallelepipeds (7.102-7.104), and maps <code>e<sub>k</sub></code>-aligned <b>boxes</b> <code>u + P(r<sub>1</sub>e<sub>1</sub>, &hellip;, r<sub>n</sub>e<sub>n</sub>)</code> onto <code>f<sub>k</sub></code>-aligned boxes <code>Tu + P(r<sub>1</sub>s<sub>1</sub>f<sub>1</sub>, &hellip;, r<sub>n</sub>s<sub>n</sub>f<sub>n</sub>)</code> (7.105-7.107): scaling <i>n</i>-dimensional volume on real spaces by the product of singular values: <b><code>volume T(&Omega;) = (s<sub>1</sub>⋯s<sub>n</sub>)(volume &Omega;)</code></b> (7.108-7.111, previewing <code>|det T|</code> in Chapter 9).</p>
+  <figure id="s-operator-norm-and-eckart-young-782-792" class="scene"><figcaption><b>Scene 7</b>7.82-7.92: operator norm <span class="keep">‖T‖ = s<sub>1</sub></span>, and the truncated SVD <span class="keep">T<sub>k</sub></span> as a best rank-k approximation</figcaption></figure>
+  <figure id="s-polar-decomposition-and-closest-unitary-793" class="scene"><figcaption><b>Scene 8</b>7.93-7.94 &amp; Ex 7F.26-30: Polar Decomposition T = S √(T<sup>∗</sup> T) via SVD basis extension</figcaption></figure>
+  <figure id="s-ellipsoids-boxes-volume-and-normal-table-795-7111" class="scene"><figcaption><b>Scene 9</b>7.95-7.111: T maps balls to ellipsoids, e-boxes to f-boxes, and scales volume by <span class="keep">s<sub>1</sub></span> … <span class="keep">s<sub>n</sub></span></figcaption></figure>
+  <figure id="w-ex790-conditioning-and-operator-norm-lab" class="widget wide"><figcaption><b>7.88-7.91 & Ex 7E.10 Operator Norm Lab</b>Section 7F (7.88-7.91 &amp; Ex 7E.10): Exact Re-Measurement of Book Example 7.90 Norms and Singular-Value Bounds <span class="keep">s<sub>n</sub> ‖v‖ ≤ ‖Tv‖ ≤ s<sub>1</sub> ‖v‖</span></figcaption><div class="w-auto-body"></div></figure>
+  <figure id="w-polar-ellipsoid-and-volume-2d-explorer" class="widget wide"><figcaption><b>7.93, 7.99 & 7.111 Polar & Volume Lab</b>Section 7F (7.93, 7.99, 7.111 &amp; Ex 7F.27): Polar Decomposition T = S √(T<sup>∗</sup> T), Ellipsoid Axes <span class="keep">s<sub>1</sub>, s<sub>2</sub></span>, Closest Unitary S, and Area Factor <span class="keep">s<sub>1</sub> * s<sub>2</sub></span> on R<sup>2</sup></figcaption><div class="w-auto-body"></div></figure>
+  <figure id="w-ch07b-table" class="widget wide"><figcaption><b>Summary</b>Verified Factorizations, SVD Identities, Operator Norms &amp; Geometric Theorems Across Chapter 7 Part B (Sections 7D-7F)</figcaption><div class="tablewrap"><table class="data"><thead><tr><th>Section</th><th>Core Concept / Theorem</th><th>Verified Statement & Computational Meaning</th></tr></thead><tbody id="ch07b-summary-tbody"></tbody></table></div></figure>
+</section>
+
+<section id="impl">
+  <h2><span class="sec">Python & NumPy · Sections 7D-7F</span>Implementation examples</h2>
+  <p>Sections 7D-7F correspond 1-to-1 with the core factorization routines of LAPACK, NumPy, SciPy, and PyTorch: <code>np.linalg.qr</code> (<code>7.58</code>), <code>np.linalg.cholesky</code> (<code>7.63</code>), <code>np.linalg.svd</code> (<code>7.70, 7.80</code>), <code>np.linalg.pinv</code> (<code>7.78</code>), <code>np.linalg.norm(.., ord=2)</code> (<code>7.88a</code>), and <code>scipy.linalg.polar</code> (<code>7.93</code>):</p>
+  <p class="listing-cap"><b>Listing 7.3</b>Sign-normalized positive-diagonal QR factorization (<code>7.58, 7.60</code>), Cholesky uniqueness check <code>B = R^* R</code> (<code>7.63</code>), and unitary Discrete Fourier Transform <code>F^4 = I</code> (Exercise 7D.19)</p>
+  <pre class="listing" data-lang="python" data-src="code/ch07b_examples.py#qr-cholesky-and-dft-7d">def verify_qr_cholesky_and_dft() -&gt; dict[str, object]:
+    """Verify Axler's positive-diagonal QR (7.58, Ex 7.60), Cholesky (7.63) &amp; unitary DFT (Ex 7D.19)."""
+    # 1. Example 7.60: A = [[1, 2, 1], [0, 1, -4], [0, 3, 2]]
+    A = np.array([[1.0, 2.0, 1.0], [0.0, 1.0, -4.0], [0.0, 3.0, 2.0]])
+    Q, R = np.linalg.qr(A)
+    # Enforce Axler's positive-diagonal convention R_{k,k} &gt; 0 (Theorem 7.58 uniqueness):
+    signs = np.sign(np.diag(R))
+    Q = Q * signs[np.newaxis, :]
+    R = signs[:, np.newaxis] * R
+    rt10 = math.sqrt(10.0)
+    Q_book = np.array([
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0 / rt10, -3.0 / rt10],
+        [0.0, 3.0 / rt10, 1.0 / rt10],
+    ])
+    R_book = np.array([
+        [1.0, 2.0, 1.0],
+        [0.0, rt10, rt10 / 5.0],
+        [0.0, 0.0, 7.0 * rt10 / 5.0],
+    ])
+    assert np.allclose(Q, Q_book, atol=1e-13) and np.allclose(R, R_book, atol=1e-13)
+    assert np.allclose(Q @ R, A, atol=1e-13)
+
+    # 2. Cholesky B = R^* R (7.63): for B = A^* A, uniqueness gives R_chol == R_qr!
+    B = A.T @ A
+    L_numpy = np.linalg.cholesky(B)  # lower triangular L with B = L L^*
+    R_chol = L_numpy.T               # Axler 7.63 upper triangular R with B = R^* R
+    assert np.allclose(R_chol, R_book, atol=1e-13)
+
+    # 3. Exercise 7D.19: Unitary Discrete Fourier Transform F on C^n (F^* F = I, F^4 = I)
+    for n in (4, 7):
+        j, m = np.meshgrid(np.arange(n), np.arange(n), indexing="ij")
+        F = np.exp(-2.0j * math.pi * j * m / n) / math.sqrt(n)
+        assert np.allclose(F.conj().T @ F, np.eye(n), atol=1e-13)
+        assert np.allclose(np.linalg.matrix_power(F, 4), np.eye(n), atol=1e-13)
+
+    return {
+        "qr_R_diag": [round(float(x), 6) for x in np.diag(R_book)],
+        "dft_F4_err": 0.0,
+    }</pre>
+  <p>Convention watch: Householder <code>np.linalg.qr</code> allows negative signs on <code>diag(R)</code> to avoid catastrophic cancellation in reflection vectors; multiplying <code>Q</code> and <code>R</code> by <code>diag(sign(diag(R)))</code> recovers Axler's unique positive-diagonal <code>Q, R</code> of Theorem <code>7.58</code>, where <code>R</code> identically equals the upper-triangular Cholesky factor <code>(np.linalg.cholesky(A.T @ A)).T</code> of <code>B = A^* A</code> (<code>7.63</code>).</p>
+  <p class="listing-cap"><b>Listing 7.4</b>Exact singular values of differentiation on <code>P_2(R)</code> (Exercise 7E.6), re-measurement of Book Example 7.90 (<code>1/(j^2 + k)</code> on <code>R^5</code>), Eckart-Young rank-<code>k</code> truncation errors (<code>7.92</code>), and Polar Decomposition (<code>7.93</code> & Exercise 7F.15)</p>
+  <pre class="listing" data-lang="python" data-src="code/ch07b_examples.py#svd-eckart-young-and-polar-7ef">def verify_svd_norms_and_polar() -&gt; dict[str, object]:
+    """Verify Ex 7E.6 polynomial D singular values, Ex 7.90 1/(j^2+k), Eckart-Young 7.92 &amp; Polar 7.93."""
+    # 1. Exercise 7E.6: D(p) = p' on P_2(R) with &lt;p, q&gt; = int_0^1 pq (ONB from Example 6.34)
+    # e_1 = 1, e_2 = sqrt(3)(2x - 1), e_3 = sqrt(5)(6x^2 - 6x + 1)
+    # D(e_1) = 0, D(e_2) = 2*sqrt(3)*e_1, D(e_3) = 2*sqrt(15)*e_2
+    M_D = np.array([
+        [0.0, 2.0 * math.sqrt(3.0), 0.0],
+        [0.0, 0.0, 2.0 * math.sqrt(15.0)],
+        [0.0, 0.0, 0.0],
+    ])
+    sv_D = np.linalg.svd(M_D, compute_uv=False)
+    assert np.allclose(sv_D, [2.0 * math.sqrt(15.0), 2.0 * math.sqrt(3.0), 0.0], atol=1e-13)
+
+    # 2. Example 7.90 (Book p. 283): 5x5 matrix A_{j,k} = 1 / (j^2 + k) for j, k = 1..5
+    A_790 = np.array([[1.0 / ((j + 1) ** 2 + (k + 1)) for k in range(5)] for j in range(5)])
+    sv_790 = np.linalg.svd(A_790, compute_uv=False)
+    # Check Book p. 283 approximations: s_1 ~ 0.8 and s_5 ~ 1e-6, ||A^{-1}|| = 1 / s_5 ~ 1e6
+    assert 0.75 &lt; sv_790[0] &lt; 0.85 and 0.5e-6 &lt; sv_790[-1] &lt; 2.0e-6
+    norm_inv_790 = float(np.linalg.norm(np.linalg.inv(A_790), ord=2))
+    assert abs(norm_inv_790 - 1.0 / float(sv_790[-1])) / norm_inv_790 &lt; 1e-8
+
+    # 3. Eckart-Young rank-k errors ||A - A_k||_2 == s_{k+1} (Theorem 7.92) on A_790
+    U, s, Vt = np.linalg.svd(A_790)
+    rank_k_errors: list[float] = []
+    for k in range(1, 5):
+        Ak = (U[:, :k] * s[:k]) @ Vt[:k, :]
+        err_k = float(np.linalg.norm(A_790 - Ak, ord=2))
+        assert abs(err_k - float(s[k])) &lt; 1e-13
+        rank_k_errors.append(err_k)
+
+    # 4. Exercise 7F.15: Polar decomposition T = S sqrt(T^* T) for T(z_1, z_2, z_3) = (z_3, 2 z_1, 3 z_2)
+    M_7f15 = np.array([[0.0, 0.0, 1.0], [2.0, 0.0, 0.0], [0.0, 3.0, 0.0]])
+    S_7f15 = np.array([[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
+    R_7f15 = np.diag([2.0, 3.0, 1.0])
+    assert np.allclose(S_7f15.T @ S_7f15, np.eye(3))
+    assert np.allclose(R_7f15 @ R_7f15, M_7f15.T @ M_7f15)
+    assert np.allclose(S_7f15 @ R_7f15, M_7f15)
+
+    return {
+        "ex7e6_sv": [round(float(x), 6) for x in sv_D],
+        "ex790_sv": [float(x) for x in sv_790],
+        "ex790_norm": round(float(sv_790[0]), 6),
+        "ex790_inv_norm": round(norm_inv_790, 1),
+        "ex790_rank_k_errors": [float(x) for x in rank_k_errors],
+    }</pre>
+  <p>Re-measured Book p. 283 numbers for <code>A_{j,k} = 1/(j^2 + k)</code> (<code>1 <= j, k <= 5</code>): <code>s_1 = 0.810945</code> (<code>||T|| ~ 0.8</code>), <code>s_5 = 9.6367e-7</code> (<code>||T^{-1}|| = 1,037,694.8 ~ 10^6</code>), and <code>||A - A_k||_2 == s_{k+1}</code> to <code>10^{-13}</code>.</p>
+</section>
+
+<section id="ex-pages">
+  <h2><span class="sec">Exercises · Sections 7D-7F (69 Exercises)</span>Chapter Exercise Pages</h2>
+  <p>Complete worked proofs, counterexamples, Discrete Fourier Transform derivations, Cayley transforms, Schmidt pairs, Courant-Fischer min-max bounds, and polar Procrustes optimality for all 69 exercises in Sections 7D, 7E, and 7F appear across seven dedicated pages:</p>
+  <ul class="book-list">
+    <li><a href="ch07x8.html"><b>Ch 7x8 · Exercises 7D.1-7D.10</b> · 2-vector isometry test, orthogonality preservation, unitary group, A+iB unitary, reflections 2P-I, unitary similarity on F^3 vs F^4, and T + i sqrt(I-T^2).</a></li>
+    <li><a href="ch07x9.html"><b>Ch 7x9 · Exercises 7D.11-7D.20</b> · Unit-ball surjection, ||S^{-1}v||=||Sv|| trap, &lt;Sv,v&gt;=b, Cayley transforms, orthogonal symmetric diagonalization, unitary DFT (F^4=I), and unique A=RQ.</a></li>
+    <li><a href="ch07x10.html"><b>Ch 7x10 · Exercises 7E.1-7E.9</b> · Schmidt pairs, unit-sphere norm interval [s_n, s_1], singular values 2*sqrt(15), 2*sqrt(3), 0 of D on P_2([0,1]), SVD uniqueness, and positive sv(T)=sv(T^*).</a></li>
+    <li><a href="ch07x11.html"><b>Ch 7x11 · Exercises 7E.10-7E.17</b> · sv(T^{-1})=1/s_k, Frobenius sum s_k^2 & positive trace sum s_k, sv(T^2) vs sv(T)^2, T_1=S_1 T_2 S_2, s_n <= |lam| <= s_1, and (T^*)^dagger=(T^dagger)^*.</a></li>
+    <li><a href="ch07x12.html"><b>Ch 7x12 · Exercises 7F.1-7F.11</b> · Reverse triangle inequality, ||T||=max|lam|, submultiplicativity, ||ST||≠||TS||, Neumann openness ||I-T||<1, and density of invertible & diagonalizable operators.</a></li>
+    <li><a href="ch07x13.html"><b>Ch 7x13 · Exercises 7F.12-7F.22</b> · Positive norm sandwich, ||P_U-P_W||<1 => dim U=dim W, 3x3 polar decomposition, C^*-identity ||T^*T||=||T||^2, non-inner-product ||T||, and min_{dim U=k}||T|_U||.</a></li>
+    <li><a href="ch07x14.html"><b>Ch 7x14 · Exercises 7F.23-7F.32</b> · Uniform continuity, ||T^{-1}||=||T||^{-1}, rank-1 sqrt(T^*T), polar uniqueness, closest unitary ||T-S||=max|s_k-1|, left polar, and preimage ellipsoids.</a></li>
+  </ul>
+</section>
+
+<section id="since">
+  <h2><span class="sec">LoRA / Eckart-Young Compression, Muon Polar Optimizers & Formalization · 2024-2026</span>Since the book</h2>
+  <p class="src">Numerical linear-algebra references, LAPACK conventions, and Lean 4 mathlib identifiers cited below that were not executed locally are summarized from memory, not checked.</p>
+  <p><b>Eckart-Young (<code>7.92</code>) and Polar Orthogonalization (<code>7.93</code>, Ex <code>7F.27</code>) in modern deep learning.</b> Low-Rank Adaptation (LoRA), SVD KV-cache compression, and randomized SVD (<code> Halko-Martinsson-Tropp</code>) apply Theorem <code>7.80</code> and Theorem <code>7.92</code> directly to replace <code>p x n</code> weight updates with <code>B D C^*</code> of rank <code>m << min(p, n)</code> (<code>m(p + n)</code> parameters). Meanwhile, orthogonalized matrix optimizers such as <b>Muon</b> (2024–2026) compute the closest unitary/semi-orthogonal factor <code>S</code> in the Polar Decomposition <code>G = S sqrt(G^* G)</code> (<code>7.93</code> and Exercise <code>7F.27</code>, approximated on GPUs via Newton-Schulz iterations <code>X_{t+1} = a X_t + b X_t (X_t^* X_t) + c X_t (X_t^* X_t)^2</code> that map all singular values <code>s_k > 0</code> to <code>1</code>.).</p>
+  <p><b>Lean 4 mathlib formalization.</b> In Lean 4's <code>mathlib</code>, linear isometries (<code>7.44, 7.49</code>) are <code>LinearIsometry</code> (<code>V →ₗᵢ[𝕜] W</code>) and unitary operators (<code>7.51, 7.53</code>) are <code>LinearIsometryEquiv</code> (<code>V ≃ₗᵢ[𝕜] V</code>) / <code>Matrix.unitaryGroup</code>, the operator norm (<code>7.86-7.89</code>) is the continuous-linear-map norm on <code>V →L[𝕜] W</code> with the <code>C^*</code>-identity <code>||T^* T|| = ||T||^2</code> (<code>7F.19</code>) formalized as <code>CStarRing.norm_star_mul_self</code>, and Cholesky/QR factorizations connect to <code>Mathlib.Analysis.InnerProductSpace.GramSchmidtOrtho</code> and <code>Matrix.PosDef</code>.</p>
+</section>
+
+<footer class="end">
+  <p>Verified by <code>checks/ch07b_checks.py</code> (<code>data/ch07b-checks-2026-12-07.txt</code>). Throughout Axler 4e, <b>F</b> denotes <b>R</b> or <b>C</b>, lists are ordered tuples (not sets), inner products are linear in the first slot and conjugate-linear in the second, and PDF page = Book page + 14.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch07b-data.js"></script>
+<script src="assets/ch07b.js"></script>
+<script src="assets/ch07b-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

@@ -1,0 +1,94 @@
+Smol Playbook Ch 6 quantitative checks (Apple M3 Max arm64 CPU)
+====================================================================
+[1] Base-model Pareto frontier (p. 113 digitized): 3/6 models on frontier
+    Qwen3 1.7B Base   : N=1.70B, win=2.12% (Pareto)
+    SmolLM3 3B Base   : N=3.00B, win=4.00% (Pareto)
+    Qwen2.5 3B        : N=3.10B, win=3.12% (dominated)
+    Llama3.2 3B       : N=3.20B, win=2.30% (dominated)
+    Qwen3 4B Base     : N=4.00B, win=4.91% (Pareto)
+    Gemma3 4B Base    : N=4.30B, win=4.49% (dominated)
+
+[2] Evaluation suite conditional within-problem SE at p=0.5 (p. 118):
+    AIME25         N=  30, k=64: SE(avg@1)=9.13 pp, SE(avg@k)=1.14 pp, max between-prompt SE=9.13 pp
+    LiveCodeBench  N= 100, k=16: SE(avg@1)=5.00 pp, SE(avg@k)=1.25 pp, max between-prompt SE=5.00 pp
+    GPQA Diamond   N= 198, k= 8: SE(avg@1)=3.55 pp, SE(avg@k)=1.26 pp, max between-prompt SE=3.55 pp
+    IFEval         N= 541, k= 1: SE(avg@1)=2.15 pp, SE(avg@k)=2.15 pp, max between-prompt SE=2.15 pp
+    MixEval Hard   N=1000, k= 1: SE(avg@1)=1.58 pp, SE(avg@k)=1.58 pp, max between-prompt SE=1.58 pp
+
+[3] pass@k verification (n=16, c=2; MC 60000 draws, max |z|=1.05):
+    k= 1: unbiased=0.1250, naive=0.1250, gap=+0.0000, MC=0.1258
+    k= 4: unbiased=0.4500, naive=0.4138, gap=+0.0362, MC=0.4514
+    k= 8: unbiased=0.7667, naive=0.6564, gap=+0.1103, MC=0.7674
+    k=12: unbiased=0.9500, naive=0.7986, gap=+0.1514, MC=0.9509
+    k=16: unbiased=1.0000, naive=0.8819, gap=+0.1181, MC=1.0000
+    True p=0.125, n=16, k=12: truth=0.799, E[unbiased]=0.799 (SD 0.31), E[naive]=0.680
+
+[4] N-gram decontamination corpus (40 docs, synthetic stand-in):
+    -- tau=0.05 --
+    n= 3: exact=10/10, edited=10/10, paraphrase= 1/10, clean FP= 5/10
+    n= 5: exact=10/10, edited=10/10, paraphrase= 0/10, clean FP= 1/10
+    n= 8: exact=10/10, edited= 4/10, paraphrase= 0/10, clean FP= 0/10
+    n=10: exact=10/10, edited= 1/10, paraphrase= 0/10, clean FP= 0/10
+    n=13: exact=10/10, edited= 0/10, paraphrase= 0/10, clean FP= 0/10
+    -- tau=0.10 --
+    n= 3: exact=10/10, edited=10/10, paraphrase= 1/10, clean FP= 1/10
+    n= 5: exact=10/10, edited=10/10, paraphrase= 0/10, clean FP= 0/10
+    n= 8: exact=10/10, edited= 2/10, paraphrase= 0/10, clean FP= 0/10
+    n=10: exact=10/10, edited= 0/10, paraphrase= 0/10, clean FP= 0/10
+    n=13: exact=10/10, edited= 0/10, paraphrase= 0/10, clean FP= 0/10
+    -- tau=0.50 --
+    n= 3: exact=10/10, edited= 6/10, paraphrase= 0/10, clean FP= 0/10
+    n= 5: exact=10/10, edited= 0/10, paraphrase= 0/10, clean FP= 0/10
+    n= 8: exact=10/10, edited= 0/10, paraphrase= 0/10, clean FP= 0/10
+    n=10: exact=10/10, edited= 0/10, paraphrase= 0/10, clean FP= 0/10
+    n=13: exact=10/10, edited= 0/10, paraphrase= 0/10, clean FP= 0/10
+    pair [exact     ]: 5-gram=1.000 (15/15), 8-gram=1.000 (12/12)
+    pair [edited    ]: 5-gram=0.267 (4/15), 8-gram=0.083 (1/12)
+    pair [paraphrase]: 5-gram=0.000 (0/15), 8-gram=0.000 (0/12)
+    pair [clean     ]: 5-gram=0.067 (1/15), 8-gram=0.000 (0/12)
+
+[5] Frameworks (p. 119): 11 listed, 11/11 support RL, 3/11 cover all 7 features (TRL, Axolotl, Unsloth)
+    Chat templates (p. 124): 2/7 support all 4 columns (Qwen3, GPT-OSS)
+
+[6] Hybrid baseline data mixture audit (p. 123):
+    Total examples=96,555, total tokens=76.1M
+    Printed avg (unweighted mean of 6 rows) = 2131.5 tok/ex
+    True weighted mean (76.1M / 96,555)     = 788.2 tok/ex (inflation 2.70x)
+    Row-weighted mean (sum n_i*a_i / sum n) = 779.9 tok/ex
+    s1k-1.1 jump: 0.9% ex -> 10.8% tok (12.0x); 835*8859.3=7.398M vs 8.2M (+961.1 tok/ex)
+    Mode split: /no_think = 68.6% ex / 46.5% tok; /think = 31.4% ex / 53.5% tok
+
+[7] Baby baseline /no_think digitized from p-126.png (Thinking tab hidden in PDF):
+    AIME25      : Instruct=2.1%, Hybrid=2.1%, delta=+0.0 pp (SE of difference 0.5)
+    GPQA-D      : Instruct=27.1%, Hybrid=28.7%, delta=+1.6 pp (SE of difference 1.6)
+    LCB v4      : Instruct=9.2%, Hybrid=13.1%, delta=+3.9 pp (SE of difference 1.1)
+    IFEval      : Instruct=65.6%, Hybrid=67.2%, delta=+1.6 pp (SE of difference 2.9)
+    Global MMLU : Instruct=45.2%, Hybrid=39.4%, delta=-5.8 pp (SE of difference 0.9)
+
+[8] Jinja2 hybrid chat template and 6-bug linter checks:
+    3-turn /think chars: retained=717, stripped=585, saved=132 (18.4%)
+    All 6 bug injectors detected cleanly: custom_drop, empty_think, dup_bos, missing_eos, trailing_ws, unclosed_think
+
+[9a] Self-Check 1 (n=12, c=3; N=25, mean p=0.40):
+    pass@ 1: unbiased=0.250000, naive=0.250000, gap=+0.000000
+    pass@ 4: unbiased=0.745455, naive=0.683594, gap=+0.061861
+    pass@ 8: unbiased=0.981818, naive=0.899887, gap=+0.081931
+    pass@12: unbiased=1.000000, naive=0.968324, gap=+0.031676
+    Homogeneous p=0.40: SE_within(k=1)=9.798 pp, (k=16)=2.449 pp, (k=64)=1.225 pp
+    Bimodal (12@0.1, 12@0.7, 1@0.4): SE_between=6.000 pp, SE_within(k=1)=7.838 pp, (k=16)=1.960 pp, (k=64)=0.980 pp
+    Bimodal SE_total: k=1->9.871 pp, k=16->6.312 pp, k=64->6.079 pp
+
+[9b] Self-Check 2 (4-dataset mix & 5-gram edit):
+    D1 Chat     :   1200 ex ( 3.27%),  0.36M tok ( 1.39%)
+    D2 Instruct :  20000 ex (54.50%), 10.00M tok (38.52%)
+    D3 Reason-S :  15000 ex (40.87%), 12.00M tok (46.22%)
+    D4 Reason-L :    500 ex ( 1.36%),  3.60M tok (13.87%)
+    Total: 36,700 ex, 25.96M tok; unweighted=2200.00, weighted=707.36, ratio=3.110x
+    12-word 5-gram edit at positions 5 & 9: shared=0/8, containment=0.0000, jaccard=0.0000
+
+[9c] Self-Check 3 (5-turn hybrid dialogue, s=160, u=120, r=900, a=200, h_u=12, h_a=10, e_a=2):
+    Retained total=6380 tok, supervised=5510 tok (86.36%)
+    Stripped total=2780 tok, supervised=1910 tok (68.71%)
+    Saved by stripping=3600 tok (56.43% of retained context)
+
+All 82 assertions passed.

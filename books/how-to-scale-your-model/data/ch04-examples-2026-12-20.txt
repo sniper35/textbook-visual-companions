@@ -1,0 +1,15 @@
+Chapter 4 executable examples (Apple M3 Max arm64, NumPy + JAX CPU)
+========================================================================
+[1] Matmul VJP check (N=32, P=64, M=48): fwd=196,608 bwd=393,216 total=589,824 (ratio=3.0x) max_err_dA=0.00e+00 max_err_dB=0.00e+00
+
+[2] Real architecture accounting (B=1, T=8192, bf16 KV):
+  LLaMA-3-8B     total=  8.03B active=  8.03B attn/matmul=30.77% KV/tok= 128.0 KiB KV@8k= 1.00 GiB
+  LLaMA-3-70B    total= 70.55B active= 70.55B attn/matmul=15.69% KV/tok= 320.0 KiB KV@8k= 2.50 GiB
+  Gemma-2-27B    total= 27.23B active= 27.23B attn/matmul=11.85% KV/tok= 368.0 KiB KV@8k= 2.88 GiB
+  Mixtral-8x7B   total= 46.70B active= 12.88B attn/matmul=17.02% KV/tok= 128.0 KiB KV@8k= 1.00 GiB
+
+[3] JAX jax.checkpoint on 4-layer gated MLP (3 matmuls/layer): StableHLO dots none=34 dots_saveable=34 block_remat=42 max_diff_dots=0.00e+00 max_diff_block=0.00e+00
+
+[4] Flash Attention tiled online softmax (T=37, S=41, d=16, Br=11, Bc=13): err_noncausal=6.66e-16 err_causal=4.44e-16 err_T1=1.11e-16 vjp_identity_err=8.88e-16
+
+All Chapter 4 example self-tests passed.

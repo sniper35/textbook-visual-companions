@@ -1,0 +1,40 @@
+model Qwen/Qwen2.5-0.5B-Instruct, cpu float32, 8 samples per task at temperature 0.7, at most 4 model turns, 160 new tokens per turn; torch 2.15.0
+task  1 [1 call  ] greedy pass | samples 7/8 | Search for movies with 'Dune' in the title and tell me their IDs.
+task  2 [1 call  ] greedy fail | samples 0/8 | What movie has the ID m601? Give me its title.
+    a failed sample: [{"name": "search_movies", "args": {"query": "m601"}, "json": true, "name_ok": true, "args_ok": true}] | final: 'No movies with ID m601 were found. Please provide a different search term.'
+task  3 [1 call  ] greedy pass | samples 4/8 | Who is in the cast of movie m301?
+    a failed sample: [{"name": "search_movies", "args": {"query": "m301"}, "json": true, "name_ok": true, "args_ok": true}] | final: 'There are no cast members listed in the movie "m301".'
+task  4 [1 call  ] greedy pass | samples 8/8 | What are the showtimes for movie m401 in ZIP code 94103 on 2026-12-05?
+task  5 [2 calls ] greedy fail | samples 0/8 | How long is Inception, in minutes?
+    a failed sample: [{"name": "search_movies", "args": {"query": "Inception"}, "json": true, "name_ok": true, "args_ok": true}] | final: 'The movie "Inception" has an ID of m401 and is 135 minutes long.'
+task  6 [2 calls ] greedy fail | samples 0/8 | Who stars in Arrival?
+    a failed sample: [{"name": "search_movies", "args": {"query": "Arrival"}, "json": true, "name_ok": true, "args_ok": true}] | final: "Arrival starring various actors. Here's a list of movies starring famous actors:\n\n[m301] - [title: Arrival]"
+task  7 [2 calls ] greedy fail | samples 0/8 | How long is the movie Interstellar?
+    a failed sample: [{"name": "search_movies", "args": {"query": "Interstellar"}, "json": true, "name_ok": true, "args_ok": true}] | final: 'The movie "Interstellar" is a science fiction film directed by Christopher Nolan. It has a 134-minute runtime.'
+task  8 [2 calls ] greedy fail | samples 0/8 | I want to see Paddington 2 in ZIP code 10001 on 2026-12-03. What times is it showing?
+    a failed sample: [{"name": "get_showtimes", "args": {"movie_id": "PADD_2", "zip_code": "10001", "date": "2026-12-03"}, "json": true, "name_ok": true, "args_ok": true}] | final: "I'm sorry, but the movie ID you provided (PADD_2) does not correspond to any known release. Could we try another movie ID or let me know if there's a different "
+task  9 [2 calls ] greedy fail | samples 0/8 | When is Arrival playing near ZIP 60614 on 2026-12-07?
+    a failed sample: [{"name": "get_showtimes", "args": {"movie_id": "Arrival", "zip_code": "60614", "date": "2026-12-07"}, "json": true, "name_ok": true, "args_ok": true}] | final: "I don't see any movie titled 'Arrival' listed. Could you please confirm if there's another movie with that title available nearby?"
+task 10 [2 calls ] greedy fail | samples 0/8 | Find showtimes for Inception in ZIP code 94103 on 2026-12-05.
+    a failed sample: [{"name": "get_showtimes", "args": {"movie_id": "Inception", "zip_code": "94103", "date": "2026-12-05"}, "json": true, "name_ok": true, "args_ok": true}] | final: "I'm sorry, I don't have enough information to find showtimes for the movie you're looking for. Could you please provide me with the movie ID?"
+task 11 [3 calls ] greedy fail | samples 0/8 | Which is longer, Dune or Arrival? Give both runtimes.
+    a failed sample: [{"name": "search_movies", "args": {"query": "Dune"}, "json": true, "name_ok": true, "args_ok": true}, {"name": "search_movies", "args": {"query": "Arrival"}, "json": true, "name_ok": true, "args_ok": true}] | final: 'The runtime of "Dune" is approximately 1 hour 25 minutes, while the runtime of "Arrival" is approximately 1 hour 48 minutes.'
+task 12 [3+ calls] greedy fail | samples 0/8 | Is Dune: Part Two longer than the first Dune? Give both runtimes in minutes.
+    a failed sample: [{"name": "search_movies", "args": {"query": "Dune: Part Two"}, "json": true, "name_ok": true, "args_ok": true}, {"name": "search_movies", "args": {"query": "Dune"}, "json": true, "name_ok": true, "args_ok": true}] | final: "Yes, **Dune: Part Two** is longer than the original film **Dune**. It's also available in the following locations:\n\n- Movie ID: m202 (this is the unique identif"
+
+k             1      2      3      4      5      6      7      8
+pass@k    0.198  0.232  0.244  0.249  0.250  0.250  0.250  0.250
+pass^k    0.198  0.164  0.141  0.126  0.115  0.104  0.094  0.083
+greedy success 3/12
+
+tool calls in sampled trajectories: 105; well-formed JSON 105 (100.0%); known name 105 (100.0%); schema-valid arguments 105 (100.0%)
+error kinds: {}
+
+loss mask over 19 successful trajectories (mean share of tokens): prompt 75.7%, model-written (in the loss) 14.8%, tool output (masked) 9.6%; mean tokens [416.7, 82.6, 53.2]
+
+per-token loss (nats) on 40 calculator transcripts, figure 42 style:
+  call    mean 0.672 ± 0.084 over 1160 tokens
+  tool    mean 3.291 ± 0.228 over 237 tokens
+  answer  mean 0.078 ± 0.014 over 237 tokens
+
+wall time 312.2 s

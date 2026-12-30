@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>HDS notes Introduction Companion</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>HDS notes</b> · Introduction</a>
+  <nav aria-label="Sections">
+    <a href="#risk"><span>I</span>Prediction risk</a>
+    <a href="#models"><span>II</span>Models and methods</a>
+    <a href="#since"><span>+</span>Since the notes</a>
+    <a href="#recap"><span>≡</span>Recap</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Rigollet, High-Dimensional Statistics, MIT 18.S997 lecture notes (Spring 2015, version of July 14, 2015) · Introduction · book pp. 1–13 · PDF pp. 8–20</p>
+  <h1>Regression, prediction risk and the models of the course</h1>
+  <p class="lede">The course is about learning a regression function from data. Before any theorem, the Introduction fixes what "learning well" means: the L<sub>2</sub> risk, which splits into noise that nobody can remove and a distance to the truth that an estimator can shrink. It then previews the models of the notes, from least squares to sparse vectors, smooth functions and low-rank matrices, and the lower bounds that say when a rate cannot be improved. This page draws each idea on a small seeded example that you can check.</p>
+  <p class="thesis"><span class="c-bad"><i>R</i>(<i>g</i>)</span> = 𝔼[<span class="c-e"><i>Y</i></span> − <i>g</i>(<i>X</i>)]² = <span class="c-pi">𝔼[<i>Y</i> − <i>f</i>(<i>X</i>)]²</span> + <span class="c-bad">‖<i>g</i> − <span class="c-t"><i>f</i></span>‖²<sub>2</sub></span>
+    <small>When 𝔼<i>Y</i>² &lt; ∞, the risk of any predictor <i>g</i> is the noise level plus its squared L<sub>2</sub>(<i>P<sub>X</sub></i>) distance to the regression function <i>f</i>(<i>x</i>) = 𝔼[<i>Y</i> | <i>X</i> = <i>x</i>]. The later chapters bound errors of this kind, from above for particular estimators and from below for all of them.</small></p>
+  <p>Every scene can be played, stepped or scrubbed. <b>Play</b> runs it; <b>Next</b> and <b>Back</b> move one idea at a time. Colours follow the key used on every page of this book: <span class="c-t">the truth is teal</span> (<i>f</i>, θ*, the oracle <i>f̄</i>, dashed when it is an oracle), <span class="c-q">estimators are blue</span> (<i>f̂<sub>n</sub></i>, Ŝ), <span class="c-e">observations are pink</span> (<i>Y<sub>i</sub></i>, <i>M</i>), <span class="c-pi">noise is rose</span> (ε, σ²), <span class="c-r">a bound or rate is gold</span>, <span class="c-bad">the error actually made is red</span>, <span class="c-n">sizes and counts are green</span> (<i>n</i>, <i>d</i>, <i>k</i>), <span class="c-u">what you dial is lavender</span> (δ, the cut-off <i>k</i><sub>0</sub>), <span class="c-h">singular values are orange</span>, and <span class="c-a">yellow marks the item in focus</span>.</p>
+  <div class="note box"><span class="tag">The model used on this page</span><p>The notes draw Figure 1 from data they do not publish, so Scenes 1 to 6 and the code example use one seeded model of our own: <i>X</i> ∼ Uniform[0, 1], <span class="c-t"><i>f</i>(<i>x</i>) = sin(3π<i>x</i>)</span>, <span class="c-e"><i>Y</i></span> = <i>f</i>(<i>X</i>) + ε with <span class="c-pi">ε ∼ N(0, 0.4²)</span>. Scenes 7 to 11 each state their own small example. The numbers in the scenes come from <code>checks/ch00_intro.py</code> (seed 20261210; Python 3, numpy 2.5.5, scipy 1.18.1, on a MacBook with Apple silicon, 2026-12-25); its log is <code>data/ch00-intro-2026-12-25.txt</code>.</p></div>
+  <ol class="roadmap">
+    <li><a href="#risk"><span class="n">I</span><span>Regression analysis and prediction risk<small>The regression function, the best prediction property, bounds in expectation and with high probability, other error measures</small></span></a></li>
+    <li><a href="#models"><span class="n">II</span><span>Models and methods<small>ERM and Figure 1, linear models and oracle inequalities, sparsity and Figure 2, nonparametric regression, matrix models, minimax lower bounds</small></span></a></li>
+    <li><a href="#since"><span class="n">+</span><span>Since the notes<small>Where the framework went after 2015</small></span></a></li>
+  </ol>
+</header>
+
+<section id="risk">
+  <h2><span class="sec">I · book pp. 1–5 · PDF pp. 8–12</span>Regression analysis and prediction risk</h2>
+
+  <h3 id="def">Model and definitions</h3>
+  <p>A pair (<i>X</i>, <i>Y</i>) has a feature <i>X</i> in some space 𝒳 and a real response <i>Y</i>. Knowing the whole conditional law of <i>Y</i> given <i>X</i> would settle the prediction problem; a statistician has only a sample. The notes therefore aim at one summary of that law, the conditional mean.</p>
+  <div class="note box"><span class="tag">Definition · regression function · book p. 1</span><p>The regression function of <i>Y</i> onto <i>X</i> is <span class="c-t"><i>f</i>(<i>x</i>) = 𝔼[<i>Y</i> | <i>X</i> = <i>x</i>]</span>, <i>x</i> ∈ 𝒳.</p></div>
+  <figure id="s-regfn" class="wide"><figcaption><b>Scene 1</b>The regression function is the mean of each vertical slice of the joint law</figcaption></figure>
+
+  <h3 id="best">Best prediction and prediction risk</h3>
+  <p>To call |<i>Y</i> − <i>g</i>(<i>X</i>)| small the notes use its second moment: the L<sub>2</sub> risk <i>R</i>(<i>g</i>) = 𝔼[<i>Y</i> − <i>g</i>(<i>X</i>)]², defined when 𝔼<i>Y</i>² &lt; ∞. If 𝔼<i>g</i>(<i>X</i>)² is infinite, so is the risk, and there is nothing to show. Otherwise, writing <i>Y</i> − <i>g</i> = (<i>Y</i> − <i>f</i>) + (<i>f</i> − <i>g</i>) and expanding, the cross term is twice 𝔼[(<i>Y</i> − <i>f</i>(<i>X</i>))(<i>f</i>(<i>X</i>) − <i>g</i>(<i>X</i>))], and conditioning on <i>X</i> turns its first factor into 𝔼[<i>Y</i> | <i>X</i>] − <i>f</i>(<i>X</i>) = 0. What is left is the identity at the top of the page, so <i>f</i> minimises the risk over all measurable <i>g</i>, and <i>g</i> has the same risk only when <i>g</i>(<i>X</i>) = <i>f</i>(<i>X</i>) almost surely.</p>
+  <figure id="s-risk" class="wide"><figcaption><b>Scene 2</b>Four predictors, one identity: risk is noise plus squared distance to f</figcaption></figure>
+
+  <h3 id="est">Prediction and estimation</h3>
+  <p>From a sample <i>D<sub>n</sub></i> = {(<i>X</i><sub>1</sub>, <i>Y</i><sub>1</sub>), …, (<i>X<sub>n</sub></i>, <i>Y<sub>n</sub></i>)} of independent copies an estimator <i>f̂<sub>n</sub></i> is built, and its risk is <i>R</i>(<i>f̂<sub>n</sub></i>) = 𝔼[<i>Y</i> − <i>f</i>(<i>X</i>)]² + ‖<i>f̂<sub>n</sub></i> − <i>f</i>‖²<sub>2</sub>, where ‖<i>h</i>‖²<sub>2</sub> = ∫<i>h</i>² d<i>P<sub>X</sub></i>. Here the expectation is over a fresh pair (<i>X</i>, <i>Y</i>), with the sample held fixed. The first term does not depend on the estimator and is positive as soon as <i>Y</i> is noisy, so the risk itself does not go to zero. The notes therefore study the rest, the <b>estimation error</b> ‖<i>f̂<sub>n</sub></i> − <i>f</i>‖²<sub>2</sub> = <i>R</i>(<i>f̂<sub>n</sub></i>) − <i>R</i>(<i>f</i>), also called the excess risk. It depends on the sample, so it is random, and two summaries are customary. With φ<sub><i>n</i></sub> → 0 they are a bound in expectation 𝔼‖<i>f̂<sub>n</sub></i> − <i>f</i>‖² ≤ φ<sub><i>n</i></sub>, and a bound with high probability ℙ[‖<i>f̂<sub>n</sub></i> − <i>f</i>‖² &gt; φ<sub><i>n</i></sub>(δ)] ≤ δ for δ ∈ (0, 1/3), the PAC form of learning theory.</p>
+  <figure id="s-bounds" class="wide"><figcaption><b>Scene 3</b>The same error seen as an average and as a quantile, and how the average falls with n</figcaption></figure>
+  <p>The quantiles in Scene 3 are measured, not bounded. The picture starts at <i>n</i> = 50 for a reason: at <i>n</i> = 25 the average over 4000 samples came out at 0.60 with a standard error of 0.47, while the median was 0.062. Four samples carry 84% of that average; in them the seven cosines are nearly dependent at the 25 random points. A few rare samples can decide an average; they hardly move the 90% quantile. The notes point out that a high-probability bound often follows from a bound in expectation plus a concentration inequality for ‖<i>f̂<sub>n</sub></i> − <i>f</i>‖² around its mean; Chapter 1 builds the tools.</p>
+
+  <h3 id="other">Other measures of error</h3>
+  <p>The L<sub>2</sub> risk is chosen because L<sub>2</sub>(<i>P<sub>X</sub></i>) is a Hilbert space: the identity above makes risk and estimation error differ by a constant, which need not hold for other risks. Other pseudo-distances measure estimation error differently: the pointwise error <i>d</i><sub>0</sub>, the sup-norm error <i>d</i><sub>∞</sub>, and the L<sub><i>p</i></sub> error <i>d<sub>p</sub></i>. The first is local, the other two global. For a label <i>Y</i> ∈ {0, 1} one may prefer the classification risk <i>R</i>(<i>h</i>) = ℙ(<i>Y</i> ≠ <i>h</i>(<i>X</i>)), which the course does not cover.</p>
+  <figure id="s-measures" class="wide"><figcaption><b>Scene 4</b>Pointwise, sup-norm, L<sub>1</sub> and L<sub>2</sub> errors of one fitted curve</figcaption></figure>
+  <p>When <i>f</i>(<i>x</i>) = <i>x</i><sup>⊤</sup>θ is linear, it is traditional to measure the error on the coefficients, by a distance between θ̂<sub><i>n</i></sub> and θ, provided θ is identifiable. Without that condition only the prediction error makes sense, and it is the one that Chapters 2 and 3 mostly bound.</p>
+</section>
+
+<section id="models">
+  <h2><span class="sec">II · book pp. 5–13 · PDF pp. 12–20</span>Models and methods</h2>
+
+  <h3 id="erm">Empirical risk minimization</h3>
+  <p>The notes build most estimators by one rule: replace an unknown expectation 𝔼 by an empirical mean (1/<i>n</i>)Σ<sub><i>i</i></sub>. The sample mean estimates 𝔼<i>X</i> this way, and the empirical risk <i>R<sub>n</sub></i>(<i>g</i>) = (1/<i>n</i>)Σ(<i>Y<sub>i</sub></i> − <i>g</i>(<i>X<sub>i</sub></i>))² estimates <i>R</i>(<i>g</i>). Minimising <i>R<sub>n</sub></i> over all functions does not single out a good one: when the <i>X<sub>i</sub></i> are distinct, any <i>g</i> through the points scores zero, whatever it does elsewhere. Prior knowledge enters as a constraint, min<sub><i>g</i>∈𝒢</sub> <i>R<sub>n</sub></i>(<i>g</i>), as a penalty, min<sub><i>g</i></sub> {<i>R<sub>n</sub></i>(<i>g</i>) + pen(<i>g</i>)}, or both. That is regularization.</p>
+  <figure id="s-fig1" class="wide"><figcaption><b>Scene 5</b>Figure 1 redrawn: the data, an interpolant with zero empirical risk, and a constrained fit</figcaption></figure>
+  <h4>Implementation example</h4>
+  <p class="listing-cap">Constrained and penalized ERM over a cosine dictionary, as least squares and as ridge regression (<code>code/ch00_examples.py</code>).</p>
+  <pre class="listing" data-lang="py" data-src="code/ch00_examples.py#erm">def cos_features(x, K):
+    """Design matrix of shape (n, K+1): phi_0 = 1, phi_k(x) = sqrt(2) cos(k pi x), orthonormal on U[0, 1]."""
+    B = np.sqrt(2) * np.cos(np.pi * np.outer(x, np.arange(K + 1)))
+    B[:, 0] = 1.0
+    return B
+
+
+def erm_constrained(x, y, K):
+    """min over g in span(phi_0..phi_K) of R_n(g) = mean (y_i - g(x_i))^2: a least squares problem."""
+    Phi = cos_features(x, K)                      # (n, K+1)
+    coef, *_ = np.linalg.lstsq(Phi, y, rcond=None)
+    return coef                                   # g(t) = cos_features(t, K) @ coef
+
+
+def erm_penalized(x, y, K, lam):
+    """min over all coefficients of R_n(g) + lam * sum_k (k pi)^2 c_k^2: a roughness penalty
+    (the squared L2 norm of g' for this basis). Closed form of a ridge problem."""
+    Phi = cos_features(x, K)
+    w = (np.pi * np.arange(K + 1)) ** 2           # penalty weight per coefficient; the constant is free
+    n = len(y)
+    return np.linalg.solve(Phi.T @ Phi / n + lam * np.diag(w), Phi.T @ y / n)
+
+
+def empirical_risk(coef, x, y, K):
+    return float(np.mean((y - cos_features(x, K) @ coef) ** 2))</pre>
+  <p>The self-test (<code>data/ch00-examples-2026-12-25.txt</code>) fits one seeded sample of <i>n</i> = 50. Constrained ERM drives the empirical risk from 0.3357 with three cosines to 0.1608 with seven, 0.0879 with 21 and 0.0000 with 50, where the fit interpolates; that interpolant's distance to <i>f</i> is 6.4 × 10<sup>13</sup>, because the 50 × 50 cosine design at these random points is nearly singular (condition number 1.9 × 10<sup>8</sup>, against 1.8 with seven cosines). On this sample seven cosines give ‖<i>ĝ</i> − <i>f</i>‖² = 0.0172, and a roughness penalty on 31 cosines with λ = 10<sup>−3</sup> gives 0.0264. That λ is the best of six values between 10<sup>−5</sup> and 10<sup>−2</sup>, and the seven was our choice too, both made by looking at <i>f</i>, which a statistician cannot do. One sample does not rank the two methods. The real work in practice is choosing the class or λ from the data alone (cross-validation, or the adaptive estimators of Chapter 3), and keeping the linear algebra stable when the class has nearly as many functions as there are points: <code>lstsq</code> uses an SVD for that reason.</p>
+  <p>The notes add that computation matters in high dimensions: an estimator that takes years to compute is of no use. They name this as the reason why many modern estimators, such as the Lasso, can be computed by convex optimization, and as a driving force behind compressed sensing, a close relative of sparse regression.</p>
+
+  <h3 id="linear">Linear models</h3>
+  <p>With 𝒳 = ℝ<sup><i>d</i></sup> and 𝒢 the linear functions <i>g</i>(<i>x</i>) = <i>x</i><sup>⊤</sup>θ, ERM is least squares, θ̂ ∈ argmin (1/<i>n</i>)Σ(<i>Y<sub>i</sub></i> − <i>X<sub>i</sub></i><sup>⊤</sup>θ)², possibly not unique. If <i>f</i> is not linear the model is <b>misspecified</b>, and a systematic error is paid. With the squared L<sub>2</sub> distance, Pythagoras gives ‖<i>f̂<sub>n</sub></i> − <i>f</i>‖² = ‖<i>f̂<sub>n</sub></i> − <i>f̄</i>‖² + ‖<i>f̄</i> − <i>f</i>‖², where <i>f̄</i> is the projection of <i>f</i> onto 𝒢; this uses that 𝒢 is a linear subspace and that <i>f̂<sub>n</sub></i> lies in it. A bound 𝔼‖<i>f̂<sub>n</sub></i> − <i>f</i>‖² ≤ ‖<i>f̄</i> − <i>f</i>‖² + φ<sub><i>n</i></sub> is an <b>oracle inequality</b>: the estimator mimics the oracle <i>f̄</i>, which only someone who knows <i>f</i> could compute.</p>
+  <figure id="s-pythag" class="wide"><figcaption><b>Scene 6</b>A line fitted to a sine: the oracle, the estimate and the right triangle between them</figcaption></figure>
+  <p>A weak oracle (a small class) is easy to mimic but may be far from <i>f</i>; a strong one is closer to <i>f</i> but harder to mimic. Under extra assumptions on the <i>X<sub>i</sub></i>, essentially the same arguments also bound the distance from θ̂ to θ, as in parametric statistics.</p>
+
+  <h3 id="sparse">High dimension and sparsity</h3>
+  <p>High dimension means more parameters, or degrees of freedom, than observations. For a linear <i>f</i> on ℝ<sup><i>d</i></sup>, and under some assumptions on the law of <i>X</i>, least squares satisfies 𝔼‖<i>f̂<sub>n</sub></i> − <i>f</i>‖² ≤ <i>C d</i>/<i>n</i>, equation (1) of the notes, where <i>C</i> contains the noise level σ². What Chapter 2 proves is the version for a fixed design: with sub-Gaussian noise of variance proxy σ², the mean squared error at the <i>n</i> design points is at most a constant times σ²<i>r</i>/<i>n</i> in expectation, <i>r</i> ≤ <i>d</i> being the rank of the design (Theorem 2.2, book p. 36). Chapter 5 shows for the Gaussian sequence model that the rate cannot be improved beyond the constant. When <i>d</i> ≫ <i>n</i> the bound says nothing useful. The way out is a problem that has fewer degrees of freedom than it seems. The standard assumption is sparsity: θ is <i>k</i>-sparse when |θ|<sub>0</sub> = Σ<sub><i>j</i></sub> 𝟙(θ<sub><i>j</i></sub> ≠ 0) ≤ <i>k</i>. Other structures restrict θ in other ways, and many become sparsity in a good basis.</p>
+  <figure id="s-fig2" class="wide"><figcaption><b>Scene 7</b>Figure 2 redrawn: monotone, smooth, piecewise constant, and smooth in another basis</figcaption></figure>
+  <p>Approximately sparse vectors have many small coordinates rather than exact zeros; the notes capture them with ℓ<sub><i>q</i></sub> balls for <i>q</i> ≤ 1, ℬ<sub><i>q</i></sub>(<i>R</i>) = {θ ∈ ℝ<sup><i>d</i></sup> : |θ|<sub><i>q</i></sub><sup><i>q</i></sup> = Σ|θ<sub><i>j</i></sub>|<sup><i>q</i></sup> ≤ 1} as printed (<i>R</i> is discussed under the slips below). The smaller <i>q</i>, the better the vectors of the unit ball are approximated by sparse ones. The <i>k</i>-sparse vectors form a union of Σ<sub><i>j</i>≤<i>k</i></sub> C(<i>d</i>, <i>j</i>) coordinate subspaces of dimension at most <i>k</i>. Knowing the right one would give (1) with <i>d</i> replaced by <i>k</i>. Not knowing it adds a term of the order of the log of that count divided by <i>n</i>.</p>
+  <figure id="s-count" class="wide"><figcaption><b>Scene 8</b>The price of not knowing the support: the log of the number of supports against k log(ed/k)</figcaption></figure>
+
+  <h3 id="nonpar">Nonparametric regression</h3>
+  <p>Nonparametric means the parameter is a function, an infinite-dimensional object. Since L<sub>2</sub>(<i>P<sub>X</sub></i>) is a separable Hilbert space, <i>f</i> = Σ<sub><i>k</i></sub> α<sub><i>k</i></sub>ϕ<sub><i>k</i></sub> in an orthonormal basis indexed by <i>k</i> ∈ ℤ, with α<sub><i>k</i></sub> = ⟨<i>f</i>, ϕ<sub><i>k</i></sub>⟩<sub>2</sub>, and estimating <i>f</i> means estimating the sequence (α<sub><i>k</i></sub>). The basis depends on <i>P<sub>X</sub></i>, which the notes assume to be essentially known where they need it. Infinitely many coefficients cannot in general be estimated from finitely many observations, so something must be known about them; a smoothness assumption is |α<sub><i>k</i></sub>| ≤ <i>C</i>|<i>k</i>|<sup>−γ</sup> for <i>k</i> ≠ 0 and some γ &gt; 1/2. Keeping the coefficients with |<i>k</i>| ≤ <i>k</i><sub>0</sub> gives, by Pythagoras and Parseval, an error Σ<sub>|<i>k</i>|&gt;<i>k</i><sub>0</sub></sub> α<sub><i>k</i></sub>² + Σ<sub>|<i>k</i>|≤<i>k</i><sub>0</sub></sub> (α̂<sub><i>k</i></sub> − α<sub><i>k</i></sub>)². The first term falls as <i>k</i><sub>0</sub> grows, and the expectation of the second, the stochastic term, rises: the bias and variance trade-off.</p>
+  <figure id="s-nonpar" class="wide"><figcaption><b>Scene 9</b>Choosing the cut-off k<sub>0</sub>: discarded coefficients against estimated ones</figcaption></figure>
+  <details class="answer"><summary>The exercise in footnote 4 (book p. 11): find the second constant</summary><div>
+    <p>The notes write Σ<sub>|<i>k</i>|&gt;<i>k</i><sub>0</sub></sub> α<sub><i>k</i></sub>² ≤ <i>C</i>²Σ<sub>|<i>k</i>|&gt;<i>k</i><sub>0</sub></sub> <i>k</i><sup>−2γ</sup> ≤ <i>Ck</i><sub>0</sub><sup>1−2γ</sup> and ask for the second <i>C</i> in terms of the first and γ. Let <i>k</i><sub>0</sub> ≥ 1. The sum runs over both signs of <i>k</i>, so it is 2Σ<sub><i>k</i>&gt;<i>k</i><sub>0</sub></sub> <i>k</i><sup>−2γ</sup>. The function <i>x</i> ↦ <i>x</i><sup>−2γ</sup> decreases, so each term <i>k</i><sup>−2γ</sup> is at most the integral of <i>x</i><sup>−2γ</sup> over [<i>k</i> − 1, <i>k</i>]. Summing over <i>k</i> ≥ <i>k</i><sub>0</sub> + 1 gives Σ<sub><i>k</i>&gt;<i>k</i><sub>0</sub></sub> <i>k</i><sup>−2γ</sup> ≤ ∫<sub><i>k</i><sub>0</sub></sub><sup>∞</sup> <i>x</i><sup>−2γ</sup> d<i>x</i> = <i>k</i><sub>0</sub><sup>1−2γ</sup>/(2γ − 1), which is finite exactly because γ &gt; 1/2, the same condition that puts (α<sub><i>k</i></sub>) in ℓ<sub>2</sub>.</p>
+    <p>Putting the pieces together, Σ<sub>|<i>k</i>|&gt;<i>k</i><sub>0</sub></sub> α<sub><i>k</i></sub>² ≤ 2<i>C</i>²<i>k</i><sub>0</sub><sup>1−2γ</sup>/(2γ − 1), so the second constant is 2<i>C</i>²/(2γ − 1). It blows up as γ falls to 1/2, where the tail stops being summable. For the sequence in Scene 9 (<i>C</i> = 1, γ = 1) the bound is 2/<i>k</i><sub>0</sub>, and the check <code>checks/ch00_intro.py</code> asserts that the exact tail stays below it for every <i>k</i><sub>0</sub> from 1 to 40; at <i>k</i><sub>0</sub> = 5 the tail is 0.3626 against a bound of 0.4. The same comparison from the other side gives Σ<sub><i>k</i>&gt;<i>k</i><sub>0</sub></sub> <i>k</i><sup>−2γ</sup> ≥ (<i>k</i><sub>0</sub> + 1)<sup>1−2γ</sup>/(2γ − 1). So when |α<sub><i>k</i></sub>| = <i>C</i>|<i>k</i>|<sup>−γ</sup> exactly, the bound overshoots by a factor that tends to 1 as <i>k</i><sub>0</sub> grows.</p>
+  </div></details>
+  <p>Unlike an oracle inequality, this argument assumes something about <i>f</i> to control the approximation error, and the best <i>k</i><sub>0</sub> depends on γ. The notes announce that the data can make this choice almost as well as if γ were known, which is called adaptation. Chapter 3 does it with the BIC and Lasso estimators, which pick coefficients rather than a cut-off, and reaches the rate up to a logarithmic factor (Corollary 3.16, book p. 78). The notes also contrast the two kinds of structure: sparsity, exact or approximate, asks only that the coefficients decay after sorting, while the nonparametric assumption fixes the order of the basis in advance.</p>
+
+  <h3 id="matrix">Matrix models</h3>
+  <p>When the response is a matrix, the model is <i>M</i> = <i>S</i> + <i>N</i>: an observed matrix, a signal and a noise matrix with 𝔼<i>N</i> = 0. The signal may be sparse, which treats it as a long vector, or of low rank, which uses the matrix structure: in the Netflix example the rating of user <i>i</i> for movie <i>j</i> comes from a combination of a few canonical user profiles. Another example is covariance estimation, where <i>n</i> may be far below the order <i>d</i>² of the number of free entries. Chapter 4 works out multivariate regression with a low-rank coefficient matrix, covariance estimation and principal component analysis.</p>
+  <figure id="s-matrix" class="wide"><figcaption><b>Scene 10</b>A rank-2 signal under Gaussian noise, estimated by keeping two singular values</figcaption></figure>
+  <p>The notes remark (book p. 13) that learning the singular directions is the easier part of the problem and is dominated in statistical price by learning the sparse coefficients. The remark is informal, and Scene 10 shows what it does not mean. If the two pairs of directions of <i>S</i> were known, only two numbers would be left to estimate, at a mean cost of 2σ² = 0.5. With directions learned from <i>M</i> the mean cost is 26.57. In this example almost all of the price is for the directions.</p>
+
+  <h3 id="minimax">Optimality and minimax lower bounds</h3>
+  <p>Upper bounds say what an estimator achieves. Is <i>d</i>/<i>n</i> the right rate for linear regression, or could (log <i>d</i>)/<i>n</i> or 1/<i>n</i> be achieved? The notes answer that for any estimator <i>f̃<sub>n</sub></i> there is a linear <i>f</i> with 𝔼‖<i>f̃<sub>n</sub></i> − <i>f</i>‖² &gt; <i>c d</i>/<i>n</i>: the bad <i>f</i> may depend on the estimator, and the bound says nothing about any other <i>f</i>. Chapter 5 proves this for the Gaussian sequence model, with rate σ²<i>d</i>/<i>n</i> (Corollary 5.13, book p. 114). The proofs go through tests: with a fixed sample size, type I and type II errors cannot both be driven to zero when the two hypotheses are close.</p>
+  <figure id="s-test" class="wide"><figcaption><b>Scene 11</b>Two Gaussian means seen through n = 50 draws: even the best test errs often when they are close</figcaption></figure>
+  <p>The notes say that <i>n</i> observations can hardly tell N(θ, 1) from N(θ′, 1) when, for example, |θ − θ′|<sub>2</sub> ≤ <i>C</i>√(<i>d</i>/<i>n</i>). For two fixed points in ℝ<sup><i>d</i></sup> with identity covariance, the errors of the best test depend only on √<i>n</i>|θ − θ′|<sub>2</sub>, by the formula of Scene 11, whatever <i>d</i> is; at distance <i>C</i>√(<i>d</i>/<i>n</i>) they tend to zero as <i>d</i> grows. The factor <i>d</i> enters when exponentially many hypotheses are packed at that scale, which is how Chapter 5 uses it. This is our reading of a sentence written as intuition.</p>
+  <div class="note book"><span class="tag">Slips in the 2015 notes, checked on the page images</span><p>Book p. 9 (PDF 16) defines ℬ<sub><i>q</i></sub>(<i>R</i>) with the condition Σ|θ<sub><i>j</i></sub>|<sup><i>q</i></sup> ≤ 1, so <i>R</i> plays no part. The text around it speaks of the unit ball, so either the argument <i>R</i> is left over or the radius is missing on the right. Book p. 13 (PDF 20) asks about "the right dependence in <i>p</i> and <i>n</i>" where the dimension is <i>d</i>, and states the lower bound for an arbitrary estimator <i>f̃<sub>n</sub></i> but writes <i>f̂<sub>n</sub></i> in the inequality. The definition of ℬ<sub><i>q</i></sub>(<i>R</i>) and the <i>f̂<sub>n</sub></i> are printed the same way in the later version by Rigollet and Hütter (arXiv:2310.19244, HTML page read on 2026-12-25).</p></div>
+</section>
+
+<section id="since">
+  <h2><span class="sec">Beyond the notes · written 2026-12-10, revised 2026-12-25</span>Since the notes</h2>
+  <p>The framework of this Introduction, risk as noise plus estimation error, oracle inequalities, sparsity and minimax rates, is standard and has not changed. What changed is where it is taught and one assumption behind Figure 1. Where an arXiv number is given, title, authors and abstract were read on 2026-12-25; the papers themselves were not. The rest is cited from memory, not checked.</p>
+  <ul>
+    <li><b>Textbooks.</b> The material is now covered at book length by Wainwright, <i>High-Dimensional Statistics: A Non-Asymptotic Viewpoint</i> (2019), and Vershynin, <i>High-Dimensional Probability</i> (2018; a second edition followed), both from memory, not checked. Rigollet and Hütter posted a later version of these notes in October 2023; the arXiv page says that it is the 2017 text, unchanged (arXiv:2310.19244). The companion's Vershynin pages cover the probability tools.</li>
+    <li><b>Interpolation can predict well.</b> Figure 1's lesson, that it may not be the best idea to fit every point, holds in the examples of this page. Belkin, Hsu, Ma and Mandal (arXiv:1812.11118) described double descent: test error can fall again when a model grows past the point where it interpolates. For linear regression, Bartlett, Long, Lugosi and Tsigler (arXiv:1906.11300) characterised the covariances for which the minimum-norm interpolant predicts nearly optimally; it needs many more unimportant directions than observations. Hastie, Montanari, Rosset and Tibshirani (arXiv:1903.08560) computed such risks in high dimension. The implementation example above shows the other side: with as many cosines as points, the interpolant was useless.</li>
+    <li><b>Computation in the lower bounds.</b> The notes' remark that computation matters belongs to a line of work on statistical against computational limits. An early example is sparse PCA: assuming that some instances of the planted clique problem are hard, Berthet and Rigollet (2013, arXiv:1304.0828) showed that no efficient method strictly beats a semidefinite programming test. Later came low-degree arguments (Hopkins, 2018, from memory, not checked). Chapter 4's page returns to it.</li>
+  </ul>
+</section>
+
+<section id="recap">
+  <h2><span class="sec">Recap</span>What the pictures establish</h2>
+  <ul>
+    <li>The regression function <i>f</i>(<i>x</i>) = 𝔼[<i>Y</i> | <i>X</i> = <i>x</i>] has the smallest L<sub>2</sub> risk when 𝔼<i>Y</i>² &lt; ∞, and a predictor <i>g</i> pays the noise 𝔼[<i>Y</i> − <i>f</i>(<i>X</i>)]² plus ‖<i>g</i> − <i>f</i>‖²; four predictors matched the identity to within their Monte Carlo error (Scene 2).</li>
+    <li>The estimation error is random. Its mean at <i>n</i> = 50 was 0.0318 for the seven-cosine fit, its 90% quantile 0.0523 (4000 samples). As <i>n</i> grew to 800 the mean approached 0.0043 + 1.16/<i>n</i> (Scene 3).</li>
+    <li>ERM over all functions is satisfied by any interpolant. On average over 2000 samples of size 50, the span of seven cosines, chosen knowing <i>f</i>, had estimation error 0.0317 and the interpolant 0.1112 (Scene 5).</li>
+    <li>In a misspecified linear model the squared L<sub>2</sub> error splits by Pythagoras into the oracle's approximation error and a stochastic term, which fell with <i>n</i> on average. An oracle inequality bounds the total by the first plus a φ<sub><i>n</i></sub> that tends to 0 (Scene 6).</li>
+    <li>Not knowing the support of a <i>k</i>-sparse vector adds a term of order log Σ<sub><i>j</i>≤<i>k</i></sub> C(<i>d</i>, <i>j</i>) ≤ <i>k</i> log(<i>ed</i>/<i>k</i>), divided by <i>n</i>: a logarithmic factor over <i>k</i>/<i>n</i> (Scene 8). In nonparametric regression the cut-off <i>k</i><sub>0</sub> trades bias against variance (Scene 9).</li>
+    <li>For a rank-2 signal well above the noise, and with the rank known, keeping two singular values cost 26.57 on average, near the 24 that counting parameters suggests (Scene 10).</li>
+    <li>Lower bounds come from tests. At distance 1/√<i>n</i> the two errors of any test between two unit-variance Gaussian means add up to at least 0.61 (Scene 11); the factor <i>d</i> needs many hypotheses.</li>
+  </ul>
+  <p>Next: <a href="ch01.html">Chapter 1, sub-Gaussian random variables</a>, the concentration tools that the later chapters build on.</p>
+</section>
+
+<footer class="end">
+  <p>Companion to the Introduction of Philippe Rigollet, <i>18.S997 High Dimensional Statistics, Lecture Notes</i> (MIT OpenCourseWare, Spring 2015; title page "This version: July 14, 2015"). The text paraphrases the notes and redraws Figures 1 and 2 from our own seeded data and vectors. Measurements: <code>checks/ch00_intro.py</code> writes <code>data/ch00-intro.json</code>, its dated log and <code>assets/ch00-data.js</code>; the implementation example is <code>code/ch00_examples.py</code> with its self-test log. Python 3, numpy 2.5.5, scipy 1.18.1, MacBook with Apple silicon, 2026-12-25.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch00-data.js"></script>
+<script src="assets/ch00.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

@@ -1,0 +1,30 @@
+Chapter 3 independent verification suite (Apple M3 Max arm64 CPU)
+NumPy 2.5.5, PyTorch 2.15.0
+========================================================================
+[PASS] Check 1: Toy matmul identities verified; p-20.png diagram slip confirmed:
+       True X @ W1 @ W2 = [[1000, 2200], [4400, 9600], [7800, 17000], [11200, 24400]]
+       p-20.png printed = [[20, 40], [80, 180], [140, 320], [200, 460]] (copied from single row-linear diagram)
+[PASS] Check 2: Real PyTorch parity & BF16 saved_tensors_hooks verified:
+       MLP fp64=9.34e-16, GQA(tp=4)=3.40e-16, GQA(tp=8,rep=4)=6.08e-16, TP+SP=3.93e-16
+       Hooks TP=2: TP=3,409,920 B -> TP+SP=2,753,536 B (-19.25%, 1.24x smaller)
+       Hooks TP=4: TP=2,361,344 B -> TP+SP=1,376,768 B (-41.70%, 1.72x smaller)
+       Hooks TP=8: TP=1,837,056 B -> TP+SP=688,384 B (-62.53%, 2.67x smaller)
+[PASS] Check 3: Ring volume identity 2*AllReduce == 2*(AG + RS) exact for TP=2..32:
+       70B (h=8192, s=4096, b=1, BF16): TP=8 fwd=224.00 MiB, fwd+bwd=448.00 MiB; LN grad sync=112.0 KiB (0.0244% of activation comm)
+[PASS] Check 4: Korthikanti activation savings & 70B HBM fit verified:
+       Selective recomp TP=8: 13.00 sbh -> 4.25 sbh (-67.31%, 3.06x smaller)
+       70B TP=16, seq=16384 (12N playbook chart): Vanilla TP=164.28 GiB (OOM) vs TP+SP=70.53 GiB (fits 80 GiB)
+       70B TP=16, seq=16384 (16N with FP32 master): Vanilla TP=180.70 GiB vs TP+SP=86.95 GiB (-93.75 GiB saved)
+[PASS] Check 5: overlap ratio with the playbook AllReduce bandwidths & s,b invariance verified:
+       3B (h=3072, 450 TFLOPS): TP=8 (436 GB/s) ratio=0.588 -> TP=16 (361.7 GB/s) ratio=1.52
+       3B modeled per-doubling drops TP=4..32: [-9.6, -16.1, -30.8, -64.9] % vs playbook [-10.8, -12.2, -42.7, -65.6] %
+       3B at 45 GB/s per GPU: TP=16 ratio=12.21, modeled drop -85%
+       70B (h=8192, 450 TFLOPS): TP=8 (436 GB/s) ratio=0.221 -> TP=16 (361.7 GB/s) ratio=0.57
+[PASS] Check 6: GQA KV replication rule verified (Llama-3 8B/70B/405B all have n_kv=8 -> cap TP<=8).
+[PASS] Check 7: All 3 Companion Self-Checks verified:
+       SC1 (h=5120, d_ff=14336, n_heads=40, n_kv=4): TP=4 (3584, 10Q/1KV, 480 MiB), TP=8 (1792, 5Q/2x KV rep, 560 MiB)
+       SC2 (L=64, h=6144, s=8192, selective): no-TP=102.00 GiB, TP=8=39.00 GiB, TP+SP=8=12.75 GiB (-67.31%); comm=672 MiB; LN sync=84 KiB (0.0122%)
+       SC3 (F=480, NV=380, EFA=45): h=3072 (NV8=0.720, EFA16=13.02); h=12288 (NV8=0.180, EFA16=3.26); h_min(0.5): NV8=4421.1, EFA16=80000.0
+========================================================================
+Wrote books/ultra-scale-playbook/assets/ch03-data.js
+All 7 Chapter 3 independent verification checks passed.

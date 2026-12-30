@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Ch 3x4 · Worked Exercises 3B.12-3B.22 (Surjectivity via Rank-Nullity, Dimension Criteria for Injectivity/Surjectivity/Null Space, Left & Right Inverses, Preimage Dimension & Nullity of ST): Axler LADR 4e Companion</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+.c-bd { color: #29ABCA; }
+.c-te { color: #49A88F; }
+.c-ge { color: #C78D46; }
+.w-auto-body { display: grid; gap: 12px; }
+.w-auto-body .controls label { display: inline-flex; gap: 8px; align-items: center; margin-right: 14px; flex-wrap: wrap; }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="index.html"><b>LADR 4e</b> · Ch 3x4 · Exercises 3B.12-3B.22</a>
+  <nav aria-label="Sections">
+    <a href="#s-overview"><span>3B.12-22</span>Overview & Tools</a>
+    <a href="#exercises"><span>Ex</span>3B.12-3B.22</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Chapter 3 Exercises 3B.12-3B.22 · Section 3B · Book pp. 66-67 · PDF pp. 80-81</p>
+  <h1>Worked Exercises 3B.12-3B.22: Deducing Surjectivity & Nonexistence From Nullity, Lifting Finite-Dimensionality From null T & range T to V, Dimension Criteria for Injective, Surjective & Prescribed-Null-Space Maps, Left & Right Linear Inverses, Preimage Dimension, and Subadditivity dim null ST <= dim null S + dim null T</h1>
+  <p class="lede">Complete step-by-step proofs, constructive basis maps, and interactive rank-nullity, left/right inverse, and composition-nullity explorers for Exercises 3B.12 through 3B.22 (Book pp. 66-67, PDF pp. 80-81) in Sheldon Axler's Linear Algebra Done Right (4th ed.).</p>
+  <p class="thesis">Verified Results Across Exercises 3B.12-3B.22 (Book pp. 66-67 · PDF pp. 80-81): &nbsp; <span class="c-n">3B.12-3B.14 Rank-Nullity Surjectivity &amp; Feasibility | 3B.15 <code>null T, range T</code> Fin-Dim &rArr; <i>V</i> Fin-Dim</span>, &nbsp; <span class="c-r">3B.16-3B.18 Injective &hArr; <code>dim V &le; dim W</code>, Surjective &hArr; <code>dim V &ge; dim W</code>, <code>null T = U</code> &hArr; <code>dim U &ge; dim V &minus; dim W</code></span>, &nbsp; and &nbsp; <span class="c-u">3B.19-3B.20 Left/Right Inverses <code>ST = I<sub>V</sub></code> &amp; <code>TS = I<sub>W</sub></code> | 3B.21-3B.22 <code>dim T<sup>&minus;1</sup>(U)</code> &amp; <code>dim null ST &le; dim null S + dim null T</code></span></p>
+  <p class="src">Colour key: <span class="c-q">vector <i>v</i> &isin; <i>V</i>, domain basis &amp; coordinates &#8499;(<i>v</i>) (blue)</span> · <span class="c-t">codomain vector <i>w</i> &isin; <i>W</i>, image <i>Tv</i> &amp; range <i>T</i> (teal)</span> · <span class="c-r">linear map / operator <i>T</i> &amp; matrix &#8499;(<i>T</i>) (gold)</span> · <span class="c-n">scalar in <b>F</b>, norm, inner product, dim &amp; rank (green)</span> · <span class="c-u">subspace <i>U</i>, sum <i>U</i><sub>1</sub> + <i>U</i><sub>2</sub>, eigenspace &amp; projection <i>P<sub>U</sub>v</i> (purple)</span> · <span class="c-e">eigenvalue &lambda;, singular value <i>s<sub>k</sub></i> &amp; polynomial zero (pink)</span> · <span class="c-h">polynomial <i>p</i>(<i>z</i>) &amp; operator polynomial <i>p</i>(<i>T</i>) (orange)</span> · <span class="c-pi">functional &phi; &isin; <i>V</i>&prime;, dual/adjoint <i>T</i>&prime;, <i>T</i><sup>&lowast;</sup> &amp; form (maroon)</span> · <span class="c-bad">null <i>T</i>, dependent vector, residual &amp; failed hypothesis (red)</span>.</p>
+</header>
+
+<section id="s-overview">
+  <h2><span class="sec">Exercises 3B.12-3B.22 · Section 3B · Book pp. 66-67 · PDF pp. 80-81</span>Deploying the Fundamental Theorem of Linear Maps (3.21) to characterize map existence, one-sided inverses, preimage dimensions, and composition nullity</h2>
+  <p>Exercises <code>3B.12-3B.22</code> (Book pp. 66-67, PDF pp. 80-81; return to <a href="ch03a.html#s3b">Ch 3a Section 3B</a>) turn Theorem 3.21 into a Swiss-army theorem engine: proving surjectivity or impossibility purely by subtracting <code>dim null T</code> from <code>dim V</code> (<code>3B.12-3B.14</code>), proving the converse finiteness theorem that finite-dimensional <code>null T</code> and <code>range T</code> force <i>V</i> itself to be finite-dimensional without circularly assuming 3.21 (<code>3B.15</code>), establishing exact necessary and sufficient dimension inequalities for the existence of injective, surjective, and prescribed-kernel maps (<code>3B.16-3B.18</code>), characterizing injectivity via left inverses <code>ST = I<sub>V</sub></code> and surjectivity via right inverses <code>TS = I<sub>W</sub></code> when <i>W</i> is finite-dimensional (<code>3B.19-3B.20</code>), and deriving the preimage formula <code>dim{v &isin; V : Tv &isin; U} = dim null T + dim(U &cap; range T)</code> along with its immediate corollary <code>dim null ST &le; dim null S + dim null T</code> (<code>3B.21-3B.22</code>, referenced later in Chapter 8's official errata on Book p. 306).</p>
+  <details class="scene-fold answer"><summary>Show Scene 1 (it gives away answers to 3B.12 to 3B.15)</summary><div>
+    <figure id="s-3b12-3b15-nullity-deductions" class="scene"><figcaption><b>Scene 1</b>3B.12-3B.15: surjectivity in F<sup>4</sup> → F<sup>2</sup> and R<sup>8</sup> → R<sup>5</sup>, impossibility in F<sup>5</sup> → F<sup>2</sup>, and a finite V</figcaption></figure>
+  </div></details>
+  <details class="scene-fold answer"><summary>Show Scene 2 (it gives away answers to 3B.16 to 3B.18)</summary><div>
+    <figure id="s-3b16-3b18-existence-thresholds" class="scene"><figcaption><b>Scene 2</b>3B.16-3B.18: dimension tests for injective maps, surjective maps and maps with <span class="keep">null T = U</span></figcaption></figure>
+  </div></details>
+  <details class="scene-fold answer"><summary>Show Scene 3 (it gives away answers to 3B.19 and 3B.20)</summary><div>
+    <figure id="s-3b19-3b20-left-right-inverses" class="scene"><figcaption><b>Scene 3</b>3B.19-3B.20: injective iff a left inverse ST = I<sub>V</sub> exists, surjective iff a right inverse TS = I<sub>W</sub> exists</figcaption></figure>
+  </div></details>
+  <details class="scene-fold answer"><summary>Show Scene 4 (it gives away answers to 3B.21)</summary><div>
+    <figure id="s-3b21-preimage-dimension-formula" class="scene"><figcaption><b>Scene 4</b>3B.21: restricting T to <span class="keep">X = {v ∈ V</span> : Tv in U} gives <span class="keep">dim X = dim null T + dim(U ∩ range T)</span></figcaption></figure>
+  </div></details>
+  <details class="scene-fold answer"><summary>Show Scene 5 (it gives away answers to 3B.21 and 3B.22)</summary><div>
+    <figure id="s-3b22-composition-nullity-bound" class="scene"><figcaption><b>Scene 5</b>3B.22: dim null ST <span class="keep">≤ dim null S + dim null T</span> as a one-line consequence of 3B.21</figcaption></figure>
+  </div></details>
+  <details class="scene-fold answer wide"><summary>Show Widget 1 (it gives away answers to 3B.12 to 3B.14 and 3B.16 to 3B.18)</summary><div>
+    <figure id="w-3b16-3b18-map-existence-oracle" class="widget wide"><figcaption><b>3B.12-3B.18 Feasibility Oracle</b>Exercises 3B.12-3B.14 &amp; 3B.16-3B.18: Interactive Dimension Oracle for Injective, Surjective &amp; Prescribed-Kernel Maps</figcaption><div class="w-auto-body"></div></figure>
+  </div></details>
+  <details class="scene-fold answer wide"><summary>Show Widget 2 (it gives away answers to 3B.19 and 3B.20)</summary><div>
+    <figure id="w-3b19-3b20-one-sided-inverse-lab" class="widget wide"><figcaption><b>3B.19 & 3B.20 One-Sided Inverses</b>Exercises 3B.19 &amp; 3B.20: Interactive Left-Inverse ST = I<sub>V</sub> (Injective) and Right-Inverse TS = I<sub>W</sub> (Surjective) Constructor</figcaption><div class="w-auto-body"></div></figure>
+  </div></details>
+  <details class="scene-fold answer wide"><summary>Show Widget 3 (it gives away answers to 3B.21 and 3B.22)</summary><div>
+    <figure id="w-3b21-3b22-preimage-nullity-calc" class="widget wide"><figcaption><b>3B.21 & 3B.22 Nullity Tracker</b>Exercises 3B.21 &amp; 3B.22: Exact Evaluation of dim null(ST) <span class="keep">= dim null T +</span> dim(null <span class="keep">S ∩ range T) ≤ dim null S + dim null T</span></figcaption><div class="w-auto-body"></div></figure>
+  </div></details>
+  <details class="scene-fold answer wide"><summary>Show the table of solutions</summary><div>
+    <figure id="w-ch03x4-table" class="widget wide"><figcaption><b>Summary</b>Verified Solutions Matrix for Section 3B Exercises 3B.12-3B.22</figcaption><div class="tablewrap"><table class="data"><thead><tr><th>Exercises</th><th>Mathematical Scope</th><th>Verified Answer / Proof Mechanism</th></tr></thead><tbody id="ch03x4-summary-tbody"></tbody></table></div></figure>
+  </div></details>
+</section>
+
+<section id="exercises">
+  <h2><span class="sec">Worked Exercises 3B.12-3B.22 · Book pp. 66-67 · PDF pp. 80-81</span>Complete Worked Proofs and Solutions for Exercises 3B.12-3B.22</h2>
+  <article class="ex" id="ex-3b-12">
+    <h3><b>Exercise 3B.12</b>Proving T : F^4 -> F^2 With null T = {x_1 = 5x_2 and x_3 = 7x_4} Is Automatically Surjective (Book p. 66 · PDF p. 80)</h3>
+    <p>Suppose <i>T</i> is a linear map from <b>F</b><sup>4</sup> to <b>F</b><sup>2</sup> such that <code>null T = {(x<sub>1</sub>, x<sub>2</sub>, x<sub>3</sub>, x<sub>4</sub>) &isin; <b>F</b><sup>4</sup> : x<sub>1</sub> = 5x<sub>2</sub> and x<sub>3</sub> = 7x<sub>4</sub>}</code>. Prove that <i>T</i> is surjective.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-3b12-3b15-nullity-deductions">Scene 1</a>, <a href="#w-3b16-3b18-map-existence-oracle">Widget 1</a>.</p><p><b>1. Computing <code>dim null T = 2</code> via an Explicit Basis:</b> Every vector in <code>null T</code> has the form:<br><code>(5x<sub>2</sub>, x<sub>2</sub>, 7x<sub>4</sub>, x<sub>4</sub>) = x<sub>2</sub>(5, 1, 0, 0) + x<sub>4</sub>(0, 0, 7, 1)</code> &nbsp; (<code>x<sub>2</sub>, x<sub>4</sub> &isin; <b>F</b></code>).<br>Thus <code>u<sub>1</sub> = (5, 1, 0, 0), u<sub>2</sub> = (0, 0, 7, 1)</code> lies in <code>null T</code>, spans <code>null T</code>, and is linearly independent (<code>a(5,1,0,0) + b(0,0,7,1) = (5a, a, 7b, b) = (0,0,0,0) => a = b = 0</code> from slots 2 and 4). Therefore <code>u<sub>1</sub>, u<sub>2</sub></code> is a basis of <code>null T</code>, giving <b><code>dim null T = 2</code></b>.</p>
+      <p><b>2. Deducing <code>dim range T = 2</code> From Theorem 3.21 and Concluding Surjectivity via Result 2.39:</b> Applying the Fundamental Theorem of Linear Maps (3.21) to <code>T : <b>F</b><sup>4</sup> &rarr; <b>F</b><sup>2</sup></code> (<code>dim F^4 = 4</code>, Example 2.36) yields:<br><code>dim range T = dim <b>F</b><sup>4</sup> &minus; dim null T = 4 &minus; 2 = 2</code>.<br>Because <code>range T</code> is a subspace of <b>F</b><sup>2</sup> (Result 3.18) with <code>dim range T = 2 = dim <b>F</b><sup>2</sup></code>, Result 2.39 (<code>subspace of full dimension equals the whole space</code>) forces <b><code>range T = <b>F</b><sup>2</sup></code></b>. By Definition 3.19, <i>T</i> is surjective. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-3b-13">
+    <h3><b>Exercise 3B.13</b>Proving T : R^8 -> R^5 Whose Null Space Has Dimension 3 Is Automatically Surjective (Book p. 66 · PDF p. 80)</h3>
+    <p>Suppose <i>U</i> is a three-dimensional subspace of <b>R</b><sup>8</sup> and that <i>T</i> is a linear map from <b>R</b><sup>8</sup> to <b>R</b><sup>5</sup> such that <code>null T = U</code>. Prove that <i>T</i> is surjective.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-3b12-3b15-nullity-deductions">Scene 1</a>, <a href="#w-3b16-3b18-map-existence-oracle">Widget 1</a>.</p><p><b>1. Computing <code>dim range T = 5</code> From the Fundamental Theorem of Linear Maps (3.21):</b> Because <b>R</b><sup>8</sup> is finite-dimensional with <code>dim <b>R</b><sup>8</sup> = 8</code> (Example 2.36) and <code>dim null T = dim U = 3</code> by hypothesis, Theorem 3.21 gives:<br><code>dim <b>R</b><sup>8</sup> = dim null T + dim range T &nbsp;&rArr;&nbsp; 8 = 3 + dim range T &nbsp;&rArr;&nbsp; dim range T = 5</code>.</p>
+      <p><b>2. Invoking Full-Dimension Subspace Equality (Result 2.39):</b> By Result 3.18, <code>range T</code> is a subspace of the target space <b>R</b><sup>5</sup>. Because <b>R</b><sup>5</sup> is finite-dimensional with <code>dim <b>R</b><sup>5</sup> = 5</code>, we have:<br><code>dim range T = 5 = dim <b>R</b><sup>5</sup></code>.<br>By Result 2.39 (a subspace of a finite-dimensional vector space having the same dimension as the whole space equals the whole space), <code>range T = <b>R</b><sup>5</sup></code>. By Definition 3.19, <i>T</i> is surjective. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-3b-14">
+    <h3><b>Exercise 3B.14</b>Proving Nonexistence of a Linear Map From F^5 to F^2 With Null Space {x_1 = 3x_2 and x_3 = x_4 = x_5} (Book p. 66 · PDF p. 80)</h3>
+    <p>Prove that there does not exist a linear map from <b>F</b><sup>5</sup> to <b>F</b><sup>2</sup> whose null space equals <code>{(x<sub>1</sub>, x<sub>2</sub>, x<sub>3</sub>, x<sub>4</sub>, x<sub>5</sub>) &isin; <b>F</b><sup>5</sup> : x<sub>1</sub> = 3x<sub>2</sub> and x<sub>3</sub> = x<sub>4</sub> = x<sub>5</sub>}</code>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-3b12-3b15-nullity-deductions">Scene 1</a>, <a href="#w-3b16-3b18-map-existence-oracle">Widget 1</a>.</p><p><b>1. Finding the Dimension of the Candidate Null Space <i>U</i>:</b> Let <code>U = {(x<sub>1</sub>, x<sub>2</sub>, x<sub>3</sub>, x<sub>4</sub>, x<sub>5</sub>) &isin; <b>F</b><sup>5</sup> : x<sub>1</sub> = 3x<sub>2</sub> and x<sub>3</sub> = x<sub>4</sub> = x<sub>5</sub>}</code>. Every vector in <i>U</i> has free parameters <code>x<sub>2</sub>, x<sub>5</sub> &isin; <b>F</b></code> and expands as:<br><code>(3x<sub>2</sub>, x<sub>2</sub>, x<sub>5</sub>, x<sub>5</sub>, x<sub>5</sub>) = x<sub>2</sub>(3, 1, 0, 0, 0) + x<sub>5</sub>(0, 0, 1, 1, 1)</code>.<br>Because <code>(3, 1, 0, 0, 0)</code> and <code>(0, 0, 1, 1, 1)</code> lie in <i>U</i>, span <i>U</i>, and are linearly independent (<code>a(3,1,0,0,0) + b(0,0,1,1,1) = (3a, a, b, b, b) = 0 => a = b = 0</code>), they form a basis of <i>U</i>, so <b><code>dim U = 2</code></b>.</p>
+      <p><b>2. Contradiction With Theorems 3.21 and 2.37:</b> Suppose for contradiction that some linear map <code>T &isin; &#8466;(<b>F</b><sup>5</sup>, <b>F</b><sup>2</sup>)</code> had <code>null T = U</code>. Applying the Fundamental Theorem of Linear Maps (3.21) to <code>T : <b>F</b><sup>5</sup> &rarr; <b>F</b><sup>2</sup></code> would force:<br><code>dim range T = dim <b>F</b><sup>5</sup> &minus; dim null T = 5 &minus; 2 = 3</code>.<br>On the other hand, <code>range T</code> is a subspace of <b>F</b><sup>2</sup> (Result 3.18), so Theorem 2.37 requires <code>dim range T &le; dim <b>F</b><sup>2</sup> = 2</code>. Because <code>3 &le; 2</code> is false, no such linear map exists. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-3b-15">
+    <h3><b>Exercise 3B.15</b>Lifting Finite-Dimensionality: If T on V Has Finite-Dimensional Null Space and Range, Then V Is Finite-Dimensional (Book p. 66 · PDF p. 80)</h3>
+    <p>Suppose there exists a linear map on <i>V</i> whose null space and range are both finite-dimensional. Prove that <i>V</i> is finite-dimensional.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-3b12-3b15-nullity-deductions">Scene 1</a>.</p><p><b>1. Why Theorem 3.21 Cannot Be Used Circularly: Choosing Bases of <code>null T</code> and <code>range T</code>:</b> Let <code>T &isin; &#8466;(V, W)</code> (or <code>T &isin; &#8466;(V)</code>) have finite-dimensional <code>null T</code> and finite-dimensional <code>range T</code>. <i>(Note: Theorem 3.21 assumes <code>V</code> is finite-dimensional in its hypothesis, so we must construct a finite spanning list of <code>V</code> directly.)</i> By Corollary 2.31:<br>&bull; Choose a basis <code>u<sub>1</sub>, &hellip;, u<sub>m</sub></code> of <code>null T</code> (the empty list if <code>null T = {0}</code>).<br>&bull; Choose a basis <code>w<sub>1</sub>, &hellip;, w<sub>n</sub></code> of <code>range T</code> (the empty list if <code>range T = {0}</code>).<br>By Definition 3.16 of <code>range T</code>, for each <code>k &isin; {1, &hellip;, n}</code> there exists a vector <code>v<sub>k</sub> &isin; V</code> such that <b><code>Tv<sub>k</sub> = w<sub>k</sub></code></b>.</p>
+      <p><b>2. Proving That the Finite List <code>u<sub>1</sub>, &hellip;, u<sub>m</sub>, v<sub>1</sub>, &hellip;, v<sub>n</sub></code> Spans <i>V</i>:</b> Let <code>v &isin; V</code> be arbitrary. Because <code>Tv &isin; range T = span(w<sub>1</sub>, &hellip;, w<sub>n</sub>)</code>, there exist scalars <code>b<sub>1</sub>, &hellip;, b<sub>n</sub> &isin; <b>F</b></code> such that:<br><code>Tv = b<sub>1</sub>w<sub>1</sub> + &hellip; + b<sub>n</sub>w<sub>n</sub> = b<sub>1</sub>(Tv<sub>1</sub>) + &hellip; + b<sub>n</sub>(Tv<sub>n</sub>) = T(b<sub>1</sub>v<sub>1</sub> + &hellip; + b<sub>n</sub>v<sub>n</sub>)</code>.<br>Subtracting the two sides using linearity of <i>T</i> gives:<br><code>T(v &minus; (b<sub>1</sub>v<sub>1</sub> + &hellip; + b<sub>n</sub>v<sub>n</sub>)) = Tv &minus; T(b<sub>1</sub>v<sub>1</sub> + &hellip; + b<sub>n</sub>v<sub>n</sub>) = 0</code>.<br>Thus <code>v &minus; (b<sub>1</sub>v<sub>1</sub> + &hellip; + b<sub>n</sub>v<sub>n</sub>) &isin; null T = span(u<sub>1</sub>, &hellip;, u<sub>m</sub>)</code>, so there exist scalars <code>a<sub>1</sub>, &hellip;, a<sub>m</sub> &isin; <b>F</b></code> with <code>v &minus; (b<sub>1</sub>v<sub>1</sub> + &hellip; + b<sub>n</sub>v<sub>n</sub>) = a<sub>1</sub>u<sub>1</sub> + &hellip; + a<sub>m</sub>u<sub>m</sub></code>, i.e.:<br><code>v = a<sub>1</sub>u<sub>1</sub> + &hellip; + a<sub>m</sub>u<sub>m</sub> + b<sub>1</sub>v<sub>1</sub> + &hellip; + b<sub>n</sub>v<sub>n</sub></code>.<br>Hence the finite list <code>u<sub>1</sub>, &hellip;, u<sub>m</sub>, v<sub>1</sub>, &hellip;, v<sub>n</sub></code> spans <i>V</i>, proving <i>V</i> is finite-dimensional (Definition 2.9). &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-3b-16">
+    <h3><b>Exercise 3B.16</b>Existence of an Injective Linear Map From V to W Holds If and Only If dim V <= dim W (Book p. 67 · PDF p. 81)</h3>
+    <p>Suppose <i>V</i> and <i>W</i> are both finite-dimensional. Prove that there exists an injective linear map from <i>V</i> to <i>W</i> if and only if <code>dim V &le; dim W</code>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-3b16-3b18-existence-thresholds">Scene 2</a>, <a href="#w-3b16-3b18-map-existence-oracle">Widget 1</a>.</p><p><b>1. Forward Direction <code>(&rArr;)</code> via Theorem 3.22:</b> Suppose there exists an injective linear map <code>T &isin; &#8466;(V, W)</code>. By the contrapositive of Theorem 3.22 (<code>if dim V > dim W, then no linear map from V to W is injective</code>), we cannot have <code>dim V &gt; dim W</code>; therefore <code>dim V &le; dim W</code>.</p>
+      <p><b>2. Reverse Direction <code>(&lArr;)</code> via the Linear Map Lemma (3.4):</b> Conversely, assume <code>n = dim V &le; m = dim W</code>. (If <code>n = 0</code>, then <code>V = {0}</code>, and the zero map <code>0 : {0} &rarr; W</code> has <code>null 0 = {0}</code>, hence is injective by Theorem 3.15.) For <code>1 &le; n &le; m</code>, choose a basis <code>v<sub>1</sub>, &hellip;, v<sub>n</sub></code> of <i>V</i> and a basis <code>w<sub>1</sub>, &hellip;, w<sub>m</sub></code> of <i>W</i> (Corollary 2.31). Because <code>n &le; m</code>, the first <i>n</i> vectors <code>w<sub>1</sub>, &hellip;, w<sub>n</sub></code> exist in <i>W</i>; invoke the Linear Map Lemma (3.4) to define <code>T &isin; &#8466;(V, W)</code> by:<br><code>Tv<sub>k</sub> = w<sub>k</sub></code> &nbsp; for each <code>k &isin; {1, &hellip;, n}</code>.</p>
+      <p><b>3. Verifying Injectivity of <i>T</i>:</b> Let <code>v &isin; null T</code>, and expand <code>v = c<sub>1</sub>v<sub>1</sub> + &hellip; + c<sub>n</sub>v<sub>n</sub></code> on the basis of <i>V</i>. Then:<br><code>0 = Tv = c<sub>1</sub>(Tv<sub>1</sub>) + &hellip; + c<sub>n</sub>(Tv<sub>n</sub>) = c<sub>1</sub>w<sub>1</sub> + &hellip; + c<sub>n</sub>w<sub>n</sub></code>.<br>Because <code>w<sub>1</sub>, &hellip;, w<sub>n</sub></code> is a sublist of the basis <code>w<sub>1</sub>, &hellip;, w<sub>m</sub></code> of <i>W</i>, it is linearly independent, forcing <code>c<sub>1</sub> = &hellip; = c<sub>n</sub> = 0</code> and hence <code>v = 0</code>. Thus <code>null T = {0}</code>, so <i>T</i> is injective by Theorem 3.15. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-3b-17">
+    <h3><b>Exercise 3B.17</b>Existence of a Surjective Linear Map From V Onto W Holds If and Only If dim V >= dim W (Book p. 67 · PDF p. 81)</h3>
+    <p>Suppose <i>V</i> and <i>W</i> are both finite-dimensional. Prove that there exists a surjective linear map from <i>V</i> onto <i>W</i> if and only if <code>dim V &ge; dim W</code>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-3b16-3b18-existence-thresholds">Scene 2</a>, <a href="#w-3b16-3b18-map-existence-oracle">Widget 1</a>.</p><p><b>1. Forward Direction <code>(&rArr;)</code> via Theorem 3.24:</b> Suppose there exists a surjective linear map <code>T &isin; &#8466;(V, W)</code>. By the contrapositive of Theorem 3.24 (<code>if dim V < dim W, then no linear map from V to W is surjective</code>), we cannot have <code>dim V &lt; dim W</code>; hence <code>dim V &ge; dim W</code>.</p>
+      <p><b>2. Reverse Direction <code>(&lArr;)</code> via the Linear Map Lemma (3.4):</b> Conversely, suppose <code>n = dim V &ge; m = dim W</code>. (If <code>m = 0</code>, then <code>W = {0}</code>, and the zero map <code>0 : V &rarr; {0}</code> has <code>range 0 = {0} = W</code>, hence is surjective.) For <code>n &ge; m &ge; 1</code>, choose a basis <code>v<sub>1</sub>, &hellip;, v<sub>n</sub></code> of <i>V</i> and a basis <code>w<sub>1</sub>, &hellip;, w<sub>m</sub></code> of <i>W</i>. By the Linear Map Lemma (3.4), define <code>T &isin; &#8466;(V, W)</code> by:<br><code>Tv<sub>k</sub> = w<sub>k</sub></code> &nbsp; for <code>1 &le; k &le; m</code>, &nbsp;&nbsp; and &nbsp;&nbsp; <code>Tv<sub>k</sub> = 0</code> &nbsp; for <code>m &lt; k &le; n</code>.</p>
+      <p><b>3. Verifying Surjectivity of <i>T</i>:</b> For every <code>w &isin; W</code>, expand <code>w = a<sub>1</sub>w<sub>1</sub> + &hellip; + a<sub>m</sub>w<sub>m</sub></code> (<code>a_k in F</code>). Then the vector <code>v = a<sub>1</sub>v<sub>1</sub> + &hellip; + a<sub>m</sub>v<sub>m</sub> &isin; V</code> satisfies <code>Tv = a<sub>1</sub>(Tv<sub>1</sub>) + &hellip; + a<sub>m</sub>(Tv<sub>m</sub>) = a<sub>1</sub>w<sub>1</sub> + &hellip; + a<sub>m</sub>w<sub>m</sub> = w</code>. Hence <code>range T = W</code>, so <i>T</i> is surjective. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-3b-18">
+    <h3><b>Exercise 3B.18</b>Prescribed Null Space Criterion: Exists T in L(V, W) With null T = U If and Only If dim U >= dim V - dim W (Book p. 67 · PDF p. 81)</h3>
+    <p>Suppose <i>V</i> and <i>W</i> are finite-dimensional and that <i>U</i> is a subspace of <i>V</i>. Prove that there exists <code>T &isin; &#8466;(V, W)</code> such that <code>null T = U</code> if and only if <code>dim U &ge; dim V &minus; dim W</code>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-3b16-3b18-existence-thresholds">Scene 2</a>, <a href="#w-3b16-3b18-map-existence-oracle">Widget 1</a>.</p><p><b>1. Forward Direction <code>(&rArr;)</code>:</b> Suppose <code>T &isin; &#8466;(V, W)</code> satisfies <code>null T = U</code>. Because <code>range T</code> is a subspace of finite-dimensional <i>W</i> (3.18), Theorem 2.37 gives <code>dim range T &le; dim W</code>. Applying the Fundamental Theorem of Linear Maps (3.21) gives:<br><code>dim V &minus; dim U = dim V &minus; dim null T = dim range T &le; dim W</code>,<br>which rearranges immediately to <b><code>dim U &ge; dim V &minus; dim W</code></b>.</p>
+      <p><b>2. Reverse Direction <code>(&lArr;)</code>:</b> Conversely, assume <code>dim U &ge; dim V &minus; dim W</code>. Let <code>r = dim U</code>, <code>n = dim V</code>, and <code>m = dim W</code>, so <b><code>0 &le; n &minus; r &le; m</code></b>. Choose a basis <code>u<sub>1</sub>, &hellip;, u<sub>r</sub></code> of <i>U</i> (empty if <code>r = 0</code>), extend it via Theorem 2.32 to a basis <code>u<sub>1</sub>, &hellip;, u<sub>r</sub>, v<sub>1</sub>, &hellip;, v<sub>n&minus;r</sub></code> of <i>V</i>, and choose a basis <code>w<sub>1</sub>, &hellip;, w<sub>m</sub></code> of <i>W</i>. Because <code>n &minus; r &le; m</code>, the vectors <code>w<sub>1</sub>, &hellip;, w<sub>n&minus;r</sub></code> exist in the basis of <i>W</i>; invoke Lemma 3.4 to define <code>T &isin; &#8466;(V, W)</code> by:<br><code>Tu<sub>j</sub> = 0</code> &nbsp; for <code>j = 1, &hellip;, r</code>, &nbsp;&nbsp; and &nbsp;&nbsp; <code>Tv<sub>k</sub> = w<sub>k</sub></code> &nbsp; for <code>k = 1, &hellip;, n &minus; r</code>.</p>
+      <p><b>3. Proving <code>null T = U</code>:</b> Any <code>v &isin; V</code> expands uniquely as <code>v = a<sub>1</sub>u<sub>1</sub> + &hellip; + a<sub>r</sub>u<sub>r</sub> + b<sub>1</sub>v<sub>1</sub> + &hellip; + b<sub>n&minus;r</sub>v<sub>n&minus;r</sub></code>, with:<br><code>Tv = a<sub>1</sub>(0) + &hellip; + a<sub>r</sub>(0) + b<sub>1</sub>w<sub>1</sub> + &hellip; + b<sub>n&minus;r</sub>w<sub>n&minus;r</sub> = b<sub>1</sub>w<sub>1</sub> + &hellip; + b<sub>n&minus;r</sub>w<sub>n&minus;r</sub></code>.<br>By linear independence of <code>w<sub>1</sub>, &hellip;, w<sub>n&minus;r</sub></code>, <code>Tv = 0</code> holds if and only if <code>b<sub>1</sub> = &hellip; = b<sub>n&minus;r</sub> = 0</code>, which holds if and only if <code>v = a<sub>1</sub>u<sub>1</sub> + &hellip; + a<sub>r</sub>u<sub>r</sub> &isin; span(u<sub>1</sub>, &hellip;, u<sub>r</sub>) = U</code>. Hence <code>null T = U</code>. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-3b-19">
+    <h3><b>Exercise 3B.19</b>Left-Inverse Characterization of Injectivity (When W Is Finite-Dimensional): T Is Injective Iff Exists S in L(W, V) With ST = I_V (Book p. 67 · PDF p. 81)</h3>
+    <p>Suppose <i>W</i> is finite-dimensional and <code>T &isin; &#8466;(V, W)</code>. Prove that <i>T</i> is injective if and only if there exists <code>S &isin; &#8466;(W, V)</code> such that <code>ST</code> is the identity operator on <i>V</i>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-3b19-3b20-left-right-inverses">Scene 3</a>, <a href="#w-3b19-3b20-one-sided-inverse-lab">Widget 2</a>.</p><p><b>1. Reverse Direction <code>(&lArr;)</code> (Left Inverse <code>ST = I<sub>V</sub> &rArr; T</code> Is Injective):</b> Suppose there exists <code>S &isin; &#8466;(W, V)</code> with <code>ST = I<sub>V</sub></code>. Let <code>v &isin; null T</code>, so <code>Tv = 0</code>. Applying <i>S</i> and using Result 3.10 (<code>S(0) = 0</code>) yields:<br><code>v = I<sub>V</sub>(v) = (ST)(v) = S(Tv) = S(0) = 0</code>.<br>Thus <code>null T = {0}</code>, so <i>T</i> is injective by Theorem 3.15.</p>
+      <p><b>2. Forward Direction <code>(&rArr;)</code> Step 1: Proving <i>V</i> Must Also Be Finite-Dimensional:</b> Assume <i>T</i> is injective. <i>(Watch carefully: the problem statement assumes only <code>W</code> is finite-dimensional, not <code>V</code>.)</i> Suppose for contradiction that <i>V</i> were infinite-dimensional; then Exercise <code>2A.17</code> would provide an infinite sequence <code>v<sub>1</sub>, v<sub>2</sub>, &hellip;</code> in <i>V</i> with every prefix linearly independent. For <code>m = dim W + 1</code>, injectivity of <i>T</i> and Exercise <code>3B.9</code> would push <code>v<sub>1</sub>, &hellip;, v<sub>m</sub></code> to a linearly independent list <code>Tv<sub>1</sub>, &hellip;, Tv<sub>m</sub></code> of length <code>dim W + 1</code> in <i>W</i>, contradicting Theorem 2.22. Hence <b><i>V</i> is finite-dimensional</b>.</p>
+      <p><b>3. Forward Direction Step 2: Constructing <code>S &isin; &#8466;(W, V)</code> via Theorem 2.32 and Lemma 3.4:</b> (If <code>V = {0}</code>, <code>S = 0 : W &rarr; {0}</code> satisfies <code>ST = I<sub>{0}</sub></code> trivially.) Otherwise choose a basis <code>v<sub>1</sub>, &hellip;, v<sub>n</sub></code> of <i>V</i>. By Exercise <code>3B.9</code>, <code>Tv<sub>1</sub>, &hellip;, Tv<sub>n</sub></code> is linearly independent in finite-dimensional <i>W</i>, so Theorem 2.32 extends it to a basis <code>Tv<sub>1</sub>, &hellip;, Tv<sub>n</sub>, y<sub>1</sub>, &hellip;, y<sub>k</sub></code> of <i>W</i>. By Lemma 3.4, define <code>S &isin; &#8466;(W, V)</code> by <code>S(Tv<sub>j</sub>) = v<sub>j</sub></code> (<code>j = 1, &hellip;, n</code>) and <code>S(y<sub>r</sub>) = 0</code> (<code>r = 1, &hellip;, k</code>). Then <code>(ST)(v<sub>j</sub>) = S(Tv<sub>j</sub>) = v<sub>j</sub> = I<sub>V</sub>(v<sub>j</sub>)</code> for every basis vector <code>v<sub>j</sub></code> of <i>V</i>, so <code>ST = I<sub>V</sub></code> by uniqueness in Lemma 3.4. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-3b-20">
+    <h3><b>Exercise 3B.20</b>Right-Inverse Characterization of Surjectivity (When W Is Finite-Dimensional): T Is Surjective Iff Exists S in L(W, V) With TS = I_W (Book p. 67 · PDF p. 81)</h3>
+    <p>Suppose <i>W</i> is finite-dimensional and <code>T &isin; &#8466;(V, W)</code>. Prove that <i>T</i> is surjective if and only if there exists <code>S &isin; &#8466;(W, V)</code> such that <code>TS</code> is the identity operator on <i>W</i>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-3b19-3b20-left-right-inverses">Scene 3</a>, <a href="#w-3b19-3b20-one-sided-inverse-lab">Widget 2</a>.</p><p><b>1. Reverse Direction <code>(&lArr;)</code> (Right Inverse <code>TS = I<sub>W</sub> &rArr; T</code> Is Surjective):</b> Suppose there exists <code>S &isin; &#8466;(W, V)</code> such that <code>TS = I<sub>W</sub></code>. Take an arbitrary target vector <code>w &isin; W</code>. Setting <code>v = Sw &isin; V</code> gives:<br><code>Tv = T(Sw) = (TS)(w) = I<sub>W</sub>(w) = w</code>.<br>Thus every <code>w &isin; W</code> belongs to <code>range T</code>, meaning <code>range T = W</code> and <i>T</i> is surjective.</p>
+      <p><b>2. Forward Direction <code>(&rArr;)</code> (<i>T</i> Surjective <code>&rArr;</code> Constructing <code>S &isin; &#8466;(W, V)</code>):</b> Conversely, assume <i>T</i> is surjective (<code>range T = W</code>). <i>(Note: here <code>V</code> can genuinely be infinite-dimensional: for example <code>D : P(R) -> P_m(R)</code> truncated or backward shift: and our proof requires no finiteness assumption on <code>V</code>.)</i> If <code>W = {0}</code>, the zero map <code>S = 0 &isin; &#8466;({0}, V)</code> satisfies <code>TS = I<sub>{0}</sub></code> immediately. Otherwise <code>m = dim W &ge; 1</code>, and Corollary 2.31 provides a basis <code>w<sub>1</sub>, &hellip;, w<sub>m</sub></code> of <i>W</i>. Because <i>T</i> is surjective, for each <code>k &isin; {1, &hellip;, m}</code> we can choose at least one preimage vector <code>v<sub>k</sub> &isin; V</code> such that:<br><code>Tv<sub>k</sub> = w<sub>k</sub></code>.</p>
+      <p><b>3. Defining <i>S</i> via the Linear Map Lemma (3.4) and Verifying <code>TS = I<sub>W</sub></code>:</b> By the Linear Map Lemma (3.4) applied to the basis <code>w<sub>1</sub>, &hellip;, w<sub>m</sub></code> of <i>W</i> and the list <code>v<sub>1</sub>, &hellip;, v<sub>m</sub> &isin; V</code>, there exists a unique linear map <code>S &isin; &#8466;(W, V)</code> satisfying <code>Sw<sub>k</sub> = v<sub>k</sub></code> for each <code>k = 1, &hellip;, m</code>. Then for every basis vector <code>w<sub>k</sub></code> of <i>W</i>:<br><code>(TS)(w<sub>k</sub>) = T(Sw<sub>k</sub>) = Tv<sub>k</sub> = w<sub>k</sub> = I<sub>W</sub>(w<sub>k</sub>)</code>.<br>Because the linear maps <code>TS</code> and <code>I<sub>W</sub></code> in <code>&#8466;(W)</code> agree on a basis of <i>W</i>, uniqueness in Lemma 3.4 forces <code>TS = I<sub>W</sub></code>. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-3b-21">
+    <h3><b>Exercise 3B.21</b>Preimage Subspace Theorem: {v in V : Tv in U} Is a Subspace With dim{v in V : Tv in U} = dim null T + dim(U cap range T) (Book p. 67 · PDF p. 81)</h3>
+    <p>Suppose <i>V</i> is finite-dimensional, <code>T &isin; &#8466;(V, W)</code>, and <i>U</i> is a subspace of <i>W</i>. Prove that <code>{v &isin; V : Tv &isin; U}</code> is a subspace of <i>V</i> and <code>dim{v &isin; V : Tv &isin; U} = dim null T + dim(U &cap; range T)</code>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-3b21-preimage-dimension-formula">Scene 4</a>, <a href="#w-3b21-3b22-preimage-nullity-calc">Widget 3</a>.</p><p><b>1. Proving <code>X = {v &isin; V : Tv &isin; U}</code> Is a Subspace of <i>V</i> (Result 1.34):</b><br>&bull; <i>Additive identity:</i> <code>T(0) = 0 &isin; U</code> (by Result 3.10 and <code>0 &isin; U</code>), so <code>0 &isin; X</code>.<br>&bull; <i>Addition:</i> If <code>v<sub>1</sub>, v<sub>2</sub> &isin; X</code>, then <code>Tv<sub>1</sub>, Tv<sub>2</sub> &isin; U</code>; because <i>U</i> is a subspace of <i>W</i>, <code>T(v<sub>1</sub> + v<sub>2</sub>) = Tv<sub>1</sub> + Tv<sub>2</sub> &isin; U</code>, so <code>v<sub>1</sub> + v<sub>2</sub> &isin; X</code>.<br>&bull; <i>Scalar multiplication:</i> If <code>v &isin; X</code> and <code>&lambda; &isin; <b>F</b></code>, then <code>Tv &isin; U</code> implies <code>T(&lambda;v) = &lambda;(Tv) &isin; U</code>, so <code>&lambda;v &isin; X</code>.<br>Thus <i>X</i> is a subspace of <i>V</i>, and since <i>V</i> is finite-dimensional, <i>X</i> is finite-dimensional (Theorem 2.25).</p>
+      <p><b>2. Restricting <i>T</i> to <code>T<sub>0</sub> &isin; &#8466;(X, W)</code> and Identifying <code>null T<sub>0</sub></code> and <code>range T<sub>0</sub></code>:</b> Define the restriction <code>T<sub>0</sub> : X &rarr; W</code> by <code>T<sub>0</sub>(x) = Tx</code> for all <code>x &isin; X</code> (clearly <code>T<sub>0</sub> &isin; &#8466;(X, W)</code>).<br>&bull; <i>Null space of <code>T<sub>0</sub></code>:</i> If <code>v &isin; null T</code>, then <code>Tv = 0 &isin; U</code>, so <code>v &isin; X</code>; hence <code>null T<sub>0</sub> = {x &isin; X : Tx = 0} = {v &isin; V : Tv = 0} = null T</code>.<br>&bull; <i>Range of <code>T<sub>0</sub></code>:</i> If <code>w &isin; range T<sub>0</sub></code>, then <code>w = Tx</code> for some <code>x &isin; X</code>, so <code>w &isin; range T</code> and (by definition of <i>X</i>) <code>w = Tx &isin; U</code>; thus <code>range T<sub>0</sub> &sube; U &cap; range T</code>. Conversely, if <code>w &isin; U &cap; range T</code>, then <code>w = Tv</code> for some <code>v &isin; V</code> with <code>Tv = w &isin; U</code>, which places <code>v &isin; X</code> and hence <code>w = T<sub>0</sub>(v) &isin; range T<sub>0</sub></code>. Thus <b><code>range T<sub>0</sub> = U &cap; range T</code></b>.</p>
+      <p><b>3. Applying Theorem 3.21 to <code>T<sub>0</sub> &isin; &#8466;(X, W)</code>:</b> Because <i>X</i> is finite-dimensional, the Fundamental Theorem of Linear Maps (3.21) applied to <code>T<sub>0</sub></code> gives:<br><code>dim X = dim null T<sub>0</sub> + dim range T<sub>0</sub> = dim null T + dim(U &cap; range T)</code>. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-3b-22">
+    <h3><b>Exercise 3B.22</b>Subadditivity of Nullity Under Composition: dim null ST <= dim null S + dim null T (Book p. 67 · PDF p. 81)</h3>
+    <p>Suppose <i>U</i> and <i>V</i> are finite-dimensional vector spaces and <code>S &isin; &#8466;(V, W)</code> and <code>T &isin; &#8466;(U, V)</code>. Prove that <code>dim null ST &le; dim null S + dim null T</code>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-3b22-composition-nullity-bound">Scene 5</a>, <a href="#w-3b21-3b22-preimage-nullity-calc">Widget 3</a>.</p><p><b>1. Rewriting <code>null ST</code> as the Preimage of <code>null S</code> Under <i>T</i>:</b> By Definitions 3.7 and 3.11, for any vector <code>u &isin; U</code>:<br><code>u &isin; null(ST) &nbsp;&hArr;&nbsp; (ST)(u) = 0 &nbsp;&hArr;&nbsp; S(Tu) = 0 &nbsp;&hArr;&nbsp; Tu &isin; null S</code>.<br>Therefore:<br><code>null(ST) = {u &isin; U : Tu &isin; null S}</code>.</p>
+      <p><b>2. Applying Exercise 3B.21 With Domain <i>U</i>, Map <code>T &isin; &#8466;(U, V)</code>, and Subspace <code>null S &sube; V</code>:</b> Because <i>U</i> is finite-dimensional and <code>null S</code> is a subspace of <i>V</i> (Result 3.13), Exercise <code>3B.21</code> yields the exact identity:<br><b><code>dim null(ST) = dim null T + dim((null S) &cap; (range T))</code></b>.</p>
+      <p><b>3. Bounding the Intersection Dimension via Theorem 2.37:</b> Because <i>V</i> is finite-dimensional, its subspace <code>null S</code> is finite-dimensional (Theorem 2.25). Moreover, <code>(null S) &cap; (range T)</code> is a subspace of <code>null S</code>, so Theorem 2.37 implies:<br><code>dim((null S) &cap; (range T)) &le; dim null S</code>.<br>Substituting this inequality into Step 2's identity yields:<br><code>dim null(ST) &le; dim null T + dim null S = dim null S + dim null T</code>.<br><i>(Note: iterating this inequality <code>m - 1</code> times on <code>T in L(V)</code> immediately proves <code>dim null T^m <= m * dim null T</code>, the exact bound cited in Axler's October 2026 erratum for the Hint after Exercise <code>8A.5</code> on Book p. 306.)</i> &#8718;</p>
+    </details>
+  </article>
+</section>
+
+<footer class="end">
+  <p>Verified by <code>checks/ch03x4_checks.py</code> (<code>data/ch03x4-checks-2026-12-07.txt</code>). Throughout Axler 4e, <b>F</b> denotes <b>R</b> or <b>C</b>, lists are ordered tuples (not sets), inner products are linear in the first slot and conjugate-linear in the second, and PDF page = Book page + 14.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch03x4-data.js"></script>
+<script src="assets/ch03x4.js"></script>
+<script src="assets/ch03x4-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

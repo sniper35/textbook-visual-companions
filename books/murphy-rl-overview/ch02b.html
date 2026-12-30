@@ -1,0 +1,474 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Murphy RL Chapter 2b Companion: SARSA, Q-learning and Deep Q-Networks</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+  .k-state { color: #58C4DD; } .k-act { color: #FF862F; } .k-rew { color: #F0AC5F; } .k-val { color: #83C167; } .k-pol { color: #5CD0B3; }
+  .k-adv { color: #E07BD2; } .k-off { color: #ECABC1; } .k-bad { color: #FC6255; }
+  .eq.parts { white-space: normal; } .eq.parts > span { display: inline-block; white-space: nowrap; margin: 0 0.12em; }   /* long equations break between parts on a narrow screen */
+  .bar { text-decoration: overline; }
+  table.wd th, table.wd td { white-space: normal; padding: 7px 8px; }   /* five columns fit a narrow screen */
+  .wd-note { font-family: var(--sans); font-size: 13px; color: var(--muted); margin: 10px 0 0; }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>Murphy RL</b> · Chapter 2b</a>
+  <nav aria-label="Sections">
+    <a href="#s24"><span>2.4</span>SARSA</a>
+    <a href="#s25"><span>2.5</span>Q-learning</a>
+    <a href="#s252"><span>2.5.2</span>Networks</a>
+    <a href="#s253"><span>2.5.3</span>Maximization bias</a>
+    <a href="#s254"><span>2.5.4</span>Extensions</a>
+    <a href="#s255"><span>2.5.5</span>Hindsight</a>
+    <a href="#exercises"><span>?</span>Self-checks</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Murphy, Reinforcement Learning: An Overview (arXiv 2412.05265v5, December 2025) · Chapter 2, second half · pp. 38–50 (PDF pages are the same)</p>
+  <h1>SARSA, Q-learning and deep Q-networks</h1>
+  <p class="lede">The <a href="ch02a.html">first half of the chapter</a> learned the value of a fixed policy from samples. Now the agent also improves its policy while it learns. Two update rules differ by one letter and learn different things. Then the table becomes a network, and three harmless habits turn out to be dangerous together.</p>
+  <p class="thesis"><i>Q</i>(<i>s</i>, <i>a</i>) ← <i>Q</i>(<i>s</i>, <i>a</i>) + η [<i>r</i> + γ max<sub><i>a</i>′</sub> <i>Q</i>(<i>s</i>′, <i>a</i>′) − <i>Q</i>(<i>s</i>, <i>a</i>)]<small>Learn what the best continuation is worth, whatever the agent did next. Everything on this page repairs something in this line.</small></p>
+  <p>Colours, as in the whole book: <span class="k-state">states</span>, <span class="k-act">actions</span>, <span class="k-rew">rewards and returns</span>, <span class="k-val">values and online networks</span>, <span class="k-pol">the policy being evaluated</span>, <span class="k-adv">TD errors, targets and advantages</span>, <span class="k-off">old data, traces and frozen copies</span>, <span class="k-bad">divergence and bias</span>. Yellow marks what a step is about.</p>
+  <ol class="roadmap">
+    <li><a href="#s24"><span class="n">2.4</span><span>SARSA<small>Learning the value of the policy one follows, slips included, and spreading credit with traces</small></span></a></li>
+    <li><a href="#s25"><span class="n">2.5.1</span><span>Q-learning<small>Algorithm 1, and a ledge on which the two methods have different exact answers</small></span></a></li>
+    <li><a href="#s252"><span class="n">2.5.2</span><span>Networks<small>Algorithm 2, replay, the deadly triad worked out by hand, target networks, normalisation</small></span></a></li>
+    <li><a href="#s253"><span class="n">2.5.3</span><span>Maximization bias<small>Measured against a known truth, with double Q-learning and its relatives</small></span></a></li>
+    <li><a href="#s254"><span class="n">2.5.4</span><span>Extensions of DQN<small>What each one changes: the target, the network, the data or the exploration</small></span></a></li>
+    <li><a href="#s255"><span class="n">2.5.5</span><span>Hindsight relabelling<small>Turning failures into examples when the reward is sparse</small></span></a></li>
+  </ol>
+</header>
+
+<!-- ============================================================ 2.4 -->
+<section id="s24">
+  <h2><span class="sec">2.4 · pp. 38–39</span>SARSA: on-policy TD policy learning</h2>
+  <p>To choose actions without a model the agent needs <span class="k-val"><i>Q</i></span>, not <i>V</i>. SARSA uses it inside generalized policy iteration (<a href="ch02a.html#s22">Section 2.2.3</a>). The <span class="k-pol">policy</span> is greedy in the current <i>Q</i>, with some exploration. Every step updates <i>Q</i>, and that changes the policy at once. The name spells the data of one update: <i>s</i>, <i>a</i>, <i>r</i>, <i>s</i>′, <i>a</i>′.</p>
+  <p class="eq parts"><span><i>Q</i>(<i>s</i>, <i>a</i>) ← <i>Q</i>(<i>s</i>, <i>a</i>) + η [<i>r</i> + γ <i>Q</i>(<i>s</i>′, <i>a</i>′) − <i>Q</i>(<i>s</i>, <i>a</i>)],</span> <span><span class="k-act"><i>a</i>′</span> ~ π(<i>s</i>′)</span> <span><span class="no">(2.28)</span></span></p>
+  <figure id="s-sarsa" class="wide"><figcaption><b>Scene 1</b>One update, and why the fifth letter matters</figcaption></figure>
+  <h3>2.4.1 Convergence</h3>
+  <p>For a fixed policy the rule converges to <i>Q</i><sup>π</sup> if every pair keeps being tried and the step sizes decay properly. If the policy keeps a constant chance ϵ of a random move, the table settles near the best <i>Q</i> among policies that slip that often. In general this is not <i>Q</i>*. The usual guarantee for <i>Q</i>* asks for exploration that fades away and still tries every pair infinitely often: greedy in the limit with infinite exploration, <b>GLIE</b>. An ϵ that falls to 0 slowly enough does this. The theorem of Singh and others that the survey cites is for tables, and it also needs step sizes that shrink in the usual way.</p>
+  <h3>2.4.2 SARSA(λ)</h3>
+  <p>A single update tells the news to one pair. With the <a href="ch02a.html#s23">eligibility traces of Section 2.3.4</a> it reaches all recent pairs. Each pair keeps a <span class="k-off">trace <i>N</i>(<i>s</i>, <i>a</i>)</span>, a visit count that fades by γλ per step:</p>
+  <p class="eq parts"><span><span class="k-adv">δ</span> = <i>r</i> + γ <i>Q</i>(<i>s</i>′, <i>a</i>′) − <i>Q</i>(<i>s</i>, <i>a</i>),</span> <span><i>Q</i> ← <i>Q</i> + η δ <span class="k-off"><i>N</i></span>,</span> <span><span class="k-off"><i>N</i></span> ← γλ <span class="k-off"><i>N</i></span></span> <span><span class="no">(2.30), (2.29), (2.31)</span></span></p>
+  <figure id="s-trace" class="wide"><figcaption><b>Scene 2</b>One reward, credited to the whole walk</figcaption></figure>
+  <div class="note book">
+    <span class="tag">Equations (2.29) to (2.31) · p. 39</span>
+    <p>As printed, the three lines never raise <i>N</i>: a table of zeros stays zero and nothing is learned. The step that is missing is <i>N</i>(<i>s</i>, <i>a</i>) ← <i>N</i>(<i>s</i>, <i>a</i>) + 1 for the pair just visited, before (2.29). It is the gradient term of (2.26), and the text implies it by calling <i>N</i> a visit count.</p>
+  </div>
+  <p class="listing-cap"><b>Code</b><code>code/ch02b_examples.py</code> · SARSA(λ) on one recorded episode</p>
+  <pre class="listing" data-lang="py" data-src="code/ch02b_examples.py#sarsa_lambda">def sarsa_lambda_episode(steps, Q, gamma, lam, lr):
+    """Equations (2.29) to (2.31) on one recorded episode [(s, a, r, s2, a2, end), ...]."""
+    N = np.zeros_like(Q)                                     # traces start at zero in every episode
+    for s, a, r, s2, a2, end in steps:
+        delta = r + gamma * (not end) * Q[s2, a2] - Q[s, a]
+        N[s, a] += 1  # the visit itself: without this line N stays 0
+        Q += lr * delta * N  # (2.29): every pair with a trace shares the error
+        N *= gamma * lam                                     # (2.31)
+    return Q</pre>
+</section>
+
+<!-- ============================================================ 2.5.1 -->
+<section id="s25">
+  <h2><span class="sec">2.5.1 · pp. 39–40</span>Q-learning: off-policy TD policy learning</h2>
+  <p>Replace the action the agent takes next by the best action in the current table:</p>
+  <p class="eq parts"><span><i>Q</i>(<i>s</i>, <i>a</i>) ← <i>Q</i>(<i>s</i>, <i>a</i>) + η [<i>r</i></span> <span>+ (1 − done(<i>s</i>′)) γ max<sub><i>a</i>′</sub> <i>Q</i>(<i>s</i>′, <i>a</i>′)</span> <span>− <i>Q</i>(<i>s</i>, <i>a</i>)]</span> <span><span class="no">(2.32), (2.33)</span></span></p>
+  <p>Now nothing in the update refers to the policy that chose <i>a</i>. The method is <b>off-policy</b>: it learns <i>Q</i>* from its own exploration, from an old version of itself, or from somebody else’s log. With a table, every pair visited infinitely often and properly decaying step sizes, it converges to <i>Q</i>*. The factor 1 − done says that nothing follows a terminal state. <a href="ch01.html#sc4">Self-check 4 of Chapter 1</a> shows what happens without it.</p>
+  <figure id="s-qlearn" class="wide"><figcaption><b>Scene 3</b>Algorithm 1 on the column, after Figure 2.5</figcaption></figure>
+  <div class="note book">
+    <span class="tag">Figure 2.5 · p. 40</span>
+    <p>The <i>Q</i> tables of the printed figure are right, but several of its transition rows do not fit them. Episode 1, step 4 has a down arrow and the next row starts in <i>s</i><sub>3</sub>, so it should read (<i>s</i><sub>2</sub>, D, 0, <i>s</i><sub>3</sub>). Episodes 2 and 3 end with a target of 1, so their last reward is 1, not 0. Episode 3, step 3 is an up move labelled D. In episode 4, step 4 leads to <i>s</i><sub>1</sub>, step 5 leads to <i>s</i><sub>2</sub>, and step 7 is (<i>s</i><sub>3</sub>, D, 1, S<sub>T2</sub>). Scene 3 uses the corrected rows, and they reproduce every printed table.</p>
+  </div>
+  <p>SARSA and Q-learning see the same kind of data and settle on different tables. On a problem where slips are expensive, they also walk different paths.</p>
+  <figure id="s-ledge" class="wide"><figcaption><b>Scene 4</b>The same ledge, two exact answers</figcaption></figure>
+  <figure id="w-ledge" class="widget wide"><figcaption><b>Explore</b>When does the detour pay?</figcaption></figure>
+  <p>With a fall costing 30, the best policy that slips one time in ten leaves the edge. It does so as soon as ϵ passes 0.0945, so our ϵ of 0.1 is only just past the turn. When ϵ falls to 0 over 4,000 episodes and stays there for 4,000 more, SARSA ends up within 0.01 of <i>Q</i>* and walks along the edge in 20 of 20 runs. Sutton and Barto’s cliff walk shows the same contrast through rewards during learning.</p>
+  <div class="note box">
+    <span class="tag">Measured · 20 seeds, 6,000 episodes, ϵ = 0.1, η = 0.1, γ = 1</span>
+    <p>Root mean squared gap over all cells and moves, for the table each seed holds after episode 6,000, averaged over the seeds. Q-learning: 0.001 to <i>Q</i>* and 1.46 to the slip-aware table; the greedy path is the edge path in 20 of 20 seeds. SARSA: 0.50 (standard error 0.03) to the slip-aware table and 1.66 (0.03) to <i>Q</i>*; the greedy path is the 9-move path in 16 of 20. If we first average each seed’s tables over the last 3,000 episodes (30 snapshots), SARSA’s gap is 0.34 (0.02) and 20 of 20 show the path. Each episode starts with a random cell and move so that every pair keeps being visited.</p>
+  </div>
+  <p class="listing-cap"><b>Code</b><code>code/ch02b_examples.py</code> · both methods; they differ in one branch</p>
+  <pre class="listing" data-lang="py" data-src="code/ch02b_examples.py#control">def act(Q, s, eps, rng):
+    """Epsilon-greedy, ties broken at random."""
+    if rng.random() &lt; eps:
+        return rng.integers(Q.shape[1])
+    return rng.choice(np.flatnonzero(Q[s] == Q[s].max()))
+
+
+def td_control(env, method, episodes, gamma, eps, lr, rng, Q=None):
+    """Tabular SARSA (2.28) or Q-learning (Algorithm 1). env holds tables nxt, rew, done [S, A]."""
+    Q = np.zeros(env['nxt'].shape) if Q is None else Q
+    for _ in range(episodes):
+        s, a, end = rng.choice(env['live']), rng.integers(4), False  # random first pair
+        while not end:
+            s2, r, end = env['nxt'][s, a], env['rew'][s, a], env['done'][s, a]
+            if method == 'sarsa':
+                a2 = act(Q, s2, eps, rng)  # the action the agent really takes next, slips included
+                after = Q[s2, a2]
+            else:
+                after = Q[s2].max()  # the best action, whatever the agent does next
+            delta = r + gamma * (not end) * after - Q[s, a]  # equation (2.33): nothing follows the end
+            Q[s, a] += lr * delta
+            s, a = s2, a2 if method == 'sarsa' else act(Q, s2, eps, rng)
+    return Q</pre>
+  <p>The practical question is which number you will be judged by. If the agent keeps exploring in production, SARSA optimises the right thing. If it is trained in a simulator and then runs greedily, Q-learning does.</p>
+</section>
+
+<!-- ============================================================ 2.5.2 -->
+<section id="s252">
+  <h2><span class="sec">2.5.2 · pp. 41–45</span>Q-learning with function approximation</h2>
+  <p>With images or many variables as states, a table is hopeless. A network <i>Q</i><sub><i>w</i></sub>(<i>s</i>, <i>a</i>) takes its place and is trained by gradient steps on the squared TD error, averaged over stored transitions 𝒟:</p>
+  <p class="eq parts"><span>ℒ(<i>w</i>) = E<sub>(<i>s</i>,<i>a</i>,<i>r</i>,<i>s</i>′)~<i>U</i>(𝒟)</sub>[(<i>y</i>(<i>r</i>, <i>s</i>′; <span class="bar"><i>w</i></span>) − <i>Q</i><sub><i>w</i></sub>(<i>s</i>, <i>a</i>))<sup>2</sup>],</span> <span><span class="k-adv"><i>y</i></span> = <i>r</i> + γ max<sub><i>a</i>′</sub> <span class="k-off"><i>Q</i><sub><span class="bar"><i>w</i></span></sub></span>(<i>s</i>′, <i>a</i>′)</span> <span><span class="no">(2.39) to (2.41)</span></span></p>
+  <p>The first version, (2.34), uses the same <i>w</i> in both places. The bar stands for a copy that receives no gradient. If the target is left attached, the gradient also pulls the target towards the prediction, and that solves a different problem (<a href="ch02a.html#sc3">Self-check 3 of the first half</a>).</p>
+  <figure id="s-dqn" class="wide"><figcaption><b>Scene 5</b>Algorithm 2 with a target network</figcaption></figure>
+  <h3>2.5.2.1 Neural fitted Q, and 2.5.2.2 DQN</h3>
+  <p>How many gradient steps to take on one set of targets is a dial. Fitting until convergence each time is <b>fitted Q iteration</b>, and neural fitted Q when the regressor is a network. <b>DQN</b> (Mnih and others, 2015) takes only a few steps per round. It became famous by passing human scores on many Atari games from pixels alone.</p>
+  <div class="note book">
+    <span class="tag">Algorithm 2 and Section 2.5.2.1 · p. 41</span>
+    <p>Line 11 of Algorithm 2 writes the result of the gradient step back into <i>w<sub>k,g</sub></i>. It should define <i>w</i><sub><i>k</i>,<i>g</i>+1</sub>: otherwise <i>w<sub>k,G</sub></i>, which line 12 copies, is never computed. The inner loop also uses <i>s</i> both for the state and for the step counter, and does not say <i>s</i> ← <i>s</i>′. Second, the text calls the method of Ernst, Geurts and Wehenkel (2005) “fitted Q evaluation (FQE)”. Their paper calls it fitted Q <i>iteration</i>, and it uses the max of (2.34). FQE is the name of a variant without the max, which evaluates one given policy.</p>
+  </div>
+  <h3>2.5.2.3 Experience replay</h3>
+  <p>A <span class="k-off">replay buffer</span> keeps past transitions and trains on random draws from it. The survey names two benefits: each transition can be used many times, and the rows of a batch are less correlated. On-policy methods such as SARSA cannot simply use it: the stored <i>a</i>′ was chosen by an older policy, and the target asks for one from the current policy. The idea is older than DQN; the survey credits Lin (1992).</p>
+  <p>To see what the two devices are worth we trained Algorithm 2 on the maze of Scene 5, with each one switched on and off. The comparison is fair in effort: every variant takes 8,000 environment steps and one gradient step on 32 rows after each. Without replay the 32 rows are the latest ones, so even the number of times a transition is used is about the same. What changes is which transitions share a batch, and that old ones never come back.</p>
+  <figure id="w-dqn" class="widget wide"><figcaption><b>Measured</b>Replay and target network, switched off one at a time</figcaption></figure>
+  <div class="note box">
+    <span class="tag">Measured · 20 seeds per variant, same initial weights and random numbers across variants</span>
+    <p>We grade the greedy policy exactly, averaged over the 23 start cells, as a share of the best possible. At 8,000 steps the full method is ahead of the version without replay by 0.39 (standard error 0.08), of the version without the frozen target by 0.37 (0.09), and of the version with neither by 0.84 (0.05).</p>
+    <p>We repeated the run on two more sets of 20 seeds. The lead of the full method is stable: it is more than two standard errors in every set, and over all 60 seeds it is 0.34 (0.05), 0.31 (0.05) and 0.77 (0.04). The version with neither device came last in all three sets, by 0.43 (0.05) and 0.46 (0.07) over the 60. Which of the two single devices is worth more is not settled: they differ by 0.02 (0.14) on the first 20 seeds and by 0.03 (0.07) on all 60.</p>
+    <p>No true value exceeds 1. We looked at the largest value of each network after every step. It passed 1.5 at some time in 4 of 20 seeds with both devices, in 16 with the frozen target only, and in all 20 with replay only and with neither. With replay only it also passed 100 in two seeds. This is one small task with one set of hyperparameters (Adam, step size 0.001, copy every 200 steps).</p>
+  </div>
+  <p class="listing-cap"><b>Code</b><code>code/ch02b_examples.py</code> · Algorithm 2 for one agent</p>
+  <pre class="listing" data-lang="py" data-src="code/ch02b_examples.py#dqn">def dqn(env, steps, gamma=0.95, eps=0.2, lr=1e-3, batch=32, sync=200, cap=50, hidden=64,
+        seed=0, replay=True, frozen=True):
+    """Algorithm 2: one environment step and one gradient step per iteration, with a target network."""
+    torch.manual_seed(seed)
+    rng = np.random.default_rng(seed)
+    net = torch.nn.Sequential(torch.nn.Linear(2, hidden), torch.nn.ReLU(),
+                              torch.nn.Linear(hidden, hidden), torch.nn.ReLU(),
+                              torch.nn.Linear(hidden, 4))
+    old = [p.detach().clone() for p in net.parameters()]                          # the frozen copy
+    opt = torch.optim.Adam(net.parameters(), lr=lr)
+    x = torch.tensor(env['xy'], dtype=torch.float32)
+    names, D, s, t = [n for n, _ in net.named_parameters()], [], rng.choice(env['live']), 0
+    for k in range(steps):
+        with torch.no_grad():
+            a = rng.integers(4) if rng.random() &lt; eps else int(net(x[s]).argmax())
+        s2, r, end = env['nxt'][s, a], env['rew'][s, a], env['done'][s, a]
+        D.append((s, a, r, s2, end))  # end is True only for a real terminal state
+        t += 1
+        s, t = (rng.choice(env['live']), 0) if end or t == cap else (s2, t)  # a time limit is no end
+        if len(D) &lt;= batch:
+            continue
+        rows = rng.integers(len(D), size=batch) if replay else range(len(D) - batch, len(D))
+        bs, ba, br, bs2, be = (torch.tensor(np.array(v)) for v in zip(*(D[i] for i in rows)))
+        with torch.no_grad():  # the target is a constant
+            weights = dict(zip(names, old)) if frozen else dict(net.named_parameters())
+            q_bar = torch.func.functional_call(net, weights, x[bs2])
+            y = target('dqn', br.float(), be.float(), gamma, q_bar[None])
+        loss = (net(x[bs]).gather(1, ba[:, None])[:, 0] - y).square().mean()
+        opt.zero_grad(); loss.backward(); opt.step()
+        if k % sync == 0:
+            old = [p.detach().clone() for p in net.parameters()]
+    with torch.no_grad():
+        return net(x).numpy()</pre>
+  <p>Seed 0 of this function ends with a root mean squared error of 0.011 against dynamic programming after 6,000 steps. Most of the engineering lies around it: a buffer of a million images must be stored compactly, the end flag should be false when an outside time limit cut the episode, and evaluation needs its own episodes without exploration.</p>
+  <h3>2.5.2.4 Prioritized experience replay</h3>
+  <p>Uniform draws spend most updates on rows the network already predicts well. <b>Prioritized sweeping</b> (Moore and Atkeson, 1993) had an answer for tables with a known model: after changing <i>V</i>(<i>s</i>), work next on the predecessors of <i>s</i>, in order of how likely they lead to <i>s</i> times how much <i>V</i>(<i>s</i>) moved. <b>Prioritized replay</b> (Schaul and others, 2016) uses the last TD error of each row as a stand-in:</p>
+  <p class="eq parts"><span><i>p<sub>i</sub></i> = (|<span class="k-adv">δ<sub><i>i</i></sub></span>| + ϵ)<sup>α</sup>,</span> <span><i>P</i>(<i>i</i>) = <i>p<sub>i</sub></i> / ∑<sub><i>k</i></sub> <i>p<sub>k</sub></i></span> <span><span class="no">(2.37), (2.38)</span></span></p>
+  <figure id="s-per" class="wide"><figcaption><b>Scene 6</b>Faster, but towards what?</figcaption></figure>
+  <div class="note book">
+    <span class="tag">Equation (2.37) · p. 42</span>
+    <p>The printed formula is (δ<sub><i>i</i></sub> + ϵ)<sup>α</sup>, without the absolute value. TD errors are often negative. For δ = −0.5 and α = 0.6 the printed expression is not a real number, and with α = 1 it would be a negative probability.</p>
+  </div>
+  <p class="listing-cap"><b>Code</b><code>code/ch02b_examples.py</code> · prioritised draws with the correcting weights</p>
+  <pre class="listing" data-lang="py" data-src="code/ch02b_examples.py#per">def sample_prioritized(delta, batch, alpha, beta, rng, eps=1e-6):
+    """Prioritised replay. delta: last TD error of every stored row. Returns indices, loss weights."""
+    p = (np.abs(delta) + eps) ** alpha  # equation (2.37), with the absolute value
+    prob = p / p.sum()                                       # equation (2.38)
+    i = rng.choice(len(delta), size=batch, p=prob)
+    w = (len(delta) * prob[i]) ** -beta  # undoes the changed frequencies when beta = 1
+    return i, w / w.max()</pre>
+
+  <h3>2.5.2.5 The deadly triad</h3>
+  <p>With a table the frozen copy would be a luxury. With shared weights, plain Q-learning can fail completely. The survey names three ingredients. <b>Function approximation</b>: states share weights. <b>Bootstrapping</b>: the target contains the current estimate. <b>Off-policy data</b>: states are visited in other proportions than under the policy being learned. Together they are the <b>deadly triad</b>. An example with a single weight can be worked out completely. To isolate the mechanism it only evaluates a fixed policy, with importance weights that correct each target.</p>
+  <figure id="s-triad" class="wide"><figcaption><b>Scene 7</b>One weight pulled by two states</figcaption></figure>
+  <p>Written out, the mean change of <i>w</i> per update is</p>
+  <p class="eq parts"><span>E[Δ<i>w</i>] = η <i>w</i> [</span><span><span class="k-off"><i>d</i><sub>A</sub></span> (2γ − 1)</span> <span>− <span class="k-off"><i>d</i><sub>B</sub></span> · 4 (1 − 0.9 γ)</span><span>]</span></p>
+  <p>with <i>d</i><sub>A</sub> and <i>d</i><sub>B</sub> the shares of updates that start in A and in B. At γ = 0.99 the brackets are 0.980 and 0.436. The two terms balance when A gets 0.436/(0.980 + 0.436) = 0.308 of the updates. On-policy data give it 0.091, and our off-policy data 0.444. Notice what the off-policy part does here. The importance weights make each target right on average, and the update still diverges, because the <i>states</i> come in the wrong proportions.</p>
+  <figure id="s-parts" class="wide"><figcaption><b>Scene 8</b>Remove any one of the three</figcaption></figure>
+  <figure id="w-triad" class="widget wide"><figcaption><b>Explore</b>Where the growth begins</figcaption></figure>
+  <p>Baird’s counterexample is the classic version, with more weights than states. Its true values are 0, too, and the model can represent them.</p>
+  <figure id="s-baird" class="wide"><figcaption><b>Scene 9</b>Baird’s counterexample, rerun</figcaption></figure>
+  <p>Tsitsiklis and Van Roy (1997) proved the good half of the story: with on-policy data, a linear model and decaying steps, TD(0) converges. The survey explains the difference by saying that on-policy learning improves the policy along with the values. In these examples there is no policy improvement at all, since the target policy is fixed. What differs is how often each state is updated. The table’s safety comes from the contraction of the Bellman operator in the largest-error norm (<a href="ch02a.html#s22">Section 2.2.1</a>). Fitting a model with the wrong state weights can undo that contraction. The Sutton and Barto page on the triad goes deeper into the geometry.</p>
+  <div class="note book">
+    <span class="tag">Figure 2.6 caption · p. 43</span>
+    <p>The caption says that the “parameters of the policy” diverge. The curves are <i>w</i><sub>1</sub> to <i>w</i><sub>8</sub>, the weights of the value function <i>V<sub>w</sub></i>. The policy in this example has no parameters.</p>
+  </div>
+
+  <h3>2.5.2.6 Target networks</h3>
+  <p>If the moving target is the trouble, hold it still. Compute targets from a frozen copy <span class="bar"><i>w</i></span> and refresh it now and then, or let it trail behind as a running average, <span class="bar"><i>w</i></span> ← ρ<span class="bar"><i>w</i></span> + (1 − ρ)<i>w</i> with ρ near 0.999. A model with two weights shows exactly what this buys.</p>
+  <figure id="s-target" class="wide"><figcaption><b>Scene 10</b>The same data, stable after freezing</figcaption></figure>
+  <figure id="w-freeze" class="widget wide"><figcaption><b>Explore</b>How long to freeze</figcaption></figure>
+  <p>A round with a long freeze is a step of fitted value iteration. If the model can represent every value function and the fit is complete, the factor per round is that of exact value iteration, here γ · 0.9 = 0.891, whatever the state weights. If the model cannot, as with one weight, the fit itself can expand, and no freeze helps.</p>
+
+  <h3>2.5.2.7 to 2.5.2.10 Other cures</h3>
+  <p><b>Gradient TD</b> methods build an objective that does not move and follow its true gradient, so they converge with linear models and off-policy data (derivation and runs). <b>Two time-scale</b> methods update the target and the value function at different rates. <b>Layer normalisation</b> is the recent favourite. If the last hidden layer has bounded length, then |<i>Q</i>| is at most that bound times the length of the last weight vector. As long as that vector stays bounded, the runaway loop has a ceiling. Gallici and others (2024) prove convergence with normalisation, bounded last-layer weights and a wide enough network, under further regularity conditions.</p>
+  <figure id="w-norm" class="widget wide"><figcaption><b>Measured</b>What a network says far from its data, after Figure 2.7</figcaption></figure>
+  <p>We fitted ||<i>x</i>|| inside a disc of radius 0.5 and then asked further out, as in the survey’s figure. The plain network keeps rising and says 3.41 (standard error 0.19) at distance 5. With LayerNorm the output levels off at 1.05 (0.03). For the function fitted here the plain network is closer to the truth. In Q-learning the flat answer is probably the safer one, because the max in the target goes looking for actions with inflated values.</p>
+  <div class="note book">
+    <span class="tag">Section 2.5.2.9 and footnote 5 · p. 44</span>
+    <p>The text says ||LayerNorm(<i>f</i>)|| ≤ 1. With LayerNorm as footnote 5 defines it (γ = 1, β = 0), the output has mean 0 and variance 1 over its <i>n</i> units, so its length is √<i>n</i>: we get 8.0 for 64 units. The bound then reads |<i>Q</i>| ≤ √<i>n</i> ||<i>w</i>||, still finite. The cited paper gets 1 because its definition has an extra factor 1/√<i>n</i>. In the same footnote RMSNorm divides by (1/<i>n</i>)√(∑<i>x<sub>i</sub></i><sup>2</sup> + ϵ). The factor 1/<i>n</i> belongs under the root. For <i>x</i> = (1, 1, 1, 1) the root mean square is 1 and the output should be 1; the printed formula gives 2.</p>
+  </div>
+</section>
+
+<!-- ============================================================ 2.5.3 -->
+<section id="s253">
+  <h2><span class="sec">2.5.3 · pp. 45–46</span>Maximization bias</h2>
+  <p>The max in the target has a flaw of its own, and it needs no network. For noisy estimates <i>X<sub>a</sub></i>,</p>
+  <p class="eq">E[max<sub><i>a</i></sub> <i>X<sub>a</sub></i>] ≥ max<sub><i>a</i></sub> E[<i>X<sub>a</sub></i>]</p>
+  <p>The largest estimate is partly the largest value and partly the largest stroke of luck. Statisticians call it the optimizer’s curse.</p>
+  <figure id="s-maxbias" class="wide"><figcaption><b>Scene 11</b>Ten equal actions, and the one that looks best</figcaption></figure>
+  <figure id="w-bias" class="widget wide"><figcaption><b>Explore</b>Too high or too low</figcaption></figure>
+  <h3>2.5.3.1 Double Q-learning</h3>
+  <p>Keep two tables, trained on different transitions. One names the best next action, the other says what it is worth:</p>
+  <p class="eq parts"><span><i>y<sub>i</sub></i> = <i>r</i> + γ <i>Q</i><sub>−<i>i</i></sub>(<i>s</i>′, argmax<sub><i>a</i>′</sub> <i>Q<sub>i</sub></i>(<i>s</i>′, <i>a</i>′)),</span> <span>with <i>i</i> chosen by a coin</span></p>
+  <figure id="s-double" class="wide"><figcaption><b>Scene 12</b>Figure 2.8 measured, with the bias itself beside it</figcaption></figure>
+  <div class="note book">
+    <span class="tag">Equations (2.42) and (2.43) · p. 45</span>
+    <p>The survey has table <i>i</i> evaluate the action chosen by the other table, where Hasselt (2010) has the other table evaluate the choice of table <i>i</i>. That difference is harmless, since either way one table chooses and the other evaluates. The instruction to do the update “for <i>i</i> = 1 : 2” on each transition is not. The method needs tables that saw different data, and Hasselt’s Algorithm 1 updates only one of them, for example at random. If both start at 0 and both learn from everything, they stay identical, and the target is the ordinary maximum. In 10,000 runs this rule and Q-learning gave the same curve to the last digit.</p>
+  </div>
+  <p class="listing-cap"><b>Code</b><code>code/ch02b_examples.py</code> · double Q-learning, one transition</p>
+  <pre class="listing" data-lang="py" data-src="code/ch02b_examples.py#double">def double_q_update(Q, s, a, r, s2, end, gamma, lr, rng):
+    """Double Q-learning (Hasselt, 2010). Q: [2, S, A]. A coin decides which table learns."""
+    i = rng.integers(2)
+    best = Q[i, s2].argmax()                                 # one table chooses ...
+    target = r + gamma * (not end) * Q[1 - i, s2, best]  # ... and the other evaluates
+    Q[i, s, a] += lr * (target - Q[i, s, a])</pre>
+  <h3>2.5.3.2 Double DQN, and 2.5.3.3 randomized ensembles</h3>
+  <p>DQN already has two networks, the online one and its frozen copy. <b>Double DQN</b> lets the first choose and the second evaluate. They are not independent, since one is an older version of the other, so the bias is reduced and not removed. <b>Clipped double DQN</b> trains two pairs and takes the smaller value. <b>REDQ</b> trains <i>N</i> networks, draws <i>M</i> of them for each target, and takes their minimum.</p>
+  <figure id="s-targets" class="wide"><figcaption><b>Scene 13</b>One transition, four targets</figcaption></figure>
+  <p class="listing-cap"><b>Code</b><code>code/ch02b_examples.py</code> · the four targets for a minibatch</p>
+  <pre class="listing" data-lang="py" data-src="code/ch02b_examples.py#targets">def target(kind, r, end, gamma, q_bar, q=None, gn=None):
+    """Regression targets for one minibatch. q_bar: frozen networks at s', shape [N, B, A]; q: online.
+    gn = gamma ** n for n-step targets; r is then the sum of n discounted rewards, s' the state after."""
+    disc = (gamma if gn is None else gn) * (1 - end)                              # [B]
+    if kind == 'dqn':                                                             # (2.39)
+        after = q_bar[0].max(-1).values
+    elif kind == 'double':  # (2.44): online chooses, frozen evaluates
+        after = q_bar[0].gather(-1, q[0].argmax(-1, keepdim=True))[:, 0]
+    elif kind == 'clipped':                                                       # (2.45)
+        after = q_bar.gather(-1, q.argmax(-1, keepdim=True))[..., 0].min(0).values
+    elif kind == 'redq':  # (2.46); pass a random subset of the ensemble
+        after = q_bar.min(0).values.max(-1).values
+    return r + disc * after</pre>
+  <p>The usual mistakes here are an argmax over the batch axis, a target that still carries gradient, and a minimum taken over actions where it should run over networks. A tiny example with numbers like those in Scene 13 catches all three.</p>
+</section>
+
+<!-- ============================================================ 2.5.4 -->
+<section id="s254">
+  <h2><span class="sec">2.5.4 · pp. 46–49</span>DQN extensions</h2>
+  <p>Most successors of DQN change one part of Scene 5 and leave the rest alone. The table says which part. The formulas give the target <i>y</i> for a transition (<i>s</i>, <i>a</i>, <i>r</i>, <i>s</i>′) that does not end the episode.</p>
+  <div class="tablewrap"><table class="data prose">
+    <thead><tr><th>Method</th><th>Part changed</th><th>What is different from DQN</th><th>Aimed at</th></tr></thead>
+    <tbody>
+      <tr><td>Double DQN</td><td>target</td><td><i>r</i> + γ <i>Q</i><sub><span class="bar"><i>w</i></span></sub>(<i>s</i>′, argmax <i>Q<sub>w</sub></i>(<i>s</i>′, ·))</td><td>overestimation</td></tr>
+      <tr><td>Clipped double, REDQ</td><td>target, more networks</td><td>a minimum over two networks, or over a random <i>M</i> of <i>N</i></td><td>overestimation; REDQ adds many updates per step</td></tr>
+      <tr><td>Multi-step</td><td>target, stored tuple</td><td><i>r</i><sub>0</sub> + … + γ<sup><i>n</i>−1</sup><i>r</i><sub><i>n</i>−1</sub> + γ<sup><i>n</i></sup> max <i>Q</i><sub><span class="bar"><i>w</i></span></sub>(<i>s<sub>n</sub></i>, ·)</td><td>slow spread of rewards; adds off-policy bias</td></tr>
+      <tr><td>Q(λ)</td><td>target</td><td>a weighted mix of all <i>n</i>, made harder by exploratory actions on the way</td><td>the choice of <i>n</i></td></tr>
+      <tr><td>Distributional (C51)</td><td>target, output, loss</td><td>predicts the distribution of the return; <a href="ch07a.html">Section 7.3</a></td><td>a richer signal for the network</td></tr>
+      <tr><td>Dueling</td><td>network</td><td>heads for <i>V</i> and Adv, combined into <i>Q</i>; same target</td><td>states where the action hardly matters</td></tr>
+      <tr><td>LayerNorm</td><td>network</td><td>bounded features before the last layer; same target</td><td>divergence</td></tr>
+      <tr><td>Prioritized replay</td><td>data</td><td>draws rows by |δ| and reweights them; same target</td><td>rare useful transitions</td></tr>
+      <tr><td>Noisy nets</td><td>exploration</td><td>learned random noise in the weights instead of ϵ-greedy</td><td>exploration that depends on the state</td></tr>
+    </tbody>
+  </table></div>
+  <h3>2.5.4.1 Continuous actions</h3>
+  <p>With continuous actions the max is an optimisation problem inside every target. One can train a second network to output the maximiser, which leads to DDPG (<a href="ch03a.html">Chapter 3</a>). One can search with the cross-entropy method, solve a mixed integer program (CAQL), or discretise each action dimension separately.</p>
+  <div class="note book">
+    <span class="tag">QT-Opt · p. 46</span>
+    <p>The survey says that QT-Opt treats the action vector as a sequence and optimises one dimension at a time. The QT-Opt paper (Kalashnikov and others, 2018) does not do that. It runs the cross-entropy method on the whole action: draw 64 candidates, fit a Gaussian to the best 6, and repeat once. One dimension at a time is the idea of Metz and others (2017), whom the sentence also cites.</p>
+  </div>
+  <h3>2.5.4.2 Dueling DQN</h3>
+  <p>In many states it matters little what one does, and the common part of all <i>Q</i> values is most of what there is to learn. A <b>dueling</b> network learns it once, in a separate output:</p>
+  <p class="eq parts"><span><i>Q<sub>w</sub></i>(<i>s</i>, <i>a</i>) = <span class="k-val"><i>V<sub>w</sub></i>(<i>s</i>)</span> + <span class="k-adv">Adv<sub><i>w</i></sub>(<i>s</i>, <i>a</i>)</span></span> <span>− max<sub><i>a</i>′</sub> <span class="k-adv">Adv<sub><i>w</i></sub>(<i>s</i>, <i>a</i>′)</span></span> <span><span class="no">(2.54)</span></span></p>
+  <figure id="s-dueling" class="wide"><figcaption><b>Scene 14</b>Why something has to be subtracted</figcaption></figure>
+  <p>The maximum comes from the optimal policy, for which max<sub><i>a</i></sub> Adv*(<i>s</i>, <i>a</i>) = 0. (The survey writes <i>A</i> for the advantage in this section and Adv elsewhere.)</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch02b_examples.py</code> · the output layer with the mean subtracted</p>
+  <pre class="listing" data-lang="py" data-src="code/ch02b_examples.py#dueling">class DuelingHead(torch.nn.Module):
+    def __init__(self, width, actions):
+        super().__init__()
+        self.v, self.adv = torch.nn.Linear(width, 1), torch.nn.Linear(width, actions)
+
+    def forward(self, h):                                    # h: [B, width] -&gt; Q: [B, actions]
+        adv = self.adv(h)
+        return self.v(h) + adv - adv.mean(-1, keepdim=True)  # mean version; (2.54) uses the max</pre>
+  <h3>2.5.4.3 Noisy nets, 2.5.4.4 multi-step targets, 2.5.4.5 Q(λ)</h3>
+  <p>ϵ-greedy explores equally in every state. Noise in the weights gives a different amount in different states, and the agent stays with one consistent odd idea for a while.</p>
+  <p>An <i>n</i>-step target carries a reward back <i>n</i> steps in one update and leans less on the bootstrapped value. The buffer then stores (<i>s</i><sub>0</sub>, <i>a</i><sub>0</sub>, ∑<sub><i>t</i>&lt;<i>n</i></sub> γ<sup><i>t</i></sup><i>r<sub>t</sub></i>, <i>s<sub>n</sub></i>, done). The price is that the rewards in between belong to whoever chose the actions. <a href="#sc4">Self-check 4</a> puts a number on it.</p>
+  <div class="note book">
+    <span class="tag">Equation (2.55) and the text below (2.56) · p. 47</span>
+    <p>The text requires the intermediate actions <i>a</i><sub>2:<i>n</i>−1</sub> to come from the current greedy policy. The first of them, <i>a</i><sub>1</sub>, is missing: it should be <i>a</i><sub>1:<i>n</i>−1</sub>. For <i>n</i> = 2 the printed range is empty, as if a two-step target were always valid, and Self-check 4 gives a case where it is wrong by half. The two formulas also number the rewards from 1, so that the reward of (<i>s</i><sub>0</sub>, <i>a</i><sub>0</sub>) is <i>r</i><sub>1</sub>. Elsewhere in the survey, and on this page, it is <i>r</i><sub>0</sub>.</p>
+  </div>
+  <h3>2.5.4.6 to 2.5.4.8 Rainbow and after</h3>
+  <p><b>Rainbow</b> (2018) put six of these into one agent: double, prioritized, C51, <i>n</i> = 3, dueling and noisy nets. Figure 2.9 shows it above every single-change agent on 57 Atari games. The curves there are separate agents, most with one change to DQN, so they do not show what each change adds on top of the others.</p>
+  <p>Two later recipes are listed by the survey. “Beyond the Rainbow” takes a larger residual network with spectral normalisation, implicit quantile networks, Munchausen RL and 64 parallel workers. <b>BBF</b> was the best on the Atari-100k benchmark when the survey was written. In the survey’s order of importance it uses a larger network, many updates per environment step, periodic soft resets of the weights, <i>n</i> annealed from 10 to 3, weight decay, a self-predictive loss, and γ raised from 0.97 to 0.997. It also keeps the dueling and distributional parts and drops the noisy nets. MEME is one more method that cuts the number of samples.</p>
+</section>
+
+<!-- ============================================================ 2.5.5 -->
+<section id="s255">
+  <h2><span class="sec">2.5.5 · p. 49</span>Q-learning for goals, with hindsight relabelling</h2>
+  <p>A <b>goal-conditioned</b> agent (<a href="ch01.html#s12">Section 1.2.3</a>) learns <i>Q</i>(<i>s</i>, <i>a</i>, <i>g</i>) for many goals at once. If the reward is 1 on arrival and 0 otherwise, early episodes contain no reward at all. <b>Hindsight relabelling</b> (HER, Andrychowicz and others, 2017) asks which goal the episode would have been a success for.</p>
+  <figure id="s-her" class="wide"><figcaption><b>Scene 15</b>A failure for one goal is a success for another</figcaption></figure>
+  <div class="note book">
+    <span class="tag">Relabelled tuple · p. 49</span>
+    <p>The survey replaces (<i>s</i>, <i>a</i>, <i>R</i>(<i>s</i>|<i>g</i>), <i>s</i>′, <i>g</i>) by (<i>s</i>, <i>a</i>, <i>R</i>(<i>s</i>|<i>g</i>′), <i>g</i>′). The next state <i>s</i>′ was lost: the Q-learning target cannot be computed without it. Algorithm 1 of the HER paper stores it.</p>
+  </div>
+  <p class="listing-cap"><b>Code</b><code>code/ch02b_examples.py</code> · store every episode twice</p>
+  <pre class="listing" data-lang="py" data-src="code/ch02b_examples.py#her">def relabel(episode, goal):
+    """Hindsight relabelling. episode: [(s, a, s2), ...]. Returns rows (s, a, r, s2, goal, end)."""
+    out = []
+    for s, a, s2 in episode:
+        end = s2 == goal
+        out.append((s, a, float(end), s2, goal, end))  # both recomputed for this goal
+        if end:
+            break
+    return out
+
+
+def store_episode(buffer, episode, goal):
+    buffer += relabel(episode, goal)                         # what the agent was asked to do
+    buffer += relabel(episode, episode[-1][2])  # what it did: the goal becomes the last state reached</pre>
+  <div class="note box">
+    <span class="tag">Measured · 9 × 9 grid, 16 moves per episode, 20 seeds, table, ϵ = 0.2, γ = 0.95</span>
+    <p>Share of all 6,480 pairs of start and goal that the greedy policy solves in time. After 500 episodes: 47.1 percent with relabelling and 11.6 percent without. After 4,000: 94.9 (standard error 0.1) against 74.3 (0.4). Each goal is within 16 moves, so the best policy solves all of them. At the end no learned value exceeded the exact one, γ to the power of the remaining moves.</p>
+  </div>
+  <p>The trick needs a reward that can be recomputed from a state and a goal. A reward that depends on the whole history cannot be relabelled this way (footnote 8). There is a second caution of our own. In a random world, relabelling favours goals reached by luck, because only the episodes that arrived are stored under that goal. In our grid the moves are deterministic, so this does not arise. The survey adds a second reading, from Eysenbach and others (2020): relabelling asks for which reward the observed behaviour was optimal, and that is a special case of maximum-entropy inverse RL. The maximum-entropy part is the subject of <a href="ch03c.html">Section 3.6</a>.</p>
+</section>
+
+<section id="since">
+  <h2><span class="sec">Since the book · written 22 December 2026</span>What has changed</h2>
+  <p>Version 5 of the survey, from 1 December 2025, is still the newest on arXiv (page opened on 22 December 2026). The update rules of this chapter are settled. Work continues on the target network.</p>
+  <p>Weissmann, Aach, Wille, Kassing and Döring, <a href="https://arxiv.org/abs/2602.03911">The Role of Target Update Frequencies in Q-Learning</a> (arXiv, February 2026; we read the abstract), analyse the freeze of Scene 10 for tables with sampled data. According to the abstract, a constant period costs a logarithmic factor in samples, and the best schedule changes the period geometrically during learning. Vincent and others, <a href="https://arxiv.org/abs/2506.04398">Bridging the Performance Gap Between Target-Free and Target-Based Reinforcement Learning</a> (first version June 2025, third version February 2026; we read the abstract), keep a frozen copy of the last linear layer only and share all other weights with the online network. They report that this closes much of the gap to a full target network at little extra memory.</p>
+</section>
+
+<section id="recap">
+  <h2><span class="sec">Recap</span>What to carry into Chapter 3</h2>
+  <ul>
+    <li>SARSA bootstraps from the action it takes next and learns the value of its own exploring policy. Q-learning bootstraps from the best action and learns <i>Q</i>* from any data that keep covering all pairs. On our ledge the two give different paths, and each is better by its own grade.</li>
+    <li>For a table, Q-learning converges to <i>Q</i>* when every pair is visited infinitely often and the step sizes decay properly. SARSA’s guarantee for <i>Q</i>* also asks for exploration that fades to 0.</li>
+    <li>Function approximation, bootstrapping and off-policy data together can make values grow without limit, even with exact expected updates and a model that contains the truth. In our example, removing any one of the three was enough.</li>
+    <li>A frozen target turns learning into a sequence of regressions. It cured the two-weight model from 9 steps of freezing on, and it cannot cure the one-weight model.</li>
+    <li>On the maze, DQN with replay and a frozen target found the best policy in 20 of 20 seeds. With only one of the two devices it did so in 2 and 7.</li>
+    <li>The maximum of noisy estimates is biased upwards. Choosing with one estimate and evaluating with another removes this bias and can leave one downwards. This works as far as the two estimates come from different data.</li>
+    <li>The extensions of DQN change the target, the network, the data or the exploration. Ask which, and the method is half understood.</li>
+    <li>Hindsight relabelling stores a failed episode a second time with the goal it did reach, and recomputes the rewards for it.</li>
+  </ul>
+</section>
+
+<!-- ============================================================ self-checks -->
+<section id="exercises">
+  <h2><span class="sec">Self-checks</span>Five questions of our own</h2>
+  <p>The survey has no exercises; these are the companion’s own. All can be done with pencil and paper.</p>
+
+  <article class="ex" id="sc1">
+    <h3><span class="num">Self-check 1</span>A fork by hand<span class="where">Sections 2.4 and 2.5.1, pp. 38–39</span></h3>
+    <p class="q">At a fork the agent can take a detour, which costs 1 and ends the episode, or go to an edge, which costs nothing. At the edge there are two moves: walking on ends the episode at no cost, and the other move is a fall that costs 10. γ = 1. With probability ϵ the agent picks one of the two moves at random, at the fork and at the edge. (a) Find <i>Q</i>* at the fork. (b) Find the values SARSA settles around for fixed ϵ. When does it prefer the detour? (c) At ϵ = 0.3, how much does each method earn per episode while it is still exploring? (d) Which one would you deploy? Compare with <a href="#s-ledge">Scene 4</a>.</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>(a)</b> From the edge the best move costs nothing, so <i>V</i>*(edge) = 0. Therefore <i>Q</i>*(fork, edge) = 0 + 0 = 0 and <i>Q</i>*(fork, detour) = −1. Q-learning prefers the edge for every ϵ, since ϵ does not appear in its target.</p>
+      <p><b>(b)</b> SARSA bootstraps from the move really made at the edge. The greedy move there is to walk on. The fall is chosen only by a random pick, with probability ϵ/2. The mean target for (fork, edge) is</p>
+      <p class="eq">0 + (1 − ϵ/2) · 0 + (ϵ/2) · (−10) = −5ϵ</p>
+      <p>The detour ends the episode, so its value is −1 for every ϵ. SARSA prefers the detour when −5ϵ &lt; −1, which means ϵ &gt; 0.2. At ϵ = 0.2 the two tie. With a constant step size the estimates keep jittering around these numbers, so near 0.2 the choice will flip back and forth.</p>
+      <p><b>(c)</b> At ϵ = 0.3 an episode that goes to the edge earns −1.5 on average, whichever method learned. At the fork, the greedy move is made with probability 0.85 and the other one with 0.15.</p>
+      <p class="eq">Q-learning: 0.85 · (−1.5) + 0.15 · (−1) = −1.425</p>
+      <p class="eq">SARSA: 0.85 · (−1) + 0.15 · (−1.5) = −1.075</p>
+      <p>SARSA earns 0.35 more per episode, because it knows about its own clumsiness.</p>
+      <p><b>(d)</b> It depends on what is deployed. With exploration switched off, the policy of Q-learning earns 0 and that of SARSA −1. With exploration left on, SARSA’s is better. If ϵ is lowered to 0 during training, −5ϵ rises to 0, SARSA crosses over to the edge at ϵ = 0.2, and both end with the same policy.</p>
+      <p>A side remark: the randomness of the sampled <i>a</i>′ can be removed by averaging over the policy, so that the target is exactly −5ϵ each time. That is Expected Sarsa, worked out on the Sutton and Barto page.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="sc2">
+    <h3><span class="num">Self-check 2</span>How different must the features be?<span class="where">Section 2.5.2.5, pp. 42–43</span></h3>
+    <p class="q">Take the example of <a href="#s-triad">Scene 7</a>, but let <i>V</i>(B) = <i>c w</i> with any <i>c</i> &gt; 0 in place of 2. Keep γ = 0.99, the probability 0.1 of leaving B, and the off-policy shares 4/9 and 5/9. (a) Derive the mean change of <i>w</i>. (b) For which <i>c</i> does <i>w</i> diverge? (c) Why is a large <i>c</i> safe? (d) A colleague proposes to fix the case <i>c</i> = 2 with a smaller step size. What happens?</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>(a)</b> A semi-gradient update moves <i>w</i> by η times the TD error times the feature of the updated state. From A the feature is 1, the target is γ<i>c w</i>, and the estimate is <i>w</i>: contribution (γ<i>c</i> − 1)<i>w</i>. From B the feature is <i>c</i>. The mean target is 0.9γ<i>c w</i>, because one time in ten the episode ends with 0. The estimate is <i>c w</i>, so the contribution is <i>c</i> · (0.9γ − 1)<i>c w</i>. Weighted by the shares,</p>
+      <p class="eq">E[Δ<i>w</i>] = η<i>w</i> [ (4/9)(0.99<i>c</i> − 1) − (5/9) · 0.109 <i>c</i><sup>2</sup> ]</p>
+      <p><b>(b)</b> The bracket must be positive. Multiply by 9: 3.96<i>c</i> − 4 − 0.545<i>c</i><sup>2</sup> &gt; 0. The roots of the quadratic are</p>
+      <p class="eq parts"><span><i>c</i> = (3.96 ± √(15.6816 − 8.72)) / 1.09</span> <span>= (3.96 ± 2.6385) / 1.09</span></p>
+      <p>that is 1.212 and 6.054. Between them <i>w</i> diverges for every step size, and outside it converges to 0 if the step size is small enough. For <i>c</i> ≤ 1/γ = 1.0101 the push from A is not even positive, so with a small enough step no choice of data can cause divergence.</p>
+      <p><b>(c)</b> The push grows like <i>c</i> and the pull like <i>c</i><sup>2</sup>. The error of B is proportional to <i>c</i>, and so is the feature that turns the error into a step. When <i>c</i> is large, the few updates from B are strong enough. (They may then need a smaller step size: the bracket is large and negative, and 1 + η[…] must stay above −1.)</p>
+      <p><b>(d)</b> At <i>c</i> = 2 the bracket is +0.1933. The factor per update is 1 + 0.1933η, which is above 1 for every positive η. A smaller step only makes the same growth take longer. With η = 0.01 it takes about ten times as many updates as with 0.1. This is the difference between an unstable step size, which can be lowered, and an unstable direction, which cannot.</p>
+      <p>The slider for <i>c</i> under <a href="#w-triad">the triad figure</a> shows both roots: the verdict changes between 1.2 and 1.3, and again between 6.0 and 6.1.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="sc3">
+    <h3><span class="num">Self-check 3</span>Two tables that agree too well<span class="where">Section 2.5.3.1, p. 45</span></h3>
+    <p class="q">An engineer implements double Q-learning by updating both tables on every transition, each with the target that chooses with one table and evaluates with the other. Both start at 0. The learning curve is suspiciously equal to that of Q-learning in <a href="#s-double">Scene 12</a>. (a) Prove that it must be. (b) Would different random starting values repair it? (c) Name two correct repairs. (d) Does double DQN have the same problem?</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>(a)</b> Use induction over the updates. Claim: <i>Q</i><sub>1</sub> = <i>Q</i><sub>2</sub> = <i>Q</i>, where <i>Q</i> is the table of plain Q-learning on the same transitions. It holds at the start, when all are 0. Suppose it holds before a transition (<i>s</i>, <i>a</i>, <i>r</i>, <i>s</i>′). The target of either table is</p>
+      <p class="eq"><i>r</i> + γ <i>Q</i>(<i>s</i>′, argmax<sub><i>a</i>′</sub> <i>Q</i>(<i>s</i>′, <i>a</i>′)) = <i>r</i> + γ max<sub><i>a</i>′</sub> <i>Q</i>(<i>s</i>′, <i>a</i>′)</p>
+      <p>since choosing and evaluating now use the same numbers. Ties do not matter: all tied actions have the same value. Both tables start from the same entry and move towards the same target with the same step size, so they are equal afterwards, and equal to the table of Q-learning. The behaviour is greedy in the sum of the tables, which orders the actions as <i>Q</i> does, so the next transition is the same as well.</p>
+      <p><b>(b)</b> Only for a while. With a common stream of data, the gap between the tables at a pair shrinks by the factor 1 − η with each visit, apart from differences in their targets. The noise in the rewards, which causes the bias, enters both tables in the same way. An action that was lucky in one table was lucky in the other. The point of the method is that luck is not shared, and starting values have nothing to do with that.</p>
+      <p><b>(c)</b> First, toss a coin per transition and update only the chosen table, as in Hasselt’s algorithm. In our runs, the mean estimate of <i>Q</i>(A, left) then never rose above 0.003, against 0.107 for Q-learning. Second, keep two separate streams, for example two buffers with different rows. Both split the experience, so each table learns from half of it. That is the price.</p>
+      <p><b>(d)</b> Partly. The online network and its frozen copy learned from the same buffer, so their errors are related, and right after a refresh they are identical. Then the double target equals the plain maximum. As training goes on they drift apart, and the online network’s newest mistakes are no longer confirmed by the copy. So double DQN reduces the bias without the guarantee of two independent estimates.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="sc4">
+    <h3><span class="num">Self-check 4</span>A two-step target from someone else’s data<span class="where">Section 2.5.4.4, p. 47</span></h3>
+    <p class="q">From <i>s</i><sub>0</sub> the only action leads to <i>s</i><sub>1</sub> with reward 0. In <i>s</i><sub>1</sub> the good action pays 1 and the bad one pays 0, and both end the episode. γ = 0.9. The buffer was filled by an old policy that chose the good action half the time. (a) What is <i>Q</i>*(<i>s</i><sub>0</sub>, <i>a</i><sub>0</sub>)? (b) What do one-step and two-step targets give on average, once <i>Q</i>(<i>s</i><sub>1</sub>, ·) is right? (c) Which actions should be greedy for an <i>n</i>-step target to estimate <i>Q</i>*? (d) Why does Rainbow use <i>n</i> = 3 anyway? The row “Multi-step” of <a href="#s254">the table above</a> has the formula.</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>(a)</b> The best action in <i>s</i><sub>1</sub> pays 1, one step later, so <i>Q</i>*(<i>s</i><sub>0</sub>, <i>a</i><sub>0</sub>) = 0 + 0.9 · 1 = 0.9.</p>
+      <p><b>(b)</b> The one-step target is <i>r</i><sub>0</sub> + γ max<sub><i>a</i></sub> <i>Q</i>(<i>s</i><sub>1</sub>, <i>a</i>) = 0 + 0.9 · 1 = 0.9. It is right whatever the old policy did, because the max replaces the old action. The two-step target is <i>r</i><sub>0</sub> + γ<i>r</i><sub>1</sub>, with nothing after the end. The reward <i>r</i><sub>1</sub> was earned by the old policy’s action. It is 1 half the time, so the target averages</p>
+      <p class="eq">0.5 · 0.9 + 0.5 · 0 = 0.45</p>
+      <p>That is half the true value, and no amount of data repairs it. The simulation with 100,000 stored episodes agrees within its standard error of 0.001. If the data came from an ϵ-greedy version of the good policy with ϵ = 0.1, the good action would be taken 95 percent of the time and the average would be 0.855. The error shrinks as the data become more nearly on-policy.</p>
+      <p><b>(c)</b> The action <i>a</i><sub>0</sub> is given, since we estimate its own value. The action after <i>s<sub>n</sub></i> is replaced by the max. Everything in between, <i>a</i><sub>1</sub> to <i>a</i><sub><i>n</i>−1</sub>, should be what the greedy policy would do, or as good. For <i>n</i> = 1 that is no action, which is why Q-learning is off-policy without corrections. For <i>n</i> = 2 it is <i>a</i><sub>1</sub>, the action that did the damage here. The survey’s range starts at <i>a</i><sub>2</sub> and would have declared this target valid.</p>
+      <p><b>(d)</b> Because there is something to gain. A one-step target moves news of a reward back by one state per update and depends fully on the network’s current guess. Three real rewards move it three states, and the guess is multiplied by γ<sup>3</sup>. If the buffer holds recent data from a nearly greedy policy, the added bias can be smaller than the error it replaces. A clean alternative is to cut the sum at the first action that is not greedy, which is Watkins’s version of Q(λ).</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="sc5">
+    <h3><span class="num">Self-check 5</span>Find the bug<span class="where">Section 2.5.5, p. 49</span></h3>
+    <p class="q">This function should add hindsight relabelling to a working goal-conditioned Q-learner; <code>relabel</code> is the function shown in Section 2.5.5. Nothing crashes, but after 4,000 episodes the learner solves 75 percent of the tasks of <a href="#s-her">Scene 15</a>, where the learner without any relabelling solves 74 and correct relabelling 95. What is wrong, and why does it not help?</p>
+    <p class="listing-cap"><b>Code</b><code>code/ch02b_examples.py</code> · as written</p>
+    <pre class="listing" data-lang="py" data-src="code/ch02b_examples.py#her_bug">def store_episode_as_written(buffer, episode, goal):
+    original = relabel(episode, goal)
+    buffer += original
+    final = episode[-1][2]
+    buffer += [(s, a, r, s2, final, end)
+               for s, a, r, s2, _, end in original]</pre>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>The bug.</b> The second copy of the episode carries the new goal, but <code>r</code> and <code>end</code> still belong to the old one. For a failed episode, all rewards are 0 and no row is marked as an end. The last row reads: from <i>s</i><sub><i>T</i>−1</sub>, moving into <i>s<sub>T</sub></i> with goal <i>g</i>′ = <i>s<sub>T</sub></i> gives 0, and the episode goes on.</p>
+      <p><b>What Q-learning makes of it.</b> The correct target for that row is 1. The faulty one is 0 + γ max<sub><i>a</i></sub> <i>Q</i>(<i>g</i>′, <i>a</i>, <i>g</i>′), the value of standing on the goal while being asked to reach it. That value starts at 0. The only way to earn anything from there is to step off and come back, which is worth at most γ. So the faulty target is at most γ<sup>2</sup> = 0.90, and it is 0 until some episode has really been sent to <i>g</i>′ and arrived. Rewards come only from such episodes, exactly as without relabelling.</p>
+      <p><b>A second effect.</b> Another episode may have been sent to the same goal and reached it by the same last move. It taught the table <i>Q</i>(<i>s</i><sub><i>T</i>−1</sub>, <i>a</i>, <i>g</i>′) = 1, correctly. Each later failure that stops at <i>g</i>′ through that move pulls the entry back down. The two sources contradict each other. On the other side, successful episodes are stored twice with correct rows, which may speed up their part. In our runs the sum of all this is nothing: 74.9 percent (standard error 0.8) against 74.3 (0.4) without relabelling. We did not separate the two effects.</p>
+      <p><b>The fix</b> is to call <code>relabel(episode, final)</code>, which recomputes both fields from the next state and the new goal, and stops at the first arrival. The end flag matters as much as the reward. With reward 1 but no end, the target would be 1 + γ · (something), and values could rise above 1.</p>
+      <p><b>How to catch it.</b> Relabel one short episode by hand and print the rows. The last one must show reward 1 and end = True. Or use the known answer: in a deterministic grid with one reward of 1, the value of a pair is γ to the power of the moves that remain after it. The entry for a move straight into the goal must go to 1. A learning curve alone would not have revealed this bug, because the learner still improves.</p>
+    </div></details>
+  </article>
+</section>
+
+<footer class="end">
+  <p>Companion to Sections 2.4 and 2.5 of Kevin P. Murphy, <i>Reinforcement Learning: An Overview</i>, arXiv 2412.05265v5 (December 2025), pp. 38–50. The text paraphrases the survey. The ledge, the maze, the one-weight and two-weight models, the ten-outcome replay example and the goal grid are ours; the column, Baird’s example and the two-state example of Figure 2.8 are the survey’s, from the sources it names. Every number comes from <code>checks/ch02b_checks.py</code> (log: <code>data/ch02b-checks-2026-12-22.txt</code>; extra maze seeds: <code>data/ch02b-dqn-second-2026-12-22.json</code>) or <code>code/ch02b_examples.py</code> (log: <code>data/ch02b-examples-2026-12-22.txt</code>). To confirm slips we opened the papers of Hasselt (2010), Ernst and others (2005), Kalashnikov and others (2018), Andrychowicz and others (2017) and Gallici and others (2024) at the relevant passages; other works are cited as the survey describes them. First half of the chapter: <a href="ch02a.html">value functions, planning and TD learning</a>.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch02b-data.js"></script>
+<script src="assets/ch02b.js"></script>
+<script src="assets/ch02b-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

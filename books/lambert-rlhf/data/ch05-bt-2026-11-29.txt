@@ -1,0 +1,50 @@
+# Chapter 5 checks (numpy 2.0.0), 2026-11-29
+
+## 1. eq. 13 / 15 / 17 / 18 over delta in [-30, 30]
+|e^ri/(e^ri+e^rj) - sigma(ri-rj)| max 2.2e-16; |eq17 - eq18| max 3.6e-15; adding 3 to both scores changes P by at most 7.1e-26
+
+## 2. One pair seen n = 10 times, k wins: where each objective peaks (grid -4..6)
+k = 1: log-likelihood peaks at -2.20 (ln(k/(n-k)) = -2.197); mean probability peaks at -4.00
+k = 2: log-likelihood peaks at -1.39 (ln(k/(n-k)) = -1.386); mean probability peaks at -4.00
+k = 3: log-likelihood peaks at -0.85 (ln(k/(n-k)) = -0.847); mean probability peaks at -4.00
+k = 4: log-likelihood peaks at -0.41 (ln(k/(n-k)) = -0.405); mean probability peaks at -4.00
+k = 5: log-likelihood peaks at +0.00 (ln(k/(n-k)) = +0.000); mean probability peaks at -3.87
+k = 6: log-likelihood peaks at +0.41 (ln(k/(n-k)) = +0.405); mean probability peaks at +6.00
+k = 7: log-likelihood peaks at +0.85 (ln(k/(n-k)) = +0.847); mean probability peaks at +6.00
+k = 8: log-likelihood peaks at +1.39 (ln(k/(n-k)) = +1.386); mean probability peaks at +6.00
+k = 9: log-likelihood peaks at +2.20 (ln(k/(n-k)) = +2.197); mean probability peaks at +6.00
+
+## 3. Linear Bradley-Terry reward model, labels from a known true score
+D = 256 features, 1000 training pairs, 4000 validation pairs; true-score gap sd 1.19
+best possible accuracy E[max(p, 1-p)] = 0.7232; the true score scores 0.7275 on these labels, loss 0.5356
+lr 0.002: end of epoch 1 val acc 0.6402 loss 0.6418 train margin 0.302; lowest val loss 0.6211 at epoch 2.39; after 4 epochs val acc 0.6458 loss 0.6270, train acc 0.8080, train margin 0.804, val margin 0.423
+lr 0.01: end of epoch 1 val acc 0.6390 loss 0.6703 train margin 1.027; lowest val loss 0.6683 at epoch 1.03; after 4 epochs val acc 0.6350 loss 0.7867, train acc 0.8300, train margin 1.608, val margin 0.887
+lr 0.05: end of epoch 1 val acc 0.6240 loss 1.4318 train margin 3.087; lowest val loss 0.6931 at epoch 0.00; after 4 epochs val acc 0.6132 loss 1.8058, train acc 0.7870, train margin 3.892, val margin 2.045
+
+## 4. Held-out eval size: standard error and the chance of ranking two models correctly
+n =   50: s.e. of accuracy at 0.60 = 0.069, at 0.70 = 0.065, at 0.80 = 0.057
+n =  100: s.e. of accuracy at 0.60 = 0.049, at 0.70 = 0.046, at 0.80 = 0.040
+n =  200: s.e. of accuracy at 0.60 = 0.035, at 0.70 = 0.032, at 0.80 = 0.028
+n =  500: s.e. of accuracy at 0.60 = 0.022, at 0.70 = 0.020, at 0.80 = 0.018
+n = 1000: s.e. of accuracy at 0.60 = 0.015, at 0.70 = 0.014, at 0.80 = 0.013
+n =   50: B (0.75) scores above A (0.70) in 77.2% of evals; the gap exceeds 2 s.e. in 13.4% (paired) and 1.3% (unpaired)
+n =  100: B (0.75) scores above A (0.70) in 88.4% of evals; the gap exceeds 2 s.e. in 24.2% (paired) and 2.5% (unpaired)
+n =  200: B (0.75) scores above A (0.70) in 96.1% of evals; the gap exceeds 2 s.e. in 43.5% (paired) and 7.8% (unpaired)
+n =  500: B (0.75) scores above A (0.70) in 99.8% of evals; the gap exceeds 2 s.e. in 82.0% (paired) and 35.2% (unpaired)
+n = 1000: B (0.75) scores above A (0.70) in 100.0% of evals; the gap exceeds 2 s.e. in 98.6% (paired) and 79.7% (unpaired)
+
+## 5. Plackett-Luce, scores [2, 1, 0.5, -1]
+P(0 > 1 > 2 > 3) = 0.6095 x 0.5741 x 0.8176 x 1.0000 = 0.2861; sum over 24 rankings = 1.000000000000
+most likely ranking 0123; least likely 3210 at 1.14e-03
+
+merged ch05-box-bt.json
+
+merged ch05-box-bt-full.json
+
+merged ch05-box-orm.json
+
+merged ch05-box-prm.json
+
+merged ch05-box-cli.json
+
+wrote books/lambert-rlhf/data/ch05-results.json (211333 bytes) in 0.1s

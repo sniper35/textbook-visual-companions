@@ -1,0 +1,25 @@
+=== 1. Analytical Transformer Memory Model ===
+Non-GLU 32L/4096h params N = 6,969,499,648 (6.969B)
+    1B: 16N =   16.0 GB ( 14.90 GiB) | 20N =   20.0 GB ( 18.63 GiB)
+    7B: 16N =  112.0 GB (104.31 GiB) | 20N =  140.0 GB (130.39 GiB)
+   70B: 16N = 1120.0 GB (1043.08 GiB) | 20N = 1400.0 GB (1303.85 GiB)
+  405B: 16N = 6480.0 GB (6034.97 GiB) | 20N = 8100.0 GB (7543.71 GiB)
+Llama-3.1-8B (seq=16384, mbs=1): none=1348.00 GiB (lin=68.00, quad=1280.00) | selective=68.00 GiB | full=4.00 GiB
+
+=== 2. Real PyTorch Recomputation (saved_tensors_hooks) ===
+  None     :  34.374 MB ( 66 saved tensors)
+  Selective:  17.334 MB ( 50 saved tensors, -49.6%, max_grad_diff=0.00e+00)
+  Full     :   1.573 MB (  6 saved tensors, -95.4%, max_grad_diff=0.00e+00)
+
+=== 3. Real PyTorch Gradient Accumulation Parity ===
+  Scaled (loss / 4) : max_grad_diff = 2.24e-08, max_weight_diff = 1.27e-07
+  Unscaled bug      : grad_norm_ratio = 4.0000x (expected 4.0000x)
+
+=== 4. Local CPU torch.profiler Schedule Smoke Test ===
+  ProfilerStep*                  calls=  2 self_cpu=   643.9 us
+  Optimizer.step#AdamW.step      calls=  2 self_cpu=   246.9 us
+  aten::linear                   calls=  4 self_cpu=   199.4 us
+  aten::sqrt                     calls= 12 self_cpu=   136.3 us
+  aten::native_layer_norm_backward calls=  2 self_cpu=   132.6 us
+
+All Chapter 1 runnable PyTorch examples passed.

@@ -1,0 +1,73 @@
+=== Chapter 1 verification (seed=20261220) ===
+Runtime: Python 3.13.9 (arm64), NumPy 2.5.5
+
+--- Hardware bf16 / int8 / ICI ridge points (SI decimal) ---
+  TPU v3            : C_bf16=1.40e+14, W_HBM=9.00e+11, I_bf16=155.56, I_int8=155.56, I_ICI_1way=1400.00
+  TPU v4p           : C_bf16=2.75e+14, W_HBM=1.20e+12, I_bf16=229.17, I_int8=229.17, I_ICI_1way=6111.11
+  TPU v5e           : C_bf16=1.97e+14, W_HBM=8.10e+11, I_bf16=243.21, I_int8=486.42, I_ICI_1way=4377.78
+  TPU v5p           : C_bf16=4.59e+14, W_HBM=2.80e+12, I_bf16=163.93, I_int8=327.86, I_ICI_1way=5100.00
+  TPU v6e           : C_bf16=9.20e+14, W_HBM=1.60e+12, I_bf16=575.00, I_int8=1150.00, I_ICI_1way=10222.22
+  NVIDIA H100 SXM5  : C_bf16=9.89e+14, W_HBM=3.35e+12, I_bf16=295.22, I_int8=590.75, I_ICI_1way=2197.78
+
+--- Book p. 7 1e12 FLOPs timings & overlap sandwich ---
+  H100 (9.89e14): 1.0111 ms | TPU v6e p.7 (9.1e14): 1.0989 ms | TPU v6e table (9.20e14): 1.0870 ms
+  Max (T_math + T_comms) / max(T_math, T_comms) across r in [0.01, 100]: 2.000000
+
+--- Book p. 8 dot product intensity & TPU v5p VPU ridge ---
+  N=    16: FLOPs=     31, Bytes=     66, I=0.469697 FLOPs/B
+  N=   128: FLOPs=    255, Bytes=    514, I=0.496109 FLOPs/B
+  N=  1024: FLOPs=   2047, Bytes=   4098, I=0.499512 FLOPs/B
+  N= 65536: FLOPs= 131071, Bytes= 262146, I=0.499992 FLOPs/B
+  TPU v5p VPU ridge (7e12 / 2.8e12): 2.50 FLOPs/B
+
+--- Section 1.1.2 bf16 matmul exact B_crit on TPU v5e (table 8.1e11 vs p.10 8.2e11) ---
+  LLaMA 3-70B MLP (8192, 28672) : I_max= 6371.56, B_crit(table)=          252.86, B_crit(p.10)=          249.66
+  4096 x 16384 MLP              : I_max= 3276.80, B_crit(table)=          262.71, B_crit(p.10)=          259.25
+  2048 x 2048 Square            : I_max= 1024.00, B_crit(table)=          318.97, B_crit(p.10)=          313.89
+  1024 x 1024 Small             : I_max=  512.00, B_crit(table)=          463.27, B_crit(p.10)=          452.63
+  512 x 512 Tiny                : I_max=  256.00, B_crit(table)=         4867.95, B_crit(p.10)=         3903.41
+  256 x 256 Impossible          : I_max=  128.00, B_crit(table)=inf (impossible), B_crit(p.10)=inf (impossible)
+
+--- Section 1.1.3 2-chip ICI contracting split (TPU v5e, 4.5e10 B/s) ---
+  ICI ridge = 4377.78 FLOPs/B, exact D_crit = 8755.56 (int D >= 8756)
+  D= 2048: I_net= 1024.0, util= 23.4%, bound=ICI    , partial_add_frac=1/(2D)=0.000244
+  D= 4096: I_net= 2048.0, util= 46.8%, bound=ICI    , partial_add_frac=1/(2D)=0.000122
+  D= 8192: I_net= 4096.0, util= 93.6%, bound=ICI    , partial_add_frac=1/(2D)=0.000061
+  D= 8756: I_net= 4378.0, util=100.0%, bound=compute, partial_add_frac=1/(2D)=0.000057
+  D=16384: I_net= 8192.0, util=100.0%, bound=compute, partial_add_frac=1/(2D)=0.000031
+
+--- Exercises 1.1 through 1.5 verification ---
+  Ex 1.1 (int8 TPU v5e): ridge=486.42, B_crit_asymp=243.21, B_crit(8192,28672)=252.86
+  Ex 1.2 (W8A16 TPU v5e): B_crit_table=121.60, B_crit_p8=120.12, B_crit(8192,28672)=126.43
+  Ex 1.3 (W8A16 TPU v5e curves):
+    D=8192, F=28672 : I_max=6371.56, ceiling=197.00 TFLOPs/s, B_crit=126.43
+    D=4096, F=16384 : I_max=3276.80, ceiling=197.00 TFLOPs/s, B_crit=131.35
+    D=2048, F=2048  : I_max=1024.00, ceiling=197.00 TFLOPs/s, B_crit=159.48
+    D=512, F=512    : I_max= 256.00, ceiling=197.00 TFLOPs/s, B_crit=2433.98
+    D=256, F=256    : I_max= 128.00, ceiling=103.68 TFLOPs/s, B_crit=inf (never compute-bound)
+  Ex 1.4 (per-example int8): asymptotic I=2.0 OPs/B, max TPU v5e int8 util=0.411%
+    D=  256, F=  256: I=1.98450 OPs/B, util=0.408%
+    D= 1024, F= 4096: I=1.99756 OPs/B, util=0.411%
+    D= 4096, F=16384: I=1.99939 OPs/B, util=0.411%
+    D= 8192, F=28672: I=1.99969 OPs/B, util=0.411%
+  Ex 1.5 (H100 SXM5): bf16 B_crit(9.89e14)=295.22, Sol1.5(1e15)=298.51, bf16(8192,28672)=309.57, fp8/int8 B_crit=295.37, W8A16 B_crit=147.61
+
+--- Since the book: bf16 HBM ridges of later chips (published per-chip figures) ---
+  TPU7x (Ironwood): 312.6 FLOPs/B vs v6e 575.0 | B200: 281.2 vs H100 295.2
+
+--- Local Apple M3 Max fp32 GEMM roofline (4096x4096, 15 trials) ---
+  Peak measured=2633.8 GFLOPs/s, B=8..32 effective BW=44.8 GB/s (B=1..8 med=34.2 GB/s), empirical ridge=58.77 FLOPs/B, B=1->2048 speedup=71.0x
+  B=   1: I=  0.50 FLOPs/B, med= 0.904 ms (IQR 0.865-0.967),   37.1 GFLOPs/s
+  B=   2: I=  1.00 FLOPs/B, med= 2.981 ms (IQR 2.899-3.041),   22.5 GFLOPs/s
+  B=   4: I=  2.00 FLOPs/B, med= 2.856 ms (IQR 2.851-2.862),   47.0 GFLOPs/s
+  B=   8: I=  3.98 FLOPs/B, med= 1.502 ms (IQR 1.498-1.509),  178.8 GFLOPs/s
+  B=  16: I=  7.94 FLOPs/B, med= 1.509 ms (IQR 1.503-1.516),  355.7 GFLOPs/s
+  B=  32: I= 15.75 FLOPs/B, med= 1.537 ms (IQR 1.520-1.551),  698.6 GFLOPs/s
+  B=  64: I= 31.03 FLOPs/B, med= 1.878 ms (IQR 1.870-1.919), 1143.8 GFLOPs/s
+  B= 128: I= 60.24 FLOPs/B, med= 2.539 ms (IQR 2.516-2.554), 1691.3 GFLOPs/s
+  B= 256: I=113.78 FLOPs/B, med= 3.893 ms (IQR 3.861-3.976), 2206.6 GFLOPs/s
+  B= 512: I=204.80 FLOPs/B, med= 7.857 ms (IQR 7.761-7.949), 2186.5 GFLOPs/s
+  B=1024: I=341.33 FLOPs/B, med=14.019 ms (IQR 13.960-14.191), 2450.9 GFLOPs/s
+  B=2048: I=512.00 FLOPs/B, med=26.092 ms (IQR 26.003-26.189), 2633.8 GFLOPs/s
+
+ALL CHECKS PASSED.

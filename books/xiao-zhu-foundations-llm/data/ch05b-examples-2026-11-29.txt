@@ -1,0 +1,14 @@
+# ch05b examples self-test
+prefix cache: request 1 reused 0 tokens, request 2 reused 12 of 17 and computed 5; logits vs full recompute max |diff| = 6.0e-07
+prefix cache: repeating request 2 reuses 16 tokens (4 full blocks; the last token is always recomputed)
+chunked prefill: chunks of 1, 7 and 16 tokens give the same last logits and KV cache as one pass (max |diff| < 1e-5)
+paged KV: block tables {0: [0, 2], 1: [1, 3, 4]}, free [5, 6, 7]; attention through the table vs contiguous: 0.0e+00
+scheduler, Fig. 5.11 story (capacity 3): first token of x1..x5 after iteration [1, 1, 4, 6, 7], x2 finishes after iteration 5
+scheduler, request   : TTFT mean 0.547 s, ITL p99 2.5 ms, throughput 1049 tok/s   (checks: 0.547, 2.5, 1049)
+scheduler, continuous: TTFT mean 0.007 s, ITL p99 4.1 ms, throughput 1160 tok/s   (checks: 0.007, 4.1, 1160)
+scheduler, chunked   : TTFT mean 0.008 s, ITL p99 5.3 ms, throughput 1160 tok/s   (checks: 0.008, 5.3, 1160)
+selection over 16 GSM8K candidates: vote 0.530, reward-model best-of-16 0.617, weighted vote 0.623, likelihood best-of-16 0.480
+refine loop with a stub: [40, 41, 42], stops once the feedback is empty
+toy search, p = 0.3, 6 steps, 4 proposals per step, 4000 problems: one sample with every step right 0.114 (predicted 0.118); best-of-4 with a whole-solution check 0.400 (0.394); step-level search 0.951 (0.952)
+toy search: one sample reaches the right final answer 0.189 of the time, 0.075 more than 'every step right', because some wrong steps cancel
+all examples passed

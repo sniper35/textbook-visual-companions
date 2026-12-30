@@ -1,0 +1,476 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Long Sequence Modeling</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+  /* The colour key of this book, as text classes. */
+  .k-x { color: #58C4DD; } .k-y { color: #83C167; } .k-th { color: #5CD0B3; } .k-fz { color: #ECABC1; }
+  .k-h { color: #CAA3E8; } .k-q { color: #D147BD; } .k-kv { color: #FF862F; } .k-r { color: #F0AC5F; }
+  .k-del { color: #FC6255; } .k-cur { color: #F4D345; }
+  /* Section numbers run to 2.3.5: give the Contents sidebar's number column room for them. */
+  .toc a { grid-template-columns: 3.3em minmax(0, 1fr); }
+  .toc-sub a { padding-left: calc(3.3em + 12px); }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>FoundLLM</b> · Chapter 2b</a>
+  <nav aria-label="Sections">
+    <a href="#s23"><span>2.3</span>Long sequences</a>
+    <a href="#s231"><span>2.3.1</span>HPC</a>
+    <a href="#s232"><span>2.3.2</span>Architectures</a>
+    <a href="#s233"><span>2.3.3</span>Cache, memory</a>
+    <a href="#s234"><span>2.3.4</span>Sharing</a>
+    <a href="#s235"><span>2.3.5</span>Positions</a>
+    <a href="#s236"><span>2.3.6</span>Remarks</a>
+    <a href="#s24"><span>2.4</span>Summary</a>
+    <a href="#since"><span>+</span>Since the book</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Xiao &amp; Zhu, Foundations of Large Language Models (arXiv:2501.09223v2, June 2025) · Chapter 2, Sections 2.3–2.4 · book pp. 66–95 · PDF pp. 73–102</p>
+  <h1>Long sequence modeling</h1>
+  <p class="lede">A Transformer pre-trained on a few thousand tokens is asked to read a whole code base, a book, or a stream that never ends. Two things stand in the way. Every new token attends to every old one, so the work grows with the square of the length, and the keys and values of every old token stay in memory. And the model has only ever seen positions up to its training length. This half of Chapter 2 is a catalogue of fixes for both, and most of them are in the models you use today.</p>
+  <p class="thesis"><span class="k-kv">KV cache</span> = 2 × <i>L</i> × <i>n<sub>g</sub></i> × <i>d<sub>h</sub></i> × <span class="k-cur"><i>m</i></span> numbers
+    <small>layers × key/value heads × head width × tokens, for keys and values. Sparse and windowed attention cut <i>m</i>, linear attention and recurrence replace it by a fixed state, multi-query and grouped-query attention cut <i>n<sub>g</sub></i>, cross-layer sharing cuts <i>L</i>, low precision cuts the bytes per number.</small></p>
+  <p>Every scene can be played, stepped or scrubbed: <b>Play</b> runs it, <b>Next</b> and <b>Back</b> move one idea at a time, and the arrow keys do the same once a figure has focus. The colours are the ones every page of this companion uses: <span class="k-x">input tokens <b>x</b> are blue</span>, <span class="k-y">output tokens and anything kept are green</span>, <span class="k-th">the model and its distribution Pr<sub>θ</sub>, and anything trained, are teal</span>, <span class="k-fz">another, frozen distribution is rose</span>, <span class="k-h">hidden states <b>h</b> are lavender</span>, <span class="k-q">queries <b>q</b> and attention weights <i>α</i> are pink</span>, <span class="k-kv">keys, values, the KV cache and every external memory are orange</span>, <span class="k-del">anything masked, evicted or penalised is red</span>, and <span class="k-cur">yellow marks the position being worked on and the offset <i>i</i> − <i>j</i></span>.</p>
+  <p>The book writes vectors as rows, so a query times a key is <b>q</b><sub><i>i</i></sub><b>k</b><sub><i>j</i></sub><sup>T</sup> and a rotation is <b>x</b><i>R<sub>θ</sub></i>. PyTorch also stores one token per row, so the code below follows the book without transposes. The book has no exercises. Every derived number on the page comes from <code>checks/ch02b_identities.py</code> (log <code>data/ch02b-identities-2026-11-29.txt</code>), the measured figure from <code>checks/ch02b_extrap.py</code> (log <code>data/ch02b-extrap-2026-11-29.txt</code>), and every listing from <code>code/ch02b_examples.py</code>, whose self-test log is <code>data/ch02b-examples-2026-11-29.txt</code>.</p>
+  <ol class="roadmap">
+    <li><a href="#s23"><span class="n">2.3</span><span>Long sequence modeling<small>Three kinds of long problem, and what grows with the length</small></span></a></li>
+    <li><a href="#s231"><span class="n">2.3.1</span><span>Optimization from HPC perspectives<small>Low precision, IO-aware kernels, and attention split across devices</small></span></a></li>
+    <li><a href="#s232"><span class="n">2.3.2</span><span>Efficient architectures<small>Sparse attention, linear attention, and the return of recurrence</small></span></a></li>
+    <li><a href="#s233"><span class="n">2.3.3</span><span>Cache and memory<small>Fixed-size caches, k-NN memories, retrieval, and what “capacity” means</small></span></a></li>
+    <li><a href="#s234"><span class="n">2.3.4</span><span>Sharing across heads and layers<small>Multi-query and grouped-query attention, and the size of a real cache</small></span></a></li>
+    <li><a href="#s235"><span class="n">2.3.5</span><span>Position extrapolation and interpolation<small>T5 buckets, ALiBi, rotary embeddings, and stretching them; one measured run</small></span></a></li>
+    <li><a href="#s236"><span class="n">2.3.6</span><span>Remarks<small>Why long context, pre-train or adapt, and how to evaluate it</small></span></a></li>
+    <li><a href="#s24"><span class="n">2.4</span><span>Summary<small>The chapter’s two directions of scale</small></span></a></li>
+    <li><a href="#since"><span class="n">+</span><span>Since the book<small>Million-token windows, FlashAttention, hybrids with state-space layers, YaRN, and what the benchmarks found</small></span></a></li>
+  </ol>
+</header>
+
+<!-- ============================================================ 2.3 -->
+<section id="s23">
+  <h2><span class="sec">2.3 · book pp. 66–67 · PDF pp. 73–74</span>Long sequence modeling</h2>
+  <p>Write the model as Pr(<span class="k-y"><b>y</b></span> | <span class="k-x"><b>x</b></span>), with <b>x</b> the context and <b>y</b> the text it generates. There are three kinds of long problem: a long <b>x</b> and a short <b>y</b> (summarise a long report), a short <b>x</b> and a long <b>y</b> (write a story from a few keywords), and both long (translate a whole document). The section concentrates on the first, the <b>long-context LLM</b>, though most of its methods serve all three.</p>
+  <p>The difficulty is the one the scene shows. Self-attention at position <i>i</i> looks at every earlier position, so the scores for a sequence of <i>m</i> tokens fill a triangle with <i>m</i>(<i>m</i> + 1)/2 entries, while the keys and values that must be kept for the next token grow by one row per token.</p>
+
+  <figure id="s-cost" class="wide"><figcaption><b>Scene 1</b>What grows when the sequence grows</figcaption></figure>
+
+  <p>Research has gone two ways. One designs architectures and training methods that learn from long sequences directly. The other takes a model pre-trained on ordinary lengths and adapts it to long ones with little or no fine-tuning. The book covers the first briefly (it is the subject of surveys of efficient Transformers, such as Tay et al., 2020) and spends most of its pages on the second.</p>
+</section>
+
+<!-- ============================================================ 2.3.1 -->
+<section id="s231">
+  <h2><span class="sec">2.3.1 · book pp. 67–68 · PDF pp. 74–75</span>Optimization from HPC perspectives</h2>
+  <p>The first fixes change nothing in the model, only how it is computed. <b>Low precision</b> stores and multiplies numbers in 16 or 8 bits instead of 32 or 64, which halves or quarters the memory and the traffic per token. <b>IO-aware</b> kernels such as FlashAttention (Dao et al., 2022) compute exactly the same attention but in tiles that stay in the GPU’s fast on-chip memory, so the <i>m</i> × <i>m</i> score matrix is never written out. PagedAttention (Kwon et al., 2023) manages the KV cache in fixed-size blocks the way an operating system manages pages.</p>
+  <p>When one device cannot hold the sequence at all, <b>sequence parallelism</b> splits it. The keys and values are cut by rows into <i>n<sub>u</sub></i> blocks <b>K</b><sup>[<i>u</i>]</sup>, <b>V</b><sup>[<i>u</i>]</sup>, one per device. For a query <span class="k-q"><b>q</b><sub><i>i</i></sub></span> the output and its weights are</p>
+  <p class="eq left">Att<sub>qkv</sub>(<span class="k-q"><b>q</b><sub><i>i</i></sub></span>, <span class="k-kv"><b>K</b></span>, <span class="k-kv"><b>V</b></span>) = Σ<sub><i>j</i></sub> <span class="k-q"><i>α<sub>i,j</sub></i></span> <span class="k-kv"><b>v</b><sub><i>j</i></sub></span><span class="no">(2.40)</span><br>
+    <span class="k-q"><i>β<sub>i,j</sub></i></span> = <span class="fr"><span><b>q</b><sub><i>i</i></sub> · <b>k</b><sub><i>j</i></sub></span><span>√<i>d</i></span></span> + Mask(<i>i</i>, <i>j</i>)<span class="no">(2.41)</span><br>
+    <span class="k-q"><i>α<sub>i,j</sub></i></span> = <span class="fr"><span>exp(<i>β<sub>i,j</sub></i>)</span><span>Σ<sub><i>j′</i></sub> exp(<i>β<sub>i,j′</sub></i>)</span></span><span class="no">(2.42)</span></p>
+  <p>The numerator of <i>α</i> needs only the device’s own keys. The denominator is a sum over all keys, and the book splits it into one partial sum per device (2.43), as it does the weighted sum of values (2.44). Each device computes its two partial sums in parallel, an <b>all-reduce</b> adds them up across devices, and one division finishes the job.</p>
+
+  <figure id="s-seqpar" class="wide"><figcaption><b>Scene 2</b>Six keys on three devices, and why each device must also send its maximum</figcaption></figure>
+
+  <div class="note trap">
+    <span class="tag">The recipe as printed overflows</span>
+    <p>(2.43) adds raw exponentials. In 16-bit floating point, exp(<i>β</i>) is infinite for any score above ln 65,504 = 11.09, and trained models produce larger scores than that. <code>checks/ch02b_identities.py</code> runs the book’s recipe in float16 on scores whose largest value is 13.0: all 8 outputs come back as inf or nan. Real kernels subtract a maximum before exponentiating. Across devices this means each device also sends its local maximum, and the partial sums are rescaled to the global maximum before they are added (Milakov and Gimelshein, 2018; the same merge is the core of FlashAttention and of ring attention, Liu et al., 2023). With that change the check agrees with a single softmax to 2 × 10<sup>−16</sup>.</p>
+  </div>
+  <p>The book notes that this is the same machinery as the distributed training of Section 2.2.3: the collective operations, and the libraries that provide them, are shared.</p>
+
+  <h3>Implementation example</h3>
+  <p>Each device returns three things, not two: its maximum score, its sum of exponentials relative to that maximum, and its unnormalised output. The merge rescales and adds.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch02b_examples.py</code> · one device’s share, and the merge</p>
+  <pre class="listing" data-lang="py" data-src="code/ch02b_examples.py#merge">def partial_attention(q, k, v):
+    """One node's share of (2.43)-(2.44): its keys and values only.
+
+    q: (B, H, 1, d)   k, v: (B, H, n_u, d)
+    Returns the running max, the sum of exp(score - max) and the unnormalised output.
+    """
+    s = q @ k.transpose(-2, -1) / math.sqrt(q.shape[-1])       # (B, H, 1, n_u)  beta_{i,j} of (2.41)
+    m = s.amax(-1, keepdim=True)                                # subtract the max before exp: no overflow
+    p = torch.exp(s - m)
+    return m, p.sum(-1, keepdim=True), p @ v                    # (B,H,1,1), (B,H,1,1), (B,H,1,d)
+
+
+def merge(parts):
+    """Combine the nodes' results. The book sums exp() directly; with a max per node,
+    each share must first be rescaled to the global max (the 'online softmax' merge)."""
+    M = torch.stack([m for m, _, _ in parts]).amax(0)           # global max over nodes
+    den = sum(l * torch.exp(m - M) for m, l, _ in parts)        # the denominator of (2.43)
+    num = sum(o * torch.exp(m - M) for m, _, o in parts)        # the sums of (2.44)
+    return num / den</pre>
+  <p class="src">Self-test: three devices of 32 keys each, scores up to 58, against one softmax over all 96 keys: largest difference 8.9 × 10<sup>−16</sup>. Log: <code>data/ch02b-examples-2026-11-29.txt</code>.</p>
+  <p>The arithmetic is the easy part. The difficulty is overlap: in ring attention each device passes its key and value blocks to its neighbour while it computes on the block it holds, and the scheme only pays if the transfer of one block takes less time than the attention on it. Causal masking makes the work uneven (the device holding the first tokens has almost nothing to do for late queries), so practical implementations reorder the blocks to balance the load.</p>
+</section>
+
+<!-- ============================================================ 2.3.2 -->
+<section id="s232">
+  <h2><span class="sec">2.3.2 · book pp. 68–71 · PDF pp. 75–78</span>Efficient architectures</h2>
+  <p>Two costs grow with the length: the attention computation, quadratic in <i>m</i>, and the <b>key-value cache</b> (KV cache), the keys and values of all earlier tokens that inference keeps so that each new token can attend to them. The cache grows only linearly, but for very long inputs it is what runs out first. This subsection changes the model itself.</p>
+
+  <h3>Sparse attention</h3>
+  <p>In a causal model the attention weights at position <i>i</i> form the <i>i</i>-th row of a lower-triangular matrix (2.46), and the output is Σ<sub><i>j</i>≤<i>i</i></sub> <i>α<sub>i,j</sub></i><b>v</b><sub><i>j</i></sub> (2.47). Most of those weights are close to zero. <b>Sparse attention</b> keeps only a set <i>G</i> ⊆ {0, …, <i>i</i>} and renormalises over it:</p>
+  <p class="eq">Att<sub>sparse</sub>(<span class="k-q"><b>q</b><sub><i>i</i></sub></span>, <span class="k-kv"><b>K</b><sub>≤<i>i</i></sub></span>, <span class="k-kv"><b>V</b><sub>≤<i>i</i></sub></span>) = Σ<sub><i>j</i>∈<i>G</i></sub> <span class="k-q"><i>α′<sub>i,j</sub></i></span> <span class="k-kv"><b>v</b><sub><i>j</i></sub></span><span class="no">(2.48)</span></p>
+  <p>Renormalising divides each kept weight by the mass that was kept, so every kept weight grows. In the check, keeping the first token and a window of three kept 38% of the mass, and each of the four weights was multiplied by 1/0.3795 = 2.63. The simplest <i>G</i> is a window of nearby tokens (Parmar et al., 2018). Sparse attention saves computation, but the cache still holds every key and value, because any of them may fall into some later <i>G</i>.</p>
+
+  <h3>Linear attention and recurrent models</h3>
+  <p><b>Linear attention</b> (Katharopoulos et al., 2020) removes the softmax. A feature map <i>φ</i> sends each query and key to <span class="k-q"><b>q</b>′<sub><i>i</i></sub></span> = <i>φ</i>(<b>q</b><sub><i>i</i></sub>) and <span class="k-kv"><b>k</b>′<sub><i>i</i></sub></span> = <i>φ</i>(<b>k</b><sub><i>i</i></sub>), and then the sums over the past can be carried forward:</p>
+  <p class="eq left">
+    Att<sub>linear</sub> = <span class="fr"><span><span class="k-q"><b>q</b>′<sub><i>i</i></sub></span> <span class="k-kv"><i>μ<sub>i</sub></i></span></span><span><span class="k-q"><b>q</b>′<sub><i>i</i></sub></span> <span class="k-kv"><i>ν<sub>i</sub></i></span></span></span><span class="no">(2.49)</span><br>
+    <span class="k-kv"><i>μ<sub>i</sub></i></span> = <i>μ</i><sub><i>i</i>−1</sub> + <b>k</b>′<sub><i>i</i></sub><sup>T</sup><b>v</b><sub><i>i</i></sub> &nbsp;&nbsp;&nbsp; <span class="k-kv"><i>ν<sub>i</sub></i></span> = <i>ν</i><sub><i>i</i>−1</sub> + <b>k</b>′<sub><i>i</i></sub><sup>T</sup><span class="no">(2.50), (2.51)</span></p>
+  <p>With row vectors, <b>k</b>′<sup>T</sup><b>v</b> is a <i>d</i> × <i>d</i> matrix, so the state is <i>d</i><sup>2</sup> + <i>d</i> numbers whatever the length, and each step costs the same. The output is a ratio of two dot products, so no stored key is needed once it has been added in.</p>
+
+  <figure id="s-linear" class="wide"><figcaption><b>Scene 3</b>Linear attention carries two running sums instead of a cache</figcaption></figure>
+
+  <p>Reading one token at a time and keeping only a fixed-size state is exactly what a <b>recurrent model</b> does, <b>h</b><sub><i>i</i></sub> = <i>f</i>(<b>h</b><sub><i>i</i>−1</sub>, input<sub><i>i</i></sub>). Recurrent networks were the first successful neural language models, and the book points to their return as an alternative to Transformers (Gu and Dao, 2023). Figure 2.5 puts the four side by side by asking one question: what must be kept to produce the output at position <i>i</i>?</p>
+
+  <figure id="s-fig25" class="wide"><figcaption><b>Scene 4</b>Fig. 2.5 in motion: what each model keeps as <i>i</i> grows</figcaption></figure>
+
+  <h3>Implementation example</h3>
+  <p class="listing-cap"><b>Code</b><code>code/ch02b_examples.py</code> · one decoding step of linear attention</p>
+  <pre class="listing" data-lang="py" data-src="code/ch02b_examples.py#linear">def phi(x):
+    return F.elu(x) + 1.0                                       # a positive feature map (Katharopoulos et al., 2020)
+
+
+def linear_attention_step(q, k, v, state):
+    """One decoding step of (2.49)-(2.51). q, k, v: (B, H, d). state = (mu, nu) or None.
+    The state has a fixed size, (d x d) + d per head, however long the sequence gets."""
+    qp, kp = phi(q), phi(k)
+    mu, nu = state if state is not None else (0.0, 0.0)
+    mu = mu + kp.unsqueeze(-1) * v.unsqueeze(-2)                # (2.50): k'^T v, an outer product (B, H, d, d)
+    nu = nu + kp                                                # (2.51): (B, H, d)
+    out = (qp.unsqueeze(-2) @ mu).squeeze(-2) / (qp * nu).sum(-1, keepdim=True)   # (2.49)
+    return out, (mu, nu)</pre>
+  <p class="src">Self-test: 40 recurrent steps against the causal parallel form (the masked matrix <i>φ</i>(<b>Q</b>)<i>φ</i>(<b>K</b>)<sup>T</sup> times <b>V</b>, row-normalised): largest difference 5.6 × 10<sup>−16</sup>; the state is 272 numbers per head for <i>d</i> = 16.</p>
+  <p>The same layer has two forms. Training uses the parallel one, which is a matrix product over the whole sequence; decoding uses the recurrence. Plain linear attention also loses quality against softmax attention, because a sum of outer products cannot forget and cannot sharpen on one key. The models that made linear recurrences competitive (Mamba, Gu and Dao, 2023; Gated DeltaNet, Yang et al., 2025) add a learned, input-dependent decay to <i>μ</i>, and much of their engineering is a chunked kernel that runs the recurrence in blocks, parallel inside each block and recurrent between blocks.</p>
+</section>
+
+<!-- ============================================================ 2.3.3 -->
+<section id="s233">
+  <h2><span class="sec">2.3.3 · book pp. 70–79 · PDF pp. 77–86</span>Cache and memory</h2>
+  <p>A standard Transformer is a global model: to predict the next token it keeps the keys and values of the entire left context, and that cache keeps growing. Write attention at position <i>i</i> against a memory, Att(<b>q</b><sub><i>i</i></sub>, Mem) (2.52). In the standard model Mem = (<b>K</b><sub>≤<i>i</i></sub>, <b>V</b><sub>≤<i>i</i></sub>) and its size depends on <i>i</i>. Make Mem a fixed size and the cost of every step is fixed too.</p>
+
+  <h3>Fixed-size KV cache</h3>
+  <ul>
+    <li><b>A window.</b> Keep the last <i>n<sub>c</sub></i> keys and values, Mem = (<b>K</b><sub>[<i>i</i>−<i>n<sub>c</sub></i>+1, <i>i</i>]</sub>, <b>V</b><sub>[<i>i</i>−<i>n<sub>c</sub></i>+1, <i>i</i>]</sub>) (2.53). This is local attention.</li>
+    <li><b>A summary.</b> Keep the moving average of the last <i>n<sub>c</sub></i> keys and values (2.54), a weighted one with coefficients <i>β</i><sub>1</sub>, …, <i>β<sub>n<sub>c</sub></sub></i> (2.55), or the average of everything so far (2.56), which can be updated in place: Mem<sub><i>i</i></sub> = ((<b>k</b><sub><i>i</i></sub>, <b>v</b><sub><i>i</i></sub>) + <i>i</i> · Mem<sub><i>i</i>−1</sub>)/(<i>i</i> + 1) (2.57). The check confirms the recursion equals the plain average over 20 steps exactly.</li>
+    <li><b>A network.</b> Mem = Update(<i>S</i><sub>kv</sub>, Mem<sub>pre</sub>) (2.58), with <i>S</i><sub>kv</sub> the recent key-value pairs. A recurrent cell gives an RNN over the cache (2.59); a first-in-first-out queue of segments gives the segment-level recurrence of Transformer-XL and its successors (2.60).</li>
+    <li><b>Two memories.</b> The compressive Transformer (Rae et al., 2019) keeps a FIFO of recent pairs, Mem (2.62). Pairs that fall out of it are compressed by a factor <i>c</i> into a second FIFO, CMem (2.63), and attention reads both (2.61). Recent context is kept exactly, distant context in summary.</li>
+    <li><b>Global tokens.</b> Add the first few tokens of the sequence to every window. They steady the softmax when the context is very long (Xiao et al., 2024, who call them attention sinks), at the price of a fixed budget that cannot hold everything.</li>
+  </ul>
+
+  <figure id="s-caches" class="wide"><figcaption><b>Scene 5</b>Fig. 2.6 in motion: four fixed-size caches as tokens stream in</figcaption></figure>
+
+  <p>All of these are efficient attention under another name, which is why 2.3.2 and 2.3.3 overlap.</p>
+
+  <h3>Memory-based models</h3>
+  <p>The caches above are <b>internal memories</b>, updates to the model’s own KV cache. <b>External memories</b> are separate stores the model consults, and the classic one is a <b><i>k</i>-nearest-neighbours</b> search. Store key-value pairs in a vector database; for a query <b>q</b><sub><i>i</i></sub>, retrieve the <i>k</i> nearest keys and their values, Mem<sub><i>k</i>nn</sub>. Then attend to the local memory and the retrieved one separately and mix them with a learned gate <b>g</b> ∈ ℝ<sup><i>d</i></sup> (Wu et al., 2021):</p>
+  <p class="eq">Att(<b>q</b><sub><i>i</i></sub>, Mem, <span class="k-kv">Mem<sub><i>k</i>nn</sub></span>) = <b>g</b> ⊙ Att(<b>q</b><sub><i>i</i></sub>, Mem) + (1 − <b>g</b>) ⊙ Att(<b>q</b><sub><i>i</i></sub>, <span class="k-kv">Mem<sub><i>k</i>nn</sub></span>)<span class="no">(2.64)–(2.66)</span></p>
+  <p>If the store holds only the current sequence, this is sparse attention again (Gupta et al., 2021). If it holds the keys and values of a whole training set, the model can draw on far more context than any window, and because the store is fixed before inference, it can be indexed in advance.</p>
+  <p>The <b><i>k</i>-NN language model</b> (Khandelwal et al., 2020) applies retrieval to the output instead. Each datastore entry is a pair (<span class="k-h"><b>z</b></span>, <i>w</i>): a hidden state the model produced somewhere in the training data, and the token that came next. At inference the current state <span class="k-h"><b>h</b><sub><i>i</i></sub></span> retrieves its <i>k</i> nearest entries, their next tokens become a distribution Pr<sub><i>k</i>nn</sub> (2.67), and a fixed weight <i>λ</i> mixes it with the model’s own:</p>
+  <p class="eq">Pr(· | <b>h</b><sub><i>i</i></sub>) = <i>λ</i> · <span class="k-kv">Pr<sub><i>k</i>nn</sub>(· | <b>h</b><sub><i>i</i></sub>)</span> + (1 − <i>λ</i>) · <span class="k-th">Pr<sub>lm</sub>(· | <b>h</b><sub><i>i</i></sub>)</span><span class="no">(2.68)</span></p>
+
+  <figure id="s-knn" class="wide"><figcaption><b>Scene 6</b>A k-NN language model, one prediction</figcaption></figure>
+
+  <div class="note book">
+    <span class="tag">Checked against the book · p. 77, (2.67)</span>
+    <p>The book builds Pr<sub><i>k</i>nn</sub> as Softmax([−<i>d</i><sub>0</sub> … −<i>d</i><sub>|<i>V</i>|</sub>]) with <i>d<sub>v</sub></i> the distance to a neighbour predicting word <i>v</i>, “and 0 otherwise”. A word no neighbour predicts then gets −0 = 0, the largest possible logit, and beats every retrieved word. In the scene’s example, the as-printed formula gives <i>cat</i>, <i>the</i> and <i>on</i>, which no neighbour predicts, 0.281 each, and <i>mat</i>, predicted by the two nearest neighbours, 0.104. Khandelwal et al. (2020) define Pr<sub><i>k</i>nn</sub>(<i>y</i>) ∝ Σ exp(−<i>d</i>) over the neighbours whose target is <i>y</i>, which gives unretrieved words 0 (an entry of −∞ in the book’s vector) and lets two neighbours with the same target add up: <i>mat</i> 0.761. The vector also has |<i>V</i>| + 1 entries for a vocabulary of |<i>V</i>|. Log: <code>data/ch02b-identities-2026-11-29.txt</code>.</p>
+  </div>
+
+  <p><b>Retrieval-augmented generation</b> (RAG) moves retrieval to the text itself. The context <b>x</b> is used as a search query, the <i>k</i> most relevant passages <b>c</b><sub>1</sub>, …, <b>c</b><sub><i>k</i></sub> come back from an index, and a prompt template <i>g</i> joins them with <b>x</b> into a new input <b>x</b>′ = <i>g</i>(<b>c</b><sub>1</sub>, …, <b>c</b><sub><i>k</i></sub>, <b>x</b>) (2.69). The model is used unchanged. Fig. 2.7 compares the three designs; the scene below steps through them.</p>
+
+  <figure id="s-fig27" class="wide"><figcaption><b>Scene 7</b>Fig. 2.7: three ways to use a datastore</figcaption></figure>
+
+  <h3>Memory capacity</h3>
+  <p>A memory is an encoder of the context, and a full KV cache has enough capacity to represent any part of it. Most applications do not need total recall, only the information that matters, and a low-capacity memory struggles more the longer the sequence gets. There is no agreed definition of capacity. Storage size (the cache, the vector database) is one measure; parameter count is not, because a memory stores information without adding trainable parameters. The practical question is the trade between quality and memory footprint, and for streams that keep growing, the book sees fixed-size recurrent memories as the usual answer (Bulatov et al., 2022; Hutchins et al., 2022; Munkhdalai et al., 2024).</p>
+
+  <h3>Implementation example</h3>
+  <p>A window cache that also keeps the first tokens, and the <i>k</i>-NN LM. Both are a few lines; the cache is written for clarity with <code>torch.cat</code>, where a real engine writes into a preallocated ring buffer.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch02b_examples.py</code> · a window cache with sink tokens</p>
+  <pre class="listing" data-lang="py" data-src="code/ch02b_examples.py#window_cache">class SinkWindowCache:
+    """A fixed-size KV cache (2.53) that also keeps the first `sink` tokens as global tokens.
+
+    Memory is sink + window positions per layer, whatever the length of the stream.
+    k, v appended one position at a time: (B, H, 1, d).
+    """
+
+    def __init__(self, window, sink=0):
+        self.window, self.sink = window, sink
+        self.k = self.v = None
+        self.pos = []                                           # which positions are held, for checking
+
+    def append(self, k, v, t):
+        self.k = k if self.k is None else torch.cat([self.k, k], dim=2)
+        self.v = v if self.v is None else torch.cat([self.v, v], dim=2)
+        self.pos.append(t)
+        if self.k.shape[2] &gt; self.sink + self.window:           # evict the oldest non-sink entry (FIFO)
+            keep = list(range(self.sink)) + list(range(self.sink + 1, self.k.shape[2]))
+            self.k, self.v = self.k[:, :, keep], self.v[:, :, keep]
+            self.pos = [self.pos[i] for i in keep]
+
+    def attend(self, q):                                        # q: (B, H, 1, d)
+        return F.scaled_dot_product_attention(q, self.k, self.v)</pre>
+  <p class="src">Self-test: 2 sink tokens plus a window of 6, streamed over 30 steps, against full attention with the matching mask: largest difference 4.4 × 10<sup>−16</sup>; at the end the cache holds positions 0, 1 and 24–29.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch02b_examples.py</code> · the k-NN language model</p>
+  <pre class="listing" data-lang="py" data-src="code/ch02b_examples.py#knn_lm">def knn_lm(h, keys, next_tok, p_lm, k=4, lam=0.25):
+    """k-NN language model (2.67)-(2.68), as in Khandelwal et al. (2020).
+
+    h: (d,) hidden state now.   keys: (N, d) stored hidden states.
+    next_tok: (N,) the token that followed each.   p_lm: (|V|,) the model's own distribution.
+    """
+    dist = torch.cdist(h[None], keys)[0] ** 2                   # squared L2 distance to every stored state
+    d, idx = dist.topk(k, largest=False)                        # the k nearest
+    w = torch.softmax(-d, dim=0)                                # weight of each neighbour
+    # neighbours with the same target add up; words no neighbour predicts get 0, not exp(0)
+    p_knn = torch.zeros_like(p_lm).index_add_(0, next_tok[idx], w)
+    return lam * p_knn + (1 - lam) * p_lm</pre>
+  <p class="src">Self-test on the scene’s example: <i>cat</i> 0.038, <i>dog</i> 0.091, <i>mat</i> 0.415, <i>sat</i> 0.231, <i>the</i> 0.150, <i>on</i> 0.075, summing to 1.</p>
+  <p>The hard part of a windowed cache is position bookkeeping. With rotary embeddings the keys are stored already rotated, so when tokens are evicted the kept keys still carry their original positions; StreamingLLM re-assigns positions inside the cache instead, which is why it caches keys before rotation. For the <i>k</i>-NN LM the hard part is scale: Khandelwal et al. stored one entry per training token, 103 million vectors of dimension 1,024 for Wikitext-103, and needed an approximate index (FAISS) to search them at every step.</p>
+</section>
+
+<!-- ============================================================ 2.3.4 -->
+<section id="s234">
+  <h2><span class="sec">2.3.4 · book pp. 79–81 · PDF pp. 86–88</span>Sharing across heads and layers</h2>
+  <p>Take a model with <i>L</i> layers and <i>τ</i> heads of width <i>d<sub>h</sub></i>. Its cache for <i>m</i> tokens is <i>O</i>(<i>L</i> · <i>τ</i> · <i>d<sub>h</sub></i> · <i>m</i>), and a window of <i>m<sub>w</sub></i> tokens replaces <i>m</i> by <i>m<sub>w</sub></i>. The other factors can shrink too. Multi-head attention runs <i>τ</i> attentions in parallel, each with its own query, keys and values, and merges them: Output = Merge(head<sub>1</sub>, …, head<sub><i>τ</i></sub>)<b>W</b><sup>head</sup> with head<sub><i>j</i></sub> = Att<sub>qkv</sub>(<b>q</b><sub><i>i</i></sub><sup>[<i>j</i>]</sup>, <b>K</b><sub>≤<i>i</i></sub><sup>[<i>j</i>]</sup>, <b>V</b><sub>≤<i>i</i></sub><sup>[<i>j</i>]</sup>) (2.70)–(2.71).</p>
+  <ul>
+    <li><b>Multi-query attention</b> (MQA, Shazeer, 2019) keeps one set of keys and values for all heads; only the queries differ (2.72). The cache drops to <i>O</i>(<i>L</i> · <i>d<sub>h</sub></i> · <i>m</i>).</li>
+    <li><b>Grouped-query attention</b> (GQA, Ainslie et al., 2023) divides the heads into <i>n<sub>g</sub></i> groups, each with one shared set: head<sub><i>j</i></sub> = Att<sub>qkv</sub>(<b>q</b><sub><i>i</i></sub><sup>[<i>j</i>]</sup>, <b>K</b><sub>≤<i>i</i></sub><sup>[<i>g</i>(<i>j</i>)]</sup>, <b>V</b><sub>≤<i>i</i></sub><sup>[<i>g</i>(<i>j</i>)]</sup>) (2.73). The cache is <i>O</i>(<i>L</i> · <i>n<sub>g</sub></i> · <i>d<sub>h</sub></i> · <i>m</i>). <i>n<sub>g</sub></i> = <i>τ</i> is multi-head attention and <i>n<sub>g</sub></i> = 1 is MQA.</li>
+    <li><b>Cross-layer sharing</b> lets a layer reuse the keys and values (or attention weights) of a lower layer (Xiao et al., 2019; Brandon et al., 2024), which cuts the <i>L</i> factor.</li>
+  </ul>
+
+  <figure id="s-gqa" class="wide"><figcaption><b>Scene 8</b>Fig. 2.8: eight query heads and how many key-value heads they share</figcaption></figure>
+
+  <p>The book stops at <i>O</i>(·). The calculator puts in the constants: 2 for keys and values, and 2 bytes per number in bf16. Grouped-query attention with 8 key-value heads is what made a 128K-token context affordable for the Llama 3 models: 16 GiB of cache per sequence for the 8B model, where the multi-head version would need 64.</p>
+
+  <figure id="w-kv" class="widget wide"><figcaption><b>Explore</b>The KV cache of a real model, by the book’s formula with the constants put back</figcaption></figure>
+
+  <h3>Implementation example</h3>
+  <p class="listing-cap"><b>Code</b><code>code/ch02b_examples.py</code> · grouped-query attention</p>
+  <pre class="listing" data-lang="py" data-src="code/ch02b_examples.py#gqa">def gqa_attention(x, Wq, Wk, Wv, n_heads, n_kv, causal=True):
+    """Grouped-query attention (2.73). x: (B, m, D). Wq: (D, D). Wk, Wv: (D, n_kv * d_h).
+
+    n_kv = n_heads is multi-head attention (2.71); n_kv = 1 is multi-query attention (2.72).
+    Only k and v are cached, so the cache holds n_kv heads, not n_heads.
+    """
+    B, m, D = x.shape
+    dh = D // n_heads
+    q = (x @ Wq).view(B, m, n_heads, dh).transpose(1, 2)        # (B, H, m, d_h)
+    k = (x @ Wk).view(B, m, n_kv, dh).transpose(1, 2)           # (B, n_kv, m, d_h)  &lt;- this is the cache
+    v = (x @ Wv).view(B, m, n_kv, dh).transpose(1, 2)
+    g = n_heads // n_kv                                         # query heads per group: g(j) = j // g
+    k, v = k.repeat_interleave(g, dim=1), v.repeat_interleave(g, dim=1)
+    out = F.scaled_dot_product_attention(q, k, v, is_causal=causal)
+    return out.transpose(1, 2).reshape(B, m, D)
+
+
+def kv_cache_bytes(layers, n_kv, d_h, tokens, bytes_per=2):
+    return 2 * layers * n_kv * d_h * tokens * bytes_per         # 2: one K and one V per head</pre>
+  <p class="src">Self-test: 8 query heads with 8, 2 and 1 key-value heads, against a loop that gives head <i>j</i> the keys of group <i>j</i> // 4 (or // 1, // 8) by hand: largest difference 1.1 × 10<sup>−15</sup>. 32 layers × 8 heads × 128 × 131,072 tokens in bf16 is 16.0 GiB.</p>
+  <p><code>repeat_interleave</code> makes the shared heads explicit and is the clearest way to write GQA, but it copies the cache <i>τ</i>/<i>n<sub>g</sub></i> times on every step, which defeats the purpose at decode time. Production kernels (FlashAttention, FlashInfer, the vLLM and SGLang backends) index the shared head instead of copying it. A second difficulty: a model trained with multi-head attention cannot simply drop heads. Ainslie et al. convert a checkpoint by mean-pooling the key and value projections within each group and then continue pre-training for about 5% of the original compute.</p>
+</section>
+
+<!-- ============================================================ 2.3.5 -->
+<section id="s235">
+  <h2><span class="sec">2.3.5 · book pp. 81–92 · PDF pp. 88–99</span>Position extrapolation and interpolation</h2>
+  <p>Attention is order-blind, so position has to be put in. The simplest way adds a position vector to each token embedding, <b>e</b><sub><i>i</i></sub> = <span class="k-x"><b>x</b><sub><i>i</i></sub></span> + PE(<i>i</i>) (2.74), with PE(<i>i</i>) a learned vector per position. Train on sequences of at most <i>m<sub>l</sub></i> tokens and there is no vector for position <i>m<sub>l</sub></i> + 1. Two remedies exist. <b>Extrapolation</b> uses a representation that has a sensible value beyond the training range, as a fitted function continues past its last data point. <b>Interpolation</b> squeezes the longer range back into the trained one, as reading positions 1–20 at half scale puts them all inside 1–10.</p>
+
+  <figure id="s-fig29" class="wide"><figcaption><b>Scene 9</b>Fig. 2.9: memorise, extrapolate, or interpolate</figcaption></figure>
+
+  <p>Sinusoidal encodings are defined at every position, so in principle they extrapolate, and in practice they degrade when the sequence is much longer than in training. The rest of the subsection is about methods that do better.</p>
+
+  <h3>Attention with learnable biases</h3>
+  <p><b>Relative</b> positional embeddings (Shaw et al., 2018) put the position into the attention score instead of the input. A bias that depends on the pair of positions is added to the query-key product:</p>
+  <p class="eq"><i>α</i>(<i>i</i>, <i>j</i>) = Softmax( <span class="fr"><span><span class="k-q"><b>q</b><sub><i>i</i></sub></span><span class="k-kv"><b>k</b><sub><i>j</i></sub></span><sup>T</sup> + <span class="k-del">PE(<i>i</i>, <i>j</i>)</span></span><span>√<i>d</i></span></span> + Mask(<i>i</i>, <i>j</i>) )<span class="no">(2.76)</span></p>
+  <p>The T5 model (Raffel et al., 2020) makes PE(<i>i</i>, <i>j</i>) a learned scalar <span class="k-th"><i>u</i></span> that depends only on the offset <span class="k-cur"><i>i</i> − <i>j</i></span> (2.77), and to generalise it groups offsets into <i>n<sub>b</sub></i> + 1 <b>buckets</b>. The first half hold one offset each. The second half grow logarithmically, and the last bucket takes every offset beyond dist<sub>max</sub>:</p>
+  <p class="eq left"><i>b</i>(<i>i</i> − <i>j</i>) = <i>i</i> − <i>j</i> &nbsp;&nbsp;&nbsp;&nbsp; for 0 ≤ <i>i</i> − <i>j</i> &lt; <span class="fr"><span><i>n<sub>b</sub></i> + 1</span><span>2</span></span><br>
+    <i>b</i>(<i>i</i> − <i>j</i>) = min( <i>n<sub>b</sub></i>, <span class="fr"><span><i>n<sub>b</sub></i> + 1</span><span>2</span></span> + ⌊ <span class="fr"><span>log(<i>i</i> − <i>j</i>) − log((<i>n<sub>b</sub></i> + 1)/2)</span><span>log(dist<sub>max</sub>) − log((<i>n<sub>b</sub></i> + 1)/2)</span></span> · <span class="fr"><span><i>n<sub>b</sub></i> + 1</span><span>2</span></span> ⌋ ) &nbsp; otherwise<span class="no">(2.79)</span></p>
+  <p>and the score becomes <b>q</b><sub><i>i</i></sub><b>k</b><sub><i>j</i></sub><sup>T</sup> + <i>u</i><sub><i>b</i>(<i>i</i>−<i>j</i>)</sub> (2.81; T5 itself drops the 1/√<i>d</i>, 2.80). Long offsets are rare in training; sharing one parameter among many of them is what lets the bias generalise.</p>
+
+  <figure id="w-buckets" class="widget wide"><figcaption><b>Explore</b>Fig. 2.10 as a tool: which offsets share a bucket</figcaption></figure>
+
+  <div class="note book">
+    <span class="tag">Checked against the book · pp. 84–86, (2.79) and Figs. 2.10, 2.11</span>
+    <p>(2.79) needs (<i>n<sub>b</sub></i> + 1)/2 to be a whole number, so <i>n<sub>b</sub></i> must be odd. Fig. 2.11 uses <i>n<sub>b</sub></i> = 3 and the formula reproduces it exactly (offsets 0–6 fall in buckets 0, 1, 2, 2, 3, 3, 3). Fig. 2.10 uses <i>n<sub>b</sub></i> = 32, where (<i>n<sub>b</sub></i> + 1)/2 = 16.5. Read with 16 in both places, the formula gives the figure’s buckets 16 (offsets 16–20) and 17 (21–26), but bucket 18 is 27–34, not 27–33, and the last bucket starts at offset 1,024, not 802. Every printed boundary of the figure comes out if 16 is used for the one-offset buckets and 17 as the multiplier. T5’s own code has 32 buckets numbered 0–31, which is <i>n<sub>b</sub></i> = 31 in the book’s notation, and with dist<sub>max</sub> = 128 (2.79) then agrees with that code exactly on every offset from 0 to 4,999. Log: <code>data/ch02b-identities-2026-11-29.txt</code>.</p>
+  </div>
+
+  <h3>Attention with non-learned biases</h3>
+  <p>A bias can also be fixed by hand, so that it needs no training and applies to any length at once. <b>ALiBi</b> (Press et al., 2022) subtracts a penalty proportional to the distance:</p>
+  <p class="eq"><span class="k-del">PE(<i>i</i>, <i>j</i>)</span> = −<i>β</i> · (<span class="k-cur"><i>i</i> − <i>j</i></span>) = <i>β</i> · (<i>j</i> − <i>i</i>)<span class="no">(2.82)</span></p>
+  <p>Every step back costs the same fixed amount. Each head gets its own <i>β</i>, a geometric sequence, so some heads look far and some near. Table 2.4 of the book lists relatives that change the shape of the penalty: power and logarithmic (Kerple, Chi et al., 2022), a sum of cosines (Sandwich, Chi et al., 2023), and a small network of a log-scaled offset (FIRE, Li et al., 2024).</p>
+
+  <figure id="s-bias" class="wide"><figcaption><b>Scene 10</b>Fig. 2.11: the T5 bias and the ALiBi bias, added to the same scores</figcaption></figure>
+
+  <div class="note book">
+    <span class="tag">Checked against the book · p. 87, (2.84)</span>
+    <p>The book gives the slope of the <i>k</i>-th of <i>n</i><sub>head</sub> heads as <i>β<sub>k</sub></i> = 1/2<sup>8/<i>k</i></sup>. That expression does not involve <i>n</i><sub>head</sub>, and it is not geometric: for 8 heads it gives 0.0039, 0.0625, 0.157, 0.25, 0.330, 0.397, 0.453, 0.5, with ratios between neighbours from 16 down to 1.10. Press et al. (2022) use <i>β<sub>k</sub></i> = 2<sup>−8<i>k</i>/<i>n</i><sub>head</sub></sup>, for 8 heads 1/2, 1/4, …, 1/256, each half the last, which matches the book’s own sentence about a geometric decrease. The listing below and the measured run use the paper’s slopes.</p>
+  </div>
+
+  <h3>Rotary positional embedding</h3>
+  <p><b>RoPE</b> (Su et al., 2024) multiplies instead of adding: <b>e</b><sub><i>i</i></sub> = <b>x</b><sub><i>i</i></sub><i>R</i>(<i>i</i>) (2.85), with <i>R</i>(<i>i</i>) a rotation. In two dimensions, rotating by <i>θ</i> is</p>
+  <p class="eq">Ro(<b>x</b>, <i>θ</i>) = <b>x</b><i>R<sub>θ</sub></i> = [ <i>x</i><sub>1</sub> &nbsp;<i>x</i><sub>2</sub> ] <span style="display:inline-block;vertical-align:middle;border-left:1px solid;border-right:1px solid;padding:0 6px;line-height:1.3">cos <i>θ</i> &nbsp;&nbsp; sin <i>θ</i><br>−sin <i>θ</i> &nbsp; cos <i>θ</i></span> = [ cos <i>θ</i> · <i>x</i><sub>1</sub> − sin <i>θ</i> · <i>x</i><sub>2</sub> &nbsp;&nbsp; sin <i>θ</i> · <i>x</i><sub>1</sub> + cos <i>θ</i> · <i>x</i><sub>2</sub> ]<span class="no">(2.86)</span></p>
+  <p>and the token at position <i>t</i> is rotated <i>t</i> times, Ro(<b>x</b>, <i>tθ</i>) (2.87). The length of the vector, its “meaning”, does not change; its angle records where it is. The property that matters appears in the dot product of a query at position <i>t</i> with a key at position <i>s</i>:</p>
+  <p class="eq">Ro(<b>x</b>, <i>tθ</i>) [Ro(<b>y</b>, <i>sθ</i>)]<sup>T</sup> = <b>x</b><i>R<sub>tθ</sub></i><i>R<sub>sθ</sub></i><sup>T</sup><b>y</b><sup>T</sup> = <b>x</b> <i>R</i><sub>(<span class="k-cur"><i>t</i> − <i>s</i></span>)<i>θ</i></sub> <b>y</b><sup>T</sup><span class="no">(2.90)</span></p>
+  <p>Only the offset survives. In complex notation, <b>x</b>′ = <i>x</i><sub>1</sub> + i<i>x</i><sub>2</sub> is multiplied by e<sup>i<i>tθ</i></sup>, and the product with the conjugate of the other carries e<sup>i(<i>t</i>−<i>s</i>)<i>θ</i></sup> (2.88)–(2.89). A <i>d</i>-dimensional vector is treated as <i>d</i>/2 such pairs, each rotating at its own speed <i>θ<sub>k</sub></i> = 10000<sup>−2(<i>k</i>−1)/<i>d</i></sup>: a block-diagonal rotation (2.92), computed in practice with element-wise products only (2.93).</p>
+
+  <figure id="s-rope" class="wide"><figcaption><b>Scene 11</b>Fig. 2.12: rotate by position, and the angle between two tokens depends only on how far apart they are</figcaption></figure>
+
+  <p>The check confirms (2.90) three ways in two dimensions (rotation matrices, the offset form, the complex form) to 3 × 10<sup>−14</sup>, the block form (2.92) against the element-wise form (2.93) to 4 × 10<sup>−16</sup> for <i>d</i> = 64, and that a query-key product at offset 5 is the same, 3.0411215, whether the query sits at position 5, 50, 500 or 5,000.</p>
+
+  <h3>Position interpolation</h3>
+  <p>Each pair of dimensions is a sine and cosine of <i>iθ<sub>k</sub></i> (2.95)–(2.96), with <i>θ<sub>k</sub></i> = <i>b</i><sup>−2(<i>k</i>−1)/<i>d</i></sup> for a base <i>b</i> (2.97), so dimension <i>k</i> repeats every <i>T<sub>k</sub></i> = 2π · <i>b</i><sup>2(<i>k</i>−1)/<i>d</i></sup> positions (2.98). To run a model trained on [0, <i>m<sub>l</sub></i>] on a sequence of length <i>m</i>, <b>linear position interpolation</b> (Chen et al., 2023) stretches every period by <i>m</i>/<i>m<sub>l</sub></i> (2.99), which is the same as reading position <i>i</i> as <i>i</i> · <i>m<sub>l</sub></i>/<i>m</i>:</p>
+  <p class="eq">Ro′(<b>x</b><sub><i>i</i></sub>, <i>iθ</i>) = Ro(<b>x</b><sub><i>i</i></sub>, <span class="fr"><span><i>m<sub>l</sub></i></span><span><i>m</i></span></span> <i>iθ</i>)<span class="no">(2.100)</span></p>
+  <p>The alternative scales the base, <i>b</i> → <i>λb</i>, chosen so that the slowest dimension (<i>k</i> = <i>d</i>/2) is stretched by exactly <i>m</i>/<i>m<sub>l</sub></i>, as interpolation would stretch it (2.101). Solving gives</p>
+  <p class="eq"><i>λ</i> = ( <span class="fr"><span><i>m</i></span><span><i>m<sub>l</sub></i></span></span> )<sup><i>d</i>/(<i>d</i>−2)</sup><span class="no">(2.102)</span></p>
+  <p>and new angles <i>θ</i>′ = [(<i>λb</i>)<sup>−0/<i>d</i></sup>, (<i>λb</i>)<sup>−2/<i>d</i></sup>, …, (<i>λb</i>)<sup>−(<i>d</i>−2)/<i>d</i></sup>] (2.104). The fastest dimension is hardly touched, the slowest is interpolated fully, and the ones in between are stretched by intermediate factors. For <i>d</i> = 128, <i>b</i> = 10,000 and a fourfold extension, <i>λ</i> = 4.089 and the stretch runs 1.000, 1.391, 1.978, 2.813, 4.000 at <i>k</i> = 1, 16, 32, 48, 64. This is the “NTK-aware” scaling that the book credits to a forum post (footnote 17), and the starting point of YaRN (Peng et al., 2024).</p>
+
+  <figure id="w-rope" class="widget wide"><figcaption><b>Explore</b>What interpolation and base scaling do to each dimension</figcaption></figure>
+
+  <p>Why not leave the fast dimensions alone in linear interpolation too? Because squeezing positions by 4 makes neighbouring tokens differ by a quarter of a radian in the fastest dimension instead of a full radian, and the model, trained to tell neighbours apart by that angle, now sees them as nearly the same. Base scaling keeps the local resolution and spends the squeezing on dimensions whose period is longer than the training length anyway (18 of the 64 pairs for <i>m<sub>l</sub></i> = 4,096).</p>
+
+  <h3>Measured: training on 64 characters, reading 1,024</h3>
+  <p>The book draws Fig. 2.9 by hand. The question it illustrates can be measured on a model small enough for a laptop. I trained the same two-layer character-level Transformer (<i>d</i> = 64, 4 heads, 0.12 M parameters) six times, once per positional scheme, on windows of <i>m<sub>l</sub></i> = 64 characters of Python source code, then measured its loss on held-out windows of up to 1,024 characters with no further training. Three seeds per scheme.</p>
+
+  <figure id="w-extrap" class="widget wide"><figcaption><b>Measured</b>Loss on positions beyond the training length, by positional scheme</figcaption></figure>
+  <div id="t-extrap" class="tablewrap mid"></div>
+  <p class="src" id="extrap-src">Log: <code>data/ch02b-extrap-2026-11-29.txt</code>.</p>
+  <p>What the run shows. Standard errors over seeds are below 0.03 for most entries and at most 0.076 over the whole window (0.081 on positions 64+), so every difference named below is many times the noise:</p>
+  <ul>
+    <li><b>Learned absolute positions cannot be run</b> past 64 at all: there is no vector to look up. That is Fig. 2.9(a).</li>
+    <li><b>Sinusoidal positions are defined everywhere and fail anyway.</b> The loss on positions 64 and beyond is 3.57 nats per character at a window of 128, against 1.78 inside the training length. A value that exists is not a value the model has learned to use.</li>
+    <li><b>ALiBi extrapolates.</b> Its loss is 1.79 ± 0.005 at 64 and slightly lower at 1,024, 1.77 ± 0.007 (difference 0.018, combined s.e. 0.008), which is the result Press et al. (2022) built the method around. The fixed penalty means a key 900 characters back looks to the model like a key that is simply very unlikely to matter.</li>
+    <li><b>T5 buckets extrapolate a little.</b> Tied with RoPE for best at 64 (1.69), still 1.68 at 128, then 1.89 at 512 and 2.16 at 1,024. Every long offset falls in the last bucket, whose bias was learned from offsets 32–63 only (<i>n<sub>b</sub></i> = 16, dist<sub>max</sub> = 32 here, half the training length).</li>
+    <li><b>RoPE does not extrapolate.</b> 1.70 at 64, 2.58 at 256, 3.34 at 1,024: the slow pairs reach angles never seen in training.</li>
+    <li><b>Interpolation without training makes it worse</b> at every length (2.33 at 128, against 1.83 for plain RoPE). Squeezing positions by 2 halves the angle between neighbours in the fast pairs, and this model, trained only on unsqueezed angles, cannot read them. Chen et al. (2023) use interpolation with fine-tuning, and so does the next line.</li>
+    <li><b>Base scaling without training is much better</b> than interpolation (1.71 at 128, 2.01 at 256), because it leaves the fast pairs alone, as the widget above shows. It still degrades at larger factors.</li>
+    <li><b>Interpolation plus 200 steps of fine-tuning at length 256</b> brings 256 down to 1.74, close to the original model at 64, at a small cost at 64 itself (1.77). Beyond 256 it degrades again: fine-tuning fixed the length it was trained on.</li>
+    <li><b>No positional signal at all</b> is the worst model at 64 (2.06) and degrades steadily, though less steeply than RoPE: the causal mask alone lets a model infer some position, but not as well as an explicit scheme.</li>
+  </ul>
+  <p>The scale is tiny and the text is code, so the sizes of these effects say nothing about a 70-billion-parameter model on prose. The ordering of the RoPE variants (without fine-tuning, interpolation worst, plain RoPE next, base scaling better; interpolation with fine-tuning best among them at its tuned length) matches what Chen et al. (2023) and Peng et al. (2024) report for LLaMA models.</p>
+
+  <h3>Implementation example</h3>
+  <p class="listing-cap"><b>Code</b><code>code/ch02b_examples.py</code> · T5 buckets and ALiBi as attention biases</p>
+  <pre class="listing" data-lang="py" data-src="code/ch02b_examples.py#biases">def t5_bucket(offset, n_b=32, dist_max=128):
+    """(2.79) for offsets i - j &gt;= 0, with n_b // 2 one-offset buckets (n_b even, as T5 uses it).
+    Buckets n_b//2 .. n_b grow logarithmically; everything from about dist_max on lands in bucket n_b."""
+    half = n_b // 2
+    log_part = half + (torch.log(offset.clamp(min=1) / half) / math.log(dist_max / half) * half).floor().long()
+    return torch.where(offset &lt; half, offset, log_part.clamp(max=n_b))
+
+
+def alibi_slopes(n_heads):
+    """Press et al. (2022): a geometric sequence starting at 2^(-8/n), ratio 2^(-8/n). (Not 1/2^(8/k).)"""
+    return torch.tensor([2 ** (-8 * k / n_heads) for k in range(1, n_heads + 1)])
+
+
+def relative_bias(m, n_heads, kind, u=None):
+    """The PE(i, j) added to q_i k_j^T in (2.76): (H, m, m), with -inf above the diagonal."""
+    i = torch.arange(m)
+    off = (i[:, None] - i[None, :])                             # i - j
+    mask = torch.zeros(m, m).masked_fill(off &lt; 0, float("-inf"))
+    if kind == "t5":                                            # u: (H, n_b + 1) learned, one per bucket
+        return u[:, t5_bucket(off.clamp(min=0))] + mask
+    if kind == "alibi":                                         # fixed: -beta_k (i - j), (2.82)
+        return -alibi_slopes(n_heads)[:, None, None] * off.clamp(min=0) + mask
+    raise ValueError(kind)</pre>
+  <p class="listing-cap"><b>Code</b><code>code/ch02b_examples.py</code> · rotary embeddings, interpolation and base scaling</p>
+  <pre class="listing" data-lang="py" data-src="code/ch02b_examples.py#rope">def rope_cos_sin(m, d, base=10000.0, scale=1.0, dtype=torch.float32):
+    """Angles i * theta_k for (2.93). theta_k = base^(-2(k-1)/d), (2.97).
+    scale &lt; 1 is linear position interpolation (2.100): position i is read as i * scale."""
+    theta = base ** (-torch.arange(0, d, 2, dtype=dtype) / d)   # (d/2,)
+    ang = (torch.arange(m, dtype=dtype) * scale)[:, None] * theta   # (m, d/2); never in 16-bit
+
+    return ang.cos().repeat_interleave(2, -1), ang.sin().repeat_interleave(2, -1)   # (m, d) each
+
+
+def apply_rope(x, cos, sin):
+    """(2.93): x * cos + [-x2, x1, -x4, x3, ...] * sin. x: (..., m, d), pairs (x1, x2), (x3, x4), ..."""
+    rot = torch.stack((-x[..., 1::2], x[..., 0::2]), dim=-1).flatten(-2)
+    return x * cos + rot * sin
+
+
+def ntk_base(base, d, m, m_l):
+    """Base scaling (2.102): lambda = (m / m_l)^(d / (d - 2)), so the slowest dimension is interpolated
+    by m / m_l while the fastest is left almost unchanged."""
+    return base * (m / m_l) ** (d / (d - 2))</pre>
+  <p class="src">Self-test: T5 buckets with <i>n<sub>b</sub></i> = 32 and dist<sub>max</sub> = 128 give one offset per bucket up to 15 and put offsets from 128 on in bucket 32; ALiBi slopes for 8 heads are 1/2 … 1/256; base scaling for <i>d</i> = 128 and a fourfold extension gives <i>λ</i> = 4.0890; the RoPE product at offset 5 for a query at positions 5, 50, 500, 5,000 varies by 2.5 × 10<sup>−13</sup> when the angles are computed in float64 and by 2.5 × 10<sup>−4</sup> in float32.</p>
+  <p>That last number is the practical trap. The angle <i>iθ</i><sub>1</sub> is the position itself in radians, and float32 keeps about 7 significant digits, so at position 5,000 the angle is off by about 10<sup>−4</sup> radians and at position 10<sup>6</sup> by about 0.03. Computing the tables in bf16 would be off by whole radians. Engines compute the angles in float32 at least, cache the cos and sin tables, and the long-context recipes (YaRN, the Llama 3.1 scaling) are mostly about choosing per-dimension factors carefully, then fine-tuning briefly at the new length.</p>
+</section>
+
+<!-- ============================================================ 2.3.6 -->
+<section id="s236">
+  <h2><span class="sec">2.3.6 · book pp. 92–94 · PDF pp. 99–101</span>Remarks</h2>
+  <h3>Need for long context</h3>
+  <p>The far goal is an LLM that reads an unbounded stream, which is why fixed-size recurrent memories keep coming back, along with alternatives such as continuous-space attention (Martins et al., 2022). Behind it are open questions: can a long context be compressed into a small state, are all context tokens useful, can one tell in advance which will matter? Some answers exist. Delétang et al. (2024) show that LLMs are strong general-purpose compressors, and Pal et al. (2023) and Wu et al. (2024) find that the hidden state at one step already carries information about tokens several steps ahead. How much context a task needs depends on the task: a summary needs the gist, a lookup needs one exact passage.</p>
+  <h3>Pre-training or adapting LLMs?</h3>
+  <p>Pre-training on long sequences is straightforward but expensive at scale, so the usual recipe pre-trains on ordinary lengths and fine-tunes briefly on long ones. Models with relative or rotary positions extrapolate a little on their own, and a short fine-tuning run does better. A new architecture cannot reuse existing checkpoints and has to be trained from scratch. Some changes can be fine-tuned in: retrieval-augmented models keep the LLM fixed and learn to use what is retrieved, and a model trained with full attention can be switched to sparse attention and fine-tuned.</p>
+  <h3>Evaluating long-context LLMs</h3>
+  <p>Perplexity on long documents is the obvious measure and a poor one, because it mostly reflects how well the model uses local context: most next tokens can be predicted from the text nearby, and the few that need a distant passage barely move the average. Synthetic tasks target the long range directly. In <b>needle in a haystack</b> and <b>passkey retrieval</b> (Mohtashami and Jaggi, 2024; Chen et al., 2023) one fact is hidden at some depth of a long filler text and the model is asked for it; <b>copy tasks</b> ask the model to repeat a segment. Long-document tasks (summarisation, question answering, code completion) are closer to real use. The book’s caution: passing a needle test shows the model can find a passage, not that it understood the whole context, and results move with the prompt.</p>
+
+  <figure id="s-needle" class="wide"><figcaption><b>Scene 12</b>A needle-in-a-haystack test: one fact, many depths, many lengths</figcaption></figure>
+</section>
+
+<!-- ============================================================ 2.4 -->
+<section id="s24">
+  <h2><span class="sec">2.4 · book pp. 94–95 · PDF pp. 101–102</span>Summary</h2>
+  <p>Chapter 2 scaled LLMs in two directions. Sections 2.1–2.2 (the previous page) scaled training: more parameters, more data, more compute, and the scaling laws that predict the result. Sections 2.3–2.4 scaled the context: computing attention more cheaply, making the KV cache smaller or fixed, adding memories outside the model, and positional encodings that generalise past the training length.</p>
+  <p>The book closes with the general view behind the whole chapter. Next-token prediction, repeated over enough text, gives a model knowledge of language and the world that transfers to new tasks once they are phrased as prompts. The abilities that follow come from scaling along several dimensions at once (training, model size, context size), and more recently from spending more compute at inference (OpenAI, 2024), which Chapter 5 takes up. Scaling laws have become a working principle of LLM development, though more model size alone has not been shown to be enough.</p>
+</section>
+
+<!-- ============================================================ since -->
+<section id="since">
+  <h2><span class="sec">Beyond the book · written 2026-11</span>Since the book</h2>
+  <p>The text is from mid-2025 and its sources run to 2024, so most of it is current. What has moved is scale, the mix of architectures, and how long context is measured. Claims about specific products are dated; claims that are my reading are marked as such.</p>
+
+  <h3>Context windows grew, effective context grew less</h3>
+  <p>Gemini 1.5 shipped with a 1-million-token window and reported recall tests to 10 million (Gemini Team, 2024). GPT-4.1 (OpenAI, April 2025) and Llama 4 Scout (Meta, April 2025, 10 million advertised) followed. The benchmarks written since then measure how much of that window a model actually uses. RULER (Hsieh et al., 2024) added multi-needle, tracing and aggregation tasks to the needle test and found that many models claiming 32K or more fell well below their nominal length; NoLiMa (Modarressi et al., 2025) removed the word overlap between question and needle, and most models dropped sharply by 32K. “Lost in the middle” (Liu et al., 2024) showed that information placed mid-context is used worst. My reading: the book’s caution about needle tests has been borne out, and effective context, not the advertised window, is the number to ask for.</p>
+
+  <h3>The cost that remains is the cache</h3>
+  <p>FlashAttention (Dao et al., 2022), FlashAttention-2 (Dao, 2023) and FlashAttention-3 (Shah et al., 2024) made exact attention fast and linear in memory, so the <i>m</i> × <i>m</i> matrix is no longer the limit; the quadratic compute still is for prefill. For serving, the limit is the KV cache, and the book’s formula is the one to optimise. Beyond GQA, DeepSeek-V2 (DeepSeek-AI, 2024) introduced multi-head latent attention, which caches a low-rank latent per token instead of per-head keys and values; KV-cache quantisation to 2–4 bits (KIVI, Liu et al., 2024) and paged, prefix-shared caches (vLLM, Kwon et al., 2023; SGLang, Zheng et al., 2024) are standard serving features.</p>
+
+  <h3>Hybrids of attention and recurrence</h3>
+  <p>The book mentions Mamba (Gu and Dao, 2023) only as a citation. Mamba-2 (Dao and Gu, 2024) showed that selective state-space models and linear attention with a decay are two views of one family, and the gated delta rule (Yang et al., 2025) improved how such a state overwrites old associations. Production models now mix them with softmax attention: Jamba (Lieber et al., 2024), MiniMax-01 (MiniMax, 2025), and Qwen3-Next (Qwen Team, 2025) interleave linear-time layers with a minority of full-attention layers, and Gemma 2 and Gemma 3 (Gemma Team, 2024, 2025) interleave sliding-window layers with global ones. My reading: pure recurrent models have not displaced Transformers, but a few full-attention layers plus many cheap ones has become a common design for long-context models.</p>
+
+  <h3>Positions: RoPE won, and is scaled per dimension</h3>
+  <p>Nearly every open model released since 2023 uses RoPE; ALiBi survives mainly in BLOOM and MPT. Long-context extensions combine a larger base during pre-training (Llama 3 uses <i>b</i> = 500,000; Meta, 2024) with per-dimension scaling at the extension stage: YaRN (Peng et al., 2024) splits dimensions into ones left alone, ones interpolated, and a ramp between, and adds a temperature on the attention logits; LongRoPE (Ding et al., 2024) searches the factors; Llama 3.1 ships its own frequency-dependent rule. Removing positional encoding from some layers (NoPE, Kazemnejad et al., 2023) appears in Llama 4’s interleaved layers. The measured run above reproduces the direction of these results at toy scale; it says nothing about their size in real models.</p>
+
+  <h3>Long context or retrieval?</h3>
+  <p>Li et al. (2024) found that a strong long-context model given the whole document beat retrieval on average, at a much higher cost per query, and that letting the model decide when to fall back to the long context kept most of the quality at a fraction of the cost. Xu et al. (2024) found that retrieval helped even long-context models. Prompt caching, offered by the major APIs since 2024, lowered the cost of re-reading a long fixed context and moved the trade further. In practice the two are combined: retrieve broadly, then let a long window read what was retrieved.</p>
+</section>
+
+<!-- ============================================================ recap -->
+<section id="lines">
+  <h2><span class="sec">Recap</span>The section in seven lines</h2>
+  <ol>
+    <li>Attention costs <i>m</i><sup>2</sup> in computation and the KV cache costs 2<i>L</i><i>n<sub>g</sub></i><i>d<sub>h</sub></i><i>m</i> numbers; long context is about cutting one factor or the other.</li>
+    <li>Low precision and IO-aware kernels change how attention is computed, not what it computes. Splitting keys across devices needs each device’s maximum as well as its sums.</li>
+    <li>Sparse attention keeps a subset of positions and renormalises; linear attention and recurrent models keep a fixed-size state instead of a cache.</li>
+    <li>Fixed-size caches keep a window, a summary, or two tiers; external memories retrieve from a datastore, at the level of keys, of next-token distributions (k-NN LM), or of text (RAG).</li>
+    <li>MQA and GQA share keys and values across query heads; GQA with 8 key-value heads cuts the cache of a 32-head model by 4.</li>
+    <li>Relative biases (T5 buckets, ALiBi) and rotations (RoPE) make attention depend on <i>i</i> − <i>j</i>; RoPE’s dot product depends on the offset and nothing else.</li>
+    <li>Interpolation squeezes long positions into the trained range; base scaling squeezes only the slow dimensions and keeps local resolution.</li>
+  </ol>
+</section>
+
+<footer class="end">
+  <p>Companion to Sections 2.3–2.4 of Tong Xiao and Jingbo Zhu, <i>Foundations of Large Language Models</i>, arXiv:2501.09223v2 (June 2025), CC BY-NC 4.0. The text paraphrases the book; its figures are redrawn as scenes from the equations. Checks: <code>checks/ch02b_identities.py</code> (numpy) and <code>checks/ch02b_extrap.py</code> (PyTorch, CPU), 2026-11-29.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/ch02b-data.js"></script>
+<script src="assets/ch02b.js"></script>
+<script src="assets/ch02b-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

@@ -1,0 +1,495 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>How to Scale Your Model · Chapter 1 Companion</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>Scaling TPUs</b> · Chapter 1</a>
+  <nav aria-label="Sections">
+    <a href="#s0"><span>0</span>Intro</a>
+    <a href="#s11"><span>1.1</span>Time &amp; bounds</a>
+    <a href="#s111"><span>1.1.1</span>Rooflines</a>
+    <a href="#s112"><span>1.1.2</span>Matmul</a>
+    <a href="#s113"><span>1.1.3</span>Network</a>
+    <a href="#since"><span>+</span>Since the book</a>
+    <a href="#exercises"><span>?</span>Exercises</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Jacob Austin, Sholto Douglas, Roy Frostig et al., How to Scale Your Model (Google DeepMind, 2025) · Introduction and Chapter 1 · book pp. 4–11 · PDF pp. 5–12</p>
+  <h1>Introduction and rooflines</h1>
+  <p class="lede">Understanding why a large Transformer runs in 50 milliseconds rather than 5 milliseconds or 50 seconds does not require guesswork. Every chip and every cluster obeys three physical limits: compute throughput, communication bandwidth, and memory capacity. Chapter 1 turns those three limits into lower and upper runtime bounds, introduces arithmetic intensity and log-log roofline plots, derives the critical batch-size threshold for matrix multiplication on TPUs, and extends roofline reasoning to multi-chip interconnects.</p>
+  <p class="thesis"><span class="c-n"><i>T</i><sub>lower</sub></span> = max(<span class="c-n"><i>T</i><sub>math</sub></span>, <span class="c-bad"><i>T</i><sub>comms</sub></span>) &le; <i>T</i> &le; <span class="c-n"><i>T</i><sub>math</sub></span> + <span class="c-bad"><i>T</i><sub>comms</sub></span> = <span class="c-r"><i>T</i><sub>upper</sub></span> &le; 2 · <span class="c-n"><i>T</i><sub>lower</sub></span>, &nbsp;&nbsp; compute-bound &hArr; <i>I</i> = <span class="fr"><span>FLOPs</span><span>Bytes</span></span> &gt; <span class="fr"><span><span class="c-n"><i>C</i></span></span><span><span class="c-q"><i>W</i></span></span></span>
+    <small>Core roofline bounds (book pp. 7–10). A bfloat16 matrix multiply X[B, D] · Y[D, F] loaded from HBM with B &ll; D, F saturates TPU v5e MXU compute once B &gt; 243 tokens (rounded to 240 in the text), whereas a two-chip contracting split over ICI shifts the threshold from batch size B to contracting width D &ge; 8,756.</small></p>
+  <p>Every scene can be played, stepped, or scrubbed. Colours: <span class="c-n">green for compute-bound regions, peak FLOPs/s <i>C</i>, and <i>T</i><sub>math</sub></span>, <span class="c-bad">red for bandwidth-bound regions, <i>T</i><sub>comms</sub>, and contracting dimension <i>D</i></span>, <span class="c-u">purple for weight matrices <i>Y</i> and Transformer parameters</span>, <span class="c-q">blue for activations <i>X</i> and HBM bandwidth <i>W</i><sub>HBM</sub></span>, <span class="c-h">orange for inter-chip interconnect ICI and cross-chip partial sums</span>, <span class="c-t">teal for on-chip VMEM and output tensors <i>Z</i></span>, <span class="c-r">gold for roofline ridge points <i>I</i><sub>crit</sub> = <i>C</i> / <i>W</i> and comparison bands</span>, <span class="c-e">pink for secondary hardware links and ceilings</span>, <span class="c-pi">maroon for memory capacity walls</span>, and <span class="c-a">yellow for active operating points and highlighted crossovers</span>.</p>
+  <div class="note box"><span class="tag">Where the numbers come from</span><p>Every analytical number, root-found crossover, and empirical timing on this page is computed deterministically (seed 20261220) by <code>checks/ch01_checks.py</code> and <code>code/ch01_examples.py</code> using Python 3.13.9, NumPy 2.5.5, SciPy 1.18.1, and JAX 0.12.1 locally on Apple M3 Max (arm64); raw logs live in <code>data/ch01-checks-2026-12-20.txt</code> and <code>data/ch01-examples-2026-12-20.txt</code>. All Cloud TPU (v3, v4p, v5e, v5p, v6e) and NVIDIA H100 SXM5 figures are analytical calculations from the book's hardware tables (pp. 7, 11, 19, 128) in SI decimal units (1 TB/s = 10<sup>12</sup> B/s, 1 GB = 10<sup>9</sup> B) and are not benchmarked on Cloud TPU or GPU hardware; local empirical GEMM timings explicitly disclose Apple M3 Max arm64 BLAS execution and use binary MiB for exact in-memory array footprints.</p></div>
+  <ol class="roadmap">
+    <li><a href="#s0"><span class="n">0</span><span>Introduction: strong scaling and the Transformer map<small>Linear throughput scaling, the three physical walls, FLOPs versus FLOPs/s, and Book Figure 1</small></span></a></li>
+    <li><a href="#s11"><span class="n">1.1</span><span>Where does the time go?<small>Compute time, communication time, the factor-of-2 overlap sandwich, arithmetic intensity, and the dot-product floor</small></span></a></li>
+    <li><a href="#s111"><span class="n">1.1.1</span><span>Visualizing rooflines<small>Book Figure 2: log-log throughput envelopes, bandwidth shifts, and the two escape levers</small></span></a></li>
+    <li><a href="#s112"><span class="n">1.1.2</span><span>Matrix multiplication<small>Weight reuse across B tokens, exact finite-dimension B<sub>crit</sub>, five TPU generations, precision shifts, and local M3 Max GEMM measurements</small></span></a></li>
+    <li><a href="#s113"><span class="n">1.1.3</span><span>Network communication rooflines<small>Two-chip contracting split over ICI, why B cancels to yield D &ge; 8,756, footnote 11 check, and two-device JAX shard_map</small></span></a></li>
+  </ol>
+</header>
+
+<section id="s0">
+  <h2><span class="sec">Introduction · book pp. 4–6 · PDF pp. 5–7</span>Strong scaling and the Transformer map</h2>
+  <p>The goal of model scaling is <b>strong scaling</b>: multiplying the number of accelerators <i>N</i> used for training or inference should produce a proportional, linear increase in throughput. Splitting a workload across more chips reduces per-chip compute time, yet it introduces data transfers across inter-chip links. Whenever communication time outpaces computation time, the system becomes <span class="c-bad">communication-bound</span> and throughput bends away from the ideal <span class="c-n">linear <i>N</i>&times; line</span>. Because frontier models now run right against hardware ceilings, the book emphasizes a hard systems rule on p. 4: a 20% gain on model benchmarks is nullified if the architectural change sacrifices 20% of roofline efficiency.</p>
+  <p>Two conventions established in the Introduction carry through the entire book. First (p. 5 fn. 6), <b>FLOPs</b> denotes a floating-point operation count (total additions and multiplications), while <b>FLOPs/s</b> denotes a rate per second. Second, modern deep learning workloads are dominated by Transformer blocks whose heavy operations are dense matrix multiplications (Book Figure 1, p. 6), because matrix multiplication offers <i>O</i>(<i>N</i>) arithmetic reuse per byte moved (p. 5 fn. 5). Chapters 3 through 10 keep those matrix multiplications inside the strong-scaling regime by combining four parallelism axes (data/FSDP, tensor, pipeline, and expert parallelism) alongside memory-saving techniques (rematerialisation, ZeRO sharding, host offload, and gradient accumulation).</p>
+  <figure id="s-scaling" class="wide"><figcaption><b>Scene 1</b>Strong scaling, the three hardware walls, and the Book Figure 1 Transformer matmul map</figcaption></figure>
+  <div class="tablewrap">
+    <table class="data prose">
+      <thead>
+        <tr>
+          <th>Symbol</th>
+          <th>Dimension meaning (book p. 6)</th>
+          <th>Role in roofline analysis</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td><i>B</i></td><td>Batch size (sequences in Ch 4 and 7; tokens in Ch 1 and 5)</td><td>Controls weight reuse across single-chip HBM matmuls</td></tr>
+        <tr><td><i>L</i></td><td>Number of Transformer layers</td><td>Multiplies total parameters, FLOPs, and KV-cache footprint</td></tr>
+        <tr><td><i>T</i>, <i>S</i></td><td>Query sequence length (<i>T</i>) and key/value sequence length (<i>S</i>)</td><td>Sets attention score matrix size <i>O</i>(<i>T</i> · <i>S</i>)</td></tr>
+        <tr><td><i>V</i></td><td>Vocabulary size</td><td>Governs embedding and final logit projection cost</td></tr>
+        <tr><td><i>D</i>, <i>F</i></td><td>Model embedding width <i>d</i><sub>model</sub> (<i>D</i>) and MLP hidden width <i>d</i><sub>ff</sub> (<i>F</i>)</td><td>Sets MLP matmul dimensions [<i>B</i>, <i>D</i>] · [<i>D</i>, <i>F</i>] and ICI split width</td></tr>
+        <tr><td><i>H</i>, <i>N</i>, <i>K</i>, <i>G</i></td><td>Head dimension (<i>H</i>), query heads (<i>N</i>), KV heads (<i>K</i>), ratio <i>G</i> = <i>N</i> // <i>K</i></td><td>Determines attention projection widths and GQA KV-cache sharing</td></tr>
+      </tbody>
+    </table>
+    <p class="src">Standard Transformer notation introduced beside Figure 1 on book p. 6 (PDF p. 7) and reused throughout Chapters 1 through 10.</p>
+  </div>
+</section>
+
+<section id="s11">
+  <h2><span class="sec">1.1 · book pp. 7–8 · PDF pp. 8–9</span>Where does the time go?</h2>
+  <p>Every kernel running on an accelerator is constrained by three physical quantities: peak math throughput <span class="c-n"><i>C</i></span> (FLOPs/s), data movement bandwidth <span class="c-q"><i>W</i></span> (bytes/s, either within a chip from HBM to compute units or between chips across ICI, DCN, or PCIe), and memory capacity <span class="c-pi"><i>M</i></span> (total bytes). Ignoring latency overhead for large tensors, these give the fundamental math and communication times:</p>
+  <p class="eq"><span class="c-n"><i>T</i><sub>math</sub></span> = <span class="fr"><span>Computation FLOPs</span><span>Accelerator FLOPs/s</span></span>, &qquad <span class="c-bad"><i>T</i><sub>comms</sub></span> = <span class="fr"><span>Communication Bytes</span><span>Bandwidth Bytes/s</span></span>.</p>
+  <p>For concrete scale (book p. 7), executing 10<sup>12</sup> bfloat16 FLOPs takes 1.011 ms on an NVIDIA H100 SXM5 (9.89 &times; 10<sup>14</sup> dense FLOPs/s) and 1.087 ms on a TPU v6e using the Chapter 2 spec table figure of 9.20 &times; 10<sup>14</sup> FLOPs/s (or 1.099 ms using the rounded 9.1 &times; 10<sup>14</sup> printed on p. 7). Because hardware can usually overlap arithmetic with memory and network transfers, true runtime is sandwiched between full overlap and zero overlap:</p>
+  <p class="eq"><span class="c-n"><i>T</i><sub>lower</sub></span> = max(<span class="c-n"><i>T</i><sub>math</sub></span>, <span class="c-bad"><i>T</i><sub>comms</sub></span>) &le; <i>T</i><sub>actual</sub> &le; <span class="c-n"><i>T</i><sub>math</sub></span> + <span class="c-bad"><i>T</i><sub>comms</sub></span> = <span class="c-r"><i>T</i><sub>upper</sub></span>.</p>
+  <p>Crucially, for any nonnegative <i>T</i><sub>math</sub> and <i>T</i><sub>comms</sub>, their sum satisfies <i>T</i><sub>math</sub> + <i>T</i><sub>comms</sub> &le; 2 · max(<i>T</i><sub>math</sub>, <i>T</i><sub>comms</sub>), with equality attained only at exact balance <i>r</i> = <i>T</i><sub>math</sub> / <i>T</i><sub>comms</sub> = 1. Deep inside either regime, the ratio <i>T</i><sub>upper</sub> / <i>T</i><sub>lower</sub> = 1 + min(<i>r</i>, 1/<i>r</i>) collapses rapidly toward 1.0, which is why the book optimizes directly against the algebraically simpler lower bound max(<i>T</i><sub>math</sub>, <i>T</i><sub>comms</sub>).</p>
+  <figure id="s-bounds" class="wide"><figcaption><b>Scene 2</b>Compute time, communication time, and why the overlap sandwich never exceeds a factor of 2</figcaption></figure>
+
+  <h3 id="arithmetic-intensity">Arithmetic intensity and the dot-product floor</h3>
+  <p>Under ideal overlap, an operation is <span class="c-n">compute-bound</span> whenever <i>T</i><sub>math</sub> &gt; <i>T</i><sub>comms</sub> and <span class="c-bad">communication-bound</span> (wasting accelerator FLOPs) whenever <i>T</i><sub>comms</sub> &gt; <i>T</i><sub>math</sub>. Rearranging <i>T</i><sub>math</sub> &gt; <i>T</i><sub>comms</sub> separates the algorithm from the hardware cleanly:</p>
+  <p class="eq"><i>I</i>(algorithm) = <span class="fr"><span>Computation FLOPs</span><span>Communication Bytes</span></span> &gt; <span class="fr"><span>Accelerator FLOPs/s</span><span>Bandwidth Bytes/s</span></span> = <span class="c-r"><i>I</i><sub>crit</sub></span>(hardware).</p>
+  <p>The ratio <i>I</i> is the algorithm's <b>arithmetic intensity</b> (also called operational intensity), measured in FLOPs per byte. The hardware threshold <span class="c-r"><i>I</i><sub>crit</sub> = <i>C</i> / <i>W</i></span> is the accelerator's critical arithmetic intensity (its roofline ridge point). For the TPU v5e MXU loading bfloat16 tensors from HBM, <i>C</i> = 1.97 &times; 10<sup>14</sup> FLOPs/s and <i>W</i><sub>HBM</sub> = 8.1 &times; 10<sup>11</sup> bytes/s (Ch 2 spec table, p. 19) give <i>I</i><sub>crit</sub> = 243.21 FLOPs/byte (240.24 FLOPs/byte using p. 8's rounded 8.2 &times; 10<sup>11</sup> bytes/s). Note the hypothesis from p. 8 fn. 7: this ridge applies only when weights stream from HBM into the MXU; staging tensors inside on-chip VMEM raises bandwidth sharply, and elementwise operations execute on the VPU with a different ridge.</p>
+  <p>To see why low-reuse vector operations starve accelerators, consider the bfloat16 dot product <i>x</i> · <i>y</i> &rarr; <i>z</i> for vectors of length <i>N</i> (book p. 8). The chip reads 2<i>N</i> + 2<i>N</i> = 4<i>N</i> bytes from HBM, executes <i>N</i> multiplications and <i>N</i> &minus; 1 additions (2<i>N</i> &minus; 1 FLOPs), and writes 2 bytes back:</p>
+  <p class="eq"><i>I</i>(dot product) = <span class="fr"><span>2<i>N</i> &minus; 1</span><span>4<i>N</i> + 2</span></span> &rarr; <span class="fr"><span>1</span><span>2</span></span> = 0.5 FLOPs/byte &nbsp; as <i>N</i> &rarr; &infin;.</p>
+  <p>Because each loaded byte participates in only half a floating-point operation, growing <i>N</i> from 16 (<i>I</i> = 0.4697) to 65,536 (<i>I</i> = 0.5000) never escapes the 0.5 ceiling. As footnote 8 on p. 8 observes, a dot product actually runs on the VPU rather than the MXU; even against the TPU v5p VPU ridge (7 &times; 10<sup>12</sup> FLOPs/s divided by 2.8 &times; 10<sup>12</sup> bytes/s = 2.50 FLOPs/byte, rounded to ~3 in fn. 8), the dot product sits five times below compute saturation.</p>
+  <figure id="s-dot-intensity" class="wide"><figcaption><b>Scene 3</b>Code-mapped bfloat16 dot product: why <i>I</i>(<i>N</i>) freezes at 0.5 FLOPs/byte regardless of vector length</figcaption></figure>
+  <div class="note book"><span class="tag">Book pp. 7–8 display units and hardware spec rounding · verified on PDF pp. 8–9 and 20</span><p>Two minor slips appear in Section 1.1. First, the displayed definition on book p. 8 prints <code>Arithmetic Intensity = Computation FLOPs / Communication GB</code>, even though the surrounding text defines it as FLOPs per byte and evaluates <code>1.97e14 / 8.2e11 ≈ 240</code> in FLOPs per byte. In the crossover inequality <code>FLOPs / GB &gt; (FLOPs/s) / (GB/s)</code> the 10<sup>9</sup> factor cancels on both sides, so the inequality remains valid, while the standalone definition requires bytes (not GB) in the denominator.</p><p>Second, two hardware numbers in Chapter 1 differ slightly from the canonical Chapter 2 spec table (book p. 19, PDF p. 20): TPU v5e HBM bandwidth is written <code>8.2e11 bytes/s</code> on pp. 8 and 10 (giving ridge 240.24 FLOPs/byte) versus <code>8.1e11 bytes/s</code> in Exercise 1.1 (p. 11) and p. 19 (giving ridge 243.21 FLOPs/byte); and TPU v6e bf16 peak is written <code>9.1e14 FLOPs/s</code> on p. 7 (1.099 ms per 10<sup>12</sup> FLOPs) versus <code>9.20e14 FLOPs/s</code> on p. 19 (1.087 ms per 10<sup>12</sup> FLOPs). This companion uses the p. 19 table as canonical and notes the Chapter 1 rounded values alongside it.</p></div>
+</section>
+
+<section id="s111">
+  <h2><span class="sec">1.1.1 · book p. 9 · PDF p. 10</span>Visualizing rooflines</h2>
+  <p>A <b>roofline plot</b> graphs theoretical peak achievable throughput min(<i>C</i>, <i>W</i> · <i>I</i>) in FLOPs/s against arithmetic intensity <i>I</i> on log-log axes. To the left of the ridge point <i>I</i><sub>crit</sub> = <i>C</i> / <i>W</i>, throughput climbs along a diagonal line of slope 1 (linear in <i>I</i>) fixed by bandwidth <i>W</i>; to the right of the ridge point, throughput hits the horizontal compute ceiling <i>C</i>. Scene 4 reproduces Book Figure 2 by raising bandwidth 3.46&times; from TPU v5e HBM (<i>W</i><sub>1</sub> = 8.1 &times; 10<sup>11</sup> B/s, ridge 243.2) to TPU v5p HBM (<i>W</i><sub>2</sub> = 2.8 &times; 10<sup>12</sup> B/s, ridge 70.4) at fixed compute peak <i>C</i> = 1.97 &times; 10<sup>14</sup> FLOPs/s.</p>
+  <p>Comparing two bandwidths partitions intensity into three zones: <span class="c-bad">red</span> (bandwidth-bound under both <i>W</i><sub>1</sub> and <i>W</i><sub>2</sub>, where Algo 1 at <i>I</i> = 40 speeds up by the full 3.46&times; bandwidth increase), <span class="c-r">gold</span> (bandwidth-bound under <i>W</i><sub>1</sub> at 49.3% utilization for Algo M at <i>I</i> = 120, yet 100% compute-bound under <i>W</i><sub>2</sub>), and <span class="c-n">green</span> (compute-bound under both, where Algo 2 at <i>I</i> = 1200 gains zero speedup from extra memory bandwidth). Every bandwidth-bound operation has only two escape routes: move right by raising arithmetic intensity (batching or operator fusion) or lift the sloped roof by moving to faster memory such as VMEM.</p>
+  <figure id="s-roofline-fig2" class="wide"><figcaption><b>Scene 4</b>Book Figure 2: log-log roofline under two memory bandwidths and the two levers for accelerating kernels</figcaption></figure>
+</section>
+
+<section id="s112">
+  <h2><span class="sec">1.1.2 · book pp. 9–10 · PDF pp. 10–11</span>Matrix multiplication</h2>
+  <p>Consider multiplying an activation matrix <span class="c-q"><i>X</i></span> of shape bf16[<i>B</i>, <i>D</i>] by a weight matrix <span class="c-u"><i>Y</i></span> of shape bf16[<i>D</i>, <i>F</i>] to produce <span class="c-t"><i>Z</i></span> of shape bf16[<i>B</i>, <i>F</i>]. The accelerator reads 2<i>BD</i> + 2<i>DF</i> bytes from HBM, computes 2<i>BDF</i> FLOPs (exact count <i>BF</i>(2<i>D</i> &minus; 1) per p. 10 fn. 9), accumulates in fp32, and casts back to bfloat16 to write 2<i>BF</i> bytes (p. 10 fn. 10). Cancelling the common factor of 2 gives the exact arithmetic intensity:</p>
+  <p class="eq"><i>I</i>(matmul) = <span class="fr"><span>2<i>BDF</i></span><span>2<i>BD</i> + 2<i>DF</i> + 2<i>BF</i></span></span> = <span class="fr"><span><i>BDF</i></span><span><i>BD</i> + <i>DF</i> + <i>BF</i></span></span> = <span class="fr"><span>1</span><span>1/<i>B</i> + 1/<i>D</i> + 1/<i>F</i></span></span>. <span class="no">(1)</span></p>
+  <p>Under the hypothesis <i>B</i> &ll; <i>D</i> and <i>B</i> &ll; <i>F</i> (valid for typical LLM layers where <i>D</i>, <i>F</i> &gt; 8,000 and local per-chip batch size <i>B</i> &lt; 1,024), the 1/<i>D</i> and 1/<i>F</i> terms are small relative to 1/<i>B</i>, so <i>I</i>(matmul) &approx; <i>B</i>: each weight byte in <i>Y</i> is amortized across all <i>B</i> tokens. Comparing against the TPU v5e HBM ridge yields the book's headline rule (eq. 2):</p>
+  <p class="eq"><i>I</i>(matmul) &gt; <i>I</i><sub>crit</sub>(TPU v5e) &nbsp;&rArr;&nbsp; <i>B</i> &gt; <span class="fr"><span>1.97 &times; 10<sup>14</sup></span><span>8.1 &times; 10<sup>11</sup></span></span> = 243.2 &nbsp; (book p. 10 rounds 8.2 &times; 10<sup>11</sup> to 240). <span class="no">(2)</span></p>
+  <p>Solving the exact inequality <i>BDF</i> / (<i>BD</i> + <i>DF</i> + <i>BF</i>) &gt; <i>I</i><sub>crit</sub> without dropping <i>BD</i> and <i>BF</i> exposes an important finite-dimension boundary: the exact critical batch size is <i>B</i><sub>crit</sub>(<i>D</i>, <i>F</i>) = <i>I</i><sub>crit</sub> / (1 &minus; <i>I</i><sub>crit</sub>(1/<i>D</i> + 1/<i>F</i>)), which exists <b>only when <i>DF</i> / (<i>D</i> + <i>F</i>) &gt; <i>I</i><sub>crit</sub></b>. If a layer is too narrow (for instance <i>D</i> = <i>F</i> = 256, giving asymptotic ceiling <i>DF</i>/(<i>D</i> + <i>F</i>) = 128 &lt; 243.2), activation reads and writes alone consume so much HBM traffic that no batch size <i>B</i> can ever saturate TPU v5e compute. Scene 5 tracks exact curves across four shapes verified independently by Brent root finding in <code>checks/ch01_checks.py</code>.</p>
+  <figure id="s-matmul-ai" class="wide"><figcaption><b>Scene 5</b>Weight reuse in bfloat16 matrix multiplication, exact finite-dimension <i>B</i><sub>crit</sub>, and the narrow-layer wall</figcaption></figure>
+
+  <h3 id="tpu-generations">Across five TPU generations, and precision shifts</h3>
+  <p>The <i>B</i> &gt; 240 rule is a helpful ballpark, not a universal hardware constant. Plotting all five TPU generations from the Chapter 2 spec table (book p. 19) shows that the bfloat16 HBM ridge point varies by 3.7&times; across chips: TPU v3 sits at 155.6 FLOPs/byte, TPU v5p at 163.9 (high HBM bandwidth of 2.8 &times; 10<sup>12</sup> B/s keeps small batches compute-bound), TPU v4p at 229.2, TPU v5e at 243.2, and TPU v6e (Trillium) at 575.0 because its 256 &times; 256 MXU increases peak FLOPs/s to 9.20 &times; 10<sup>14</sup> faster than its 1.6 &times; 10<sup>12</sup> B/s HBM bandwidth grows. Scene 6 compares all five roofs on one log-log scale.</p>
+  <figure id="s-hw-compare" class="wide"><figcaption><b>Scene 6</b>Five generations of TPU bfloat16 HBM rooflines from the Chapter 2 spec table (book p. 19)</figcaption></figure>
+  <div class="tablewrap">
+    <table class="data">
+      <thead>
+        <tr>
+          <th>TPU generation (p. 19 table)</th>
+          <th>HBM (GB)</th>
+          <th>HBM BW (B/s)</th>
+          <th>bf16 peak (FLOPs/s)</th>
+          <th>int8 peak (OPs/s)</th>
+          <th>bf16 ridge (FLOPs/B)</th>
+          <th>ICI 1-way (B/s)</th>
+          <th>ICI 1-way ridge</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td>TPU v3</td><td>32</td><td>9.0 &times; 10<sup>11</sup></td><td>1.40 &times; 10<sup>14</sup></td><td>1.40 &times; 10<sup>14</sup></td><td>155.56</td><td>1.0 &times; 10<sup>11</sup></td><td>1,400.0</td></tr>
+        <tr><td>TPU v4p</td><td>32</td><td>1.2 &times; 10<sup>12</sup></td><td>2.75 &times; 10<sup>14</sup></td><td>2.75 &times; 10<sup>14</sup></td><td>229.17</td><td>4.5 &times; 10<sup>10</sup></td><td>6,111.1</td></tr>
+        <tr><td>TPU v5e</td><td>16</td><td>8.1 &times; 10<sup>11</sup></td><td>1.97 &times; 10<sup>14</sup></td><td>3.94 &times; 10<sup>14</sup></td><td>243.21</td><td>4.5 &times; 10<sup>10</sup></td><td>4,377.8</td></tr>
+        <tr><td>TPU v5p</td><td>96</td><td>2.8 &times; 10<sup>12</sup></td><td>4.59 &times; 10<sup>14</sup></td><td>9.18 &times; 10<sup>14</sup></td><td>163.93</td><td>9.0 &times; 10<sup>10</sup></td><td>5,100.0</td></tr>
+        <tr><td>TPU v6e (Trillium)</td><td>32</td><td>1.6 &times; 10<sup>12</sup></td><td>9.20 &times; 10<sup>14</sup></td><td>1.84 &times; 10<sup>15</sup></td><td>575.00</td><td>9.0 &times; 10<sup>10</sup></td><td>10,222.2</td></tr>
+      </tbody>
+    </table>
+    <p class="src">Exact ratios verified in <code>checks/ch01_checks.py</code> (log: <code>data/ch01-checks-2026-12-20.txt</code>) using SI decimal rates from book p. 19 (PDF p. 20).</p>
+  </div>
+
+  <p>As the book notes in footnote 7 (p. 8) and at the end of Section 1.1.2 (p. 10), a matrix multiply's position on the roofline depends on three independent physical knobs: the bytes moved per element (for instance storing weights and activations in fp32 at 4 bytes/element instead of bf16 at 2 bytes/element), the bandwidth tier serving the weights (streaming from HBM versus staging small weights in on-chip VMEM, which offers roughly 22&times; HBM bandwidth per Ch 12 p. 129), and the batch reuse factor <i>B</i>. Scene 7 maps those three shifts on TPU v5e before Exercises 1.1 through 1.4 ask you to derive the exact thresholds for uniform <code>int8</code>, mixed weight/activation precision, and unshared per-example weights yourself.</p>
+  <figure id="s-quant-roofline" class="wide"><figcaption><b>Scene 7</b>Roofline levers on TPU v5e: fp32 versus bf16 storage, on-chip VMEM staging, and batch reuse</figcaption></figure>
+
+  <figure id="w-roofline" class="widget wide">
+    <figcaption><b>Explore</b>Interactive TPU bfloat16 roofline calculator (single-chip HBM versus two-chip ICI contracting split)</figcaption>
+    <div class="split">
+      <div class="scroll"><svg id="w-rf-svg" viewBox="0 0 560 264" width="560" height="264" role="img" aria-label="Interactive TPU roofline plot"></svg></div>
+      <div class="panel">
+        <div class="controls">
+          <div class="btn-row">
+            <button type="button" id="w-rf-v5e" data-chip="tpu_v5e" class="on">TPU v5e</button>
+            <button type="button" id="w-rf-v4p" data-chip="tpu_v4p">TPU v4p</button>
+            <button type="button" id="w-rf-v5p" data-chip="tpu_v5p">TPU v5p</button>
+            <button type="button" id="w-rf-v6e" data-chip="tpu_v6e">TPU v6e</button>
+          </div>
+          <div class="btn-row">
+            <button type="button" id="w-rf-hbm" data-mode="hbm" class="on">Single-chip HBM</button>
+            <button type="button" id="w-rf-ici" data-mode="ici">2-chip ICI split</button>
+          </div>
+          <label for="w-rf-b">Batch size <i>B</i>: <output id="w-rf-b-out">256</output>
+            <input type="range" id="w-rf-b" min="0" max="10" step="1" value="5">
+          </label>
+          <label for="w-rf-d">Contracting dim <i>D</i>: <output id="w-rf-d-out">8192</output>
+            <input type="range" id="w-rf-d" min="0" max="7" step="1" value="5">
+          </label>
+          <label for="w-rf-f">Output dim <i>F</i>: <output id="w-rf-f-out">28672</output>
+            <input type="range" id="w-rf-f" min="0" max="7" step="1" value="7">
+          </label>
+        </div>
+        <div id="w-rf-readout" class="readout"></div>
+      </div>
+    </div>
+  </figure>
+
+  <h3 id="empirical-m3-gemm">Empirical verification on Apple M3 Max (arm64)</h3>
+  <p>Because Cloud TPU hardware is not available in this local sandbox, we look for a roofline knee on real hardware by sweeping an fp32 matrix multiplication <i>X</i>[<i>B</i>, 4096] &middot; <i>Y</i>[4096, 4096] across <i>B</i> &isin; {1, 2, 4, &hellip;, 2048} on Apple M3 Max (arm64, NumPy 2.5.5 backed by Apple Accelerate BLAS, 15 timed trials per batch size after warmup). In fp32 (4 bytes per element), the weight matrix occupies 64.00 MiB (67.11 MB decimal), and exact intensity is <i>I</i>(<i>B</i>) = 2<i>BDF</i> / (4(<i>BD</i> + <i>DF</i> + <i>BF</i>)).</p>
+  <p>The throughput curve has the shape of a roofline, and the page's own numbers say what its sloped part is not. Across <i>B</i> = 8, 16, and 32, median wall time stays almost flat (1.502 ms, 1.509 ms, and 1.537 ms) while FLOPs quadruple, so throughput nearly doubles at each step from 178.8 to 355.7 to 698.6 GFLOPs/s. That is the roofline pattern of a fixed cost per pass over the weights, equal to 44.8 GB/s of counted input and output bytes. It is not the memory bandwidth of the machine: at <i>B</i> = 1 the same 64 MiB matrix is read in 0.904 ms, at 74.2 GB/s, so memory can deliver at least that much. The 44.8 GB/s slope is therefore an effective rate of the library's matrix-matrix routine, and we did not isolate what sets it. From <i>B</i> = 256 to 2048 wall time grows nearly in proportion to <i>B</i> (6.7&times; the time for 8&times; the batch) and throughput bends into a compute plateau reaching 2,633.8 GFLOPs/s at <i>B</i> = 2048 (an empirical ridge near 58.8 FLOPs/byte, and a 71.0&times; speedup over <i>B</i> = 1). At <i>B</i> = 2 and 4, wall time jumps to 2.981 ms and 2.856 ms; a likely reason is a switch from a dedicated vector-matrix routine at <i>B</i> = 1 to a tiled GEMM routine at <i>B</i> &ge; 2, though we did not inspect Accelerate's internal dispatch code.</p>
+  <figure id="s-m3-measured" class="wide"><figcaption><b>Scene 8</b>Real Apple M3 Max fp32 GEMM: fixed-cost ramp, equal-time floor at <i>B</i> = 8 to 32, and compute plateau</figcaption></figure>
+
+  <figure id="w-m3-measured" class="widget wide">
+    <figcaption><b>Measured</b>Apple M3 Max arm64 fp32 GEMM [<i>B</i>, 4096] &middot; [4096, 4096] (15 trials per <i>B</i>, median and IQR)</figcaption>
+    <div class="split">
+      <div class="scroll"><svg id="w-m3-svg" viewBox="0 0 560 256" width="560" height="256" role="img" aria-label="Measured Apple M3 Max GEMM roofline chart"></svg></div>
+      <div class="panel">
+        <div class="controls">
+          <div class="btn-row">
+            <button type="button" id="w-m3-view-rf" data-view="roofline" class="on">Throughput vs I</button>
+            <button type="button" id="w-m3-view-tm" data-view="time">Wall time vs B</button>
+          </div>
+        </div>
+        <div id="w-m3-readout" class="readout"></div>
+      </div>
+    </div>
+  </figure>
+
+  <div class="tablewrap">
+    <table class="data">
+      <thead>
+        <tr>
+          <th>Batch <i>B</i></th>
+          <th>fp32 <i>I</i>(<i>B</i>) (FLOPs/B)</th>
+          <th>Median time (ms)</th>
+          <th>IQR (ms)</th>
+          <th>Median GFLOPs/s</th>
+          <th>Effective BW (GB/s)</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td>1</td><td>0.50</td><td>0.904</td><td>0.865–0.967</td><td>37.1</td><td>74.2</td></tr>
+        <tr><td>2</td><td>1.00</td><td>2.981</td><td>2.899–3.041</td><td>22.5</td><td>22.5</td></tr>
+        <tr><td>4</td><td>2.00</td><td>2.856</td><td>2.851–2.862</td><td>47.0</td><td>23.5</td></tr>
+        <tr><td>8</td><td>3.98</td><td>1.502</td><td>1.498–1.509</td><td>178.8</td><td>44.9</td></tr>
+        <tr><td>16</td><td>7.94</td><td>1.509</td><td>1.503–1.516</td><td>355.7</td><td>44.8</td></tr>
+        <tr><td>32</td><td>15.75</td><td>1.537</td><td>1.520–1.551</td><td>698.6</td><td>44.3</td></tr>
+        <tr><td>64</td><td>31.03</td><td>1.878</td><td>1.870–1.919</td><td>1,143.8</td><td>36.9</td></tr>
+        <tr><td>128</td><td>60.24</td><td>2.539</td><td>2.516–2.554</td><td>1,691.3</td><td>28.1</td></tr>
+        <tr><td>256</td><td>113.78</td><td>3.893</td><td>3.861–3.976</td><td>2,206.6</td><td>19.4</td></tr>
+        <tr><td>512</td><td>204.80</td><td>7.857</td><td>7.761–7.949</td><td>2,186.5</td><td>10.7</td></tr>
+        <tr><td>1024</td><td>341.33</td><td>14.019</td><td>13.960–14.191</td><td>2,450.9</td><td>7.2</td></tr>
+        <tr><td>2048</td><td>512.00</td><td>26.092</td><td>26.003–26.189</td><td>2,633.8</td><td>5.1</td></tr>
+      </tbody>
+    </table>
+    <p class="src">Measured locally on Apple M3 Max (arm64, Python 3.13.9, NumPy 2.5.5) by <code>checks/ch01_checks.py</code> (log: <code>data/ch01-checks-2026-12-20.txt</code>). Disclosed as CPU BLAS rather than TPU MXU.</p>
+  </div>
+
+  <h3>Implementation example</h3>
+  <p class="listing-cap">Exact single-chip matmul roofline calculator with finite-dimension critical batch size and input guards (<code>code/ch01_examples.py#roofline_model</code>).</p>
+  <pre class="listing" data-lang="py" data-src="code/ch01_examples.py#roofline_model">@dataclass(frozen=True)
+class AcceleratorSpec:
+    """Hardware compute and bandwidth specification (SI decimal units)."""
+
+    name: str
+    peak_bf16_flops: float  # FLOPs/s (decimal, e.g. 1.97e14)
+    peak_int8_ops: float    # OPs/s (decimal, e.g. 3.94e14)
+    hbm_bw_bps: float       # bytes/s (decimal, e.g. 8.1e11)
+    ici_1way_bps: float     # unidirectional ICI bytes/s (e.g. 4.5e10)
+
+
+TPU_V5E = AcceleratorSpec(
+    name="TPU v5e",
+    peak_bf16_flops=1.97e14,
+    peak_int8_ops=3.94e14,
+    hbm_bw_bps=8.1e11,
+    ici_1way_bps=4.5e10,
+)
+
+
+def matmul_roofline(
+    B: int,
+    D: int,
+    F: int,
+    spec: AcceleratorSpec,
+    *,
+    act_bytes: int = 2,
+    weight_bytes: int = 2,
+    out_bytes: int = 2,
+    use_int8_ops: bool = False,
+) -&gt; dict[str, float]:
+    """Compute roofline bounds for X[B, D] @ Y[D, F] -&gt; Z[B, F] on HBM.
+
+    Returns exact FLOPs (2BDF), HBM traffic bytes, arithmetic intensity (FLOPs/byte),
+    T_math, T_comms, T_lower = max(T_math, T_comms), T_upper = T_math + T_comms,
+    achievable throughput, utilization, and exact finite-dimension B_crit.
+    """
+    if B &lt;= 0 or D &lt;= 0 or F &lt;= 0:
+        raise ValueError("Matrix dimensions B, D, F must be strictly positive")
+    if act_bytes &lt;= 0 or weight_bytes &lt;= 0 or out_bytes &lt;= 0:
+        raise ValueError("Element byte widths must be strictly positive")
+    peak = spec.peak_int8_ops if use_int8_ops else spec.peak_bf16_flops
+    if peak &lt;= 0.0 or spec.hbm_bw_bps &lt;= 0.0:
+        raise ValueError("Peak throughput and HBM bandwidth must be strictly positive")
+
+    flops = 2.0 * B * D * F
+    # Load X (B*D*act_bytes) and Y (D*F*weight_bytes), store Z (B*F*out_bytes).
+    traffic_bytes = float(B * D * act_bytes + D * F * weight_bytes + B * F * out_bytes)
+    intensity = flops / traffic_bytes
+    ridge = peak / spec.hbm_bw_bps
+
+    t_math = flops / peak
+    t_comms = traffic_bytes / spec.hbm_bw_bps
+    t_lower = max(t_math, t_comms)
+    t_upper = t_math + t_comms
+    achieved_flops = flops / t_lower
+    utilization = achieved_flops / peak
+
+    # Solve 2*B*D*F / (B*(D*act + F*out) + D*F*weight) = ridge for B:
+    # B * (2*D*F - ridge*(D*act + F*out)) = ridge * D * F * weight.
+    denom = 2.0 * D * F - ridge * (D * act_bytes + F * out_bytes)
+    b_crit_exact = (ridge * D * F * weight_bytes) / denom if denom &gt; 0.0 else math.inf
+    b_crit_asymp = ridge * (weight_bytes / 2.0)
+
+    return {
+        "flops": flops,
+        "bytes": traffic_bytes,
+        "intensity": intensity,
+        "ridge": ridge,
+        "t_math": t_math,
+        "t_comms": t_comms,
+        "t_lower": t_lower,
+        "t_upper": t_upper,
+        "achieved_flops": achieved_flops,
+        "utilization": utilization,
+        "b_crit_exact": b_crit_exact,
+        "b_crit_asymp": b_crit_asymp,
+    }</pre>
+  <p>The self-test in <code>data/ch01-examples-2026-12-20.txt</code> verifies that on TPU v5e bfloat16 for a LLaMA 3-70B MLP (<i>D</i> = 8,192, <i>F</i> = 28,672), <i>B</i> = 64 is HBM-bound (<i>I</i> = 63.36 FLOPs/byte, <i>T</i><sub>math</sub> = 0.153 ms vs <i>T</i><sub>comms</sub> = 0.586 ms, 26.1% utilization), <i>B</i> = 512 is compute-bound (<i>I</i> = 473.92 FLOPs/byte, 100.0% utilization), exact <i>B</i><sub>crit</sub> = 252.86 tokens (versus asymptotic 243.21), and <i>D</i> = <i>F</i> = 256 correctly returns <code>inf</code> because <i>DF</i>/(<i>D</i> + <i>F</i>) = 128 cannot reach the ridge. In production compilers such as XLA, the practical engineering difficulty is that this roofline assumes full HBM-to-MXU overlap and zero MXU tile padding overhead; non-multiples of the systolic tile size (128 &times; 128 on v5e, 256 &times; 256 on v6e) waste lanes and reduce achieved throughput below the theoretical envelope.</p>
+</section>
+
+<section id="s113">
+  <h2><span class="sec">1.1.3 · book pp. 10–11 · PDF pp. 11–12</span>Network communication rooflines</h2>
+  <p>Rooflines apply identically when tensors move across inter-chip links rather than local HBM. Suppose we multiply bfloat16 matrices <i>X</i>[<i>B</i>, <i>D</i>] and <i>Y</i>[<i>D</i>, <i>F</i>] split evenly along the <span class="c-bad">contracting dimension <i>D</i></span> across two TPU v5e chips (book pp. 10–11). Chip 0 multiplies <code>X[:, :D//2] @ Y[:D//2, :]</code> and Chip 1 multiplies <code>X[:, D//2:] @ Y[D//2:, :]</code>, each producing a local [<i>B</i>, <i>F</i>] partial sum in half the single-chip math time. Each chip then transmits its [<i>B</i>, <i>F</i>] partial sum (2<i>BF</i> bytes) to its neighbor over the <span class="c-h">ICI link</span> at <i>W</i><sub>ICI</sub> = 4.5 &times; 10<sup>10</sup> bytes/s per direction and adds the two partial sums:</p>
+  <p class="eq"><span class="c-n"><i>T</i><sub>math</sub></span> = <span class="fr"><span>2<i>BDF</i></span><span>2 &middot; <i>C</i></span></span> = <span class="fr"><span><i>BDF</i></span><span>1.97 &times; 10<sup>14</sup></span></span>, &qquad <span class="c-h"><i>T</i><sub>comms</sub></span> = <span class="fr"><span>2<i>BF</i></span><span>4.5 &times; 10<sup>10</sup></span></span>.</p>
+  <p>Forming the network arithmetic intensity cancels both <i>B</i> and <i>F</i> identically: <i>I</i><sub>net</sub> = <i>BDF</i> / (2<i>BF</i>) = <i>D</i> / 2. Setting <i>T</i><sub>math</sub> &gt; <i>T</i><sub>comms</sub> gives:</p>
+  <p class="eq"><span class="fr"><span><i>D</i></span><span>2</span></span> &gt; <span class="fr"><span>1.97 &times; 10<sup>14</sup></span><span>4.5 &times; 10<sup>10</sup></span></span> = 4,377.78 &nbsp;&rArr;&nbsp; <i>D</i> &gt; 8,755.56 &nbsp; (integer <i>D</i> &ge; 8,756).</p>
+  <p>Notice the sharp contrast with the single-chip HBM roofline: changing batch size <i>B</i> does not help at all because both per-chip compute (<i>BDF</i>) and cross-chip output traffic (2<i>BF</i>) scale linearly with <i>B</i>. Only the contracting width <i>D</i> (the dimension summed out before communication) amortizes the partial-sum transfer across the network. At <i>D</i> = 8,192 (LLaMA 3-70B hidden width), the two-chip split achieves <i>I</i><sub>net</sub> = 4,096 FLOPs/byte and 93.6% MXU utilization; at <i>D</i> = 16,384, it reaches 100% compute saturation.</p>
+  <figure id="s-net-roofline" class="wide"><figcaption><b>Scene 9</b>Two-chip contracting split over TPU v5e ICI: why <i>B</i> and <i>F</i> cancel and the ridge depends purely on <i>D</i></figcaption></figure>
+  <div class="note book"><span class="tag">Book p. 10 footnote 11 and p. 11 rounding · verified on PDF pp. 11–12</span><p>Footnote 11 on book p. 10 writes: "We're ignoring the FLOPs required to add the two partial sums together (another <code>DF</code> additions), but this is basically negligible." Because each partial sum <code>Z_0</code> and <code>Z_1</code> has output shape <code>[B, F]</code>, adding them requires <b><code>BF</code> additions</b>, not <code>DF</code> additions. The relative overhead is <i>BF</i> / (2<i>BDF</i>) = 1 / (2<i>D</i>) (0.0061% at <i>D</i> = 8,192), which is strictly negligible for large <i>D</i> regardless of <i>B</i>; by contrast <i>DF</i> / (2<i>BDF</i>) = 1 / (2<i>B</i>) would depend on batch size. In addition, book p. 11 truncates 1.97 &times; 10<sup>14</sup> / 4.5 &times; 10<sup>10</sup> = 4,377.78 to <code>4377</code> and 2 &times; 4,377.78 = 8,755.56 to <code>D &gt; 8755</code>; the smallest integer strictly satisfying the inequality is <i>D</i> = 8,756.</p></div>
+
+  <h3>Implementation example</h3>
+  <p class="listing-cap">Two-chip ICI roofline model and real two-device JAX <code>shard_map</code> contracting-dimension matmul (<code>code/ch01_examples.py#two_chip_split</code>).</p>
+  <pre class="listing" data-lang="py" data-src="code/ch01_examples.py#two_chip_split">def two_chip_ici_roofline(
+    B: int,
+    D: int,
+    F: int,
+    spec: AcceleratorSpec,
+    *,
+    out_bytes: int = 2,
+) -&gt; dict[str, float]:
+    """Two-chip contracting-dimension split of X[B, D] @ Y[D, F] -&gt; Z[B, F].
+
+    Each chip multiplies half of D locally (BDF FLOPs per chip) and sends its
+    [B, F] partial sum (out_bytes * B * F bytes) to the peer chip over ICI.
+    """
+    if B &lt;= 0 or D &lt;= 0 or F &lt;= 0 or out_bytes &lt;= 0:
+        raise ValueError("Dimensions B, D, F and out_bytes must be strictly positive")
+    if spec.peak_bf16_flops &lt;= 0.0 or spec.ici_1way_bps &lt;= 0.0:
+        raise ValueError("Peak FLOPs/s and ICI bandwidth must be strictly positive")
+
+    flops_per_chip = float(B * D * F)  # Half of 2*B*D*F total FLOPs
+    bytes_sent_per_dir = float(out_bytes * B * F)
+    net_intensity = flops_per_chip / bytes_sent_per_dir  # Equals D / out_bytes
+    ici_ridge = spec.peak_bf16_flops / spec.ici_1way_bps
+
+    t_math = flops_per_chip / spec.peak_bf16_flops
+    t_comms = bytes_sent_per_dir / spec.ici_1way_bps
+    d_crit = out_bytes * ici_ridge  # B and F cancel identically
+
+    return {
+        "flops_per_chip": flops_per_chip,
+        "bytes_sent": bytes_sent_per_dir,
+        "net_intensity": net_intensity,
+        "ici_ridge": ici_ridge,
+        "t_math": t_math,
+        "t_comms": t_comms,
+        "t_lower": max(t_math, t_comms),
+        "t_upper": t_math + t_comms,
+        "d_crit": d_crit,
+    }
+
+
+def run_two_chip_jax_split(x_np: np.ndarray, y_np: np.ndarray) -&gt; np.ndarray:
+    """Execute X[:, :D//2] @ Y[:D//2, :] + X[:, D//2:] @ Y[D//2:, :] on 2 XLA devices."""
+    devices = jax.devices()
+    if len(devices) &lt; 2:
+        raise RuntimeError(f"Expected at least 2 JAX devices, found {len(devices)}")
+    mesh = Mesh(np.array(devices[:2]), ("d",))
+
+    # Shard contracting dimension D across the 2-device mesh axis "d".
+    x_sharded = jax.device_put(jnp.asarray(x_np), NamedSharding(mesh, P(None, "d")))
+    y_sharded = jax.device_put(jnp.asarray(y_np), NamedSharding(mesh, P("d", None)))
+
+    def local_matmul_and_sum(x_local: jax.Array, y_local: jax.Array) -&gt; jax.Array:
+        # Local shape: x_local [B, D//2], y_local [D//2, F] -&gt; partial [B, F].
+        partial = jnp.matmul(x_local, y_local)
+        # Exchange [B, F] partial sums across the 2 devices and add them.
+        return jax.lax.psum(partial, axis_name="d")
+
+    sharded_fn = jax.jit(
+        jax.shard_map(
+            local_matmul_and_sum,
+            mesh=mesh,
+            in_specs=(P(None, "d"), P("d", None)),
+            out_specs=P(None, None),
+        )
+    )
+    return np.asarray(sharded_fn(x_sharded, y_sharded))</pre>
+  <p>Running <code>code/ch01_examples.py</code> with <code>XLA_FLAGS="--xla_force_host_platform_device_count=2"</code> executes the contracting split on two virtual XLA CPU devices locally on Apple M3 Max via top-level <code>jax.shard_map</code> (JAX 0.8.0 deprecated the older <code>jax.experimental.shard_map</code> path) and <code>jax.lax.psum</code>. On a seeded 32 &times; 256 by 256 &times; 128 fp32 test, the sharded output matches dense <code>x @ y</code> to max absolute error 3.815 &times; 10<sup>&minus;5</sup> (tolerance 6.887 &times; 10<sup>&minus;4</sup> scaled by 20 &middot; &epsilon;<sub>fp32</sub> &middot; &radic;<i>D</i> &middot; ||<i>X</i>||<sub>&infin;</sub> &middot; ||<i>Y</i>||<sub>&infin;</sub>; log: <code>data/ch01-examples-2026-12-20.txt</code>). The real engineering challenge when scaling beyond two chips is overlapping the collective reduction with chunked matrix tiles so wall time approaches <i>T</i><sub>lower</sub> rather than <i>T</i><sub>upper</sub>, a pattern developed in Chapters 3 and 10.</p>
+</section>
+
+<section id="since">
+  <h2><span class="sec">Beyond the book · written 2026-12-20</span>Since the book</h2>
+  <p>The roofline inequalities in Chapter 1 do not depend on the hardware generation; the ridge points do. The specifications published since the February 2025 PDF moved the bf16 HBM ridge back down, because HBM bandwidth grew faster than bf16 compute:</p>
+  <ul>
+    <li><b>TPU7x (Ironwood, Google Cloud, 2025)</b>: Google's documentation (<code>docs.cloud.google.com/tpu/docs/tpu7x</code>, read 2026-12-22) lists 2,307 TFLOPs/s in bf16, 4,614 TFLOPs/s in FP8 and 7,380 GB/s of HBM bandwidth per chip. The bf16 ridge is 2.307 &times; 10<sup>15</sup> / 7.38 &times; 10<sup>12</sup> = 312.6 FLOPs/byte, about half of TPU v6e's 575.0 and close to the H100. FP8 doubles both the peak rate and the intensity, so the critical batch stays at 312.6 tokens.</li>
+    <li><b>NVIDIA B200 (Blackwell, 2024–2025)</b>: about 2.25 &times; 10<sup>15</sup> dense bf16 FLOPs/s against 8 TB/s of HBM3e (secondary spec tables; NVIDIA's own per-GPU datasheet was not opened) gives a ridge near 281 FLOPs/byte, slightly below the H100's 295. The GB200 NVL72 rack joins 72 GPUs in one NVLink domain (from memory, not checked), which changes the network rooflines of Section 1.1.3 more than the memory one.</li>
+    <li><b>Sub-byte weight quantization in production</b>: modern serving stacks routinely deploy 4-bit weight quantization (GPTQ, Frantar et al., 2022; AWQ, Lin et al., 2023, from memory, not checked), FP8 weights (DeepSeek-V3, DeepSeek-AI, 2024, from memory, not checked) and the block-scaled MXFP4 format (Open Compute Project microscaling specification, 2023, from memory, not checked) to reduce weight-loading traffic during small-batch autoregressive decode (analyzed quantitatively for mixed weight and activation precision in Exercise 1.2 below).</li>
+  </ul>
+</section>
+
+<section id="recap">
+  <h2><span class="sec">Recap</span>What Chapter 1 establishes</h2>
+  <p>Model scaling targets linear strong scaling in chip count <i>N</i> subject to three physical walls: peak compute rate <i>C</i> (FLOPs/s), memory and network bandwidth <i>W</i> (bytes/s), and memory capacity <i>M</i> (bytes). Assuming compute and data movement can overlap, runtime obeys max(<i>T</i><sub>math</sub>, <i>T</i><sub>comms</sub>) &le; <i>T</i> &le; <i>T</i><sub>math</sub> + <i>T</i><sub>comms</sub> &le; 2 &middot; max(<i>T</i><sub>math</sub>, <i>T</i><sub>comms</sub>), and an operation is compute-bound precisely when its arithmetic intensity <i>I</i> = FLOPs / Bytes exceeds the hardware ridge <i>I</i><sub>crit</sub> = <i>C</i> / <i>W</i>. Vector dot products in bfloat16 cap at 0.5 FLOPs/byte and stay bandwidth-bound even against the TPU v5p VPU ridge (2.50 FLOPs/byte). By contrast, bfloat16 matrix multiplication [<i>B</i>, <i>D</i>] &middot; [<i>D</i>, <i>F</i>] reuses weights across all <i>B</i> tokens with exact intensity 1 / (1/<i>B</i> + 1/<i>D</i> + 1/<i>F</i>): under the hypotheses that weights stream from HBM, <i>B</i> &ll; <i>D</i>, <i>F</i>, and <i>DF</i>/(<i>D</i> + <i>F</i>) &gt; <i>I</i><sub>crit</sub>, saturation requires <i>B</i> &gt; 243.2 on TPU v5e (rounded to 240 in the text; 163.9 on v5p and 575.0 on v6e), a transition whose shape also appears in our local Apple M3 Max fp32 GEMM measurement (equal wall time across <i>B</i> = 8..32 rising 71.0&times; to 2,633.8 GFLOPs/s at <i>B</i> = 2048). When a matrix multiply is instead split across two TPU v5e chips along the contracting dimension <i>D</i> over 4.5 &times; 10<sup>10</sup> B/s ICI, <i>B</i> and <i>F</i> cancel identically, yielding network intensity <i>D</i> / 2 and compute saturation only when <i>D</i> &gt; 8,755.6 (integer <i>D</i> &ge; 8,756).</p>
+</section>
+
+<section id="exercises">
+  <h2><span class="sec">1.2 · book p. 11 · PDF p. 12</span>Worked problems</h2>
+  <p>All five numbered exercises from Section 1.2 (book p. 11, PDF p. 12) appear below in book order. Work through each problem before opening its folded answer; where Chapter 12 (book p. 128, PDF p. 129) prints a solution, we cross-check every step independently in <code>checks/ch01_checks.py</code>.</p>
+
+  <article class="ex" id="ex11">
+    <h3><span class="num">Exercise 1.1</span><span>int8 matrix multiplication on TPU v5e</span><span class="where">Section 1.2 · book p. 11 (Ch 12 sol. p. 128)</span></h3>
+    <p class="q">Consider the matrix multiplication <i>A</i>[<i>B</i>, <i>D</i>] &middot;<sub><i>D</i></sub> <i>B</i>[<i>D</i>, <i>F</i>] &rarr; <i>C</i>[<i>B</i>, <i>F</i>] stored entirely in <code>int8</code> precision (1 byte per element), comparing its byte-width shift against the fp32/bf16 baseline in <a href="#s-quant-roofline">Scene 7</a>. Assume TPU v5e HBM bandwidth is 8.1 &times; 10<sup>11</sup> bytes/s and peak <code>int8</code> throughput is 3.94 &times; 10<sup>14</sup> OPs/s. (1) How many bytes are loaded from HBM and how many are written back? (2) How many total OPs are performed? (3) What is the arithmetic intensity, and what batch size makes the operation compute-bound under <i>B</i> &ll; <i>D</i>, <i>F</i>? (4) Write the roofline estimates for <i>T</i><sub>math</sub>, <i>T</i><sub>comms</sub>, and reasonable lower and upper runtime bounds.</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>Part 1 (Memory traffic).</b> With 1 byte per element in <code>int8</code>, reading the input activation matrix <i>A</i>[<i>B</i>, <i>D</i>] and weight matrix <i>B</i>[<i>D</i>, <i>F</i>] from HBM loads <i>BD</i> + <i>DF</i> bytes. Writing the quantized output <i>C</i>[<i>B</i>, <i>F</i>] back to HBM transfers <i>BF</i> bytes (analogous to bfloat16 footnote 10, hardware accumulates internally in <code>int32</code> and requantizes to <code>int8</code> before storing). Total HBM communication is therefore <i>BD</i> + <i>DF</i> + <i>BF</i> bytes, exactly half the bfloat16 traffic.</p>
+      <p><b>Part 2 (Operation count).</b> Each of the <i>BF</i> output entries is a dot product of length <i>D</i> requiring <i>D</i> integer multiplications and <i>D</i> &minus; 1 integer additions, giving exact count <i>BF</i>(2<i>D</i> &minus; 1) &approx; 2<i>BDF</i> OPs. The operation count does not change with precision; only the hardware rate increases (to 3.94 &times; 10<sup>14</sup> OPs/s on TPU v5e, double the bfloat16 rate).</p>
+      <p><b>Part 3 (Arithmetic intensity and critical batch size).</b> Dividing OPs by total bytes yields the exact arithmetic intensity <i>I</i><sub>int8</sub> = 2<i>BDF</i> / (<i>BD</i> + <i>DF</i> + <i>BF</i>) = 2 / (1/<i>B</i> + 1/<i>D</i> + 1/<i>F</i>). Under the small-batch hypothesis <i>B</i> &ll; <i>D</i> and <i>B</i> &ll; <i>F</i>, the <i>DF</i> weight term dominates the denominator so <i>I</i><sub>int8</sub> &approx; 2<i>B</i> OPs/byte, twice the bfloat16 intensity. Meanwhile, the TPU v5e <code>int8</code> HBM ridge point is <i>I</i><sub>crit,int8</sub> = (3.94 &times; 10<sup>14</sup>) / (8.1 &times; 10<sup>11</sup>) = 486.42 OPs/byte (double the bfloat16 ridge of 243.21). Setting 2<i>B</i> &gt; 486.42 gives <i>B</i> &gt; 243.21 tokens (matching Chapter 12 Solution 1.1's rounded 486 / 2 = 243). Because halving byte width doubles intensity while doubling MXU peak rate doubles the ridge by the exact same factor of 2, the critical batch size is unchanged, even though peak runtime at large <i>B</i> improves by 2&times;. For finite LLaMA 3-70B MLP dimensions (<i>D</i> = 8,192, <i>F</i> = 28,672), our exact solver gives <i>B</i><sub>crit</sub> = 252.86 tokens.</p>
+      <p><b>Part 4 (Runtime bounds).</b> Substituting directly gives <i>T</i><sub>math</sub> = 2<i>BDF</i> / (3.94 &times; 10<sup>14</sup>) seconds and <i>T</i><sub>comms</sub> = (<i>BD</i> + <i>DF</i> + <i>BF</i>) / (8.1 &times; 10<sup>11</sup>) seconds. Under ideal overlap the lower bound is <i>T</i><sub>lower</sub> = max(<i>T</i><sub>math</sub>, <i>T</i><sub>comms</sub>), and without overlap the upper bound is <i>T</i><sub>upper</sub> = <i>T</i><sub>math</sub> + <i>T</i><sub>comms</sub> &le; 2<i>T</i><sub>lower</sub>. On a concrete <i>B</i> = 512, <i>D</i> = 8,192, <i>F</i> = 28,672 matmul, <code>checks/ch01_checks.py</code> gives <i>T</i><sub>math</sub> = 0.610 ms and <i>T</i><sub>comms</sub> = 0.313 ms, so true runtime lies in [0.610 ms, 0.924 ms] (compute-bound, twice as fast as bfloat16).</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex12">
+    <h3><span class="num">Exercise 1.2</span><span>Weight-only int8 quantization with bfloat16 compute (W8A16)</span><span class="where">Section 1.2 · book p. 11 (Ch 12 sol. p. 128)</span></h3>
+    <p class="q">Suppose we quantize model weights to <code>int8</code> (1 byte) while keeping activations and outputs in <code>bfloat16</code> (2 bytes), and execute the matrix multiply <code>bfloat16[B, D] * int8[D, F] -&gt; bfloat16[B, F]</code> in bfloat16 at TPU v5e's 1.97 &times; 10<sup>14</sup> FLOPs/s peak rate (contrast the uniform-width shift in <a href="#s-quant-roofline">Scene 7</a>). At what batch size <i>B</i> does the operation become compute-bound?</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>Setup and byte accounting.</b> In W8A16 execution, the weights are stored in HBM as <code>int8[D, F]</code> (<i>DF</i> bytes) and cast to bfloat16 on the fly in registers or VMEM before entering the MXU, while the input activations <code>bfloat16[B, D]</code> (2<i>BD</i> bytes) and output <code>bfloat16[B, F]</code> (2<i>BF</i> bytes) remain 2 bytes per element. Total HBM traffic is therefore 2<i>BD</i> + <i>DF</i> + 2<i>BF</i> bytes, while total arithmetic remains 2<i>BDF</i> bfloat16 FLOPs.</p>
+      <p><b>Exact and asymptotic arithmetic intensity.</b> Dividing FLOPs by bytes gives the exact W8A16 intensity:</p>
+      <p class="eq"><i>I</i><sub>W8A16</sub>(<i>B</i>, <i>D</i>, <i>F</i>) = <span class="fr"><span>2<i>BDF</i></span><span>2<i>BD</i> + <i>DF</i> + 2<i>BF</i></span></span> = <span class="fr"><span>2</span><span>1/<i>B</i> + 2/<i>D</i> + 2/<i>F</i></span></span>.</p>
+      <p>Assuming <i>B</i> &ll; <i>D</i> and <i>B</i> &ll; <i>F</i> so that weight reads (<i>DF</i>) dominate activation traffic (2<i>BD</i> + 2<i>BF</i>), the expression simplifies cleanly to <i>I</i><sub>W8A16</sub> &approx; 2<i>B</i> FLOPs/byte. Because the MXU executes bfloat16 arithmetic at <i>C</i> = 1.97 &times; 10<sup>14</sup> FLOPs/s (not the doubled <code>int8</code> rate), the hardware ridge point stays at the bfloat16 value: <i>I</i><sub>crit</sub> = 1.97 &times; 10<sup>14</sup> / 8.1 &times; 10<sup>11</sup> = 243.21 FLOPs/byte using the canonical Chapter 2 table bandwidth (or 240.24 FLOPs/byte using the book p. 8 rounded 8.2 &times; 10<sup>11</sup> B/s).</p>
+      <p><b>Critical batch size and systems takeaway.</b> Requiring <i>I</i><sub>W8A16</sub> &gt; <i>I</i><sub>crit</sub> yields 2<i>B</i> &gt; 243.21, so <b><i>B</i> &gt; 121.6 tokens</b> (or <b><i>B</i> &gt; 120.1 tokens</b> using p. 8's 240 ridge, matching Chapter 12 Solution 1.2's <i>B</i> &gt; 120). Including exact activation traffic for LLaMA 3-70B MLP dimensions (<i>D</i> = 8,192, <i>F</i> = 28,672) raises the exact crossover slightly to <i>B</i><sub>crit</sub> = 126.43 tokens. The key insight is why W8A16 is a workhorse of LLM inference decoding: cutting weight bytes in half doubles throughput across the entire memory-bound small-batch regime (<i>B</i> &lt; 120) and reaches full MXU utilization at half the batch size, even without <code>int8</code> activation quantization.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex13">
+    <h3><span class="num">Exercise 1.3</span><span>W8A16 roofline plot of achievable FLOPs/s versus <i>B</i> for multiple (<i>D</i>, <i>F</i>)</span><span class="where">Section 1.2 · book p. 11 (no printed Ch 12 solution)</span></h3>
+    <p class="q">For the mixed-precision W8A16 matrix multiplication of Exercise 1.2 (<code>bfloat16[B, D] * int8[D, F] -&gt; bfloat16[B, F]</code> on TPU v5e), construct a roofline plot of achievable peak FLOPs/s versus batch size <i>B</i> across several choices of matrix dimensions <i>D</i> and <i>F</i>, and identify when the small-batch approximation breaks down (compare the finite-dimension behavior in <a href="#s-matmul-ai">Scene 5</a>).</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>Exact achievable throughput as a function of <i>B</i>, <i>D</i>, and <i>F</i>.</b> Using TPU v5e's canonical specs (<i>C</i> = 1.97 &times; 10<sup>14</sup> FLOPs/s, <i>W</i><sub>HBM</sub> = 8.1 &times; 10<sup>11</sup> B/s, ridge <i>I</i><sub>crit</sub> = 243.21 FLOPs/byte), exact W8A16 arithmetic intensity is <i>I</i>(<i>B</i>) = 2<i>BDF</i> / (2<i>BD</i> + <i>DF</i> + 2<i>BF</i>), and achievable throughput under ideal overlap is <i>R</i>(<i>B</i>) = min(<i>C</i>, <i>W</i><sub>HBM</sub> &middot; <i>I</i>(<i>B</i>)). Solving <i>I</i>(<i>B</i>) = <i>I</i><sub>crit</sub> for <i>B</i> yields the exact critical batch size:</p>
+      <p class="eq"><i>B</i><sub>crit</sub>(<i>D</i>, <i>F</i>) = <span class="fr"><span>(<i>I</i><sub>crit</sub> / 2) &middot; <i>DF</i></span><span><i>DF</i> &minus; <i>I</i><sub>crit</sub>(<i>D</i> + <i>F</i>)</span></span> = <span class="fr"><span><i>I</i><sub>crit</sub> / 2</span><span>1 &minus; <i>I</i><sub>crit</sub>(1/<i>D</i> + 1/<i>F</i>)</span></span>, &qquad provided <span class="fr"><span><i>DF</i></span><span><i>D</i> + <i>F</i></span></span> &gt; <i>I</i><sub>crit</sub>.</p>
+      <p>Notice the asymptotic ceiling as <i>B</i> &rarr; &infin;: <i>I</i>(<i>B</i>) &rarr; <i>DF</i> / (<i>D</i> + <i>F</i>), which is identical to bfloat16 because at very large <i>B</i> the 2<i>BD</i> + 2<i>BF</i> bfloat16 activation reads and writes overwhelm the <i>DF</i> weight matrix. Whenever <i>DF</i> / (<i>D</i> + <i>F</i>) &le; 243.21, the denominator vanishes or turns negative and the curve flattens strictly below 197 TFLOPs/s.</p>
+      <div class="scroll"><svg id="w-ex13-svg" viewBox="0 0 540 284" width="540" height="284" role="img" aria-label="Exercise 1.3 W8A16 roofline curves for five matrix dimensions"></svg></div>
+      <div class="tablewrap">
+        <table class="data">
+          <thead>
+            <tr>
+              <th>Matrix shape (<i>D</i>, <i>F</i>)</th>
+              <th><i>I</i><sub>max</sub> = <i>DF</i>/(<i>D</i>+<i>F</i>)</th>
+              <th>Exact <i>B</i><sub>crit</sub></th>
+              <th>Throughput ceiling</th>
+              <th>Achieved at <i>B</i> = 128</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>8192 &times; 28672 (70B MLP)</td><td>6,371.6</td><td>126.4</td><td>197.0 TFLOPs/s</td><td>197.0 TFLOPs/s (100%)</td></tr>
+            <tr><td>4096 &times; 16384</td><td>3,276.8</td><td>131.4</td><td>197.0 TFLOPs/s</td><td>192.3 TFLOPs/s (97.6%)</td></tr>
+            <tr><td>2048 &times; 2048</td><td>1,024.0</td><td>159.5</td><td>197.0 TFLOPs/s</td><td>165.9 TFLOPs/s (84.2%)</td></tr>
+            <tr><td>512 &times; 512</td><td>256.0</td><td>2,434.0</td><td>197.0 TFLOPs/s</td><td>103.7 TFLOPs/s (52.6%)</td></tr>
+            <tr><td>256 &times; 256</td><td>128.0</td><td>&infin; (never)</td><td>103.7 TFLOPs/s</td><td>69.1 TFLOPs/s (35.1%)</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p><b>What the plot reveals.</b> Every curve shares the same initial slope at tiny <i>B</i> (where <i>I</i> &approx; 2<i>B</i> and <i>R</i>(<i>B</i>) &approx; 1.62<i>B</i> TFLOPs/s). For wide Transformer layers (8192 &times; 28672 and 4096 &times; 16384), the knee stays tightly near the asymptotic 121.6-token prediction (126.4 and 131.4). At 2048 &times; 2048, activation traffic shifts the knee 31% right to 159.5. At 512 &times; 512, <i>I</i><sub>max</sub> = 256 barely clears 243.21, pushing <i>B</i><sub>crit</sub> to 2,434 tokens. Finally, at 256 &times; 256 (such as a narrow LoRA adapter or tiny head projection), <i>I</i><sub>max</sub> = 128 caps throughput at 103.68 TFLOPs/s (52.6% of MXU peak) for all <i>B</i>, proving that large batches cannot rescue matrices whose activation I/O exceeds weight reuse.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex14">
+    <h3><span class="num">Exercise 1.4</span><span>Batched int8 matmul with per-example weights</span><span class="where">Section 1.2 · book p. 11 (Ch 12 sol. p. 128)</span></h3>
+    <p class="q">Consider the batched operation <code>int8[B, D] *_D int8[B, D, F] -&gt; int8[B, F]</code>, where every batch element uses its own distinct [<i>D</i>, <i>F</i>] weight matrix rather than sharing one weight matrix across the batch (contrast weight amortization in <a href="#s-matmul-ai">Scene 5</a>). What is the arithmetic intensity of this operation, and what does it imply for hardware utilization?</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>Operation count and byte traffic.</b> Each batch index <i>b</i> &isin; {0, &hellip;, <i>B</i> &minus; 1} performs an independent vector-matrix product of a length-<i>D</i> row against a distinct [<i>D</i>, <i>F</i>] matrix. Each batch item executes 2<i>DF</i> OPs (exact <i>F</i>(2<i>D</i> &minus; 1)), so across <i>B</i> items total arithmetic is still 2<i>BDF</i> OPs. However, memory traffic explodes: loading all <i>B</i> distinct <code>int8</code> weight matrices requires <i>BDF</i> bytes, loading the input activations requires <i>BD</i> bytes, and writing the output requires <i>BF</i> bytes, for a total of <i>BD</i> + <i>BDF</i> + <i>BF</i> bytes.</p>
+      <p><b>Arithmetic intensity and cancellation of <i>B</i>.</b> Dividing total OPs by total bytes immediately cancels the batch dimension <i>B</i>:</p>
+      <p class="eq"><i>I</i> = <span class="fr"><span>2<i>BDF</i></span><span><i>BD</i> + <i>BDF</i> + <i>BF</i></span></span> = <span class="fr"><span>2</span><span>1/<i>F</i> + 1 + 1/<i>D</i></span></span> &lt; 2 OPs/byte.</p>
+      <p>Even as both <i>D</i> and <i>F</i> grow arbitrarily large (for example <i>D</i> = 8,192, <i>F</i> = 28,672 gives <i>I</i> = 1.9997 OPs/byte; <i>D</i> = <i>F</i> = 256 gives <i>I</i> = 1.9845 OPs/byte), the arithmetic intensity is bounded strictly above by 2 OPs/byte and is completely independent of batch size <i>B</i> (matching Chapter 12 Solution 1.4). Every weight byte is loaded from HBM, multiplied and added once (2 OPs), and immediately discarded without reuse across other tokens.</p>
+      <p><b>Hardware utilization consequence.</b> Against TPU v5e's <code>int8</code> HBM ridge of 486.42 OPs/byte, an intensity of 2 OPs/byte utilizes at most 2 / 486.42 = <b>0.411%</b> of peak MXU throughput regardless of how large <i>B</i> becomes. In practice, this exact bottleneck appears in unbatched Mixture-of-Experts layers when too few tokens route to each expert, in multi-tenant serving with distinct per-request LoRA adapters, and in batched attention score computations during autoregressive decoding (where every sequence attends over its own distinct KV cache).</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex15">
+    <h3><span class="num">Exercise 1.5</span><span>Memory rooflines for NVIDIA H100 GPUs</span><span class="where">Section 1.2 · book p. 11 (Ch 12 sol. p. 128)</span></h3>
+    <p class="q">Using the NVIDIA H100 SXM5 specification (noting that the datasheet Tensor Core FLOPs/s figures include a 2&times; factor for 2:4 structured sparsity and must be halved for dense matrix multiplication), calculate the critical batch size <i>B</i><sub>crit</sub> at which a bfloat16 matrix multiplication becomes compute-bound on H100 HBM3 and compare it to the TPU roofs in <a href="#s-hw-compare">Scene 6</a>.</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>Dense H100 SXM5 specifications.</b> The NVIDIA H100 SXM5 datasheet (quoted in Chapter 12 Solution 1.5, p. 128) lists bfloat16 Tensor Core throughput as 1,979 TFLOPs/s with an asterisk indicating 2:4 structured sparsity. Halving for dense matrix multiplication gives <i>C</i><sub>bf16</sub> = 9.895 &times; 10<sup>14</sup> FLOPs/s (written 9.89 &times; 10<sup>14</sup> FLOPs/s on book p. 7, and rounded to 1 &times; 10<sup>15</sup> in Solution 1.5). HBM3 memory bandwidth is <i>W</i><sub>HBM</sub> = 3.35 TB/s = 3.35 &times; 10<sup>12</sup> bytes/s (book pp. 7 and 128).</p>
+      <p><b>Critical batch size for dense bfloat16.</b> As derived in Section 1.1.2, a bfloat16 matrix multiplication <i>X</i>[<i>B</i>, <i>D</i>] &middot; <i>Y</i>[<i>D</i>, <i>F</i>] with <i>B</i> &ll; <i>D</i>, <i>F</i> has arithmetic intensity <i>I</i> &approx; <i>B</i> FLOPs/byte, so it becomes compute-bound once <i>B</i> &gt; <i>C</i><sub>bf16</sub> / <i>W</i><sub>HBM</sub>:</p>
+      <p class="eq"><i>B</i><sub>crit</sub>(H100, bf16) = <span class="fr"><span>9.89 &times; 10<sup>14</sup> FLOPs/s</span><span>3.35 &times; 10<sup>12</sup> B/s</span></span> = 295.22 tokens &nbsp; (Solution 1.5 rounds 10<sup>15</sup> / 3.35 &times; 10<sup>12</sup> = 298.5 &rarr; 298).</p>
+      <p>Including exact activation traffic for a LLaMA 3-70B MLP (<i>D</i> = 8,192, <i>F</i> = 28,672) raises the exact crossover slightly from 295.2 to <b>309.57 tokens</b> (verified by root finding in <code>checks/ch01_checks.py</code>).</p>
+      <p><b>Comparison across precisions and with TPUs.</b> On H100 SXM5, dense FP8/INT8 Tensor Cores double peak throughput to 1.979 &times; 10<sup>15</sup> OPs/s (half of 3,958 sparse), giving ridge 590.75 OPs/byte; because uniform 1-byte matmuls have <i>I</i> &approx; 2<i>B</i>, the asymptotic critical batch size stays unchanged at <i>B</i><sub>crit</sub> = 295.4 tokens (the same invariance seen in Exercise 1.1). Under weight-only W8A16 quantization (1-byte weights, dense bf16 compute), <i>B</i><sub>crit</sub> halves to <b>147.6 tokens</b>. Comparing accelerators side by side, H100 SXM5's bf16 ridge (~295) is moderately higher than TPU v5e (243.2) and TPU v5p (163.9), yet roughly half of TPU v6e (575.0). The book calls the H100 "rather similar to the TPU", which holds for the v5e; across the whole p. 19 table the bf16 threshold runs from 156 to 575 tokens, so compute <i>C</i> / <i>W</i> for the chip you actually have.</p>
+    </div></details>
+  </article>
+</section>
+
+<footer class="end"><p>Companion to Jacob Austin et al., <i>How to Scale Your Model: A Systems View of LLMs on TPUs</i> (Google DeepMind, February 2025 PDF), Introduction and Chapter 1 (book pp. 4–11, PDF pp. 5–12; Exercises 1.1–1.5 cross-checked against Chapter 12 solutions on book p. 128). Verified locally on Apple M3 Max (arm64, Python 3.13.9, NumPy 2.5.5, SciPy 1.18.1, JAX 0.12.1) via <code>checks/ch01_checks.py</code> (log: <code>data/ch01-checks-2026-12-20.txt</code>) and <code>code/ch01_examples.py</code> (log: <code>data/ch01-examples-2026-12-20.txt</code>). Cloud TPU and H100 hardware figures are analytical from book tables and not locally benchmarked on TPU/GPU hardware.</p></footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch01-data.js"></script>
+<script src="assets/ch01.js"></script>
+<script src="assets/ch01-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

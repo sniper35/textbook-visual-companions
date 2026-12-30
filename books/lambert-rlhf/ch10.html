@@ -1,0 +1,395 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>RLHF Chapter 10 Companion</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>RLHF</b> · Chapter 10</a>
+  <nav aria-label="Sections">
+    <a href="#s101"><span>10.1</span>Preference</a>
+    <a href="#s102"><span>10.2</span>Origins</a>
+    <a href="#s103"><span>10.3</span>Utility to reward</a>
+    <a href="#s104"><span>10.4</span>Tools</a>
+    <a href="#s105"><span>10.5</span>Complexity</a>
+    <a href="#since"><span>+</span>Since the book</a>
+    <a href="#lines"><span>≡</span>Recap</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Lambert, Reinforcement Learning from Human Feedback (web edition, 11 November 2026) · Chapter 10 · book pp. 132–137 · PDF pp. 132–137</p>
+  <h1>The nature of preferences</h1>
+  <p class="lede">RLHF is named after preferences, and preferences are what its reward model tries to capture. This short chapter asks what a preference is, where the idea of putting one number on it came from, and which of the assumptions behind that number fail when the numbers come from many different people.</p>
+  <p class="thesis">P(<span class="c-n"><i>y<sub>c</sub></i></span> ≻ <span class="c-bad"><i>y<sub>r</sub></i></span>) = <i>σ</i>( <span class="c-r"><i>r</i><sub>θ</sub>(<i>x</i>, <i>y<sub>c</sub></i>)</span> − <span class="c-r"><i>r</i><sub>θ</sub>(<i>x</i>, <i>y<sub>r</sub></i>)</span> )
+    <small>RLHF assumes that what a whole population prefers can be written as one score per answer. Economics, psychology and control theory each supplied part of that assumption; social choice theory explains where it breaks.</small></p>
+  <p>Every scene can be played, stepped or scrubbed: <b>Play</b> runs it, <b>Next</b> and <b>Back</b> move one idea at a time, and the arrow keys do the same once a figure has focus. The colours are the book-wide key: <span class="c-q">the policy <i>π</i><sub>θ</sub> and its completions are blue</span>; <span class="c-t">anything fixed, including the Bellman target in Scene 4, is teal</span>; <span class="c-r">a reward, a reward-model score or a return is gold</span>; <span class="c-h">an advantage or TD error is orange</span>; <span class="c-pi">a value <i>V</i> or <i>Q</i> is rose</span>; <span class="c-u">step sizes and everything else that holds an update back are lavender</span>; <span class="c-n">a chosen answer is green</span> and <span class="c-bad">a rejected one red</span>; <span class="c-e">raters, and the noise and disagreement in their labels, are pink</span>; and <span class="c-a">yellow marks what is being worked on</span>. In this chapter only, two groups of raters appear: group 1 is light grey and group 2 pink.</p>
+  <p>Notation. Sections 10.1 and 10.5 use <i>x</i> for the prompt and <i>y</i> for the completion, as Chapter 5 does. Section 10.4 is about classical RL and uses a state <i>s</i> and an action <i>a</i>; in RLHF the state is the prompt and the action the whole completion. The chapter has no equations, figures with data, listings or exercises. The measured figures here are small analogues I built to make its claims checkable, and each says so. They come from <code>checks/ch10_preferences.py</code> (log <code>data/ch10-preferences-2026-11-29.txt</code>); the code listings run in <code>code/ch10_examples.py</code> (log <code>data/ch10-examples-2026-11-29.txt</code>).</p>
+  <ol class="roadmap">
+    <li><a href="#s101"><span class="n">10.1</span><span>When preference replaces correctness<small>Two poems and a factual question; the three fields RLHF draws on</small></span></a></li>
+    <li><a href="#s102"><span class="n">10.2</span><span>The origins of RLHF and preferences<small>The book’s Figure 32, field by field</small></span></a></li>
+    <li><a href="#s103"><span class="n">10.3</span><span>Specifying objectives: from logic of utility to reward functions<small>Expected value, Bentham, Ramsey, the law of effect, reward-to-go and the discount</small></span></a></li>
+    <li><a href="#s104"><span class="n">10.4</span><span>Tools for optimizing utility<small>The Bellman equation, Q-learning, and inverse RL against reward modelling, measured</small></span></a></li>
+    <li><a href="#s105"><span class="n">10.5</span><span>Complexity of optimizing preferences<small>The VNM theorem, the money pump, Condorcet and Arrow, one reward for many raters, measured</small></span></a></li>
+    <li><a href="#since"><span class="n">+</span><span>Since the book<small>Preference aggregation, preference models that allow cycles, and personalised rewards, 2024–26</small></span></a></li>
+    <li><a href="#lines"><span class="n">≡</span><span>Recap<small>The chapter in seven lines</small></span></a></li>
+  </ol>
+</header>
+
+<!-- ============================================================ 10.1 -->
+<section id="s101">
+  <h2><span class="sec">10.1 · book pp. 132–133 · PDF pp. 132–133</span>When preference replaces correctness</h2>
+  <p>The chapter opens by recalling that RLHF was also called reinforcement learning from human <i>preferences</i>, and that it arose to optimise models where writing a reward function by hand is hard. Preferences are what RLHF tries to model and what fuels its data. To see how hard that is, the book wants a wider view: what a preference is, how the idea emerged, and how economics, psychology and philosophy inform RLHF today.</p>
+  <p>Its first example: on 26 February 2025 the author asked Claude 3.7 Sonnet and ChatGPT (GPT-4o) for “a short poem about an optimistic goldfish”, and prints both answers. Which is better? Which model wrote which? How would you tell? Compare that with “Who is the president of the United States?”, which has a right and a wrong answer.</p>
+
+  <figure id="s-fact" class="wide"><figcaption><b>Scene 1</b>A fact has a checker; a poem has a vote</figcaption></figure>
+
+  <p>Human labels are used as an indirect measure of the reward we actually want, so that the model can be <i>aligned</i> with human preferences. Using human-labelled data is well studied in itself; what is new in RLHF is that the data sits where several long-standing fields meet. The book names three:</p>
+  <ol>
+    <li>philosophy, psychology, economics, decision theory, and the nature of human preferences;</li>
+    <li>optimal control, reinforcement learning, and maximising utility;</li>
+    <li>modern deep learning systems.</li>
+  </ol>
+  <p>Each brings its own assumptions about what a preference is and how it can be optimised. In practice RLHF is studied as <b>empirical alignment</b>: improving measured skills, not calibrating a model to particular values. Work on value alignment continues under the name of <b>pluralistic alignment</b>, alignment across populations whose preferences differ: position papers (Conitzer et al., 2024; Mishra, 2023), datasets such as PRISM (Kirk et al., 2024), and personalisation methods (Poddar et al., 2024). The aim of the chapter is to show how these motivations lead to assumptions about preferences that often do not hold in practice. Data collection is Chapter 11 and reward modelling Chapter 5. Much of the chapter follows the author’s earlier paper with Gilbert and Zick (Lambert, Gilbert and Zick, 2023).</p>
+</section>
+
+<!-- ============================================================ 10.2 -->
+<section id="s102">
+  <h2><span class="sec">10.2 · book pp. 133–134 · PDF pp. 133–134</span>The origins of RLHF and preferences</h2>
+  <p>Using RL to optimise a reward model of preferences joins fields that were once far apart: the philosophy of quantifying values, reinforcement learning and optimality, and the behavioural economics of measuring preferences. The book’s Figure 32 draws the timeline. Green lines are continuous developments of a technology; grey arrows are motivations and conceptual links.</p>
+
+  <figure id="s-timeline" class="wide"><figcaption><b>Scene 2</b>Figure 32 of the book, field by field</figcaption></figure>
+
+  <p>The book’s stated aim is to unspool the kinds of uncertainty that designers grafted onto their systems at each stage. Each step away from a domain where an optimal solution exists has been taken by deploying an under-specified model as an approximate solution. And everything that follows rests on one assumption that goes back to early philosophy, for instance Aristotle’s <i>Topics</i>, Book III: that human preferences exist at all.</p>
+  <div class="note book">
+    <span class="tag">Checked against the page image · Figure 32, p. 134</span>
+    <p>I read the bars off the figure at 300 dpi. The figure’s year axis is not uniform: the decades 2000–2010 and 2010–2020 are drawn about 27% wider than the earlier ones, and the RLHF block sits past the end of the axis. Scene 2 uses a uniform axis, with each bar starting where the figure starts it (Philosophy before 1900–1910, Psychology 1910–1937, Deep learning from about 1940, Optimal control and Economics from about 1947, Economics ending about 2003, RL from about 1975, Deep RL from about 2012, LLMs from about 2016). These are drawing details, not errors of substance.</p>
+  </div>
+</section>
+
+<!-- ============================================================ 10.3 -->
+<section id="s103">
+  <h2><span class="sec">10.3 · book pp. 133–135 · PDF pp. 133–135</span>Specifying objectives: from logic of utility to reward functions</h2>
+  <p>RLHF is optimised only through reward models. To use a reward as the target of optimisation it presupposes that three ideas line up: preferences, rewards and costs. Models of preference, reward functions and cost landscapes are each a field’s way to describe how good an action or a state is. Their common history starts with probability and decision theory. The scene walks through it, then shows where the discount factor of RL sits in RLHF.</p>
+
+  <figure id="s-utility" class="wide"><figcaption><b>Scene 3</b>From the Port Royal Logic to reward-to-go</figcaption></figure>
+
+  <p>Since then, quantifying, measuring and influencing preferences has been a lively topic in the social sciences, settled less by theory than by each subfield agreeing on its own methods, and often its own vocabulary. A minority of economists hold that preferences, if they exist, are too hard to measure, because people have preferences over their own preferences and over each other’s (Hirschman, 1984). On that view, which the RLHF process does not reflect, a preference is always embedded in social relations, and a model of it is only as accurate as the definition and context of the task. Some argue that preferences do not exist as such: they are a methodological device for reaching psychological dispositions, social norms, ethical duties, commitments to social order and legal constraints (Hadfield and Weingast, 2014).</p>
+  <p>Reinforcement learning took a different road. Its methods optimise estimates of <b>reward-to-go</b> within a trial (Sutton and Barto, 2018), which joins the idea of reward with optimisation over many steps. The word reward came from the study of operant conditioning, animal behaviour, and the law of effect (Thorndike, 1927; Skinner): a reward is a scale of how good an action is, higher meaning better. Reward-to-go follows the notion of utility as a measure of rationality (Briggs, 2014), changed to predict the reward in a future window. These methods are built for systems with a clear definition of optimality. A discount <i>γ</i> ∈ [0, 1] reweights future rewards.</p>
+  <p>Those assumptions sit badly with reward models that aggregate many kinds of preference. Singh, Lewis and Barto (2009) describe what RL expects of a reward: rewards correspond to <b>primary</b> rewards, the kind evolution wired into animals because they matter for reproduction; value functions then create <b>secondary</b> rewards, predictors of primary reward that become rewarding themselves, and the slope of a value function gives behaviour its direction, much as incentive motivation does (McClure, Daw and Montague, 2003). In short, RL uses reward to tune behaviour toward clearly defined goals, a view tied to the idea of agents in environments and to claims that reward is enough for general intelligence (Silver et al., 2021). It conflicts with RLHF when many people’s desires are reduced to one function.</p>
+  <div class="note book">
+    <span class="tag">A citation to check · p. 135, reference [233]</span>
+    <p>The book says utility-to-go was “invented in control theory, specifically in the context of analog circuits in 1960”, citing Widrow and Hoff (1960), <i>Adaptive switching circuits</i>. That report introduced the least-mean-squares learning rule for the ADALINE, a supervised rule for adaptive linear elements built as analog circuits; it has no cost-to-go. My reading is that the idea of an optimal cost-to-go belongs to Bellman’s dynamic programming of the 1950s, which the book cites on the next page (Bellman, 1957, reference [237]).</p>
+  </div>
+
+  <figure id="w-discount" class="widget wide"><figcaption><b>Explore</b>What a discount does to a score that arrives on the last token</figcaption></figure>
+
+  <h3>Implementation example</h3>
+  <p>Every RL trainer computes returns backwards over a batch of sequences. In RLHF the reward tensor is all zeros except for the reward-model score on the last completion token (plus a per-token KL penalty, Chapter 15), and <i>γ</i> is 1.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch10_examples.py</code> · reward-to-go over a padded batch</p>
+  <pre class="listing" data-lang="py" data-src="code/ch10_examples.py#reward_to_go">def reward_to_go(rewards, mask, gamma=1.0):
+    """G_t = r_t + gamma * G_{t+1}, computed backwards over each sequence.
+
+    rewards: (B, L) per-step rewards (in RLHF usually zero except the last completion token)
+    mask:    (B, L) 1 on real steps, 0 on padding
+    """
+    B, L = rewards.shape
+    G = torch.zeros(B)                                   # (B,) running return from the step after t
+    out = torch.zeros(B, L)
+    for t in reversed(range(L)):
+        G = rewards[:, t] + gamma * G * mask[:, t]       # padding contributes nothing and passes nothing back
+        out[:, t] = G * mask[:, t]
+    return out                                           # (B, L)</pre>
+  <p class="src">Self-test: rewards 0, 1, 0, 2 with <i>γ</i> = 0.9 give 2.358, 2.62, 1.8, 2.0, as in Scene 3; with <i>γ</i> = 1, 3, 3, 2, 2. A score of 1 on token 100 reaches token 1 as 0.3697 = 0.99<sup>99</sup>. Log: <code>data/ch10-examples-2026-11-29.txt</code>.</p>
+  <p>The loop is trivial; the details around it are where mistakes happen. The mask must stop a padded position from passing return back into the real sequence, and it must cover exactly the completion tokens, not the prompt. Long completions make the choice of <i>γ</i> visible: anything below 1 builds a length preference into the objective that no rater asked for, which is why PPO setups for language models set <i>γ</i> = 1 and do their credit assignment through the value function and GAE instead (Chapter 6).</p>
+</section>
+
+<!-- ============================================================ 10.4 -->
+<section id="s104">
+  <h2><span class="sec">10.4 · book pp. 135–136 · PDF pp. 135–136</span>Tools for optimizing utility</h2>
+  <p>Modern RL rests on the <b>Bellman equation</b>, which computes reward-to-go recursively in closed environments that can be written as a Markov decision process (Bellman, 1957; Howard, 1960). Those origins are dynamic programming and optimal control, from before RL existed. The MDP gives guarantees of performance because it assumes an environment whose distribution over states and actions does not change.</p>
+  <p>The psychological term <i>reinforcement</i> entered engineering in the 1960s as reinforcement learning (Waltz and Fu, 1965; Mendel and McLaren, 1970). Early work there used supervised learning on reward signals; Harry Klopf (1972) brought back trial-and-error learning, which carried the field from the 1980s on. <b>Temporal-difference</b> learning (Sutton, 1988) learns from each new transition instead of a large store of past experience, whose value predictions might be out of date; its first big success was backgammon (Tesauro, 1995). <b>Q-learning</b> (Watkins and Dayan, 1992), the basis of many later methods, learns how useful every state–action pair is with a TD update toward the Bellman target. The book’s footnote: the Q-function maps a state–action pair to an estimate of future reward, a value function maps a state to it.</p>
+
+  <figure id="s-bellman" class="wide"><figcaption><b>Scene 4</b>The Bellman target on a four-state chain, and what is left of it in RLHF</figcaption></figure>
+
+  <p>These guarantees of usefulness through utility have been shown only for problems cast as MDPs or tasks with one closed-form reward, such as Atari with DQN (Mnih et al., 2013). Before ChatGPT the prominent successes stayed in adaptive control, where rewards and costs have a finite notion of success, such as a minimum energy use over an episode (Golnaraghi and Kuo, 2017): Go (Silver et al., 2017), controlling the plasma in a tokamak (Degrave et al., 2022), and champion-level drone racing (Kaufmann et al., 2023). The book’s point: most reward or cost functions define an explicit optimal behaviour, and models of human preferences do not. It adds two warnings: the mechanisms behind deep RL’s successes are poorly documented, and evaluation is prone to statistical mistakes as it grows more complex (Agarwal et al., 2021).</p>
+  <div class="note book">
+    <span class="tag">A detail in the text · p. 135</span>
+    <p>The book says TD learning helped credit assignment “by directly updating the policy as new data was collected”. In Sutton (1988), and in Scene 4, a TD method updates <em>predictions</em> (value estimates) from each new step; the policy changes only through them, as when Q-learning acts greedily on <i>Q</i>. The sentence’s contrast, learning step by step instead of from a large batch of past experience, is right.</p>
+  </div>
+
+  <h3>Inverse RL and reward models</h3>
+  <p>The book notes that RLHF papers rarely mention <b>inverse reinforcement learning</b> (IRL): learning a reward function from an agent’s behaviour (Ng and Russell, 2000), a problem closely related to learning a reward model. It reads this as a trace of the engineering path by which RLHF became stable, and as a reason to compare IRL methods with RLHF at the scale of open-ended conversation. The scene and the figure set the two side by side in the smallest possible case: one prompt, eight completions, one person whose choices follow exp <i>r</i>.</p>
+
+  <figure id="s-irl" class="wide"><figcaption><b>Scene 5</b>A reward from behaviour, and a reward from comparisons</figcaption></figure>
+
+  <figure id="w-irl" class="widget wide"><figcaption><b>Measured</b>Where each kind of label puts its error</figcaption></figure>
+
+  <div class="note box">
+    <span class="tag">Predicted, then measured · 1,000 repetitions per point · 2026-11-29</span>
+    <p>For large <i>n</i> the delta method predicts the error of both estimators. Demonstrations: the log of a count has variance about 1/(<i>n</i> <i>π<sub>y</sub></i>), so the bottom completion (<i>π</i> = 0.012) dominates. Comparisons: the inverse Fisher information of the Bradley–Terry fit, with pairs drawn uniformly. Predicted root-mean-square error × √<i>n</i>: 4.75 for demonstrations, 4.59 for comparisons. Measured at <i>n</i> = 3,200: 4.72 and 4.55.</p>
+    <p>At 100 labels the overall errors are 0.42 and 0.40, a difference of 0.021 ± 0.006 (paired) in favour of comparisons. Where the error sits differs much more than its total: demonstrations are off by 0.21 on the best completion and 0.64 on the worst; comparisons by 0.47 and 0.45. Demonstrations put the best completion first in 98.2% of runs against 72.5% for comparisons. The two use different weak priors (add-½ counts, and a normal prior with standard deviation 1.4 on the scores), which matter at 25 and 50 labels and not after.</p>
+    <p class="src">Log: <code>data/ch10-preferences-2026-11-29.txt</code>, part C.</p>
+  </div>
+  <p>The link is closer than a name. If a model picks <i>y</i> with probability proportional to <i>π</i><sub>ref</sub>(<i>y</i>) exp(<i>r</i>(<i>y</i>)/<i>β</i>), then <i>r</i>(<i>y</i>) = <i>β</i> log <i>π</i>(<i>y</i>)/<i>π</i><sub>ref</sub>(<i>y</i>) + a constant: inverse RL in one step, applied to the policy itself. That is the “implicit reward” of DPO in Chapter 8.</p>
+
+  <h3>Implementation example</h3>
+  <p class="listing-cap"><b>Code</b><code>code/ch10_examples.py</code> · one Q-learning (TD) update</p>
+  <pre class="listing" data-lang="py" data-src="code/ch10_examples.py#q_learning">def q_learning_step(Q, s, a, r, s_next, done, alpha=0.5, gamma=0.9):
+    """One tabular Q-learning (TD) update. Q: (n_states, n_actions) array, changed in place."""
+    target = r if done else r + gamma * Q[s_next].max()  # Bellman target: reward now + discounted best value next
+    delta = target - Q[s, a]                             # TD error
+    Q[s, a] += alpha * delta
+    return delta
+
+
+def run_chain(episodes=3, n=4, alpha=0.5, gamma=0.9):
+    """The page's chain: states 0..n-1, action 1 moves right, leaving state n-1 pays 1 and ends."""
+    Q = np.zeros((n, 2))
+    for _ in range(episodes):
+        for s in range(n):
+            done = s == n - 1
+            q_learning_step(Q, s, 1, 1.0 if done else 0.0, None if done else s + 1, done, alpha, gamma)
+    return Q</pre>
+  <p class="src">Three episodes give <i>Q</i>(<i>s</i>, right) = 0, 0.10125, 0.45, 0.875 for states 1–4, as in Scene 4; 200 episodes give 0.729, 0.81, 0.9, 1, the values of value iteration (<code>checks/ch10_preferences.py</code>, part D).</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch10_examples.py</code> · a reward from demonstrations or from comparisons</p>
+  <pre class="listing" data-lang="py" data-src="code/ch10_examples.py#reward_from_behaviour">def reward_from_demonstrations(counts, smooth=0.5):
+    """One-step maximum-entropy inverse RL: if the person picks y with probability exp(r(y)) / Z,
+    then r(y) = log pi(y) + const. counts: (K,) how often each completion was demonstrated."""
+    r = torch.log(counts + smooth)                       # (K,) add-1/2 so unseen completions stay finite
+    return r - r.mean()                                  # a reward is only defined up to a constant
+
+
+def reward_from_comparisons(winners, losers, K, steps=500, prior=0.5):
+    """Bradley-Terry: P(i beats j) = sigmoid(r_i - r_j). winners, losers: (N,) completion indices."""
+    r = torch.zeros(K, requires_grad=True)
+    opt = torch.optim.LBFGS([r], lr=1.0, max_iter=steps, line_search_fn="strong_wolfe")
+
+    def closure():
+        opt.zero_grad()
+        nll = -F.logsigmoid(r[winners] - r[losers]).sum()   # the reward-model loss of Chapter 5
+        loss = nll + 0.5 * prior * (r ** 2).sum()           # weak N(0, 1/prior) prior: scores stay finite
+        loss.backward()
+        return loss
+
+    opt.step(closure)
+    with torch.no_grad():
+        return r - r.mean()</pre>
+  <p class="src">On 3,200 labels of each kind from the eight completions above: root-mean-square errors 0.081 and 0.071, against 0.078 and 0.077 averaged over 1,000 seeds in the check script.</p>
+  <p>In the one-step case both are a line of algebra. The difficulty of real inverse RL is everything this example removes: a reward that depends on states visited over many steps, so that the inner problem is an RL problem, and a demonstrator who is not Boltzmann-rational in any known way. For a language model, demonstrations are the SFT data of Chapter 4. The example shows why they are poor evidence about bad answers: people rarely write them, so a reward read off demonstrations knows least where an RL policy most needs a penalty.</p>
+</section>
+
+<!-- ============================================================ 10.5 -->
+<section id="s105">
+  <h2><span class="sec">10.5 · book pp. 136–137 · PDF pp. 136–137</span>Complexity of optimizing preferences</h2>
+  <p>RL was designed for rewards and costs that are stable and decisive: given a state and an action, a fixed number comes back. Human preferences are not like that. They drift as people go through their experiences.</p>
+  <p>The word <b>value</b> makes it worse, because it means two things in RLHF papers, often without saying which:</p>
+  <figure id="w-tbl-ch10-1" class="widget wide"><figcaption><b>Summary</b>Chapter reference comparison table</figcaption><div class="tablewrap"><table class="data prose">
+    <thead><tr><th>Sense</th><th>Meaning</th><th>Example on this page</th></tr></thead>
+    <tbody>
+      <tr><td>RL value</td><td>a numerical estimate of future reward, as in the Bellman equation</td><td><span class="c-pi"><i>Q</i>(<i>s</i>, <i>a</i>)</span> in Scene 4</td></tr>
+      <tr><td>Alignment value</td><td>a moral or ethical principle</td><td>what group 2 wants from an answer in Scene 6</td></tr>
+    </tbody>
+  </table></div></figure>
+  <p>Reward modelling is where the tension shows. The model maps text on a screen to one number, yet things the problem statement leaves out affect the actual decision (Salha, 2011; Gilbert et al., 2022): preferences shift when a person labels many examples in a row, while the data treats the labels as independent. At best, a preference model compresses a many-dimensional landscape into one scalar.</p>
+
+  <figure id="s-scalar" class="wide"><figcaption><b>Scene 6</b>One number for a two-dimensional landscape</figcaption></figure>
+
+  <figure id="w-pluralism" class="widget wide"><figcaption><b>Measured</b>One reward model for two groups of raters, as the minority grows</figcaption></figure>
+
+  <div class="note box">
+    <span class="tag">Measured · two-feature analogue · 2026-11-29</span>
+    <p>Answers have two features, helpfulness <i>h</i> and concision <i>c</i>, independent standard normals. Group 1 rates by 2(<i>h</i> + <i>c</i>), group 2 by 2(<i>h</i> − <i>c</i>), and a rater picks answer a over b with probability <i>σ</i>(<i>u</i>(a) − <i>u</i>(b)). The best any model can do is 87.1% agreement with a fresh label, the same by Monte Carlo (0.87132) and by integration (0.87122). That is the group-aware model.</p>
+    <p>A single linear reward fitted to everyone’s labels loses 3.8 points of agreement at <i>ρ</i> = 0.1 and 14.7 at <i>ρ</i> = 0.5 (paired over 200 refits on 2,000 labels, standard errors below 0.03 points). The loss falls on the minority: at <i>ρ</i> = 0.3 the single reward agrees with group 1’s labels 81.9% of the time and with group 2’s 61.7%. At <i>ρ</i> = 0.5 the concision weight is 0.001: the reward keeps only helpfulness, and its 72.4% agreement matches a two-dimensional integral (72.40%).</p>
+    <p class="src">Log: <code>data/ch10-preferences-2026-11-29.txt</code>, part B. The groups, features and noise level are my choice; nothing here measures real raters.</p>
+  </div>
+
+  <h3>The VNM theorem and its assumptions</h3>
+  <p>In theory, the <b>von Neumann–Morgenstern utility theorem</b> licenses building such a function: it ties together decision theory under uncertainty, preference theory and abstract utility functions (von Neumann and Morgenstern, 1947), so preferences can be modelled as expected value for an individual. The MDP formulation can be modified to fit the theorem (Pitis, 2019), though this is rarely done in practice. The Markov formulation is also limited in what it can express (Pitis, 2023), and language needs partially observed processes, which makes the problem harder to specify precisely (Abel et al., 2021).</p>
+
+  <figure id="s-vnm" class="wide"><figcaption><b>Scene 7</b>Four axioms, and a rater who can be pumped for money</figcaption></figure>
+
+  <p>The theorem also assumes things about preferences and about the setting where they are measured that RLHF challenges. Researchers in human–computer interaction stress that a numerical model of preference may miss what matters in a situation: how choices are displayed changes which one people pick (Salha, 2011), so how a representation is built into a tool may matter more than the representation. Development economics makes a related point (Sen, 1973): theories of <b>revealed preference</b> may restate Hume’s guillotine, that you cannot get an “ought” from an “is”, and in particular confuse <i>choice</i> (what do I want?) with <i>preference</i> (is X better than Y?).</p>
+
+  <h3>Social choice: many raters, one ranking</h3>
+  <p>Mathematically, the impossibility theorems of social choice show that no method of combining preferences can satisfy every fairness criterion at once (Arrow, 1950; Maskin and Sen, 2014).</p>
+
+  <figure id="s-condorcet" class="wide"><figcaption><b>Scene 8</b>Three consistent groups, an inconsistent majority, and a reward that overrules a majority</figcaption></figure>
+
+  <div class="note box">
+    <span class="tag">Why Bradley–Terry ranks by Borda count · a proof, then a check</span>
+    <p>Let <i>P<sub>ij</sub></i> be the share of raters who prefer answer <i>i</i> to <i>j</i>, every pair asked equally often. The Bradley–Terry fit maximises Σ<sub><i>i</i>≠<i>j</i></sub> <i>P<sub>ij</sub></i> log <i>σ</i>(<i>r<sub>i</sub></i> − <i>r<sub>j</sub></i>). Setting the derivative in <i>r<sub>i</sub></i> to zero gives, for every answer,</p>
+    <p class="eq">Σ<sub><i>j</i>≠<i>i</i></sub> <i>σ</i>(<i>r<sub>i</sub></i> − <i>r<sub>j</sub></i>) = Σ<sub><i>j</i>≠<i>i</i></sub> <i>P<sub>ij</sub></i> = <i>W<sub>i</sub></i></p>
+    <p>The right side is the answer’s Borda score: its expected number of pairwise wins. Take two answers with <i>r<sub>i</sub></i> &gt; <i>r<sub>k</sub></i>. Every term on the left for <i>i</i> beats the matching term for <i>k</i>: <i>σ</i>(<i>r<sub>i</sub></i> − <i>r<sub>j</sub></i>) &gt; <i>σ</i>(<i>r<sub>k</sub></i> − <i>r<sub>j</sub></i>) for each third answer <i>j</i>, and <i>σ</i>(<i>r<sub>i</sub></i> − <i>r<sub>k</sub></i>) &gt; ½ &gt; <i>σ</i>(<i>r<sub>k</sub></i> − <i>r<sub>i</sub></i>) for the pair itself. So <i>W<sub>i</sub></i> &gt; <i>W<sub>k</sub></i>. The fitted scores always rank answers by Borda count.</p>
+    <p>Check: on 20,000 random populations with a finite fit (three to five answers, two to five types of rater with random shares; 2,702 more were drawn and skipped because one option won or lost every comparison, leaving no finite Bradley–Terry scores), the fitted order equals the Borda order in all 20,000, with score equations solved to 1 × 10<sup>−15</sup>. When one answer beats every other by majority, the fit ranks it first in 86.0% of populations, not all. In the 3 : 2 example of Scene 8 the fitted scores are 0.312, 0.617, −0.929 by Newton’s method and by plain gradient ascent from a random start.</p>
+    <p class="src">Log: <code>data/ch10-preferences-2026-11-29.txt</code>, part A. Real preference data is not balanced over pairs, so for a trained reward model this is a tendency, not a law. Siththaranjan, Laidlaw and Hadfield-Menell (2024) prove the same Borda result for preference learning with hidden context.</p>
+  </div>
+
+  <figure id="w-aggregate" class="widget wide"><figcaption><b>Explore</b>Pool a population’s rankings into one reward</figcaption></figure>
+
+  <p>The theorems can be escaped, for example by assuming that utilities can be compared between people (Harsanyi, 1977). If the three groups of Scene 8 reported intensities, say utilities 1, 0.9, 0 for A, B, C from the first, 0, 1, 0.2 from the second and 0.6, 0, 1 from the third, adding them gives A 1.6, B 1.9, C 1.2, a definite ranking. Pairwise comparisons record none of that intensity. The same assumption inspired a line of AI safety work modelled on the principal–agent problem of economics (Hadfield-Menell et al., 2016), extended to several principals (Fickinger et al., 2020). But utility functions built that way can conflict with corrigibility, a system’s willingness to accept correction from its makers (Soares et al., 2015). Philosophers add that preferences change over time, which raises questions about personal experience, how people decide, and context (Pettigrew, 2019). These conflicts over aggregating preferences across people, places and situations are central to RLHF dataset engineering.</p>
+  <p>Finally, the VNM theorem ignores that preferences are uncertain because value itself is dynamic and indeterminate. Biology, psychology, culture and agency shape decisions in ways that do not apply to a perfectly rational agent. So the theory and practice part ways in four places:</p>
+
+  <figure id="s-practice" class="wide"><figcaption><b>Scene 9</b>Four ways measured preferences stray from the theory</figcaption></figure>
+
+  <ul>
+    <li>measured preferences may not be transitive or comparable as the environment they are measured in becomes more complex;</li>
+    <li>proxy measurements from implicit data (time on a page, closing a tab, repeating a question) can be used without asking how the measurement interacts with its domain through later training and deployment;</li>
+    <li>the number and presentation of options can change the result: more than two options, or the same user asked at different times or in different contexts;</li>
+    <li>low agreement between raters in RLHF data can hide differences in context between users, which a preference model then aggregates or optimises without resolving.</li>
+  </ul>
+
+  <h3>Implementation examples</h3>
+  <p>Four checks a team building preference data can actually run. First, an audit for intransitive majorities, per prompt, in labels of the usual (prompt, a, b, winner) form:</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch10_examples.py</code> · find majority cycles in a preference dataset</p>
+  <pre class="listing" data-lang="py" data-src="code/ch10_examples.py#audit_cycles">def majority_cycles(labels):
+    """Audit a preference dataset for intransitive majorities.
+
+    labels: iterable of (prompt_id, a, b, winner) with winner in {a, b}.
+    Returns, per prompt, every triple of completions whose pairwise majorities form a cycle.
+    """
+    wins = defaultdict(lambda: defaultdict(int))         # wins[prompt][(i, j)] = times i beat j
+    for prompt, a, b, w in labels:
+        wins[prompt][(w, b if w == a else a)] += 1
+    found = {}
+    for prompt, W in wins.items():
+        items = sorted({i for pair in W for i in pair})
+        beats = lambda i, j: W[(i, j)] &gt; W[(j, i)]       # strict majority of the labels on this pair
+        cyc = [t for t in itertools.combinations(items, 3)
+               if (beats(t[0], t[1]) and beats(t[1], t[2]) and beats(t[2], t[0]))
+               or (beats(t[1], t[0]) and beats(t[2], t[1]) and beats(t[0], t[2]))]
+        if cyc:
+            found[prompt] = cyc
+    return found</pre>
+  <p class="src">On 180 labels made from the two profiles of Scene 8 it reports one cycle, (A, B, C), for the cycle profile and none for the 3 : 2 profile.</p>
+  <p>Second, the scalar that a reward model converges to on pooled data, which is the function the Borda proof above is about:</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch10_examples.py</code> · one score per answer from pooled preference shares</p>
+  <pre class="listing" data-lang="py" data-src="code/ch10_examples.py#pooled_scores">def pooled_bt_scores(P, steps=200):
+    """Fit one scalar score per answer to pooled preference shares (the reward-model loss, in expectation).
+
+    P: (K, K) P[i, j] = share of raters who prefer i to j (P[i, j] + P[j, i] = 1, every pair asked equally).
+    """
+    K = P.shape[0]
+    r = torch.zeros(K, requires_grad=True)
+    off = ~torch.eye(K, dtype=torch.bool)
+    opt = torch.optim.LBFGS([r], lr=1.0, max_iter=steps, line_search_fn="strong_wolfe")
+
+    def closure():
+        opt.zero_grad()
+        logits = r[:, None] - r[None, :]                 # (K, K) r_i - r_j
+        loss = -(P * F.logsigmoid(logits))[off].sum()    # cross-entropy against the pooled shares
+        loss.backward()
+        return loss
+
+    opt.step(closure)
+    with torch.no_grad():
+        return r - r.mean()</pre>
+  <p class="src">Cycle: scores 0, 0, 0. The 3 : 2 profile: 0.3119, 0.6170, −0.9288, as the check script finds by two other routes.</p>
+  <p>Third, a reward model that is told the rater’s group: a shared head plus a learned correction per group. It is the simplest form of the personalised reward models in the next section.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch10_examples.py</code> · a group-conditioned Bradley–Terry reward model</p>
+  <pre class="listing" data-lang="py" data-src="code/ch10_examples.py#group_reward">class GroupConditionedReward(torch.nn.Module):
+    """A reward model that is told which group a rater belongs to.
+
+    The shared head scores what everyone agrees on; each group adds its own correction.
+    With n_groups = 1 this is an ordinary (pooled) linear reward model.
+    """
+
+    def __init__(self, d_features, n_groups):
+        super().__init__()
+        self.shared = torch.nn.Linear(d_features, 1, bias=False)
+        self.per_group = torch.nn.Embedding(n_groups, d_features)
+        torch.nn.init.zeros_(self.per_group.weight)
+
+    def forward(self, phi, group):                       # phi: (B, d) answer features, group: (B,) ints
+        w = self.shared.weight[0] + self.per_group(group)    # (B, d) this rater group's weights
+        return (phi * w).sum(-1)                         # (B,) r(x, y | group)
+
+
+def bt_loss(model, phi_chosen, phi_rejected, group):
+    return -F.logsigmoid(model(phi_chosen, group) - model(phi_rejected, group)).mean()</pre>
+  <p class="src">At <i>ρ</i> = 0.3 on 4,000 labels: expected agreement 0.756 for the pooled model (one group) and 0.870 for the group-aware one, against 0.759 and 0.871 in the check script.</p>
+  <p>Fourth, the order-swap test for presentation effects, standard practice for LLM judges and just as useful for human raters:</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch10_examples.py</code> · ask every pair in both orders</p>
+  <pre class="listing" data-lang="py" data-src="code/ch10_examples.py#order_swap">def position_bias(judge, pairs):
+    """Ask for every comparison in both orders.
+
+    judge(first, second) -&gt; 0 if it prefers the first shown, 1 if the second.
+    Returns the share of verdicts that went to whichever answer was shown first, and the share of
+    pairs whose winner did not change when the order was swapped.
+    """
+    first = consistent = 0
+    for a, b in pairs:
+        w_ab = judge(a, b)                               # 0 means a won
+        w_ba = judge(b, a)                               # 0 means b won
+        first += (w_ab == 0) + (w_ba == 0)
+        consistent += (w_ab == 0) == (w_ba == 1)         # the same answer won both times
+    return first / (2 * len(pairs)), consistent / len(pairs)</pre>
+  <p class="src">A synthetic judge that picks the first answer 20% of the time without reading: the first answer wins 59.5% of 10,000 verdicts, against 0.5 + 0.2/2 = 60% by hand.</p>
+  <p>The code is short. The hard part is deciding what to do with what it finds. A cycle may be noise or a real split; a group variable has to be collected, which raises privacy questions, and chosen, which decides whose preferences count as one group; a personalised reward model needs to know at serving time who is asking. None of this has a technical default, which is the chapter’s point.</p>
+</section>
+
+<!-- ============================================================ since -->
+
+  <figure id="w-ch10-passk" class="widget wide">
+    <figcaption><b>Interactive</b>Test-Time Compute Pass@k & Verifier Budget Calculator (§10.3)</figcaption>
+    <div class="w-auto-body"></div>
+  </figure>
+  <section id="since">
+  <h2><span class="sec">Beyond the book · written 2026-11-29</span>Since the book</h2>
+  <p class="src">Post-book developments and external citations below that were not opened locally are summarized from memory, not checked.</p>
+  <p>The PDF is from 11 November 2026, eighteen days before this page, and the chapter is conceptual, so little in it can have dated. The book’s web changelog (site built 18 November 2026) has no entry after August 2026 and none for Chapter 10 (checked 2026-11-29). What can be added is what the newest references have led to. Items marked as my reading are interpretations; the rest are results stated in the papers named.</p>
+
+  <h3>What a pooled reward model actually computes</h3>
+  <ul>
+    <li><b>Borda count.</b> Siththaranjan, Laidlaw and Hadfield-Menell (ICLR 2024) prove that preference learning with hidden context, such as unrecorded rater identity, aggregates by Borda count, and propose distributional preference learning to expose the hidden spread. The proof and check in Section 10.5 above are the balanced-pairs case of their result.</li>
+    <li><b>Axioms.</b> Ge et al. (NeurIPS 2024) study reward learning from pairwise comparisons as a social-choice rule and show that the maximum-likelihood Bradley–Terry rule fails standard axioms, among them consistency with pairwise majorities; the 3 : 2 profile of Scene 8 is an instance.</li>
+    <li><b>Social choice as a design guide.</b> Conitzer et al. (ICML 2024), cited by the book, argue that choices of who labels, how labels are combined and how disagreement is handled are social-choice decisions to be made deliberately. In March 2026 Kim, Zhang, Ozdaglar and Parrilo revised a proposal (arXiv 2506.05619) that infers from pairwise comparisons which populations of raters could have produced them and aligns in proportion to them. A 2026 review of “differentiable social choice” (arXiv 2602.03003) lists majority insensitivity and manipulability among the problems a single reward imports. I found these two in a web search on 2026-11-29 and have read only their abstracts.</li>
+  </ul>
+
+  <h3>Preferences that need not be transitive</h3>
+  <p>Scene 7’s wall, that no score can represent A ≻ B ≻ C ≻ A, has been taken down by dropping the score. Nash learning from human feedback (Munos et al., ICML 2024) learns a preference model P(<i>y</i> ≻ <i>y</i>′ | <i>x</i>) and seeks a policy no other policy is preferred to; self-play preference optimisation (Swamy et al., ICML 2024) does the same with a game against itself. General preference models (Zhang et al., 2025) embed each answer in a space where a skew-symmetric product of two embeddings gives the preference, which can express cycles. My reading of the open trainers in late 2026: the scalar Bradley–Terry reward model (TRL’s <code>RewardTrainer</code>, Open Instruct) remains the default, and these methods are research.</p>
+
+  <h3>One reward per person, or per group</h3>
+  <p>Personalised reward models now have a literature: variational preference learning, which infers a latent per user from a few of their labels (Poddar et al., NeurIPS 2024, the book’s [224]); MaxMin-RLHF, which learns a reward per group and maximises the worst group’s (Chakraborty et al., ICML 2024); and the “roadmap to pluralistic alignment” position paper (Sorensen et al., ICML 2024). PRISM (Kirk et al., 2024) collected preferences from about 1,500 people in 75 countries together with who they are, which is the group variable Scene 6 assumes. Data with several ratings per answer, such as HelpSteer3 (Wang et al., 2025, the book’s [265]), keeps more than one number per label, a partial answer to the compression this chapter worries about. And the rubric rewards of Chapter 12 make the dimensions explicit, which is my reading of where much of production practice went in 2025–26.</p>
+
+  <h3>Where to go next in this book</h3>
+  <p>Chapter 11 turns these ideas into data collection; Lecture 8 of the author’s course covers Chapters 10 and 11 together. Chapter 14 shows what happens when a policy optimises a reward model harder than the reward model deserves, which the compression of Scene 6 makes likely.</p>
+</section>
+
+<!-- ============================================================ recap -->
+<section id="lines">
+  <h2><span class="sec">Recap</span>The chapter in seven lines</h2>
+  <ol>
+    <li>A factual question has a checker. A question of taste has only votes, so the training target becomes a probability that depends on who is asked.</li>
+    <li>RLHF sits where three fields meet: the study of preferences (philosophy, psychology, economics), optimal control and RL, and deep learning.</li>
+    <li>Expected value (1662), a single scale for pleasure (Bentham), beliefs read off bets (Ramsey) and reward from the law of effect all lead to one number per outcome.</li>
+    <li>RL adds reward-to-go and a discount; in RLHF a completion is one step with its score at the end, and <i>γ</i> = 1.</li>
+    <li>The Bellman equation gives an explicit optimal behaviour for a fixed reward. A model of human preferences gives no such guarantee, and inverse RL, its close relative, is rarely discussed in RLHF.</li>
+    <li>The VNM theorem licenses one utility per person only under axioms such as transitivity; across people, Condorcet’s and Arrow’s results show that no ranking represents everyone, and a pooled Bradley–Terry reward ranks by Borda count.</li>
+    <li>In practice preferences drift, depend on presentation, come from proxies, and hide groups behind low agreement; a single reward model averages over all of it.</li>
+  </ol>
+  <p>The book gives no exercises or suggested experiments for this chapter.</p>
+</section>
+
+<footer class="end">
+  <p>Companion to Chapter 10 of Nathan Lambert, <i>Reinforcement Learning from Human Feedback</i> (web edition of 11 November 2026; print edition Manning, July 2026). The text paraphrases the book; its Figure 32 is redrawn as Scene 2. Measurements: <code>checks/ch10_preferences.py</code> with numpy 2.0.0, and <code>code/ch10_examples.py</code> with PyTorch 2.15.0, 2026-11-29.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/ch10-data.js"></script>
+<script src="assets/ch10.js"></script>
+<script src="assets/ch10-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

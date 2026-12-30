@@ -1,0 +1,39 @@
+Running ch02_checks.py on Apple M3 Max arm64 CPU (.venv/bin/python)...
+[Check 1] GBS recipe: GBST=4,194,304 tok, seq=4096, gbs=1024, mbs=2 -> dp=128 needs grad_acc=4; dp=512 needs grad_acc=1.
+[Check 2] Playbook p-14 H100 DP scaling (quoted cluster measurements):
+  DP=  8:   40000 tok/s/GPU (eff=100.0%, agg speedup vs DP=8 =  1.00x, mem=36.65 GB)
+  DP= 16:   37480 tok/s/GPU (eff= 93.7%, agg speedup vs DP=8 =  1.87x, mem=36.65 GB)
+  DP= 32:   35231 tok/s/GPU (eff= 88.1%, agg speedup vs DP=8 =  3.52x, mem=36.65 GB)
+  DP= 64:   31003 tok/s/GPU (eff= 77.5%, agg speedup vs DP=8 =  6.20x, mem=36.65 GB)
+  DP=128:   26353 tok/s/GPU (eff= 65.9%, agg speedup vs DP=8 = 10.54x, mem=36.65 GB)
+  DP=256:   15654 tok/s/GPU (eff= 39.1%, agg speedup vs DP=8 = 12.52x, mem=36.65 GB)
+[Check 3] Bucket sweep (8B, N_d=64, T_bwd=327.7 ms, BW=120.0 GB/s, alpha=0.5 ms): 1 bucket stall=263.0 ms, 320 hooks stall=95.8 ms, best B=64 (250 MB) stall=4.6 ms.
+[Check 4] ZeRO-1/2/3 static memory (GB) at N_d=64:
+    1B: DP=   16.0, Z1=   4.19, Z2=   2.22, Z3=  0.25 GB; comm DP/Z1/Z2=  3.94 GB, Z3=  5.91 GB (1.50x)
+    8B: DP=  128.0, Z1=  33.50, Z2=  17.75, Z3=  2.00 GB; comm DP/Z1/Z2= 31.50 GB, Z3= 47.25 GB (1.50x)
+   70B: DP= 1120.0, Z1= 293.12, Z2= 155.31, Z3= 17.50 GB; comm DP/Z1/Z2=275.62 GB, Z3=413.44 GB (1.50x)
+  405B: DP= 6480.0, Z1=1695.94, Z2= 898.59, Z3=101.25 GB; comm DP/Z1/Z2=1594.69 GB, Z3=2392.03 GB (1.50x)
+[Check 5] Book notes: 70B BF16 params = 140.0 GB = 130.39 GiB (Llama-3 70.6B = 131.50 GiB; p-14 prints 133 GiB). 8B static: k=12 gives 128.0 GB (119.21 GiB); k=8 gives 96.0 GB (89.41 GiB). 8B FlashAttn activations (mbs=1): seq=1k->4.56 GB, 4k->18.25 GB, 16k->73.01 GB (68.0 GiB).
+[DP+Bucket+no_sync] N_d=4, grad_acc=4, mbs=2, gbs=32, buckets=2, steps=5: max_param_diff=8.20e-08, no_sync_comm_saving=4.0x
+
+[ZeRO verification] Psi=16384 params, N_d=4, steps=5:
+  Stage 0 (DP)  : mem= 262144 B (theory  262144 B), comm/step=  49152.0 B (2.00 Psi elems), max_diff=0.00e+00
+  Stage 1 (ZeRO-1): mem= 114688 B (theory  114688 B), comm/step=  49152.0 B (2.00 Psi elems), max_diff=0.00e+00
+  Stage 2 (ZeRO-2): mem=  90112 B (theory   90112 B), comm/step=  49152.0 B (2.00 Psi elems), max_diff=0.00e+00
+  Stage 3 (ZeRO-3): mem=  65536 B (theory   65536 B), comm/step=  73728.0 B (3.00 Psi elems), max_diff=0.00e+00, ephemeral_1layer=8192 B
+  Stage 3 (retain L_last): all_gathers/step=7 (2L-1=7), comm=2.75 Psi elems, max_diff=0.00e+00
+
+[ZeRO verification] Psi=16384 params, N_d=8, steps=5:
+  Stage 0 (DP)  : mem= 262144 B (theory  262144 B), comm/step=  57344.0 B (2.00 Psi elems), max_diff=0.00e+00
+  Stage 1 (ZeRO-1): mem=  90112 B (theory   90112 B), comm/step=  57344.0 B (2.00 Psi elems), max_diff=0.00e+00
+  Stage 2 (ZeRO-2): mem=  61440 B (theory   61440 B), comm/step=  57344.0 B (2.00 Psi elems), max_diff=0.00e+00
+  Stage 3 (ZeRO-3): mem=  32768 B (theory   32768 B), comm/step=  86016.0 B (3.00 Psi elems), max_diff=0.00e+00, ephemeral_1layer=8192 B
+  Stage 3 (retain L_last): all_gathers/step=7 (2L-1=7), comm=2.75 Psi elems, max_diff=0.00e+00
+[Check 6] PyTorch CPU BucketedDP + no_sync and ZeRO-1/2/3 (N_d=4, 8) parity & byte checks passed.
+[Check 7] Self-checks verified:
+  SC1: gbs=1024, grad_acc=4, comm_nosync=11.8125 GB (295.31 ms) vs naive=47.25 GB (1181.25 ms), saved=35.4375 GB (885.94 ms, 4.0x).
+  SC2: 70B N_d=64 peak GB -> DP=1138.0, Z1=311.125, Z2=173.3125 (OOM), Z3=39.0 (fits, 41.0 GB margin); comm Z2=275.625 GB vs Z3=413.4375 GB (retain last: 411.7148 GB).
+  SC3: t_fwd_layer=5.12 ms, AG_layer=0.4375 GB, BW_min=85.45 GB/s, 50 GB/s stall=8.75 ms (L0) + 31*3.63 ms = 121.28 ms; 16k FlashAttn act=73.01 GB + 16.0 GB static = 89.01 GB > 80 GB.
+
+Wrote books/ultra-scale-playbook/assets/ch02-data.js
+All ch02_checks passed with 0 errors.

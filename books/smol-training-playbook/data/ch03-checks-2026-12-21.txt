@@ -1,0 +1,100 @@
+Smol Training Playbook Ch 3 checks (2026-12-21)
+Platform: Darwin arm64, Python 3.13.9
+NumPy 2.5.5, SciPy 1.18.1, PyTorch 2.15.0 (CPU-only inside sandbox)
+------------------------------------------------------------------------
+
+== 1. MoE Efficiency Leverage power-law fit (p. 56, illustrative) ==
+[PASS] EL power-law invariance across iso-loss levels :: EL(1.60)=9.7266, EL(1.40)=9.7266, analytic=9.7266
+  At L=1.60 (illustrative): C_Dense=5.846e+24, C_MoE=6.010e+23, EL=9.727x
+[PASS] Vertical gap grows with L*, EL does not :: gap(L*=1.40)=0.164, gap(L*=1.60)=0.224, gap(L*=1.95)=0.329
+[PASS] p. 56 drawn curves: EL is not constant :: C_MoE(1.6)=1.03e+22, C_Dense(1.6)=5.05e+22, EL(2.38)=3.1, EL(1.6)=4.9, EL(1.17)=9.5
+  Recovered dense fit: L0=0.839, A=2.661, alpha=0.1141
+  Recovered MoE fit:   L0=0.862, A=2.027, alpha=0.1159
+
+== 2. MoE Sparsity (p. 59) & Granularity (p. 60) tables ==
+  TRUNCATION p.59: GLM-4.5 exact=17.8889 vs printed=17.8 (diff=+0.0889)
+[PASS] p.59 all 15 sparsity ratios verified within 0.1 :: 15 models; GLM-4.5 truncates 17.889 -> 17.8
+  SLIP p.60: gpt-oss-120b d_model=2880, d_expert=2880, exact G=2.000 vs printed=0.5
+  SLIP p.60: gpt-oss-20b d_model=2880, d_expert=2880, exact G=2.000 vs printed=0.5
+  TRUNCATION p.60: DeepSeek V2 exact G=6.667 vs printed=6.6
+  TRUNCATION p.60: GLM-4.5 exact G=6.667 vs printed=6.6
+[PASS] p.60 granularity slips isolated to gpt-oss-20b/120b :: [('gpt-oss-120b', 2.0, 0.5), ('gpt-oss-20b', 2.0, 0.5)]
+[PASS] Cached openai/gpt-oss-20b config matches d_model=d_expert=2880 :: hidden=2880, inter=2880, experts=32, topk=4
+
+== 3. MoE Load-Balancing loss normalization & router simulation (pp. 61-62) ==
+[PASS] Switch L_bal with N_r is invariant at uniform routing :: with_nr=0.01 for N_r in [8,64,256,512]; without_nr shrinks to 0.000020 at N_r=512
+  none      : max/mean=3.68x, CV=1.44, spec=0.384, ent=1.202, active=5/8
+  aux(0.10) : max/mean=1.45x, CV=0.31, spec=0.866, ent=1.439, active=8/8
+  aux(0.80) : max/mean=1.13x, CV=0.10, spec=0.978, ent=1.464, active=8/8
+  bias(0.04): max/mean=1.13x, CV=0.10, spec=0.979, ent=1.202, active=8/8
+[PASS] Unregularized router collapses (max/mean > 2.5x) :: tail_max_ratio=3.68x, spec=0.384
+[PASS] Loss-free logit bias achieves balance (<1.25x), high spec (>0.95), and unchanged gate entropy :: bias=1.13x spec=0.979 ent=1.202 vs aux(0.80)=1.13x ent=1.464
+[PASS] Micro-batch routing stats have higher dispersion than global batch (p. 62) :: local_std=0.1367 vs global_std=0.0456 (ratio=3.00x)
+
+== 4. Linear attention associativity, slips, stability, and CPU timing (pp. 63-65) ==
+[PASS] Associativity & causal recurrence (n=32, d=16) :: bi=2.84e-14, causal=2.13e-14, tol=2.51e-09
+[PASS] Associativity & causal recurrence (n=64, d=32) :: bi=1.14e-13, causal=8.53e-14, tol=2.02e-08
+[PASS] Associativity & causal recurrence (n=128, d=64) :: bi=3.69e-13, causal=5.40e-13, tol=1.62e-07
+[PASS] Associativity & causal recurrence (n=256, d=64) :: bi=6.54e-13, causal=8.67e-13, tol=4.53e-07
+[PASS] p.63 transpose flip verified (S^T q matches o_t, S q diverges) :: |S^T q - o_t|=2.97e-15, |S q - o_t|=19.03
+[PASS] p.64 Q(K V^T) raises RuntimeError for n=64, d=16 :: KV^T is [64,64], cannot left-multiply Q [64,16]
+[PASS] NormAttention bounds output norm as n grows (vs raw linear growth) :: raw norm t=16:3.28 -> peak t=510:31.75 -> t=512:14.83; RMSNorm t=512:8.00 (sqrt(d)=8.00)
+  n=  32, d=64: quad=0.003ms (IQR 0.000), lin=0.003ms (IQR 0.000), speedup=0.93x
+  n=  64, d=64: quad=0.004ms (IQR 0.000), lin=0.003ms (IQR 0.000), speedup=1.05x
+  n= 128, d=64: quad=0.007ms (IQR 0.000), lin=0.004ms (IQR 0.000), speedup=1.59x
+  n= 256, d=64: quad=0.018ms (IQR 0.000), lin=0.006ms (IQR 0.000), speedup=2.95x
+  n= 512, d=64: quad=0.067ms (IQR 0.003), lin=0.010ms (IQR 0.000), speedup=6.58x
+  n=1024, d=64: quad=0.277ms (IQR 0.007), lin=0.017ms (IQR 0.000), speedup=16.04x
+  n=2048, d=64: quad=0.718ms (IQR 0.065), lin=0.054ms (IQR 0.012), speedup=13.26x
+  n=4096, d=64: quad=3.722ms (IQR 0.151), lin=0.126ms (IQR 0.006), speedup=29.48x
+[PASS] At n=4096, d=64 linear matmul association is >20x faster on CPU :: n=4096 speedup=29.5x (theory FLOP ratio=64.0x)
+
+== 5. Hybrid-lightning printed benchmark bars (pp. 65-67) ==
+[PASS] CSR-AVG consistency at 410M :: mean(first 6)=44.53 vs printed=44.5
+[PASS] CSR-AVG consistency at 1B :: mean(first 6)=49.53 vs printed=49.5
+[PASS] CSR-AVG consistency at 3B :: mean(first 6)=55.08 vs printed=55.2
+[PASS] CSR-AVG consistency at 7B :: mean(first 6)=58.30 vs printed=58.3
+
+== 6. Tokenizers: p. 77 table, real cached tokenizers & WikiText-2, BPE, 3B emb share ==
+[PASS] p.77 raw 28-row dataframe matches p.77 summary rounding :: 16/16 summary cells match exactly
+[PASS] Toy BPE monotonically compresses corpus tokens :: step 0: 95 toks -> step 8: 36 toks
+  WikiText-2 (11457w) GPT-2        V= 50257: run_tok/word=1.373, iso=1.380 (pcw 29.6%), ' '+w=1.111 (pcw 8.0%)
+  WikiText-2 (11457w) Llama-3.2    V=128256: run_tok/word=1.432, iso=1.335 (pcw 26.4%), ' '+w=1.122 (pcw 8.7%)
+  WikiText-2 (11457w) Qwen3        V=151665: run_tok/word=1.519, iso=1.337 (pcw 26.4%), ' '+w=1.122 (pcw 8.7%)
+  WikiText-2 (11457w) gpt-oss-20b  V=200019: run_tok/word=1.416, iso=1.312 (pcw 25.1%), ' '+w=1.104 (pcw 7.4%)
+  WikiText-2 (11457w) XLM-R        V=250002: run_tok/word=1.540, iso=1.303 (pcw 23.4%), ' '+w=1.303 (pcw 23.4%)
+[PASS] WikiText-2 isolated-word vs leading-space fertility difference measured :: GPT-2 iso=1.380 vs lead-sp=1.111
+  Probe GPT-2       : EN=48 FR=74 ZH=168 AR=122 Py=103 Math=53 | 123456->['123', '456']
+  Probe Llama-3.2   : EN=43 FR=54 ZH=59 AR= 49 Py=68 Math=51 | 123456->['123', '456']
+  Probe Qwen3       : EN=43 FR=54 ZH=40 AR= 48 Py=68 Math=99 | 123456->['1', '2', '3', '4', '5', '6']
+  Probe gpt-oss-20b : EN=44 FR=47 ZH=53 AR= 37 Py=68 Math=51 | 123456->['123', '456']
+  Probe XLM-R       : EN=56 FR=52 ZH=47 AR= 38 Py=95 Math=51 | 123456->['▁123', '456']
+[PASS] p.73 GPT-2 English sentence exact 20 tokens :: got 20 tokens
+[PASS] p.73 GPT-2 Arabic sentence exact 122 tokens :: got 122 tokens
+[PASS] Arabic probe strongly compressed by multilingual tokenizers vs GPT-2 :: GPT-2=122 vs Llama-3.2=49, Qwen3=48, gpt-oss=37, XLM-R=38
+  3B Qwen2.5-layout GPT-2 (50k)    : tied=2.915B (emb 3.5%), untied=3.018B (emb 6.8%)
+  3B Qwen2.5-layout Llama3 (128k)  : tied=3.075B (emb 8.5%), untied=3.338B (emb 15.7%)
+  3B Qwen2.5-layout Mistral (131k) : tied=3.081B (emb 8.7%), untied=3.349B (emb 16.0%)
+  3B Qwen2.5-layout Qwen3 (152k)   : tied=3.123B (emb 9.9%), untied=3.434B (emb 18.1%)
+  3B Qwen2.5-layout gpt-oss (200k) : tied=3.222B (emb 12.7%), untied=3.632B (emb 22.6%)
+  3B Qwen2.5-layout Gemma3 (262k)  : tied=3.349B (emb 16.0%), untied=3.886B (emb 27.6%)
+[PASS] SmolLM3-3B (Qwen2.5-3B layout, V=128256 tied) matches ~3.08B total :: total=3,075,098,624, emb=262,668,288 (8.54%)
+
+== 7. Companion Self-Check answers (EX1, EX2, EX3) ==
+[PASS] EX1 EL invariance :: EL=4.7923x
+  EX1: EL=4.7923x, C_D(1.85)=3.911e+24, C_M(1.85)=8.161e+23
+  EX1: sparsity=13.00, act_ratio=0.0769, G(a=2)=6.0, G(a=4)=12.0
+  EX1: per_expert=9,437,184, router=196,608, total=613,613,568, active=47,382,528 (7.72%)
+  EX1: no-N_r uniform loss alpha=0.01 -> N_r=8: 0.00125, N_r=64: 0.000156 (ratio 8.0x)
+[PASS] EX2 memory crossover exact :: n_mem=192.0 tokens
+  EX2: n*=96 (FLOP crossover); KV/tok=73,728 B; KV@16k=1207.96 MB; KV@128k=9663.68 MB
+  EX2: State (H=24, dxd, BF16, L=32)=14.16 MB; n_mem=192.0 tokens (ratio KV@128k/State=682.67x)
+  EX3 A_tied  : emb=128.0M (5.06%), N=2.5280B, D=6.60T, C=1.0011e+23
+  EX3 A_untied: emb=256.0M (9.64%), N=2.6560B, D=6.60T, C=1.0518e+23
+  EX3 B_tied  : emb=491.5M (17.00%), N=2.8915B, D=5.52T, C=9.5767e+22
+  EX3 B_untied: emb=983.0M (29.06%), N=3.3830B, D=5.52T, C=1.1205e+23
+[PASS] EX3 tying flips which tokenizer wins 6ND training FLOPs :: F_B^crit tied=1.4426 (> 1.38, B wins), untied=1.2954 (< 1.38, A wins)
+[PASS] EX3 without the lookup, B wins whether or not tied :: C_B/C_A=0.9566
+
+------------------------------------------------------------------------
+Summary: 33 passed, 0 failed. Wrote assets/ch03-data.js

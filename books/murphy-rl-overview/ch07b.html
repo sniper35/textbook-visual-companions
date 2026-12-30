@@ -1,0 +1,600 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Murphy RL Chapter 7b Companion: Hierarchy, Imitation, Offline RL and General RL</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+  .k-state { color: #58C4DD; } .k-act { color: #FF862F; } .k-rew { color: #F0AC5F; } .k-val { color: #83C167; } .k-pol { color: #5CD0B3; } .k-model { color: #CAA3E8; } .k-off { color: #ECABC1; } .k-bad { color: #FC6255; }
+  .widget .scroll svg { min-width: 0; }
+  .tablewrap table.data.prose td:first-child { white-space: normal; }
+  @media (max-width: 700px) { .tablewrap table.data.prose th, .tablewrap table.data.prose td, .tablewrap table.data.prose td:first-child { white-space: normal; padding: 7px 5px; font-size: 12.5px; } }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>Murphy RL</b> · Chapter 7b</a>
+  <nav aria-label="Sections">
+    <a href="#s751"><span>7.5.1</span>Options</a>
+    <a href="#plan"><span>7.5.1</span>Planning with them</a>
+    <a href="#s752"><span>7.5.2</span>Managers, workers</a>
+    <a href="#s753"><span>7.5.3</span>Finding subtasks</a>
+    <a href="#s761"><span>7.6.1</span>Cloning, DAgger</a>
+    <a href="#s762"><span>7.6.2</span>Inverse RL</a>
+    <a href="#s763"><span>7.6.3</span>Divergences</a>
+    <a href="#s77"><span>7.7</span>Offline RL</a>
+    <a href="#s773"><span>7.7.3</span>Asking for a return</a>
+    <a href="#s774"><span>7.7.4</span>Then online</a>
+    <a href="#s78"><span>7.8</span>General RL</a>
+    <a href="#since"><span>+</span>Since the book</a>
+    <a href="#recap"><span>+</span>Recap</a>
+    <a href="#exercises"><span>?</span>Self-checks</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Murphy, Reinforcement Learning: An Overview (arXiv 2412.05265v5, December 2025) · Chapter 7, Sections 7.5 to 7.8 · pp. 183–198 (PDF pages are the same)</p>
+  <h1>Hierarchy, imitation, offline RL and general RL</h1>
+  <p class="lede">Four extensions of the usual setting, and one question for each. Can a decision last longer than one step? Can we learn from an expert without seeing rewards? Can we learn from a fixed pile of data without trying anything? And what would an agent do that assumes nothing about its world except that it is computable? The survey names more than forty methods here. This page works out the few ideas behind them on worlds that are small enough to solve exactly.</p>
+  <p class="thesis">data say nothing about what was never tried<small>A cloned driver has no label beside the road. An offline learner has no outcome for an untried move. A model that is asked for a rare return answers from a few lucky trips. Most methods on this page are ways to live with that.</small></p>
+  <p>Colours on this page: <span class="k-state">states</span>, <span class="k-act">actions</span>, <span class="k-rew">rewards and returns</span>, <span class="k-val">values</span>, <span class="k-pol">the policy we learn, options</span>, <span class="k-model">models, and the expert</span>, <span class="k-off">recorded data and the behaviour policy</span>, <span class="k-bad">what goes wrong</span>. We write <i>r<sub>t</sub></i> for the reward after action <i>a<sub>t</sub></i>. Regret, bandits, distributional RL and intrinsic rewards are on <a href="ch07a.html">page 7a</a>.</p>
+  <ol class="roadmap">
+    <li><a href="#s751"><span class="n">7.5.1</span><span>Options<small>A decision that lasts, and its model</small></span></a></li>
+    <li><a href="#plan"><span class="n">7.5.1</span><span>Planning with options<small>When they help, when they do nothing, when they hurt</small></span></a></li>
+    <li><a href="#s752"><span class="n">7.5.2</span><span>Managers and workers<small>Subgoals, reward hiding, relabelling</small></span></a></li>
+    <li><a href="#s753"><span class="n">7.5.3</span><span>Finding subtasks<small>Bottlenecks and distinguishable skills</small></span></a></li>
+    <li><a href="#s761"><span class="n">7.6.1</span><span>Behaviour cloning and DAgger<small>Why small errors add up faster than time</small></span></a></li>
+    <li><a href="#s762"><span class="n">7.6.2</span><span>Inverse RL<small>Many rewards explain one expert</small></span></a></li>
+    <li><a href="#s763"><span class="n">7.6.3</span><span>Matching distributions<small>What the direction of a divergence decides</small></span></a></li>
+    <li><a href="#s77"><span class="n">7.7</span><span>Offline RL<small>The maximum over moves nobody tried, and five answers to it</small></span></a></li>
+    <li><a href="#s773"><span class="n">7.7.3</span><span>Asking for a return<small>Decision transformers and luck</small></span></a></li>
+    <li><a href="#s774"><span class="n">7.7.4</span><span>From offline to online<small>What happens when learning goes on</small></span></a></li>
+    <li><a href="#s78"><span class="n">7.8</span><span>General RL and AIXI<small>A definition, some theorems, some opinions</small></span></a></li>
+  </ol>
+</header>
+
+<!-- ============================================================ 7.5.1 -->
+<section id="s751">
+  <h2><span class="sec">7.5.1 · pp. 183–185</span>Options</h2>
+  <p>To plan a trip you choose an airline before you choose how to move your feet. <b>Hierarchical RL</b> gives an agent actions on several time scales. The basic object is the <b>option</b> ω = (<i>I</i>, π, β). It has a set <i>I</i> of states where it may start, a <b>subpolicy</b> π<sub>ω</sub>(<i>a</i> | <i>s</i>) that acts while it runs, and a <b>termination probability</b> β<sub>ω</sub>(<i>s</i>), the chance to stop on arrival in <i>s</i>. A policy over options, μ(ω | <i>s</i>), picks one, waits until it stops, and picks the next.</p>
+  <figure id="s-option" class="wide"><figcaption><b>Scene 1</b>One option in the four rooms</figcaption></figure>
+  <p>An ordinary action is the special case that always stops after one step: π<sub>ω</sub>(<i>s</i>) = <i>a</i> and β<sub>ω</sub> = 1 everywhere. A <b>goal-conditioned policy</b> is another: one option per goal, which can start anywhere (a <b>global option</b>) and stops when the state is similar enough to the goal. The options available in a state are its <b>affordances</b>.</p>
+  <p>The level above does not see single steps. For it the world is a <b>semi-Markov decision process</b>, in which a choice takes a random time. For each option it needs one number per start state, the reward on the way, and one per pair of start and end state, a discounted chance to stop there:</p>
+  <p class="eq"><i>R</i>(<i>s</i>, ω) = E[<i>r</i><sub>0</sub> + γ<i>r</i><sub>1</sub> + … + γ<sup>τ−1</sup><i>r</i><sub>τ−1</sub> | <i>s</i><sub>0</sub> = <i>s</i>, ω] <span class="no">(7.34)</span></p>
+  <p class="eq"><i>T</i><sub>γ</sub>(<i>s</i>′ | <i>s</i>, ω) = Σ<sub><i>k</i>≥1</sub> γ<sup><i>k</i></sup> P(ω stops after <i>k</i> steps, in <i>s</i>′ | <i>s</i><sub>0</sub> = <i>s</i>) <span class="no">(7.35)</span></p>
+  <p>The discount is inside the model. That is why its rows add up to less than 1, and why Bellman’s equation for a policy over options has no γ of its own:</p>
+  <p class="eq"><i>V</i><sub>μ</sub>(<i>s</i>) = Σ<sub>ω</sub> μ(ω | <i>s</i>) [<i>R</i>(<i>s</i>, ω) + Σ<sub><i>s</i>′</sub> <i>T</i><sub>γ</sub>(<i>s</i>′ | <i>s</i>, ω) <i>V</i><sub>μ</sub>(<i>s</i>′)] <span class="no">(7.36)</span></p>
+  <p>The survey writes π where we write μ. Replace the sum over ω by a maximum and we have value iteration over options. A model like <i>T</i><sub>γ</sub> that skips the steps in between is also called a <b>jumpy</b> model. It is a <a href="ch04b.html#s-gvf">general value function</a> whose pay-off is “stopped here”.</p>
+  <figure id="s-model" class="wide"><figcaption><b>Scene 2</b>The model of an option, by hand</figcaption></figure>
+  <p>The model (7.35) is the <b>multi-time model</b>. The <b>expected-length model</b> replaces the average of γ<sup><i>k</i></sup> by γ to the average duration, <i>T</i><sub>γ</sub>(<i>s</i>′ | <i>s</i>, ω) = γ<sup>E[τ]</sup> <i>T</i>(<i>s</i>′ | <i>s</i>, ω) <span class="no">(7.37)</span>. It can be learned from records of where an option ended and how long it took. By Jensen’s inequality the sum of a row is never larger than the true one. In our corridor it is 3 percent smaller, for the corner of the first room 10 percent. It makes options with an uncertain duration look a little worse than they are, which can turn a decision around (<a href="#sc1">self-check 1</a>).</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch07b_examples.py</code> · the exact model of an option, and planning with any mixture of options and moves</p>
+  <pre class="listing" data-lang="py" data-src="code/ch07b_examples.py#options">def option_model(P, R, pi, beta, gamma):
+    """The model of one option, exactly. P[s, a, s2], R[s, a], pi[s] = action,
+    beta[s] = chance of stopping on arrival in s.
+    R_w[s]     = E[discounted reward until the option stops | started in s]            (7.34)
+    T_w[s, s2] = sum over k of gamma^k * P(it stops after k steps, in s2 | from s)     (7.35)"""
+    n = len(pi)
+    Ppi, Rpi = P[np.arange(n), pi], R[np.arange(n), pi]
+    go_on = gamma * Ppi * (1 - beta)  # one more step, and the option has not stopped
+    A = np.linalg.inv(np.eye(n) - go_on)                  # 1 + go_on + go_on^2 + ...
+    return A @ Rpi, A @ (gamma * Ppi * beta)
+
+
+def plan(models, n, sweeps, V0=0.0, fixed=()):
+    """Value iteration in which a choice may last many steps. models = [(R_w, T_w, ok[s])]."""
+    V, history = np.full(n, float(V0)), []
+    V[list(fixed)] = 0                                    # cells where the episode is over
+    for _ in range(sweeps):
+        history.append(V)
+        Q = np.array([np.where(ok, Rw + Tw @ V, -np.inf) for Rw, Tw, ok in models])
+        V = Q.max(0)  # the maximum of (7.36) over the options
+        V[list(fixed)] = 0
+    return np.array(history + [V])</pre>
+  <div class="note book" id="s-beta">
+    <span class="tag">The meaning of β · pp. 184–185</span>
+    <p>The page defines β<sub>ω</sub>(<i>s</i>) as the probability of finishing in <i>s</i>. Further down an option terminates “with probability 1 − β<sub>ω</sub>(<i>s</i><sub><i>t</i>+1</sub>)”, and a primitive action is said to have β<sub>ω</sub>(<i>s</i>) = 0. Those two sentences use the opposite convention, in which β is the chance to continue. Under the definition, and in (7.35) and the goal-conditioned case, an option stops with probability β, and a primitive action has β = 1. We use that throughout. Formula (7.42) admits to the maximum only options that can start in <i>s</i> and have β<sub>ω</sub>(<i>s</i>) = 0. With β as the chance to stop, this leaves out every primitive action. With β as the chance to continue, it keeps those and leaves out every option that might go on in <i>s</i>. Our maximum asks only that the option can start. Also, (7.34) prints γ<i>R</i><sup>2</sup> for γ<i>R</i><sub>2</sub>. The remark that durations are geometric holds if β has the same value in all states on the way. In Scene 1 it does not.</p>
+  </div>
+</section>
+
+<section id="plan">
+  <h2><span class="sec">7.5.1 · pp. 184–187</span>Planning with options</h2>
+  <p>Do options help? We can answer exactly for the four rooms of Sutton, Precup and Singh (1999), drawn here from memory and not checked against their figure, with one choice of options, two per room, each going to one hallway. The figures below use no samples.</p>
+  <figure id="s-sweeps" class="wide"><figcaption><b>Scene 3</b>How far the news travels in one sweep</figcaption></figure>
+  <figure id="s-above" class="wide"><figcaption><b>Scene 4</b>The same options, no help at all</figcaption></figure>
+  <p>So the gain in sweeps is a joint property of the options and the starting values. A usual start at 0 with rewards that are never negative lies below. An optimistic start, which is popular for <a href="ch07a.html">exploration</a>, lies above, and there adding options to the moves cannot reduce the error after any number of sweeps. Here is the argument. Let <i>B</i> be the backup with moves and <i>B</i>⁺ the backup with moves and options. Both have the fixed point <i>V</i>*. A larger set gives <i>B</i>⁺<i>V</i> ≥ <i>BV</i>, and both operators keep an order between two functions. So from <i>V</i> ≥ <i>V</i>* we get (<i>B</i>⁺)<sup><i>k</i></sup><i>V</i> ≥ <i>B</i><sup><i>k</i></sup><i>V</i> ≥ <i>V</i>* for every <i>k</i>.</p>
+  <p>The bill needs a counting rule. We count one product for every stored probability above 0 that is multiplied by a number. Until the error is below 0.01, the 28 sweeps with moves cost 44,128 products and the 5 sweeps with moves and options 9,980. But the options have to be built: finding their policies and computing their models to an accuracy of 0.001 costs 127,836 by the same rule. One goal does not repay that. Four goals in hallways do, because the models stay the same from goal to goal. For a goal inside a room, the options of that room get a new place to stop and their models change.</p>
+  <figure id="s-restrict" class="wide"><figcaption><b>Scene 5</b>When the options are all you have</figcaption></figure>
+  <figure id="w-rooms" class="widget wide"><figcaption><b>Explore</b>Choose the goal, the choices and the starting values, and count sweeps</figcaption></figure>
+  <p>Over all 104 goals, sweeps to an error of 0.01 from <i>V</i> = 0 number 28 to 33 with moves and 5 to 21 with moves and options (medians 31 and 16). With options alone the value of the far corner is at least 99.6 percent of the best for the four hallway goals. For the other goals the median is 28 percent and the worst case 0.06 percent. The survey says that hierarchies of options can match the optimal flat policy (p. 188). That is true if the set contains the primitive actions, or happens to contain what the task needs. In general, planning finds the best policy <b>among those that the options can express</b>.</p>
+
+  <h3>Learning them</h3>
+  <p>With fixed options, Q-learning works on whole executions. After running ω for τ steps from <i>s<sub>t</sub></i>, the target is</p>
+  <p class="eq"><i>y<sub>t</sub></i> = <i>r<sub>t</sub></i> + γ<i>r</i><sub><i>t</i>+1</sub> + … + γ<sup>τ−1</sup><i>r</i><sub><i>t</i>+τ−1</sub> + γ<sup>τ</sup> max<sub>ω′</sub> <i>Q</i>(<i>s</i><sub><i>t</i>+τ</sub>, ω′) <span class="no">(7.40), corrected</span></p>
+  <p>with the maximum over the options that can start in <i>s</i><sub><i>t</i>+τ</sub> <span class="no">(7.41)</span>. The survey’s (7.42) asks for more, see the <a href="#s-beta">box on β</a>. <a href="#sc3">Self-check 3</a> has a program that gets this target slightly wrong. In the full problem (7.38) the options themselves are unknown too, and are found together with the policy that uses them, or before it.</p>
+  <div class="note book">
+    <span class="tag">(7.39) and (7.40) · p. 185</span>
+    <p>In (7.39) the reward reads <i>R</i>(<i>s</i><sub><i>t</i>+1</sub>, <i>a</i><sub><i>t</i>+<i>i</i></sub>). The state should be <i>s</i><sub><i>t</i>+<i>i</i></sub>. The factor γ<sup><i>t</i>+<i>i</i></sup> should be γ<sup><i>i</i></sup> if this is the usual action value, the return counted from step <i>t</i>. As printed the value of a state shrinks with the time at which it is visited.</p>
+    <p>In (7.40) the text calls τ the duration of the option. The sum then has to end at <i>t</i> + τ − 1, and the last discount is γ<sup>τ</sup>, not γ<sup>τ−<i>t</i></sup>. Take γ = 0.9, <i>t</i> = 7, five steps that pay 1 each and a next value of 2. The right target is 5.28. With τ = 5 the printed formula gives an empty sum and 2 · 0.9<sup>−2</sup> = 2.47. If τ is read as the time of the end, 12, the discount is right and the sum has one reward too many: 5.87.</p>
+  </div>
+  <p>The survey then passes through ways to obtain options. The table keeps one line for each.</p>
+  <div class="tablewrap"><table class="data prose">
+    <thead><tr><th>Method</th><th>The idea</th><th>The price, as the survey sees it</th><th>p.</th></tr></thead>
+    <tbody>
+      <tr><td>MAXQ</td><td>Give every subtask its own MDP and its own value, which counts reward only until the subtask ends. Subtasks can then be learned alone and reused.</td><td>The result is recursively optimal, not globally</td><td>186</td></tr>
+      <tr><td>EM</td><td>Treat the options as hidden labels of the pieces of a trajectory</td><td></td><td>186</td></tr>
+      <tr><td>Skill chaining</td><td>Learn a skill that reaches the goal, learn from where it succeeds, make that set the goal of the next skill, and so on backwards</td><td>Needs an explicit goal, and good exploration to reach it the first time</td><td>186</td></tr>
+      <tr><td>Option-critic</td><td>Fix the number of options and learn all policies together by policy gradients</td><td>Only the task reward teaches, so sparse rewards are hard</td><td>186</td></tr>
+      <tr><td>Double actor-critic</td><td>Two ordinary MDPs, one for the manager and one for the workers, on pairs of a state and an option. Standard policy gradients apply.</td><td>Also task rewards only</td><td>186</td></tr>
+      <tr><td>Deliberation cost</td><td>Charge the upper policy for each switch, because otherwise it may switch at almost every step</td><td>Possibly a suboptimal policy</td><td>187</td></tr>
+      <tr><td>Interest option critic</td><td>Learn where an option may start, because otherwise one option may run for the whole episode</td><td></td><td>187</td></tr>
+    </tbody></table></div>
+  <p>The two failures behind the last rows have one cause. If the moves are in the set, the best policy does not need the options, and nothing in the reward asks for them. Their benefit is in planning and learning, which the value of the final policy does not show. Which options follow from the slow directions of a random walk is discussed on <a href="ch04b.html#s-slow">page 4b</a>.</p>
+</section>
+
+<!-- ============================================================ 7.5.2 -->
+<section id="s752">
+  <h2><span class="sec">7.5.2 · pp. 187–189</span>Managers and workers</h2>
+  <p><b>Feudal RL</b> starts from goals and not from a list of options. At each level a <b>manager</b> picks a goal <i>g</i> from some goal space, and the level below, the <b>worker</b>, has a <a href="ch02b.html#s-her">universal policy</a> π(<i>a</i> | <i>s</i>, <i>g</i>) and is paid for reaching it. Only the top level sees the reward of the environment. This principle is called <b>reward hiding</b>.</p>
+  <figure id="s-feudal" class="wide"><figcaption><b>Scene 6</b>A worker that does exactly what it is told</figcaption></figure>
+  <p>The survey compares the frameworks in Table 7.2. In short: an option comes from a list, has an explicit starting set and an explicit β, and can have a rich stopping rule. A subgoal is a vector, the worker usually runs for a fixed number of steps, and may start anywhere. Goals are easier to learn, because each level has its own dense local task. But some skills, such as driving in a circle, are not goals, and local success can add up to a poor whole. In our example the pair is optimal with the right subgoals and far from it with the wrong one.</p>
+  <p>When both levels learn at the same time, the manager’s data go stale.</p>
+  <figure id="s-relabel" class="wide"><figcaption><b>Scene 7</b>What did the old record really teach?</figcaption></figure>
+  <div class="note box">
+    <span class="tag">HIRO in the survey and in the paper · pp. 188–189</span>
+    <p>According to the survey, a HIRO worker that misses its goal earns only zeros, and the missed subgoal is replaced by a sample from <i>p</i>(<i>g</i> | τ). We read the method section of the paper (<a href="https://arxiv.org/abs/1805.08296">Nachum and co-authors, 2018</a>). There the worker’s reward is dense, minus the distance between the goal and the state that was reached. The manager’s goal is relabelled by the candidate that makes the recorded worker actions most likely under the worker of today, out of ten: the original goal, the change of state that was achieved, and eight samples around it. Our scene shows this rule for a worker with Gaussian steps of width 1.</p>
+  </div>
+  <div class="tablewrap"><table class="data prose">
+    <thead><tr><th>Method</th><th>The manager’s goals</th><th>The point</th><th>p.</th></tr></thead>
+    <tbody>
+      <tr><td>Feudal Q-learning</td><td>A short list, given by hand</td><td>Two DQNs, one paid by the task, the other for reaching the goal</td><td>188</td></tr>
+      <tr><td>HIRO</td><td>States</td><td>Off-policy data for the manager, with relabelled goals</td><td>188</td></tr>
+      <tr><td>HAC</td><td>States, on several levels</td><td>Every level treats the one below as already optimal: the goal in the record becomes the state that was reached</td><td>189</td></tr>
+      <tr><td>Feudal Networks</td><td>Points of a learned latent space</td><td>The manager is trained with the task reward and with how well the actual transition agrees with the goal</td><td>189</td></tr>
+      <tr><td>Learned goal space of Nachum and co-authors, 2019</td><td>ϕ(<i>s</i>) with a learned ϕ</td><td>Policy and ϕ are chosen to make a bound on the loss from the hierarchy small</td><td>189</td></tr>
+    </tbody></table></div>
+</section>
+
+<!-- ============================================================ 7.5.3 -->
+<section id="s753">
+  <h2><span class="sec">7.5.3 · pp. 189–190</span>Finding subtasks before the task</h2>
+  <p>Where do subgoals come from if no task is given? One family looks for <b>bottlenecks</b>, states that many paths have to pass. Another looks for <b>skills</b> that end in different places.</p>
+  <figure id="s-bottleneck" class="wide"><figcaption><b>Scene 8</b>Doors by counting, and skills by information</figcaption></figure>
+  <p>Betweenness can be computed here because the graph is small and known. In a large or continuous world it has to be estimated from data, and a list of discrete subgoals limits what the agent can ask for. <b>Hierarchical self-play</b> learns a continuous goal space instead. A policy called Alice acts for some steps, the world is reset, and a policy called Bob is asked to reach her final state and earns 1 if he does. Alice earns 1 minus that, so she looks for places that Bob cannot reach yet. An encoder of (Bob’s state, target) becomes the goal space of the later hierarchy.</p>
+  <p>Skill discovery maximises the <b>mutual information</b> between a code <i>z</i> that is fed to the policy and what the policy then does. <b>VIC</b> uses the final state, <b>DIAYN</b> every state that is visited, in any order. <b>VALOR</b> and <b>SeCTAR</b> encode the trajectory with its order. The quantity rewards skills that can be told apart. It is bounded by the number of codes, log<sub>2</sub> 2 = 1 bit in our example, and it does not ask what the differences are good for.</p>
+</section>
+
+<!-- ============================================================ 7.6.1 -->
+<section id="s761">
+  <h2><span class="sec">7.6.1 and 7.7.4.2 · pp. 190–191, 197</span>Behaviour cloning and DAgger</h2>
+  <p>In <b>imitation learning</b> there is no reward signal. We have trajectories of an expert and want to behave like it. The simplest way is <b>behaviour cloning</b>: supervised learning with states as inputs and the expert’s actions as labels,</p>
+  <p class="eq">min<sub>π</sub> E<sub><i>s</i> ~ expert</sub> [<i>D</i><sub>KL</sub>(π<sub>exp</sub>(·|<i>s</i>) ‖ π(·|<i>s</i>))] <span class="no">(7.43)</span></p>
+  <p>The states in this average are the expert’s. As soon as the clone acts, the states are its own.</p>
+  <figure id="s-chain" class="wide"><figcaption><b>Scene 9</b>The same error rate, linear or quadratic in time</figcaption></figure>
+  <p>Ross and Bagnell’s theorem, as stated by <a href="https://arxiv.org/abs/1011.0686">Ross, Gordon and Bagnell (2011)</a>, says this for costs between 0 and 1 per step and horizon <i>T</i>: if the clone differs from the expert with probability at most ε on average over the <b>expert’s</b> states, it costs at most ε<i>T</i><sup>2</sup> more than the expert. It is an upper bound. Our chain reaches about half of it while ε<i>T</i> is small, and other tasks are much kinder. If instead the error is ε on the learner’s <b>own</b> states, and one wrong action can never cost more than <i>u</i> in the rest of the episode, the price is at most <i>u</i>ε<i>T</i>. That is linear in <i>T</i> when <i>u</i> does not grow with <i>T</i>. On a cliff it does: if nobody, the expert included, can get back, <i>u</i> is of the order of <i>T</i> and nothing is gained.</p>
+  <p><b>DAgger</b> creates training data on the learner’s own states. Run the current policy, ask the expert what it would have done in the states on the way, add these pairs to all earlier ones, train again. The survey lists it under offline-to-online methods. It needs an expert who answers questions, during training.</p>
+  <figure id="s-dagger" class="wide"><figcaption><b>Scene 10</b>Whose states get a label?</figcaption></figure>
+  <p>The difference shows in a number that cloning never computes. With endless expert data, the clone chooses another action than the expert in 6.7 percent of the steps on the expert’s states, which is due to its slipping hand alone. On its own states it is 13.4 percent. With all positions labelled the two are equal, 6.7 percent.</p>
+  <figure id="w-dagger" class="widget wide"><figcaption><b>Measured</b>The price of an episode against the number of labels</figcaption></figure>
+  <p>Cloning stops improving after two rounds, because all it can see is three positions. DAgger goes on. The third curve is a control: let the <b>expert</b> drive with the same slipping hand, and record what it intended. It leaves the middle too, and shows how to return. It does better than DAgger with 50 and 100 labels in both batches, is the same within the noise at 200, and is worse at 400. So in this world the cure is the variety of states. That the learner visits them itself matters at the end, probably for the outer places. At ±3 and ±4 the clone spends 7.3 of 100 steps, the slipping expert 0.3. We have not tested other worlds.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch07b_examples.py</code> · cloning and DAgger differ in one line</p>
+  <pre class="listing" data-lang="py" data-src="code/ch07b_examples.py#dagger">def fit(states, labels, n, k):
+    """The cloned policy: the expert's label in a state with data, elsewhere a uniform guess."""
+    pi = np.full((n, k), 1 / k)
+    for s in set(states):
+        pi[s] = np.eye(k)[labels[states.index(s)]]
+    return pi
+
+
+def imitate(P, expert, T, rounds, rng, dagger, start, slip):
+    """Each round drives one episode of T steps and stores the expert's action for every state.
+    Cloning: the expert drives in every round. DAgger: from round two on the learner drives.
+    The learner is imperfect: with chance `slip` it does something random, everywhere."""
+    n, k, _ = P.shape
+    D, policies = ([], []), []
+    driver = np.eye(k)[expert]
+    for _ in range(rounds):
+        s = start
+        for _ in range(T):
+            D[0].append(s)
+            D[1].append(expert[s])  # the question that DAgger needs answered
+            a = rng.choice(k, p=driver[s])
+            s = rng.choice(n, p=P[s, a])
+        policies.append((1 - slip) * fit(*D, n, k) + slip / k)
+        if dagger:
+            driver = policies[-1]
+    return policies</pre>
+</section>
+
+<!-- ============================================================ 7.6.2 -->
+<section id="s762">
+  <h2><span class="sec">7.6.2 · pp. 191–192</span>Inverse reinforcement learning</h2>
+  <p>A cloned policy is tied to the world in which it was recorded. A reward could be taken to another one. <b>Inverse RL</b> looks for a reward function under which the expert’s behaviour is optimal, and then plans with it. The trouble is that there are infinitely many.</p>
+  <figure id="s-irl" class="wide"><figcaption><b>Scene 11</b>Five rewards, one expert</figcaption></figure>
+  <p>Some of the ambiguity is harmless. Adding γΦ(<i>s</i>′) − Φ(<i>s</i>) with any function Φ that is 0 at the end shifts the return of every policy from <i>s</i> by the same amount −Φ(<i>s</i>), so the order of policies survives in every world with these states and this γ. <a href="ch01.html#s-shaping">Page 1</a> has the proof and its conditions. The two bottom rows of the scene are different. They explain the expert here and predict nonsense elsewhere. The demonstrations do not contain what would tell them apart. That has to come from an assumption.</p>
+  <p>The <b>maximum entropy</b> assumption is that the expert is noisy in a particular way. A trajectory with a higher return is exponentially more likely:</p>
+  <p class="eq"><i>p</i>(τ) ∝ exp(Σ<sub><i>t</i></sub> <i>R</i><sub>θ</sub>(<i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>)) <span class="no">(7.44)</span></p>
+  <figure id="s-maxent" class="wide"><figcaption><b>Scene 12</b>Fitting two rewards to ten trips</figcaption></figure>
+  <p>We assumed a reward that is linear in the features, <i>R</i><sub>θ</sub>(τ) = θ<sub>1</sub> · roads + θ<sub>2</sub> · tolls. Then the log-likelihood is concave and its gradient is the expert’s average features minus the model’s. At the optimum these averages agree.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch07b_examples.py</code> · maximum entropy IRL when all trajectories can be listed</p>
+  <pre class="listing" data-lang="py" data-src="code/ch07b_examples.py#maxent">def maxent_irl(counts, target, steps=4000, lr=0.5):
+    """counts[tau, f] = how often route tau uses feature f; target[f] = the expert's average.
+    Model (7.44): p(tau) proportional to exp(counts @ theta).
+    Gradient steps on the loss (7.45) with the exact Z."""
+    theta = np.zeros(counts.shape[1])
+    for _ in range(steps):
+        score = counts @ theta
+        p = np.exp(score - score.max())
+        p /= p.sum()
+        theta += lr * (target - p @ counts)  # what the expert uses minus what the model uses
+    return theta, p</pre>
+  <p>Two conditions are easy to miss. Formula (7.44) as written fits a <b>deterministic</b> world. If chance plays a part, the trajectory’s own probability under the dynamics has to be a factor. Without it the model believes that the expert controls the dice: for a bet that wins 3 with chance 0.1, against a sure 1, it gives the winning trajectory 84 percent. With the chances as factors it is 36 percent. That is still the optimism of <a href="ch03c.html#s-lottery">Scene 3 of page 3c</a>, only less of it.</p>
+  <p>The second is the normaliser <i>Z</i><sub>θ</sub>, the sum over all trajectories. In general it is estimated from samples of some known distribution <i>q</i>, as in the loss (7.45):</p>
+  <p class="eq">ℒ(θ) = −mean<sub>expert</sub> <i>R</i><sub>θ</sub>(τ) + log mean<sub><i>q</i></sub> [exp(<i>R</i><sub>θ</sub>(τ)) / <i>q</i>(τ)] <span class="no">(7.45)</span></p>
+  <p>The survey notes that the average inside the logarithm is an unbiased estimate of <i>Z</i>. The logarithm of it is not: by Jensen it is too small on average. On our map with a uniform <i>q</i> the shortfall is 0.244 with one sample and 0.028 with eight. With a <i>q</i> close to the fitted model it is 0.012 and 0.001. This is one more reason to let <i>q</i> follow the model. In <b>guided cost learning</b>, <i>q</i> is a policy that is trained by maximum entropy RL on the current reward, and in the end it is the imitator.</p>
+</section>
+
+<!-- ============================================================ 7.6.3 -->
+<section id="s763">
+  <h2><span class="sec">7.6.3 · p. 192</span>Matching distributions</h2>
+  <p>The third way needs no reward either. If the learner visits states and actions with the same discounted frequencies <i>p</i><sub>π</sub>(<i>s</i>, <i>a</i>) as the expert, it earns the same under <b>every</b> reward function of state and action, known or not. So minimise a divergence between the two distributions. For an <i>f</i>-divergence with convex <i>f</i> this can be done from samples:</p>
+  <p class="eq">min<sub>π</sub> max<sub><i>w</i></sub> E<sub>expert</sub>[<i>T<sub>w</sub></i>(<i>s</i>, <i>a</i>)] − E<sub>π</sub>[<i>f</i>*(<i>T<sub>w</sub></i>(<i>s</i>, <i>a</i>))] <span class="no">(7.46)</span></p>
+  <p>Here <i>f</i>* is the convex conjugate of <i>f</i>. The <b>critic</b> <i>T<sub>w</sub></i> tries to tell the expert’s pairs from the learner’s, and the learner tries to look like the expert. For any critic the difference is a lower bound on the divergence, and the best critic reaches it. If the critic’s family does not contain the best one, we minimise something smaller than the divergence. <b>GAIL</b> and <b>AIRL</b> are members of this family with particular choices of <i>f</i>. Unlike cloning, they need to run the learner in the world, but not to ask the expert.</p>
+  <p>Which divergence? It decides what a learner does that cannot copy the expert exactly.</p>
+  <figure id="s-diverge" class="wide"><figcaption><b>Scene 13</b>A single hump for an expert with two habits</figcaption></figure>
+  <p>We searched over the mean and width of one Gaussian. For KL(expert ‖ learner) the best one always has the mean and the variance of the expert, here √(4 + 0.25) = 2.06. That is a theorem about Gaussian families. That the other direction <b>sticks to one habit</b> is a finding about this example: with the habits at ±1 instead of ±2 the best hump sits in the middle and covers both. The two orders for discrete policies are compared in <a href="ch03b.html#s-kl">Scene 7 of page 3b</a>. Cloning, DAgger, two kinds of inverse RL and GAIL are worked out as algorithms on the page on imitation learning of another book.</p>
+</section>
+
+<!-- ============================================================ 7.7 -->
+<section id="s77">
+  <h2><span class="sec">7.7 to 7.7.2 · pp. 192–195</span>Offline RL</h2>
+  <p>In <b>offline RL</b>, also called batch RL, a policy has to be learned from a fixed data set that a <b>behaviour policy</b> π<sub><i>b</i></sub> has collected. No new interaction is allowed. Unlike in imitation, rewards are recorded and the behaviour may be poor. The hope is to do better than the data. The difficulty is a question about actions that were not taken, and nobody can go and try.</p>
+  <p>We use a river bank of 24 cells, where the exact answer is known. The learners below see counts and average rewards only.</p>
+  <figure id="s-claim" class="wide"><figcaption><b>Scene 14</b>Optimism that nothing corrects</figcaption></figure>
+  <p>There are two sources of optimism here. The first is the <b>untried action</b>. Q-learning’s target takes the maximum over all actions, and the more guesses it may choose from, the more likely one of them is too high. This is the <a href="ch02b.html#s-maxbias">maximisation bias</a>, but online it is repaired by trying the action. The second is the <b>rare action</b>: an average of one lucky outcome is seen as a fact. Forbidding untried actions removes only the first.</p>
+  <p>The guesses are ours: random numbers with standard deviation 0.5, cut off at ±1. How a network extrapolates in a given problem we do not know from this. Importance sampling, the other off-policy tool, has its own trouble with long horizons, treated on <a href="ch03b.html#s-horizon">page 3b</a>.</p>
+
+  <h3>What the families change</h3>
+  <figure id="s-families" class="wide"><figcaption><b>Scene 15</b>Four moves, three with data, and six answers</figcaption></figure>
+  <figure id="w-state" class="widget wide"><figcaption><b>Explore</b>One state, with a knob for each family</figcaption></figure>
+  <p><b>Policy constraint</b> (7.7.1.1). Keep an actor-critic, and allow only policies close to the data: maximise E<sub>π</sub>[<i>Q</i>(<i>s</i>, <i>a</i>)] subject to <i>D</i>(π, π<sub><i>b</i></sub>) ≤ ε <span class="no">(7.48)</span>, or subtract α<i>D</i> from the objective and from the value in the target <span class="no">(7.49), (7.50)</span>. For the KL divergence the best policy is known in closed form,</p>
+  <p class="eq">π(<i>a</i> | <i>s</i>) = π<sub><i>b</i></sub>(<i>a</i> | <i>s</i>) exp(<i>Q</i>(<i>s</i>, <i>a</i>)/α) / <i>Z</i>(<i>s</i>) <span class="no">(7.51)</span></p>
+  <p>and a network is then fitted to it <span class="no">(7.52)</span>. Samples from π<sub><i>b</i></sub> are the data themselves, so weighting them by exp(<i>Q</i>/α) does the job without a model of π<sub><i>b</i></sub>. AWR and AWAC do this, see <a href="ch03c.html#s-awr">page 3c</a>. Staying close in KL has a price when the data are random: the best policy is one action, and that is far from uniform. A constraint on the <b>support</b> only asks that an action has occurred. The survey mentions the maximum mean discrepancy as a way to enforce it from samples.</p>
+  <p><b>Conservative values</b> (7.7.1.4). CQL adds a penalty to the usual loss, E(<i>B</i>, <i>w</i>) = α<i>C</i>(<i>B</i>, <i>w</i>) + ℰ(<i>B</i>, <i>w</i>) <span class="no">(7.56)</span>, with</p>
+  <p class="eq"><i>C</i> = E<sub><i>s</i> ~ 𝒟</sub>[E<sub><i>a</i> ~ μ</sub> <i>Q</i>(<i>s</i>, <i>a</i>) − E<sub><i>a</i> ~ π<sub><i>b</i></sub></sub> <i>Q</i>(<i>s</i>, <i>a</i>)] + ℛ(μ) <span class="no">(7.57)</span></p>
+  <p>It pushes down the values of actions that the current policy μ likes and pushes up those in the data. With ℛ equal to the entropy (a uniform prior, up to a constant), the best μ is the softmax of <i>Q</i>, and the first and last terms together are log Σ<sub><i>a</i></sub> exp <i>Q</i>(<i>s</i>, <i>a</i>). In a table with exact minimisation the result in one state is <i>Q</i> = <i>y</i> − ½α(μ/π<sub><i>b</i></sub> − 1), where <i>y</i> is the usual target. The value of an action falls when μ uses it more than the data do.</p>
+  <p><b>In-sample learning</b>, our addition. <a href="https://arxiv.org/abs/2110.06169">Implicit Q-learning</a> (Kostrikov, Nair and Levine, 2021; we read it in part) never evaluates an action outside the data. It learns <i>V</i>(<i>s</i>) as an <b>expectile</b> of the values of the recorded actions,</p>
+  <p class="eq"><i>V</i>(<i>s</i>) = argmin<sub><i>v</i></sub> E<sub><i>a</i> ~ 𝒟</sub>[|τ − 𝟙(<i>Q</i>(<i>s</i>, <i>a</i>) &lt; <i>v</i>)| (<i>Q</i>(<i>s</i>, <i>a</i>) − <i>v</i>)²]</p>
+  <p>then fits <i>Q</i>(<i>s</i>, <i>a</i>) to <i>r</i> + γ<i>V</i>(<i>s</i>′), and takes the policy from the data by weights as in AWR.</p>
+  <figure id="s-expectile" class="wide"><figcaption><b>Scene 16</b>An expectile is a balance</figcaption></figure>
+  <p class="listing-cap"><b>Code</b><code>code/ch07b_examples.py</code> · the expectile, exactly</p>
+  <pre class="listing" data-lang="py" data-src="code/ch07b_examples.py#expectile">def expectile(q, w, tau):
+    """argmin over v of sum_i w_i |tau - 1(q_i &lt; v)| (q_i - v)^2.
+    The condition is a balance: tau times the weighted excess above v equals 1 - tau times
+    the shortfall below. Between two neighbouring q it is linear in v."""
+    pairs = sorted(zip(q, w))
+    for i in range(len(pairs)):                            # suppose pairs 0 .. i lie below v
+        g = [(1 - tau) * wi if j &lt;= i else tau * wi for j, (_, wi) in enumerate(pairs)]
+        v = sum(gj * qj for gj, (qj, _) in zip(g, pairs)) / sum(g)
+        if pairs[i][0] - 1e-12 &lt;= v and (i + 1 == len(pairs) or v &lt;= pairs[i + 1][0] + 1e-12):
+            return float(v)
+    raise ValueError('no solution')</pre>
+  <p><b>Behaviour-constrained policy gradients</b> (7.7.1.2) add a cloning term to the actor’s loss, and <b>uncertainty penalties</b> (7.7.1.3) subtract a multiple of the spread of an ensemble of Q functions <span class="no">(7.55)</span>. The table has them.</p>
+
+  <h3>7.7.2 Pessimism in a model</h3>
+  <p>A model learned from the data can be asked about anything, and a planner will find the places where it is wrong in our favour. MOPO plans with the reward <i>R</i>(<i>s</i>, <i>a</i>) − λ<i>u</i>(<i>s</i>, <i>a</i>), where <i>u</i> measures how uncertain the model is. MOReL sends the agent to an absorbing state with a low reward where <i>u</i> is large. The survey states that the value in the changed model is a lower bound on the true value if <i>u</i> bounds the error of the model, <i>D</i>(<i>M</i><sub>θ</sub>(·|<i>s</i>, <i>a</i>), <i>M</i>*(·|<i>s</i>, <i>a</i>)) ≤ <i>u</i>(<i>s</i>, <i>a</i>).</p>
+  <p>For MOPO the size of λ matters too. In <a href="https://arxiv.org/abs/2005.13239">the paper</a> (Yu and co-authors, 2020, read in part) it is γ<i>c</i>, where <i>c</i> bounds how much the values can turn an error of the transition model into an error of the return. We tested it on our river with the true error in place of <i>u</i>, which only the owner of the world can know, and with <i>c</i> = 1/(1 − γ) = 20. Of 1,000 random policies not one was overrated, and that is what the theorem promises. But the average gap was 29, in a world where values lie between −1 and 1. With λ ten times smaller still none was overrated, and the gap was 2.9. With λ a hundred times smaller 47 were, and with λ = 0 it was 757. A guarantee can be true and useless, and the λ that one tunes in practice comes without it.</p>
+
+  <h3>Who beats cloning?</h3>
+  <p class="listing-cap"><b>Code</b><code>code/ch07b_examples.py</code> · six methods as six ways to compute <i>V</i> from the same counts</p>
+  <pre class="listing" data-lang="py" data-src="code/ch07b_examples.py#offline">def backup(D, V, gamma):
+    """r + gamma * mean V(s2) over the data of each pair. D: mean rewards r, frequencies P."""
+    return D['r'] + gamma * D['P'] @ V
+
+
+def cql_state(y, pib, alpha):
+    """The minimiser of alpha * (log sum exp Q - pib @ Q) + pib @ (Q - y)^2 in one state:
+    (7.56) with the penalty (7.59). A gradient of zero means
+    Q = y - alpha / 2 * (mu / pib - 1) with mu = softmax(Q). Newton's method finds it."""
+    Q = y - 0.0
+    for _ in range(100):
+        mu = np.exp(Q - Q.max())
+        mu /= mu.sum()
+        grad = alpha * (mu - pib) + 2 * pib * (Q - y)
+        if np.abs(grad).max() &lt; 1e-10:
+            break
+        step = np.linalg.solve(alpha * (np.diag(mu) - np.outer(mu, mu)) + 2 * np.diag(pib), grad)
+        Q = Q - step / max(1.0, np.abs(step).max())        # never more than 1 at a time
+    return Q
+
+
+def offline(D, method, knob, gamma, guess, sweeps=400, tol=1e-6):
+    """Learn from the counts N[s, a] and D alone. Returns Q, a policy and V.
+    guess[s, a] stands for what a network would say about a pair without data.
+    Every method plays uniformly in states without data and knows which cells end the episode."""
+    N, seen = D['N'], D['N'] &gt; 0
+    has = seen.any(1)
+    pib = N / np.maximum(N.sum(1, keepdims=True), 1)
+    n, k = N.shape
+    V, no = np.zeros(n), -1e9
+    pi = np.full((n, k), 1 / k)
+    for _ in range(sweeps):
+        V_old = V
+        y = np.where(seen, backup(D, V, gamma), guess)
+        if method == 'naive':  # the maximum over all actions, data or not
+            Q = y
+            V = Q.max(1)
+        elif method == 'support':  # only actions with a share of at least `knob`
+            Q = np.where(seen &amp; (pib &gt;= min(knob, 0.25)), y, no)
+            V = Q.max(1)
+        elif method == 'kl':  # (7.49), (7.50) with the KL divergence, solved exactly
+            Q = np.where(seen, y, no)
+            top = Q.max(1)
+            w = pib * np.exp((Q - top[:, None]) / knob)
+            V = top + knob * np.log(np.where(has, w.sum(1), 1))
+        elif method == 'cql':  # pairs without data sink without limit
+            Q = np.full((n, k), no)
+            for s in np.flatnonzero(has):
+                Q[s, seen[s]] = cql_state(y[s, seen[s]], pib[s, seen[s]], knob)
+            V = Q.max(1)
+        elif method == 'iql':  # V is an expectile over the actions in the data
+            Q = np.where(seen, y, no)
+            V = np.array([expectile(Q[s, seen[s]], pib[s, seen[s]], knob[0]) if has[s] else 0
+                          for s in range(n)])
+            w = pib * np.exp((Q - Q.max(1, keepdims=True)) / knob[1])    # the policy, as in AWR
+        elif method == 'model':  # penalty for doubt, worst case if no data
+            Q = np.where(seen, y - knob / np.sqrt(np.maximum(N, 1)), -1.0)
+            V = np.maximum(Q.max(1), -1.0)
+        V = np.where(has, V, D['blank'])
+        V[D['end']] = 0
+        if np.abs(V - V_old).max() &lt; tol:
+            break
+    if method in ('kl', 'iql'):
+        pi[has] = (w / w.sum(1, keepdims=True).clip(1e-300))[has]
+    else:
+        pi[has] = np.eye(k)[Q.argmax(1)][has]
+    return Q, pi, V</pre>
+  <p>We ran all of them on three kinds of data. Each constrained method had six settings, tuned by the true value on 100 data sets, and was then graded on two new batches of 100. In real offline RL the true value is not available for tuning, so these numbers are kinder than practice. “Best within the data” knows the true world and may only use moves that occur in the data set. It is a ceiling for the others.</p>
+  <figure id="w-offline" class="widget wide"><figcaption><b>Measured</b>True values of the learned policies, three kinds of data</figcaption></figure>
+  <ul>
+    <li><b>Near-expert data and the detour.</b> The baseline to beat is a simple one: in each cell, the most frequent move. It removes the noise of the behaviour policy, and no method, though tuned by the true value, beats it by more than 0.003. Cloning the observed shares of moves, noise included, is worse by 0.1 and 0.3.</li>
+    <li><b>Random data.</b> Cloning is hopeless and everything that looks at rewards does better, plain offline Q-learning included. In 100 random episodes almost all of the 76 pairs occur, so there is little to guess and rare data are the main problem.</li>
+    <li><b>The order on random data.</b> With both tuned by the true value, IQL is ahead of CQL by 0.056 ± 0.010 and 0.048 ± 0.015 (paired differences, two batches). We then gave each method six more settings close to its best one and used two more batches. The lead shrank to 0.041 ± 0.012 and 0.026 ± 0.013. The others are 0.07 to 0.10 behind. The best value within the data is about 0.35, so all leave a lot on the table.</li>
+  </ul>
+  <p>We also broke ties between equal values the other way. That moves no average of a learning method by more than 0.013, and the clone of the random data by 0.05. All this is one small world with tables. It shows that the quality of the data decides which method is worth its trouble, and not which method is best elsewhere.</p>
+
+  <h3>The methods</h3>
+  <div class="tablewrap"><table class="data prose">
+    <thead><tr><th>Method</th><th>What it changes</th><th>What to know</th><th>p.</th></tr></thead>
+    <tbody>
+      <tr><td>Policy constraint, penalty</td><td>Policy stays within ε of π<sub><i>b</i></sub>, or pays α<i>D</i></td><td>Needs a model of π<sub><i>b</i></sub>, except for KL</td><td>193</td></tr>
+      <tr><td>AWR, RWR, AWAC, ABM</td><td>KL constraint by weighting the recorded actions, exp(<i>Q</i>/α)</td><td>The rest is supervised learning</td><td>193–194</td></tr>
+      <tr><td>MMD constraint</td><td>Distance computed from samples</td><td>Can restrict the support only</td><td>194</td></tr>
+      <tr><td><i>Q</i><sup>†</sup>, DDPG+BC (TD3+BC), DQL</td><td>Actor maximises <i>Q</i> plus the likelihood of the data; DQL has a diffusion policy</td><td>Simple. (7.53) is TD3+BC in <a href="https://arxiv.org/abs/2106.06860">the paper</a>, with a squared distance to the recorded action. For (7.54) see the box</td><td>194</td></tr>
+      <tr><td>Uncertainty penalty</td><td><i>Q</i> minus α times the spread of an ensemble (7.55)</td><td>As good as the ensemble’s doubt</td><td>194</td></tr>
+      <tr><td>CQL</td><td>Penalty (7.57) on values of actions that the data do not show</td><td>Exact softmax is hard with many action dimensions</td><td>195</td></tr>
+      <tr><td>IQL (ours)</td><td><i>V</i> is an expectile over recorded actions</td><td>No question about unseen actions</td><td>not in 7.7</td></tr>
+      <tr><td>MOPO, MOReL</td><td>Lower reward, or a bad final state, where the model is doubtful</td><td>Bound needs a valid <i>u</i>, and for MOPO a large enough λ</td><td>195</td></tr>
+      <tr><td>Trajectory transformer</td><td>Joint model of states, actions, rewards; beam search for high reward</td><td>Predicts and plans</td><td>196</td></tr>
+      <tr><td>Decision transformer</td><td>Actions given the past and the return to go (7.60)</td><td>Cloning with one more input</td><td>196</td></tr>
+      <tr><td>Q-learning decision transformer</td><td>Conditions on a learned <i>Q</i> value instead</td><td>Adds stitching</td><td>196</td></tr>
+      <tr><td>Diffuser</td><td>Diffusion model of the joint sequence, with classifier guidance</td><td>Continuous actions</td><td>196</td></tr>
+      <tr><td>Decision diffuser</td><td>Diffusion of the states only, classifier-free guidance by the return to go</td><td>Actions from an inverse dynamics model</td><td>196</td></tr>
+      <tr><td>Latent plan transformer</td><td>Condition on a latent plan <i>z</i>, inferred for the highest return (7.61)</td><td>Meant to stitch</td><td>196</td></tr>
+    </tbody></table></div>
+  <div class="note book">
+    <span class="tag">Three corrections · pp. 193–195</span>
+    <p><b>(7.50), p. 193.</b> The divergence in the update of the policy at <i>s</i> is printed at <i>s</i>′. It belongs at <i>s</i>, the state whose policy is chosen. In the target (7.49), <i>s</i>′ is right.</p>
+    <p><b>(7.54), p. 194.</b> The second term, −α E[<i>Q</i>(<i>s</i>, <i>a</i>)], is said to be derived from CQL and to stop <i>Q</i> from getting too small. In <a href="https://arxiv.org/abs/2208.06193">the paper on DQL</a> this term trains the policy with <i>Q</i> held fixed. It is policy improvement: it moves the actions towards high values and does not change <i>Q</i>.</p>
+    <p><b>(7.58), p. 195.</b> The solution μ = ρ exp(<i>Q</i>)/<i>Z</i> needs <i>Z</i> = Σ<sub><i>a</i>′</sub> ρ(<i>a</i>′ | <i>s</i>) exp <i>Q</i>(<i>s</i>, <i>a</i>′). The prior is missing in <i>Z</i>. For ρ = (0.6, 0.3, 0.1) and <i>Q</i> = (1, 0, 2) the left side of (7.58) is 1.16. The right side as printed gives 0.28, because the weights add up to 0.24. (7.59) is right as the value of the soft <i>Q</i>. It is larger than the plain average E<sub>μ</sub>[<i>Q</i>] by the entropy of μ, 2.41 = 1.58 + 0.83 here.</p>
+  </div>
+</section>
+
+<!-- ============================================================ 7.7.3 -->
+<section id="s773">
+  <h2><span class="sec">7.7.3 · p. 196</span>Asking for a return</h2>
+  <p>A different idea avoids values altogether. Record trajectories, label each step with the <b>return to go</b> that followed, RTG<sub><i>t</i></sub> = <i>r<sub>t</sub></i> + <i>r</i><sub><i>t</i>+1</sub> + … + <i>r<sub>T</sub></i>, and train a sequence model to predict the action from the past and this label. At run time, ask for a high return and reduce the request by every reward received. The survey calls the idea <b>upside down RL</b>, or RL via supervised learning. The <b>decision transformer</b> is its best known form:</p>
+  <p class="eq">max<sub>θ</sub> E<sub>𝒟</sub>[log π<sub>θ</sub>(<i>a<sub>t</sub></i> | <i>s</i><sub>0:<i>t</i></sub>, <i>a</i><sub>0:<i>t</i>−1</sub>, RTG<sub>0:<i>t</i></sub>)] <span class="no">(7.60)</span></p>
+  <p>Suppose that the model is perfect and the data endless. What does it do?</p>
+  <figure id="s-luck" class="wide"><figcaption><b>Scene 17</b>The answer to a question about lucky trips</figcaption></figure>
+  <figure id="w-luck" class="widget wide"><figcaption><b>Explore</b>When does asking for 10 pick the better action?</figcaption></figure>
+  <p>By Bayes’ rule the clone plays π(<i>a</i> | <i>s</i>, <i>g</i>) ∝ π<sub><i>b</i></sub>(<i>a</i> | <i>s</i>) P(return = <i>g</i> | <i>s</i>, <i>a</i>). It prefers actions with a high <b>chance of exactly this return</b>, and not with a high average. In a deterministic world the return follows from the actions, and the two agree more often. This is the same bend of the dice as in <a href="ch03c.html#s-lottery">control as inference</a>. <a href="https://arxiv.org/abs/2205.15967">Paster, McIlraith and Ba (2022)</a>, whose main theorem we read, make it exact: a policy conditioned on a statistic of the trajectory reaches every value that it is asked for, on average, if and only if the statistic does not depend on the randomness of the environment, given the actions. Our repair in the scene, an average as label, is of that kind.</p>
+  <figure id="s-stitch" class="wide"><figcaption><b>Scene 18</b>What dynamic programming adds</figcaption></figure>
+  <p>Two of the survey’s methods aim at this gap. The Q-learning decision transformer uses a learned <i>Q</i> as the label. The latent plan transformer replaces the return by a hidden plan.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch07b_examples.py</code> · what a perfect return-conditioned model learns</p>
+  <pre class="listing" data-lang="py" data-src="code/ch07b_examples.py#rtg">def clone_given_return(paths, given):
+    """What a perfect return-conditioned model learns: P(a_t | s_t, return to go).
+    paths = [(probability, [(s, a, r), ...])]. Returns policy[s, rtg] = {a: probability}."""
+    table = {}
+    for p, path in paths:
+        togo = sum(r for _, _, r in path)
+        for s, a, r in path:
+            cell = table.setdefault((s, given(s, a, togo)), {})
+            cell[a] = cell.get(a, 0) + p
+            togo -= r
+    return {k: {a: v / sum(c.values()) for a, v in c.items()} for k, c in table.items()}</pre>
+  <div class="note book">
+    <span class="tag">Return to go · p. 196</span>
+    <p>The page prints RTG<sub><i>t</i></sub> = Σ<sub><i>k</i>=<i>t</i></sub><sup><i>T</i></sup> <i>r<sub>t</sub></i>. The summand should be <i>r<sub>k</sub></i>. The update RTG<sub><i>t</i>+1</sub> = RTG<sub><i>t</i></sub> − <i>r<sub>t</sub></i> on the same page is right, and only fits the corrected sum.</p>
+  </div>
+</section>
+
+<!-- ============================================================ 7.7.4 -->
+<section id="s774">
+  <h2><span class="sec">7.7.4 · pp. 196–197</span>From offline to online</h2>
+  <p>Offline data can only show what somebody tried. So a natural plan is to train offline first and then go on online. The survey reports that most offline algorithms lose performance when online training begins, because the new data follow another distribution. For CQL it gives a reason: values can be far too low, and the first online period is spent on repairing them. <b>Cal-QL</b> puts a floor under the push-down. In <a href="https://arxiv.org/abs/2303.05479">the paper</a> (Nakamoto and co-authors, 2023, read in part) the penalty uses max(<i>Q</i>(<i>s</i>, <i>a</i>), <i>V</i><sup>ref</sup>(<i>s</i>)), where the reference is the value of a known policy, in practice the behaviour policy.</p>
+  <figure id="w-online" class="widget wide"><figcaption><b>Measured</b>Sixteen hundred episodes after the data set</figcaption></figure>
+  <p>Our small version starts from the detour data and goes on for 1,600 episodes with 10 percent random moves, ties broken at random. Three runs use Q-learning and drop the old data. They start from zeros, from offline Q-learning and from CQL with α = 0.1. Two runs keep the old data, add the new, and solve CQL or Cal-QL again on all of it every ten episodes. Our Cal-QL is (5.1) of the paper in a table, with exact sums over the actions and the penalty kept online. The reference is the value of the policy that made the data so far, in the model of these data. Each run had eight step sizes or eight α, zero included. We chose by the mean return while learning on 100 data sets, and measured on two new batches of 100.</p>
+  <ul>
+    <li><b>The start matters.</b> With Q-learning online, the mean return from CQL is higher than from offline Q-learning by 0.029 ± 0.002 and 0.028 ± 0.002 (paired differences, two batches). From offline Q-learning it is higher than from zeros by 0.013 ± 0.003 and 0.023 ± 0.004.</li>
+    <li><b>With the step size that earns most while learning, Q-learning leaves the policy of CQL as it is,</b> worth 0.34. That step is 0.0003, the smallest above zero that we tried, and in tuning no learning at all was as good within 0.001. Steps of 0.003 and more lose the policy, and the smaller the step, the later. With step 0.03 it is back at 0.35 after 1,600 episodes, for a lower mean return, 0.221 against 0.247. The lowest value that we measured is 0.01 with step 0.3, after 25 episodes, 0.10 with step 0.1, after 50, and 0.16 with step 0.01, after 400. With step 0.003 the value still falls at the end, to 0.15.</li>
+    <li><b>Solving again on all data does improve it.</b> CQL solved again has a higher mean return than Q-learning from CQL, by 0.022 ± 0.002 and 0.027 ± 0.002. Its policy ends at 0.386, and the optimum is worth 0.393. The two runs differ in two things: this one keeps the old data, and it solves the whole table every ten episodes, where Q-learning makes one update per step. We did not separate them.</li>
+    <li><b>This gain is not due to the penalty.</b> The best α is 0.0003, and 0 is as good within 0.001. The price is the first hundred episodes: with so small an α the policy right after the offline phase is worth only 0.02 and 0.01. With α = 0.1 it is worth 0.34 from the start and stays there.</li>
+    <li><b>Cal-QL and CQL are level here.</b> Both solved again, each with its own best α, their mean returns differ by 0.0007 ± 0.0014 and −0.0008 ± 0.0014. This is one small table. It says nothing about the networks and tasks of the paper.</li>
+  </ul>
+  <p>DAgger, which the survey also lists here, is <a href="#s-dagger">Scene 10</a>. It uses online interaction in another way: no rewards, and an expert who answers.</p>
+</section>
+
+<!-- ============================================================ 7.8 -->
+<section id="s78">
+  <h2><span class="sec">7.8 · pp. 197–198</span>General RL and AIXI</h2>
+  <p>All methods so far assume a Markov state, or something that can be made into one. <b>General RL</b> drops this. The agent sends actions, receives observations and rewards, and assumes only that some computable program produces them. Since the program is unknown, the agent keeps all programs that agree with the past, weighted by a prior, and plans for the mixture up to a horizon <i>m</i>:</p>
+  <p class="eq"><i>a<sub>t</sub></i> = argmax<sub><i>a<sub>t</sub></i></sub> Σ<sub><i>o<sub>t</sub></i>, <i>r<sub>t</sub></i></sub> … max<sub><i>a<sub>m</sub></i></sub> Σ<sub><i>o<sub>m</sub></i>, <i>r<sub>m</sub></i></sub> [<i>r<sub>t</sub></i> + … + <i>r<sub>m</sub></i>] · ξ <span class="no">(7.62)</span></p>
+  <p class="eq">ξ = Σ<sub><i>p</i></sub> Pr(<i>p</i>) 𝟙[<i>U</i>(<i>p</i>, <i>a</i><sub>1:<i>m</i></sub>) = <i>o</i><sub>1</sub><i>r</i><sub>1</sub> … <i>o<sub>m</sub>r<sub>m</sub></i>]</p>
+  <p>Here <i>U</i> is a universal machine that runs program <i>p</i> on the actions, and ξ is the prior weight of all programs that would produce exactly this history.</p>
+  <p>With <b>Solomonoff’s prior</b> Pr(<i>p</i>) = 2<sup>−ℓ(<i>p</i>)</sup>, where ℓ(<i>p</i>) is the length of the program in bits, the agent is Hutter’s <b>AIXI</b>. If no program is the beginning of another, the weights add up to at most 1.</p>
+  <figure id="s-aixi" class="wide"><figcaption><b>Scene 19</b>Expectimax over a list of three programs</figcaption></figure>
+  <p class="listing-cap"><b>Code</b><code>code/ch07b_examples.py</code> · formula (7.62) for a finite list of programs</p>
+  <pre class="listing" data-lang="py" data-src="code/ch07b_examples.py#aixi">def aixi(programs, history, m, actions):
+    """(7.62) for a finite list of programs [(prior, step)], where
+    step(actions so far) = (observation, reward). Returns {action: expected reward to time m}."""
+    acts, seen = [a for a, _ in history], [x for _, x in history]
+    alive = [(w, f) for w, f in programs
+             if all(f(acts[:t + 1]) == seen[t] for t in range(len(seen)))]  # likelihood 1 or 0
+
+    def value(acts, alive):
+        if len(acts) == m or not alive:
+            return 0.0
+        return max(after(acts, alive, a) for a in actions)
+
+    def after(acts, alive, a):
+        groups = {}  # programs that agree on the next observation and reward
+        for w, f in alive:
+            groups.setdefault(f(acts + [a]), []).append((w, f))
+        return sum(sum(w for w, _ in g) * x[1] + value(acts + [a], g) for x, g in groups.items())
+    z = sum(w for w, _ in alive)
+    return {a: after(acts, alive, a) / z for a in actions}</pre>
+  <p>Strong words are used about AIXI. It helps to sort them.</p>
+  <div class="tablewrap"><table class="data prose">
+    <thead><tr><th>Statement</th><th>What kind of statement it is</th></tr></thead>
+    <tbody>
+      <tr><td>AIXI is the policy (7.62) with the prior 2<sup>−ℓ(<i>p</i>)</sup></td><td><b>Definition.</b> It depends on the universal machine <i>U</i>, which sets the lengths of programs, and on the horizon.</td></tr>
+      <tr><td>It maximises the expected reward under its own mixture</td><td><b>True by construction.</b> It says nothing yet about the reward in the actual world.</td></tr>
+      <tr><td>It cannot be computed</td><td><b>Theorem.</b> The survey says “intractable”. The program sum is worse than that, it is incomputable: no algorithm decides which programs will ever produce an output.</td></tr>
+      <tr><td>For some choices of <i>U</i> it behaves badly</td><td><b>Theorem</b> of <a href="https://arxiv.org/abs/1510.04931">Leike and Hutter (2015)</a>. We read the abstract: a bad machine can keep the agent from exploring, and in the class of all computable environments every policy is Pareto optimal, so that property does not single AIXI out. The third program of our scene is a toy version of the first point.</td></tr>
+      <tr><td>It is the “most intelligent general-purpose agent possible”</td><td><b>Opinion</b>, quoted by the survey from a book by Hutter and co-authors. It presupposes a definition of intelligence that uses the same kind of prior.</td></tr>
+      <tr><td>It “can be viewed as the theoretical foundation” of artificial general intelligence</td><td><b>Opinion</b> of the survey</td></tr>
+    </tbody></table></div>
+  <p>Approximations replace one part each, by the survey’s account: a description length measure or a search in a limited class for the prior, <a href="ch04a.html#s-mcts">MCTS</a> for the expectimax, a sequence model trained on the output of random Turing machines as a predictor, and <b>Self-AIXI</b>, which learns a policy by TD instead of planning. AIXI also ignores the cost of thinking and of data. <b>Capacity-limited Bayesian RL</b> puts a limit on information into the same framework. We opened none of these papers.</p>
+</section>
+
+<section id="since">
+  <h2><span class="sec">Since the book · written 22 December 2026</span>What has changed</h2>
+  <p>The survey is of December 2025. We read only the abstracts of the following papers.</p>
+  <ul>
+    <li><b>Is cloning really quadratic?</b> Foster, Block and Misra, <a href="https://arxiv.org/abs/2407.15007">Is Behavior Cloning All You Need?</a> (2024, before this edition), show that with the logarithmic loss the number of expert trajectories can be independent of the horizon, under conditions on the range of the total reward and the complexity of the policy class. They also conclude that asking the expert online cannot improve on this in general. Our Scene 9 fixes the error per step and says nothing about how many trajectories are needed to reach it, so there is no conflict.</li>
+    <li><b>Horizon as the obstacle in offline RL.</b> Park and co-authors, <a href="https://arxiv.org/abs/2506.04168">Horizon Reduction Makes RL Scalable</a> (2025), report that offline methods stop improving with more data on long tasks, and that shorter effective horizons, also by hierarchy, help. This joins two sections of this page.</li>
+    <li><b>Gradients of Q through generative policies.</b> Li and Levine, <a href="https://arxiv.org/abs/2601.14234">Q-learning with Adjoint Matching</a> (January 2026), train flow and diffusion policies on a critic, the problem behind DQL, for offline and offline-to-online RL.</li>
+    <li><b>Options with language models.</b> Piriyakulkij, Lehrach, Ellis and Murphy, <a href="https://arxiv.org/abs/2602.02799">Joint Learning of Hierarchical Neural Options and Abstract World Model</a> (February 2026, revised November 2026), learn neural options and an abstract model of the world together and report more skills from less data on object-centric Atari games. The last author is the author of the survey.</li>
+    <li><b>General RL with several agents.</b> Meulemans and co-authors, <a href="https://arxiv.org/abs/2511.22226">Embedded Universal Predictive Intelligence</a> (November 2025, revised August 2026), extend the framework of AIXI to agents that are part of the world they predict.</li>
+  </ul>
+</section>
+
+<section id="recap">
+  <h2><span class="sec">Recap</span>What to carry away</h2>
+  <ul>
+    <li>An option is a starting set, a policy and a chance to stop. For planning it is a reward and a discounted distribution over end states. The discount is inside the model.</li>
+    <li>Added to the moves, options never change <i>V</i>*. They saved sweeps from a start at 0, and can save none from a start above <i>V</i>*. Used instead of the moves, they limit what can be planned: here to 11 percent of the best value for one goal and 99.6 percent for another.</li>
+    <li>A worker optimises its subgoal and not the task. Good subgoals are the manager’s responsibility.</li>
+    <li>Cloning error is measured on the expert’s states. The cost can grow like ε<i>T</i><sup>2</sup>/2 if the learner cannot recover, and like ε<i>T</i> if it can. DAgger moves the labels to the learner’s states. It does not help if recovery is impossible.</li>
+    <li>Many rewards explain one expert. Maximum entropy chooses one distribution over trajectories. As written, (7.44) is for deterministic worlds.</li>
+    <li>If the learner cannot copy the expert, KL(expert ‖ learner) covers and KL(learner ‖ expert) avoids. If it can, all divergences agree.</li>
+    <li>Offline Q-learning fails through a maximum over untried and rarely tried actions. The cures restrict the policy, lower the values, stay in the sample or penalise the model. On data from a skilled policy none of them, though tuned by the true value, beat the most frequent action by more than 0.003 in our tests.</li>
+    <li>Conditioning on a return asks which actions were taken when this return happened. Where luck decides, that is the wrong question.</li>
+    <li>AIXI is optimal for its prior by definition. Whether it does well depends on the prior.</li>
+  </ul>
+</section>
+
+<section id="exercises">
+  <h2><span class="sec">Self-checks</span>Five questions of our own</h2>
+  <p>The survey has no exercises; these are the companion’s own. Every number in the answers is computed in the checks.</p>
+
+  <article class="ex" id="sc1">
+    <h3><span class="num">Self-check 1</span>An option with an uncertain duration<span class="where">Section 7.5.1, pp. 183–184</span></h3>
+    <p class="q">An option takes 1 step or 5 steps, with probability ½ each, and then stops in a state where the episode ends with a prize of 1. Nothing is paid on the way, γ = 0.9. (a) What does the multi-time model say it is worth, and what does the expected-length model say? (b) A second option takes exactly three steps and ends with a prize of 1.01. Which one does each model choose, and which choice is right? (c) Show that the expected-length model can never be too optimistic about such a prize. (d) Now the option pays 1 in every step while it runs, and nothing at the end. Is γ to the average duration still the relevant number?</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>(a)</b> The prize arrives with the last step of the option. The rule (7.35) discounts an end after <i>k</i> steps by γ<sup><i>k</i></sup>, so the multi-time model gives ½ · 0.9 + ½ · 0.9<sup>5</sup> = 0.45 + 0.2952 = 0.7452. The average duration is 3, and the expected-length model gives 0.9<sup>3</sup> = 0.7290. It is 2 percent too low.</p>
+      <p><b>(b)</b> The second option has a certain duration, so both models agree on it: 1.01 · 0.9<sup>3</sup> = 0.7363. The multi-time model prefers the first, 0.7452 against 0.7363. The expected-length model prefers the second, 0.7363 against 0.7290. The first is right, because discounted reward is what we want to maximise and (7.35) computes it exactly.</p>
+      <p><b>(c)</b> The function <i>k</i> ↦ γ<sup><i>k</i></sup> is convex for 0 &lt; γ &lt; 1. Jensen’s inequality says E[γ<sup>τ</sup>] ≥ γ<sup>E[τ]</sup>, with equality only if τ is certain. So with a prize that is not negative the approximation is a lower bound. If the end state has a <b>negative</b> value the sign turns: the approximation then makes the penalty look smaller than it is, and is too optimistic. The bound is about the discount and not about value in general. If the duration and the end state depend on each other, a single entry of the matrix can also be too large; only the sum of a row is certain to be too small.</p>
+      <p><b>(d)</b> The reward part <i>R</i>(<i>s</i>, ω) of (7.34) is E[1 + γ + … + γ<sup>τ−1</sup>] = (1 − E[γ<sup>τ</sup>])/(1 − γ) = (1 − 0.7452)/0.1 = 2.548. With the average duration in the formula it would be 1 + 0.9 + 0.81 = 2.71, now too high, by the same inequality. In the method of the survey this error does not occur, because <i>R</i> is fitted by regression on observed rewards. Only the transition part uses the average duration.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="sc2">
+    <h3><span class="num">Self-check 2</span>Three drivers with the same error rate<span class="where">Section 7.6.1, p. 191, and Section 7.7.4.2, p. 197</span></h3>
+    <p class="q">A driver errs with probability ε = 0.02 per step while on the road. An episode has <i>T</i> = 50 steps, and each step off the road costs 1. A step counts as off the road if the car is off after it. (a) Compute the expected cost if the driver never finds back. Compare with ε<i>T</i>(<i>T</i> + 1)/2 and with the bound ε<i>T</i><sup>2</sup>. (b) What is the cost if every excursion lasts exactly one step, apart from new errors with the same ε? (c) Suppose recovery takes four steps on average, with chance ¼ per step. Is the cost four times that of (b)? (d) For which of these would DAgger help, and for which not?</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>(a)</b> The car is still on the road after <i>k</i> steps with probability 0.98<sup><i>k</i></sup>. So the expected cost is Σ<sub><i>k</i>=1</sub><sup>50</sup> (1 − 0.98<sup><i>k</i></sup>) = 18.84. The first error in step <i>k</i> costs 51 − <i>k</i> steps. If at most one error could happen and each step had the full chance ε, the sum would be ε(50 + 49 + … + 1) = ε<i>T</i>(<i>T</i> + 1)/2 = 25.5. This is an upper bound, because after the first error there is no further first error. The theorem’s bound is 0.02 · 2500 = 50. All three grow like <i>T</i><sup>2</sup> while ε<i>T</i> is small. Here ε<i>T</i> = 1, and the exact cost has already begun to bend.</p>
+      <p><b>(b)</b> After every step, whatever came before, the car is off with probability ε. The expected cost is ε<i>T</i> = 1.</p>
+      <p><b>(c)</b> Nearly. Let <i>q<sub>k</sub></i> be the probability of being off after step <i>k</i>. Then <i>q</i><sub><i>k</i>+1</sub> = ¾<i>q<sub>k</sub></i> + ε(1 − <i>q<sub>k</sub></i>), starting at 0. The sum over 50 steps is 3.50. Four times (b) would be 4. Two things make it less: the last excursions are cut off by the end of the episode, and while the car is off it cannot leave the road again. In the language of the theorem, one error costs at most about <i>u</i> = 4 steps, and <i>u</i>ε<i>T</i> = 4 is the bound.</p>
+      <p><b>(d)</b> DAgger supplies labels for the states that the learner reaches. If (a) happens because the learner <b>does not know</b> what to do off the road, while the expert does, DAgger turns (a) into (b) or (c). If (a) happens because the car is in a ditch from which <b>nobody</b> gets out, the labels are useless there. The cost stays quadratic, and only a smaller ε on the road helps. Case (b) cannot gain anything from new labels, since the learner already recovers as fast as possible.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="sc3">
+    <h3><span class="num">Self-check 3</span>Find the bug in Q-learning over options<span class="where">Section 7.5.1.3, p. 185</span></h3>
+    <p class="q">This code learns the values of options from complete executions. One line is wrong.</p>
+    <pre class="listing" data-lang="py" data-src="code/ch07b_examples.py#bug">def learn_options_as_written(models, n, gamma, rng, updates=200_000, lr=0.02):
+    """Q-learning over options. models[s][w](rng) runs option w from s and returns its rewards
+    r_0, r_1, ... and the state where it stopped."""
+    Q = [{w: 0.0 for w in m} for m in models]
+    for _ in range(updates):
+        s = rng.integers(n)
+        w = rng.choice(list(models[s]))
+        rewards, s2 = models[s][w](rng)
+        y = sum(gamma ** k * r for k, r in enumerate(rewards))
+        y += gamma * max(Q[s2].values(), default=0.0)
+        Q[s][w] += lr * (y - Q[s][w])
+    return Q</pre>
+    <p class="q">(a) Find the line and correct it. (b) Two options start in the same state and pay nothing on the way. “Quick” takes one step to a state worth 0.889 (more exactly 0.8/0.9). “Slow” takes five steps to a state worth 1. What does the code learn for each, what is right, and what does the mistake cost? (c) In which problems would a test not notice?</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>(a)</b> The line that adds the value of the next state uses <code>gamma</code>. It should be <code>gamma ** len(rewards)</code>. The option has run for τ = <code>len(rewards)</code> steps, and the value of the state where it stops lies τ steps in the future. This is the factor γ<sup>τ</sup> in the corrected (7.40). The line before it, which discounts the rewards inside the option, is right.</p>
+      <p><b>(b)</b> For “quick” both versions agree, since γ<sup>1</sup> = γ: 0.9 · 0.889 = 0.8. For “slow” the code learns 0.9 · 1 = 0.9, and the right value is 0.9<sup>5</sup> = 0.5905. So the code prefers the slow option, 0.9 against 0.8, and the right choice is the quick one, 0.8 against 0.5905. Each time the agent decides here it loses 0.8 − 0.5905 = 0.2095. We ran the code on this problem with 200,000 updates and it learned 0.9 and 0.8.</p>
+      <p>The error has a direction. The code charges one step for every option, however long it takes. Long options look too good whenever the value at the end is positive, and too bad when it is negative. An agent trained with it does not mind waiting.</p>
+      <p><b>(c)</b> The bug is silent if all options last one step, so a test with primitive actions passes. It is silent if γ = 1, or if every option ends the episode, because the value of the next state is 0 then. In a single state it changes no decision if all options from there take the same fixed number of steps, pay nothing on the way, and stop in states whose values are right: all are then wrong by one common factor. The last condition is needed. Let <i>a</i> and <i>b</i> take one step each, to <i>x</i> and to <i>y</i>. From <i>x</i> the only option takes five steps to a state worth 1, from <i>y</i> one step to a state worth 0.889. The code learns 0.81 for <i>a</i> and 0.72 for <i>b</i>, and right are 0.531 and 0.72. It picks <i>a</i>, because it is wrong about <i>x</i>. One common duration for all options in all states is not enough either. Let every option take five steps, and compare one option to a state worth 0.8 with two in a row to a state worth 1. The code says 0.72 against 0.81, and right are 0.472 against 0.349. A good test therefore needs two options of different length from one state, a value after them, and γ clearly below 1, compared with the exact model.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="sc4">
+    <h3><span class="num">Self-check 4</span>What the expectile must not see<span class="where">Section 7.7, our addition on IQL</span></h3>
+    <p class="q">In a state the data contain a safe action, which always gives 0.5, and a bet that gives 1 with chance 0.2 and 0 otherwise. Both occur equally often, and there is an endless amount of data. (a) Compute <i>V</i> as IQL defines it, with τ = 0.9: first the mean for each action, then the expectile over the actions. (b) Compute the 0.9 expectile of all single outcomes in the state directly. (c) What happens to both as τ → 1? (d) IQL learns <i>Q</i>(<i>s</i>, <i>a</i>) by squared loss on <i>r</i> + γ<i>V</i>(<i>s</i>′) and only <i>V</i> by the expectile. Why is this order essential, and does it protect against rare data?</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>(a)</b> The means are 0.5 and 0.2. The expectile <i>v</i> lies between them and balances 0.9 · ½ · (0.5 − <i>v</i>) = 0.1 · ½ · (<i>v</i> − 0.2). This gives 0.45 − 0.9<i>v</i> = 0.1<i>v</i> − 0.02, so <i>v</i> = 0.47. It is a little below the better action, as intended.</p>
+      <p><b>(b)</b> The outcomes are 0 with share 0.4, 0.5 with share 0.5 and 1 with share 0.1. Suppose that <i>v</i> lies between 0.5 and 1. The balance is 0.9 · 0.1 · (1 − <i>v</i>) = 0.1 · [0.4<i>v</i> + 0.5(<i>v</i> − 0.5)]. The left side is 0.09 − 0.09<i>v</i> and the right side 0.09<i>v</i> − 0.025, so <i>v</i> = 0.115/0.18 = 0.639. That does lie between 0.5 and 1, so the assumption was right. The value is higher than <b>either</b> action is worth. No policy earns it.</p>
+      <p><b>(c)</b> The expectile tends to the largest value that occurs. In (a) that is 0.5, the value of the best action in the data. In (b) it is 1, the luckiest outcome. For τ = 0.99 the numbers are 0.497 and 0.940.</p>
+      <p><b>(d)</b> A state’s value should lean towards good <b>choices</b> and average over <b>chance</b>. The squared loss for <i>Q</i> averages over chance, that is, over rewards and next states for a given action. After that, what is left to vary at a fixed state is the action, and the expectile may lean. In a deterministic world there is no chance to average over and one network would do. With finite data the protection is incomplete. If the bet was recorded once and happened to win, its estimated mean is 1, and the expectile leans towards it, with a weight that depends on τ and on its share in the data. IQL removes the guesses about untried actions. It does not remove the noise of rare ones. This is the lucky single trial of <a href="#s-families">Scene 15</a>.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="sc5">
+    <h3><span class="num">Self-check 5</span>When is it safe to ask for the best return?<span class="where">Section 7.7.3, p. 196</span></h3>
+    <p class="q">Take the decision of <a href="#s-luck">Scene 17</a>: safe pays 5, the bet pays 10 with chance 0.2 and else 0. (a) The share of bets in the data falls from ½ to 1/100. What does a perfect return-conditioned clone do when asked for 10? (b) Now “safe” pays 10 with chance 0.05 and 5 otherwise. Compute P(bet | return 10) for shares of the bet of 0.5, 0.1 and 0.01. (c) In which direction does the behaviour policy influence the answer, and is this good? (d) Give a condition under which asking for the largest return in the data is optimal.</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>(a)</b> It still bets every time. All trips with a return of 10 were bets, however few they are, so P(bet | 10) = 1. The share changes how many examples a real model would have to learn from, and not what the ideal model says. It earns 2 and could have 5.</p>
+      <p><b>(b)</b> Bayes’ rule with share <i>b</i> gives P(bet | 10) = 0.2<i>b</i> / (0.2<i>b</i> + 0.05(1 − <i>b</i>)). For <i>b</i> = 0.5 this is 0.1/0.125 = 0.8. For 0.1 it is 0.02/0.065 = 0.308. For 0.01 it is 0.002/0.0515 = 0.039. The true averages are 5.25 for safe and 2 for the bet, so the bet is always the wrong choice.</p>
+      <p><b>(c)</b> The answer is the behaviour policy, reweighted by the chance of the requested return. The more often the data contain an action, the more often the clone takes it. A skilled behaviour policy therefore protects the clone: with one bet in a hundred the request does little harm. It is a protection by the data and not by the method. With data in which bad bets are frequent, the request makes things worse than copying. In the case of 0.5, copying earns 3.63 on average, and the conditioned clone 0.8 · 2 + 0.2 · 5.25 = 2.65.</p>
+      <p><b>(d)</b> A sufficient condition is that the world is deterministic, that the state is observed, and that the largest return recorded from the start state is the best one possible there. Then the recorded actions with this return produce it again, whoever takes them. Determinism alone is not enough: in <a href="#s-stitch">Scene 18</a> nothing is random, and the largest return recorded from A is 1 although 5 can be reached. Determinism is not necessary either. It is enough that the label does not depend on luck, as with the averages in Scene 17, and that the best action occurs in the data with the largest label.</p>
+    </div></details>
+  </article>
+</section>
+
+<footer class="end">
+  <p>Companion to Chapter 7, Sections 7.5 to 7.8, of Kevin P. Murphy, <i>Reinforcement Learning: An Overview</i>, arXiv 2412.05265v5 (December 2025), pp. 183–198. The text paraphrases the survey. The four rooms with their eight options are the example of Sutton, Precup and Singh (1999), drawn from memory of its figure and not checked against it. The other small worlds, all numbers and all code are the companion’s own: <code>code/ch07b_examples.py</code>, <code>checks/ch07b_checks.py</code> and <code>checks/ch07b_train.py</code>, with logs in <code>data/</code>. Data in all experiments are simulated by us. Sections 7.1 to 7.4 are on <a href="ch07a.html">page 7a</a>.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch07b-data.js"></script>
+<script src="assets/ch07b.js"></script>
+<script src="assets/ch07b-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

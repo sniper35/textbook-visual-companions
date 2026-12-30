@@ -1,0 +1,17 @@
+# Chapter 6a examples, self-test
+snippet: seq_log_probs [-2.5, -4.400000095367432], loss -0.4750 (hand: -0.475)
+snippet: d loss / d token_log_probs = [[-0.0, -0.0, -0.25, -0.25, -0.25, -0.25], [0.0, 0.0, 0.25, 0.25, 0.25, 0.0]]
+reinforce: gradient on each token = -(R - mean R)/B: [-0.1666666716337204, 0.1666666716337204, -0.0]
+rloo: advantages [0.2666666507720947, -0.5333333611488342, -0.13333338499069214, 0.3999999165534973] (checks: [0.2667, -0.5333, -0.1333, 0.4])
+grpo (two of six): GRPO [1.29099440574646, -0.6454972624778748, -0.6454972624778748, 1.29099440574646, -0.6454972624778748, -0.6454972624778748]  Dr. GRPO x G/(G-1) == RLOO: yes
+grpo (one of six): GRPO [-0.40824827551841736, -0.40824827551841736, 2.041241407394409, -0.40824827551841736, -0.40824827551841736, -0.40824827551841736]  Dr. GRPO x G/(G-1) == RLOO: yes
+grpo: a group whose rewards are all equal gets advantage 0 everywhere
+ppo: d loss / d log pi at (A, rho): (+1, 0.6) -> -0.60, (+1, 1.0) -> -1.00, (+1, 1.4) -> +0.00, (-1, 0.6) -> +0.00, (-1, 1.0) -> +1.00, (-1, 1.4) -> +1.40
+value: value_loss 0.004925 (checks: 0.004925); advantages [0.34, 0.26, 0.19, 0.11, 0.05, 0.02, -0.01, -0.02]
+value: d value_loss / d values = [-0.0, -0.0, -0.0317, 0.0, -0.0083, -0.0033, 0.0017, 0.0033] (0 on the prompt positions 0-1, and 0 at position [3] where the clipped term is larger)
+gspo: sequence ratio 0.9874; d loss / d log pi_t = -0.1646 on every token (= -ratio / |a|)
+cispo vs ppo, d loss / d log pi_t on Scene 9's tokens:
+   ppo   [-0.175, -0.1617, 0.0, -0.1533, -0.17, -0.1233]
+   cispo [-0.175, -0.1617, -0.2133, -0.1533, -0.17, -0.1333]
+pg theorem: grad J [0.15360988676548004, -0.1778065413236618, 0.024196606129407883] == grad of E[R log pi] [0.15360987186431885, -0.1778065413236618, 0.024196606129407883]
+all checks passed

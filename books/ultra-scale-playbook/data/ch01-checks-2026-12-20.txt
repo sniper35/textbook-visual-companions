@@ -1,0 +1,40 @@
+Environment: arm64 macOS-27.2.1-arm64-arm-64bit-Mach-O | PyTorch 2.15.0 | NumPy 2.5.5
+Device: CPU (Apple M3 Max arm64 local verification; H100 numbers quoted from playbook)
+
+[PASS] 1. Non-GLU parameter formula matches exact PyTorch nn.Module: [{'L': 2, 'h': 64, 'v': 512, 'N': 132864}, {'L': 4, 'h': 128, 'v': 1000, 'N': 921344}, {'L': 6, 'h': 256, 'v': 2048, 'N': 5263360}]
+[PASS] 2. Static memory table (16N/20N) & lazy AdamW allocation verified:
+     1B: 16N=  16.0 GB (  14.90 GiB) | 20N=  20.0 GB (  18.63 GiB)
+     7B: 16N= 112.0 GB ( 104.31 GiB) | 20N= 140.0 GB ( 130.39 GiB)
+    70B: 16N=1120.0 GB (1043.08 GiB) | 20N=1400.0 GB (1303.85 GiB)
+   405B: 16N=6480.0 GB (6034.97 GiB) | 20N=8100.0 GB (7543.71 GiB)
+   Lazy AdamW (65536 params): before step 1 = 0 B, after step 1 = 524288 B (8*N)
+[PASS] 3. Korthikanti activation formula & crossover s* verified:
+   Llama-3.2-1B  : s*= 435.2 | static16=  18.48 GiB | seq=16384: none=  657.00 GiB (lin= 17.00, quad=  640.00), sel= 17.00 GiB (-97.4%), full= 1.00 GiB
+   Llama-3.1-8B  : s*= 870.4 | static16= 119.66 GiB | seq=16384: none= 1348.00 GiB (lin= 68.00, quad= 1280.00), sel= 68.00 GiB (-95.0%), full= 4.00 GiB
+   Llama-3.1-70B : s*= 870.4 | static16=1051.28 GiB | seq=16384: none= 6740.00 GiB (lin=340.00, quad= 6400.00), sel=340.00 GiB (-95.0%), full=20.00 GiB
+   Llama-3.1-405B: s*= 870.4 | static16=6047.64 GiB | seq=16384: none=21231.00 GiB (lin=1071.00, quad=20160.00), sel=1071.00 GiB (-95.0%), full=63.00 GiB
+   GPT-3-175B    : s*= 870.4 | static16=2607.70 GiB | seq=16384: none=12132.00 GiB (lin=612.00, quad=11520.00), sel=612.00 GiB (-95.0%), full=36.00 GiB
+[PASS] 4. Real PyTorch saved_tensors_hooks recomputation sweep verified:
+   seq= 64: none=  5.399 MB (66), sel=  4.334 MB (- 19.7%, diff=0.0e+00), full= 0.393 MB (- 92.7%, diff=0.0e+00)
+   seq=128: none= 12.927 MB (66), sel=  8.667 MB (- 33.0%, diff=0.0e+00), full= 0.786 MB (- 93.9%, diff=0.0e+00)
+   seq=256: none= 34.374 MB (66), sel= 17.334 MB (- 49.6%, diff=0.0e+00), full= 1.573 MB (- 95.4%, diff=0.0e+00)
+   seq=512: none=102.826 MB (66), sel= 34.669 MB (- 66.3%, diff=0.0e+00), full= 3.146 MB (- 96.9%, diff=0.0e+00)
+   Dropped attention bytes 512/256 ratio = 4.0x (theory ~4.0x)
+[PASS] 5. HFU vs MFU identities verified:
+   No recompute          : r= 0.00%, t=  1950 ms, HFU=40.93%, MFU=40.93%
+   Selective (FlashAttn) : r= 4.76%, t=  1580 ms, HFU=52.92%, MFU=50.52%
+   Full recompute        : r=33.33%, t=  2400 ms, HFU=44.34%, MFU=33.26%
+[PASS] 6. Gradient accumulation parity (LayerNorm vs BatchNorm) verified:
+   K=2 (mbs=8): grad_diff=2.24e-08, weight_diff=7.45e-09, unscaled_bug=2.0000x
+   K=4 (mbs=4): grad_diff=2.24e-08, weight_diff=7.45e-09, unscaled_bug=4.0000x
+   K=8 (mbs=2): grad_diff=2.24e-08, weight_diff=7.45e-09, unscaled_bug=8.0000x
+   BatchNorm1d K=4 relative grad mismatch = 93.01% (breaks equivalence)
+   Selective overhead by operation count (%): {'gpt3_2048': 0.9, '8b_4096': 4.76, '8b_8192': 8.33, '8b_16384': 13.33}; paper eq. 8/eq. 7 on GPT-3: 2.7%
+   Loss left unscaled (K=512, 50 steps, no clipping): weight change / distance traveled: AdamW 2.1e-06, Adam with L2 0.82
+[PASS] 7. Companion self-check arithmetic verified:
+   SC1 (5.0B): Step1=49.75 GiB, Step2(16N)=87.01 GiB, Step2(20N)=105.63 GiB
+   SC2 (70B, seq=4096): s*=870.4, lin=85.0 GiB, quad=400.0 GiB, sel_save=82.47%, MFU_full=39.0%, MFU_sel=42.84%
+   SC3 (4M tokens, seq=4096): GBS=1024, mbs=2, grad_acc=512
+
+Wrote books/ultra-scale-playbook/assets/ch01-data.js
+ALL CHAPTER 1 CHECKS PASSED.

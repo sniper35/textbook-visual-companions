@@ -1,0 +1,19 @@
+=== Appendix A0-A3 Executable Verification (Apple M3 Max arm64 CPU) ===
+PyTorch 2.15.0, NumPy 2.5.5
+
+[1] Collectives: numerical parity & exact byte accounting
+  Playbook 3-rank ReduceScatter verified: chunk0=[6.0, 12.0], chunk1=[14.0, 56.0], chunk2=[36.0, 288.0]
+  N=1: RingAR steps= 0, bytes/rank=   0 (2(N-1)/N*M=   0), err=0.00e+00; TreeAR steps= 0; A2A bytes/rank=  0
+  N=2: RingAR steps= 2, bytes/rank= 512 (2(N-1)/N*M= 512), err=0.00e+00; TreeAR steps= 2; A2A bytes/rank=256
+  N=4: RingAR steps= 6, bytes/rank= 768 (2(N-1)/N*M= 768), err=8.88e-16; TreeAR steps= 4; A2A bytes/rank=384
+  N=8: RingAR steps=14, bytes/rank= 896 (2(N-1)/N*M= 896), err=1.78e-15; TreeAR steps= 6; A2A bytes/rank=448
+  Ring vs Binary-Tree crossover: N=64 IB(50GB/s, 10us) M*=5.682 MB (lat ratio 10.50x); N=8 NVLink(450GB/s, 5us) M*=4.235 MB
+
+[2] PyTorch CPU Profiler & Async Launch Timing Trap (Apple M3 Max CPU)
+  F.layer_norm (2048x2048 FP32): profiler self_cpu_total=744.7 us, layer_norm_total=592.1 us
+  Async stream trap (20 trials x 4 ops): unsynced median=0.0238 ms (IQR 0.0115 ms) vs synced median=1.246 ms (IQR 0.104 ms) -> 52.3x under-report
+
+[3] Appendix A2 Scales & Appendix A3 Overlap Solver (H100 989 TFLOP/s BF16)
+  Llama-8B  : C=7.20e+23 FLOPs, GPU-hrs(45% MFU)=0.45M, ckpt(14N)=112 GB | A3(BF16 b=2): DP=4.754 (stall 31.3% of step at gas=8), ZeRO3=4.754, TP8(NVLink)=3.756 (TP_max=2), TP8(IB)=33.804, PP8(IB)=0.0755
+  Llama-70B : C=6.30e+24 FLOPs, GPU-hrs(45% MFU)=3.93M, ckpt(14N)=980 GB | A3(BF16 b=2): DP=4.754 (stall 31.3% of step at gas=8), ZeRO3=4.754, TP8(NVLink)=1.878 (TP_max=4), TP8(IB)=16.902, PP8(IB)=0.0151
+  Llama-405B: C=3.79e+25 FLOPs, GPU-hrs(45% MFU)=23.66M, ckpt(14N)=5670 GB | A3(BF16 b=2): DP=4.754 (stall 31.3% of step at gas=8), ZeRO3=4.754, TP8(NVLink)=0.939 (TP_max=8), TP8(IB)=8.451, PP8(IB)=0.0048

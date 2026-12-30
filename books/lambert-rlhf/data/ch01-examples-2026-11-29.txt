@@ -1,0 +1,17 @@
+# Chapter 1 examples: the three losses, checked by hand, then the toy recipe rerun with autograd
+[hand checks]
+  reward_model_loss(1.0, 0.0) = log(1 + e^-1)                   0.31326   expected    0.31326 ± 1e-12   ok
+  reward_model_loss shifts both scores by 5: unchanged          0.31326   expected    0.31326 ± 1e-12   ok
+  sft_loss, tokens at p = 1/2 and 1/4: (ln 2 + ln 4) / 2        1.03972   expected    1.03972 ± 1e-12   ok
+  rlhf_loss gradient on the better completion (A = +1, mean over 2)   -0.50000   expected   -0.50000 ± 1e-12   ok
+  rlhf_loss gradient on the worse completion (A = -1)           0.50000   expected    0.50000 ± 1e-12   ok
+[the toy recipe, beta = 0.2, 400 RL steps of 64 x 8 sampled completions]
+  stage 1: largest |SFT table - exact SFT table|                0.00000   expected    0.00000 ± 1e-05   ok
+  stage 2: largest |w - exact w|                                0.00000   expected    0.00000 ± 0.0001   ok
+  stage 3 (sampled):  E[r] 2.270  E[u] 3.453  KL 4.136  moves 3.82   (probability mass 1.000000)
+  stage 3 (exact):    E[r] 2.271  E[u] 3.455  KL 4.136  moves 3.82
+  stage 3: E[r], sampled against exact gradient                 2.27036   expected    2.27080 ± 0.15   ok
+  stage 3: E[u], sampled against exact gradient                 3.45254   expected    3.45501 ± 0.3   ok
+  stage 3: KL to the SFT model                                  4.13552   expected    4.13601 ± 0.6   ok
+  for scale: the SFT model has E[r] -0.548, E[u] 0.785
+all checks passed

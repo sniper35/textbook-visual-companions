@@ -1,0 +1,414 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Murphy RL Chapter 2a Companion: Value Functions, Planning and TD Learning</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+  .k-state { color: #58C4DD; } .k-act { color: #FF862F; } .k-rew { color: #F0AC5F; } .k-val { color: #83C167; } .k-pol { color: #5CD0B3; }
+  .k-adv { color: #E07BD2; } .k-model { color: #CAA3E8; } .k-off { color: #ECABC1; }
+  .widget .scroll svg { min-width: 0; }
+  @media (max-width: 700px) { .tablewrap table.data.prose th, .tablewrap table.data.prose td, .tablewrap table.data.prose td:first-child { white-space: normal; padding: 7px 6px; } }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>Murphy RL</b> · Chapter 2a</a>
+  <nav aria-label="Sections">
+    <a href="#s21"><span>2.1</span>Values and Bellman</a>
+    <a href="#s22"><span>2.2</span>Planning</a>
+    <a href="#s23"><span>2.3</span>Learning from samples</a>
+    <a href="#since"><span>+</span>Since the book</a>
+    <a href="#recap"><span>+</span>Recap</a>
+    <a href="#exercises"><span>?</span>Self-checks</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Murphy, Reinforcement Learning: An Overview (arXiv 2412.05265v5, December 2025) · Chapter 2, Sections 2.1 to 2.3 · pp. 31–38 (PDF pages are the same)</p>
+  <h1>Value functions, planning and TD learning</h1>
+  <p class="lede">How good is it to be here? The value function answers with one number per state. This page shows the equation those numbers satisfy, three ways to solve it when the world is known, and how to learn the same numbers from experience when it is not.</p>
+  <p class="thesis"><i>V</i>(<i>s</i>) ← <i>V</i>(<i>s</i>) + η [<i>r</i> + γ <i>V</i>(<i>s</i>′) − <i>V</i>(<i>s</i>)]<small>Compare what you expected with one real step plus what you expect from there. Move a little toward the second.</small></p>
+  <p>Colours, as in the whole book: <span class="k-state">states</span>, <span class="k-act">actions</span>, <span class="k-rew">rewards and returns</span>, <span class="k-val">values</span>, <span class="k-pol">the policy</span>, <span class="k-adv">TD errors and advantages</span>, <span class="k-model">the model of the world</span>. On this page pale pink marks weights, grey marks traces, and yellow marks what a step is about.</p>
+  <ol class="roadmap">
+    <li><a href="#s21"><span class="n">2.1</span><span>Values and Bellman’s equations<small>V, Q and the advantage on a column of three cells, and what the discount factor does</small></span></a></li>
+    <li><a href="#s22"><span class="n">2.2</span><span>Planning with a known model<small>Value iteration, real-time dynamic programming, policy iteration</small></span></a></li>
+    <li><a href="#s23"><span class="n">2.3</span><span>Learning from samples<small>Monte Carlo, TD, the λ-return and eligibility traces</small></span></a></li>
+    <li><a href="#exercises"><span class="n">?</span><span>Five self-checks<small>Values by hand, γ = 1, a missing stop-gradient, a wrong first line, two views of one update</small></span></a></li>
+  </ol>
+</header>
+
+<!-- ============================================================ 2.1 -->
+<section id="s21">
+  <h2><span class="sec">2.1 · pp. 31–33</span>Basic concepts</h2>
+
+  <h3>2.1.1 Value functions</h3>
+  <p>Fix a <span class="k-pol">policy π</span>. The <b>value</b> of a state is the expected return when the agent starts there and follows π in a continuing task. The <b>Q-function</b> does the same with the first action chosen freely. Their difference is the <b>advantage</b> of that action:</p>
+  <p class="eq"><span class="k-val"><i>V</i><sub>π</sub>(<i>s</i>)</span> = E<sub>π</sub>[∑<sub><i>t</i>=0</sub><sup>∞</sup> γ<sup><i>t</i></sup> <span class="k-rew"><i>r</i><sub><i>t</i></sub></span> | <i>s</i><sub>0</sub> = <i>s</i>] <span class="no">(2.1)</span></p>
+  <p class="eq"><span class="k-val"><i>Q</i><sub>π</sub>(<i>s</i>, <i>a</i>)</span> = E<sub>π</sub>[∑<sub><i>t</i>=0</sub><sup>∞</sup> γ<sup><i>t</i></sup> <i>r</i><sub><i>t</i></sub> | <i>s</i><sub>0</sub> = <i>s</i>, <i>a</i><sub>0</sub> = <i>a</i>] <span class="no">(2.2)</span></p>
+  <p class="eq"><span class="k-adv">Adv<sub>π</sub>(<i>s</i>, <i>a</i>)</span> = <i>Q</i><sub>π</sub>(<i>s</i>, <i>a</i>) − <i>V</i><sub>π</sub>(<i>s</i>) <span class="no">(2.3)</span></p>
+  <p>An episode that ends fits the same formulas: after the end every reward is 0. We use the survey’s own small example.</p>
+  <figure id="s-values" class="wide"><figcaption><b>Scene 1</b>One walk, its return, and three averages of returns</figcaption></figure>
+  <p>The two averages are tied together by <i>V</i><sub>π</sub>(<i>s</i>) = E<sub>π(<i>a</i>|<i>s</i>)</sub>[<i>Q</i><sub>π</sub>(<i>s</i>, <i>a</i>)]. That is why the advantage always averages to zero under π. An action with a positive advantage is one the policy should take more often, an idea that <a href="ch03a.html">Chapter 3</a> turns into policy gradients.</p>
+
+  <h3>2.1.2 Bellman’s equations</h3>
+  <p>A policy π* is <b>optimal</b> if <i>V</i><sub>π*</sub>(<i>s</i>) ≥ <i>V</i><sub>π</sub>(<i>s</i>) for every state and every policy π. Several policies can be optimal, but they share the same value functions, called <span class="k-val"><i>V</i>*</span> and <span class="k-val"><i>Q</i>*</span>. A finite MDP always has a deterministic optimal policy. The optimal values satisfy <b>Bellman’s optimality equations</b>:</p>
+  <p class="eq"><span class="k-val"><i>V</i>*(<i>s</i>)</span> = max<sub><i>a</i></sub> { <i>R</i>(<i>s</i>, <i>a</i>) + γ E<sub><i>p<sub>S</sub></i>(<i>s</i>′|<i>s</i>,<i>a</i>)</sub>[<i>V</i>*(<i>s</i>′)] } <span class="no">(2.4)</span></p>
+  <p class="eq"><span class="k-val"><i>Q</i>*(<i>s</i>, <i>a</i>)</span> = <i>R</i>(<i>s</i>, <i>a</i>) + γ E<sub><i>p<sub>S</sub></i>(<i>s</i>′|<i>s</i>,<i>a</i>)</sub>[max<sub><i>a</i>′</sub> <i>Q</i>*(<i>s</i>′, <i>a</i>′)] <span class="no">(2.5)</span></p>
+  <p>For γ &lt; 1 and bounded rewards they are the only bounded functions that do, and in a finite MDP every function is bounded. So a sum over infinitely many rewards is pinned down by a relation between neighbouring states. For a fixed policy the same equations hold with the maximum replaced by the average over π(<i>a</i> | <i>s</i>).</p>
+  <p>If some other function <i>V</i> is put into the equation, the two sides differ. The difference is the <b>Bellman error</b>. The survey means equations (2.4) and (2.5), with the maximum. The averaging equation of a policy has an error of its own: <i>V</i><sub>π</sub> makes that one 0, and leaves an error in (2.4) unless π is optimal. Computing the right-hand side for a state is a <b>Bellman backup</b>.</p>
+  <figure id="s-bellman" class="wide"><figcaption><b>Scene 2</b>One backup, two ways to finish it, after Figure 2.2</figcaption></figure>
+  <p>Once <i>V</i>* is known, acting well needs only one step of lookahead. The maximising action is called <b>greedy</b>:</p>
+  <p class="eq"><span class="k-pol">π*(<i>s</i>)</span> = argmax<sub><i>a</i></sub> <i>Q</i>*(<i>s</i>, <i>a</i>) <span class="no">(2.7)</span></p>
+  <p class="eq">&nbsp;&nbsp; = argmax<sub><i>a</i></sub> { <i>R</i>(<i>s</i>, <i>a</i>) + γ E[<i>V</i>*(<i>s</i>′)] } <span class="no">(2.8)</span></p>
+  <p>Finding <i>V</i>*, <i>Q</i>* or π* is <b>policy optimization</b>. Finding <i>V</i><sub>π</sub> or <i>Q</i><sub>π</sub> for a given π is <b>policy evaluation</b>. The greedy step is easy when there are few actions; with many or continuous ones it is a search of its own (<a href="ch02b.html">Section 2.5.4.1</a>).</p>
+  <div class="note book">
+    <span class="tag">Equation (2.6) · p. 32</span>
+    <p>The survey defines the Bellman operator with an average over π, <i>V</i>′(<i>s</i>) = E<sub>π(<i>a</i>|<i>s</i>)</sub>[<i>R</i>(<i>s</i>, <i>a</i>) + γ E[<i>V</i>(<i>s</i>′)]], and then says that iterating it converges to the optimal value function. It converges to <i>V</i><sub>π</sub>. The version with max<sub><i>a</i></sub> in place of the average converges to <i>V</i>*. In Scene 2 the two limits at <i>s</i><sub>2</sub> are 0.378 and 0.778. (In the same sentence “a few value function” should read “a new value function”.)</p>
+    <p>“This reduces the Bellman error” depends on which error is meant. The survey defines it by (2.4), with the maximum, and that error can grow. Start from <i>V</i>* on the column, where it is 0 in every cell. One averaging backup makes it 0.328, 0 and 0.095.</p>
+    <p>The sentence is true of the error in the averaging equation itself, and only of the largest one over all states, which shrinks at least by the factor γ. Single states can get worse. Start from <i>V</i> = 0: these errors are 0, 0 and 0.5 in the three cells, and after one averaging backup 0, 0.225 and 0.</p>
+  </div>
+
+  <h3>2.1.3 Example: the one-dimensional grid world</h3>
+  <p>The same column, now with the best possible behaviour, shows what the discount factor does.</p>
+  <figure id="s-gamma" class="wide"><figcaption><b>Scene 3</b><i>Q</i>* for three discount factors, Figure 2.1</figcaption></figure>
+  <figure id="w-gamma" class="widget wide"><figcaption><b>Explore</b>Any discount, and a world that slips</figcaption></figure>
+  <p>The discount factor is part of the design of the task, like the reward. At γ = 0 the agent is myopic. At γ = 1 it is as far-sighted as possible and may lose all sense of hurry. <a href="#sc2">Self-check 2</a> follows that problem to its end.</p>
+  <div class="note book">
+    <span class="tag">Figure 2.1(c) · pp. 32–33</span>
+    <p>For γ = 1 the text says that <i>Q</i>*(<i>s</i>, <i>a</i>) = 1 for all state-action pairs. The figure beside it has 0 for going up in <i>s</i><sub>1</sub>, and the figure is right: that move enters the exit that pays nothing.</p>
+  </div>
+  <p class="listing-cap"><b>Code</b><code>code/ch02a_examples.py</code> · the column as two arrays</p>
+  <pre class="listing" data-lang="py" data-src="code/ch02a_examples.py#column">def column(n=3, slip=0.0):
+    """Figure 2.1: n cells in a column, an exit at each end. States 0..n-1, then n = top exit, n+1 = bottom exit.
+    P[s, a, s2] = p(s2 | s, a) for a = 0 (up), 1 (down); R[s, a] = expected reward. Only the bottom exit pays 1."""
+    P = np.zeros((n + 2, 2, n + 2))
+    for s in range(n):
+        above = s - 1 if s &gt; 0 else n
+        below = s + 1 if s &lt; n - 1 else n + 1
+        P[s, 0, above], P[s, 0, below] = 1 - slip, slip      # with slip &gt; 0 a move sometimes goes the other way
+        P[s, 1, below], P[s, 1, above] = 1 - slip, slip
+    P[n, :, n] = P[n + 1, :, n + 1] = 1.0                    # the exits are absorbing and pay nothing more
+    R = P[:, :, n + 1].copy()                                # reward 1 on entering the bottom exit
+    R[n + 1] = 0.0
+    return P, R</pre>
+</section>
+
+<!-- ============================================================ 2.2 -->
+<section id="s22">
+  <h2><span class="sec">2.2 · pp. 33–35</span>Solving for the optimal policy in a known world model</h2>
+  <p>When <i>p<sub>S</sub></i> and <i>R</i> are known, computing values is <b>planning</b>, and no interaction with the world is needed. (The word is also used for finding a sequence of actions.) The methods below are <b>dynamic programming</b>. They assume finite sets of states and actions and γ &lt; 1. <i>V</i>* can also be found by <b>linear programming</b>, as the smallest <i>V</i> that is at least as large as every one of its own one-action backups. On our grid the two answers agree up to rounding error.</p>
+  <p>The cost grows polynomially with the number of states. That sounds harmless until the state is a combination of variables: ten variables with ten values each make ten billion states. This is the <b>curse of dimensionality</b>, and the reason why larger problems use function approximation, under the names approximate dynamic programming and approximate linear programming.</p>
+  <div class="note book">
+    <span class="tag">Two words · p. 33</span>
+    <p>The survey calls computing the optimal value function “the prediction problem”. The usual meaning, in Sutton and Barto and elsewhere, is evaluating a given policy: <b>prediction</b> finds <i>V</i><sub>π</sub>, and <b>control</b> finds a best policy, <i>V</i>* included.</p>
+  </div>
+
+  <h3>2.2.1 Value iteration</h3>
+  <p>Take Bellman’s optimality equation and read it as an instruction. Start from any <i>V</i><sub>0</sub> and repeat</p>
+  <p class="eq"><span class="k-val"><i>V</i><sub><i>k</i>+1</sub>(<i>s</i>)</span> = max<sub><i>a</i></sub> [ <span class="k-rew"><i>R</i>(<i>s</i>, <i>a</i>)</span> + γ ∑<sub><i>s</i>′</sub> <span class="k-model"><i>p</i>(<i>s</i>′ | <i>s</i>, <i>a</i>)</span> <i>V<sub>k</sub></i>(<i>s</i>′) ] <span class="no">(2.9)</span></p>
+  <figure id="s-vi" class="wide"><figcaption><b>Scene 4</b>Values spreading from the goal, one cell per sweep</figcaption></figure>
+  <p>Why does it converge? Compare the backups of two value functions <i>V</i> and <i>U</i> in one state. The averages over next states differ by at most the largest difference between <i>V</i> and <i>U</i>, and γ shrinks that. Taking a maximum over actions cannot enlarge it, because |max <i>f</i> − max <i>g</i>| ≤ max |<i>f</i> − <i>g</i>|. So one backup of all states brings any two functions closer by a factor of at least γ. Put <i>U</i> = <i>V</i>*, which the backup leaves alone:</p>
+  <p class="eq">max<sub><i>s</i></sub> |<i>V</i><sub><i>k</i>+1</sub>(<i>s</i>) − <i>V</i>*(<i>s</i>)| ≤ γ max<sub><i>s</i></sub> |<i>V<sub>k</sub></i>(<i>s</i>) − <i>V</i>*(<i>s</i>)| <span class="no">(2.10)</span></p>
+  <figure id="s-contract" class="wide"><figcaption><b>Scene 5</b>The largest error shrinks at every sweep</figcaption></figure>
+  <p>The stopping rule in the last step follows from (2.10). The old error is at most the last change plus the new error. Multiply by γ and solve: the new error is at most γ/(1 − γ) times the last change. And acting greedily on a <i>V</i> that is off by at most ε costs at most 2γε/(1 − γ) in value, a standard bound that held on this grid for every <i>V<sub>k</sub></i> up to <i>k</i> = 60. After sweep 3, for example, the greedy policy loses 0.329 in its worst cell and from sweep 10 it loses nothing.</p>
+
+  <h3>2.2.2 Real-time dynamic programming</h3>
+  <p>Value iteration finds the value of every state. Sometimes only one start matters, as when we ask for the shortest route from here to a goal. Give every move the reward −1 and make the goal absorbing. <b>Real-time dynamic programming</b> (RTDP) then lets the agent walk, and backs up just the state it stands in:</p>
+  <p class="eq"><i>V</i>(<i>s</i>) ← max<sub><i>a</i></sub> E<sub><i>p<sub>S</sub></i>(<i>s</i>′|<i>s</i>,<i>a</i>)</sub>[ <i>R</i>(<i>s</i>, <i>a</i>) + γ <i>V</i>(<i>s</i>′) ]</p>
+  <figure id="s-rtdp" class="wide"><figcaption><b>Scene 6</b>Backing up only the states on the way</figcaption></figure>
+  <p>We used γ = 1, outside the section’s assumption γ &lt; 1. That is safe here because every move costs 1, so a walk that never arrives is infinitely bad. RTDP is one form of <b>asynchronous value iteration</b>, where states are updated one at a time in any order. It spends its effort where the agent goes.</p>
+  <p>Why may it stop when a whole walk changes nothing? In a deterministic graph the values along that walk are then exactly minus its remaining length, so <i>V</i>(start) is the value of a real path and cannot exceed <i>V</i>*. If in addition the first guess was optimistic, <i>V</i><sub>0</sub> ≥ <i>V</i>*, every backup keeps it so, and <i>V</i>(start) cannot be below <i>V</i>* either. The survey does not mention the second condition. It is enough, and it is not always necessary. On our maze a first guess of −100 in a single cell leads to a longer path for 16 of the 17 cells between the start and the star on the best path, as in the last step of the scene, and for none of the 35 cells off that path. Exploration, which the survey recommends, is another remedy, since it visits the neglected cell sooner or later.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch02a_examples.py</code> · one walk of RTDP on a graph</p>
+  <pre class="listing" data-lang="py" data-src="code/ch02a_examples.py#rtdp">def rtdp_trial(succ, goal, start, V, max_steps=10_000):
+    """One walk of real-time dynamic programming on a graph where every move costs 1 (gamma = 1).
+    succ[s] lists the neighbours of s. Only the states on the walk are backed up. Returns (walk, largest change)."""
+    s, walk, change = start, [start], 0.0
+    while s != goal and len(walk) &lt;= max_steps:
+        q = [-1 + V[s2] for s2 in succ[s]]                   # one-step lookahead at the current state only
+        best = int(np.argmax(q))
+        change = max(change, abs(q[best] - V[s]))
+        V[s] = q[best]                                       # the Bellman backup
+        s = succ[s][best]                                    # act greedily
+        walk.append(s)
+    return walk, change</pre>
+
+  <h3>2.2.3 Policy iteration</h3>
+  <p>The other classical method searches among policies. <b>Policy evaluation</b> comes first. For a fixed policy Bellman’s equation has no maximum in it, so it is linear. With <span class="k-rew"><b>r</b>(<i>s</i>)</span> = ∑<sub><i>a</i></sub> π(<i>a</i>|<i>s</i>) <i>R</i>(<i>s</i>, <i>a</i>) and <span class="k-model"><b>T</b>(<i>s</i>′|<i>s</i>)</span> = ∑<sub><i>a</i></sub> π(<i>a</i>|<i>s</i>) <i>p</i>(<i>s</i>′|<i>s</i>, <i>a</i>),</p>
+  <p class="eq"><span class="k-val"><b>v</b></span> = <b>r</b> + γ<b>T</b><b>v</b> &nbsp;&nbsp; so &nbsp;&nbsp; <span class="k-val"><b>v</b></span> = (<b>I</b> − γ<b>T</b>)<sup>−1</sup> <b>r</b> <span class="no">(2.11)</span></p>
+  <p>One equation and one unknown per state. Repeating <b>v</b> ← <b>r</b> + γ<b>T</b><b>v</b> also works and is often cheaper. <b>Policy improvement</b> then acts greedily on the result:</p>
+  <p class="eq"><span class="k-pol">π′(<i>s</i>)</span> = argmax<sub><i>a</i></sub> { <i>R</i>(<i>s</i>, <i>a</i>) + γ E[<i>V</i><sub>π</sub>(<i>s</i>′)] } <span class="no">(2.12)</span></p>
+  <figure id="s-pi" class="wide"><figcaption><b>Scene 7</b>Evaluate, improve, evaluate, improve</figcaption></figure>
+  <p>That the new policy is never worse, <i>V</i><sub>π′</sub> ≥ <i>V</i><sub>π</sub> in every state, is the <b>policy improvement theorem</b>. Its proof is a chain of inequalities, and each link is something the agent could do.</p>
+  <figure id="s-improve" class="wide"><figcaption><b>Scene 8</b>The theorem as a chain: one move with the new policy, two moves, all moves</figcaption></figure>
+  <p class="eq"><b>v</b> ≤ <b>r</b>′ + γ<b>T</b>′<b>v</b> ≤ <b>r</b>′ + γ<b>T</b>′(<b>r</b>′ + γ<b>T</b>′<b>v</b>) ≤ … <span class="no">(2.13)</span></p>
+  <p class="eq">… → (<b>I</b> − γ<b>T</b>′)<sup>−1</sup> <b>r</b>′ = <b>v</b>′ <span class="no">(2.14)</span></p>
+  <p>The first inequality is the definition of greedy. The later ones hold because <b>T</b>′ has no negative entries, so it preserves ≤. For γ &lt; 1 the part that still contains <b>v</b> fades away, which gives the limit. If no action improves on π anywhere, <i>V</i><sub>π</sub> satisfies the optimality equation and π is optimal. Until then each round is strictly better somewhere, so no policy comes back, and there are only |𝒜|<sup>|𝒮|</sup> deterministic ones. The method must stop.</p>
+  <p>Value iteration can be read the same way: one improvement, then a single sweep of evaluation. Nothing forces the choice of one sweep or of infinitely many. Any number works for γ &lt; 1, and this family is called <b>generalised policy iteration</b> or, for a fixed number <i>m</i> of sweeps, modified policy iteration.</p>
+  <figure id="w-mpi" class="widget wide"><figcaption><b>Measured</b>Work until every value is within 10<sup>−6</sup>, starting from <i>V</i> = 0</figcaption></figure>
+  <p>Work is counted in one-action lookaheads: a sweep with a maximum looks at 4 actions in each of the 15 cells, an evaluation sweep at one. On this grid 7 sweeps per improvement need 750 lookaheads, against 1,680 for value iteration. The best <i>m</i> depends on the problem, above all on how many actions there are to maximise over.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch02a_examples.py</code> · both planners, for any finite MDP given as arrays</p>
+  <pre class="listing" data-lang="py" data-src="code/ch02a_examples.py#planners">def backup(P, R, gamma, V):
+    """One-step lookahead for every state and action: R(s, a) + gamma * sum_s2 p(s2 | s, a) V(s2)."""
+    return R + gamma * P @ V                                 # shape [S, A]
+
+
+def value_iteration(P, R, gamma, eps=1e-8):
+    """Equation (2.9). Stops when the answer is within eps of V* in every state, and returns the greedy policy."""
+    V, sweeps = np.zeros(len(P)), 0
+    while True:
+        new = backup(P, R, gamma, V).max(axis=1)
+        change, V, sweeps = np.abs(new - V).max(), new, sweeps + 1
+        if change * gamma / (1 - gamma) &lt;= eps:              # then |V - V*| &lt;= eps, by the contraction (2.10)
+            return V, backup(P, R, gamma, V).argmax(axis=1), sweeps
+
+
+def evaluate(P, R, gamma, pi):
+    """Equation (2.11): solve (I - gamma T) v = r for a deterministic policy pi[s]."""
+    s = np.arange(len(P))
+    return np.linalg.solve(np.eye(len(P)) - gamma * P[s, pi], R[s, pi])
+
+
+def policy_iteration(P, R, gamma, pi):
+    """Evaluate, then act greedily; keep the old action on a tie, so the loop ends when nothing is strictly better."""
+    s, history = np.arange(len(P)), []
+    while True:
+        v = evaluate(P, R, gamma, pi)
+        history.append((pi, v))
+        q = backup(P, R, gamma, v)
+        better = q.max(axis=1) &gt; q[s, pi] + 1e-12
+        if not better.any():
+            return v, pi, history
+        pi = np.where(better, q.argmax(axis=1), pi)</pre>
+  <p>Two details matter in practice. The improvement step should keep the old action on a tie. A plain argmax can switch for ever between two equally good policies when rounding errors decide the ties. And <code>P</code> with |𝒮|²|𝒜| entries is the first thing that stops fitting in memory, well before time runs out. Real planners store the few possible next states of each pair.</p>
+</section>
+
+<!-- ============================================================ 2.3 -->
+<section id="s23">
+  <h2><span class="sec">2.3 · pp. 35–38</span>Learning value functions from samples</h2>
+  <p>From here on the agent does not know <i>p<sub>S</sub></i> or <i>R</i>. It can only act and see what happens, (<i>s</i>′, <i>r</i>) ~ <i>p</i>(<i>s</i>′, <i>r</i> | <i>s</i>, <i>a</i>). This is <b>learning</b>, as opposed to planning. We go back to the column and evaluate the policy that tosses a fair coin, because there we know the right answer: 0.170, 0.378, 0.670.</p>
+
+  <h3>2.3.1 Monte Carlo estimation</h3>
+  <p>The value is an average of returns. So let the agent walk, compute the returns, and average them. <b>Monte Carlo</b> estimation does this one return at a time, with a <b>learning rate</b> η:</p>
+  <p class="eq"><span class="k-val"><i>V</i>(<i>s<sub>t</sub></i>)</span> ← <i>V</i>(<i>s<sub>t</sub></i>) + η [<span class="k-rew"><i>G<sub>t</sub></i></span> − <i>V</i>(<i>s<sub>t</sub></i>)] <span class="no">(2.16)</span></p>
+  <figure id="s-mc" class="wide"><figcaption><b>Scene 9</b>One walk, four updates, none before the end</figcaption></figure>
+  <p>In a task without an end the return is cut off when γ<sup><i>t</i></sup> has become negligible. <i>Q</i><sub>π</sub>(<i>s</i>, <i>a</i>) is estimated in the same way from walks that start with action <i>a</i>. Add policy improvement, π<sub><i>k</i>+1</sub>(<i>s</i>) = argmax<sub><i>a</i></sub> <i>Q<sub>k</sub></i>(<i>s</i>, <i>a</i>), and the result is <b>Monte Carlo control</b>. An action that is never tried is never judged, since a table does not generalise from one entry to another. The common way to try them all is an ϵ-greedy policy, and it has a price: the method then finds the best policy among those that keep exploring. On the column with ϵ = 0.2 held fixed, the value of down in <i>s</i><sub>2</sub> for that policy is 0.8791 exactly, and Monte Carlo control found 0.8794 ± 0.0007 (mean ± standard error over 20 seeds of 5,000 episodes, each starting in a random cell). The value under the truly optimal policy is 0.9. The survey names two remedies: importance sampling (<a href="ch03b.html">Section 3.4</a>), or simply reducing ϵ over time.</p>
+
+  <h3>2.3.2 Temporal difference learning</h3>
+  <p>Monte Carlo has to wait for the end, and its target carries the luck of the whole walk. <b>Temporal difference</b> (TD) learning uses a single transition (<i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>, <i>r<sub>t</sub></i>, <i>s</i><sub><i>t</i>+1</sub>) with <i>a<sub>t</sub></i> ~ π(<i>s<sub>t</sub></i>). It replaces the rest of the walk by the present estimate:</p>
+  <p class="eq"><span class="k-val"><i>V</i>(<i>s<sub>t</sub></i>)</span> ← <i>V</i>(<i>s<sub>t</sub></i>) + η <span class="k-adv">δ<sub><i>t</i></sub></span>, &nbsp;&nbsp; <span class="k-adv">δ<sub><i>t</i></sub></span> = <span class="k-rew"><i>r<sub>t</sub></i></span> + γ <i>V</i>(<i>s</i><sub><i>t</i>+1</sub>) − <i>V</i>(<i>s<sub>t</sub></i>) <span class="no">(2.17)</span></p>
+  <p>The target <i>y<sub>t</sub></i> = <i>r<sub>t</sub></i> + γ<i>V</i>(<i>s</i><sub><i>t</i>+1</sub>) is a sample of the Bellman backup, and δ<sub><i>t</i></sub> is the <b>TD error</b>.</p>
+  <figure id="s-td" class="wide"><figcaption><b>Scene 10</b>Learning during the walk, one estimate from the next</figcaption></figure>
+  <figure id="s-backups" class="wide"><figcaption><b>Scene 11</b>How wide and how deep: Monte Carlo, TD and dynamic programming (Figure 2.3)</figcaption></figure>
+  <p>How much noise does the shorter target remove? For <i>s</i><sub>2</sub> it can be computed exactly. The return of a walk has variance 0.158, that is a standard deviation of 0.398 around the mean of 0.378. The TD target has variance 0.051 once <i>V</i> is right, about a third. While <i>V</i> is wrong, the TD target is also wrong on average. At <i>V</i> = 0 its mean in <i>s</i><sub>2</sub> is 0. Monte Carlo has noise and no such bias. TD trades one for the other.</p>
+  <p>To see which matters more we stretched the column to 9 cells, let 200 agents start in the middle, and gave both methods the same walks. We grade the table <i>V</i> itself: the root mean square error over the 9 cells, against the exact values of the coin-tossing policy.</p>
+  <figure id="w-learn" class="widget wide"><figcaption><b>Measured</b>Monte Carlo against TD(0), 200 paired seeds</figcaption></figure>
+  <p>For a fair comparison each method gets, at each mark, the step size with the least mean error at that mark, chosen from the same nine. TD(0) is then ahead after 10 walks by 0.011 (paired standard error 0.003), after 30 by 0.022 (0.002) and after 100 by 0.008 (0.002). The survey says that Monte Carlo is often much less efficient. Here it is less efficient, but only by a modest amount: its error at these marks is 1.11, 1.39 and 1.22 times that of TD(0). This is one small problem, and with badly chosen step sizes either method can lose.</p>
+
+  <h4>With parameters: the semi-gradient</h4>
+  <p>If <i>V</i><sub><b>w</b></sub> is a network or another function with parameters <b>w</b>, the update becomes</p>
+  <p class="eq"><b>w</b> ← <b>w</b> + η [<i>r<sub>t</sub></i> + γ<i>V</i><sub><b>w</b></sub>(<i>s</i><sub><i>t</i>+1</sub>) − <i>V</i><sub><b>w</b></sub>(<i>s<sub>t</sub></i>)] ∇<sub><b>w</b></sub><i>V</i><sub><b>w</b></sub>(<i>s<sub>t</sub></i>) <span class="no">(2.18)</span></p>
+  <p>For a table the gradient is 1 at the entry of <i>s<sub>t</sub></i> and 0 elsewhere, and (2.17) returns. The formula looks like gradient descent on the squared TD error, with one difference: <b>w</b> also appears in the target, and that part is not differentiated. Hence the name <b>semi-gradient</b>. It is not the gradient of any other objective either. A gradient’s matrix of derivatives is symmetric. On the column, with a policy that goes down with probability 0.7, the expected update of <i>V</i>(<i>s</i><sub>1</sub>) changes with <i>V</i>(<i>s</i><sub>2</sub>) at the rate 0.63, and the expected update of <i>V</i>(<i>s</i><sub>2</sub>) changes with <i>V</i>(<i>s</i><sub>1</sub>) at the rate 0.27.</p>
+  <p>This has consequences. For tables, TD converges to <i>V</i><sub>π</sub> if every state keeps being visited and the step sizes shrink at a suitable rate. With nonlinear functions it may diverge, which <a href="ch02b.html">Section 2.5</a> shows in detail. Updating an estimate toward a target made from the same estimate is called <b>bootstrapping</b>. Dynamic programming does it too, with exact averages. Monte Carlo does not, and it is safe from this kind of divergence.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch02a_examples.py</code> · the loss that produces (2.18) in PyTorch</p>
+  <pre class="listing" data-lang="py" data-src="code/ch02a_examples.py#torch_td">def td_loss(net, x, r, x2, terminal, gamma):
+    """Semi-gradient TD, equation (2.18). x, x2: [B, features]; r, terminal: [B]."""
+    with torch.no_grad():                                    # the target is a constant: this is the "semi" in semi-gradient
+        target = r + gamma * (1 - terminal) * net(x2).squeeze(-1)
+    v = net(x).squeeze(-1)
+    return 0.5 * ((target - v) ** 2).mean()                  # its gradient is -(delta * grad V).mean()</pre>
+  <p>Trained on all six transitions of the column with one weight per state, this reaches 0.1702, 0.3782 and 0.6702, the exact values. The two places where real code goes wrong are both on the target line: the <code>no_grad</code>, which <a href="#sc3">Self-check 3</a> removes, and the factor <code>1 - terminal</code>.</p>
+  <p>The survey notes a cousin from psychology. The <b>Rescorla-Wagner rule</b> of classical conditioning, <i>V</i>(<i>s</i>) ← <i>V</i>(<i>s</i>) + η(<i>r</i> − <i>V</i>(<i>s</i>)), is TD with γ = 0.</p>
+  <div class="note book">
+    <span class="tag">Two equation numbers · p. 36</span>
+    <p>Below (2.18) the text says that (2.16) is a special case, and later “TD learning in the tabular case, Equation (2.16)”. Equation (2.16) is the Monte Carlo update. Both sentences mean (2.17). Figures 2.3 and 2.4 also write the reward of the first step as <i>R</i><sub><i>t</i>+1</sub>, in the notation of Sutton and Barto; the survey’s formulas, and this page, call it <i>r<sub>t</sub></i>.</p>
+  </div>
+
+  <h3>2.3.3 Between TD and Monte Carlo: TD(λ)</h3>
+  <p>TD uses one real reward and Monte Carlo uses all of them. The <b><i>n</i>-step return</b> uses <i>n</i> and then bootstraps:</p>
+  <p class="eq"><span class="k-rew"><i>G</i><sub><i>t</i>:<i>t</i>+<i>n</i></sub></span> = <i>r<sub>t</sub></i> + γ<i>r</i><sub><i>t</i>+1</sub> + … + γ<sup><i>n</i>−1</sup><i>r</i><sub><i>t</i>+<i>n</i>−1</sub> + γ<sup><i>n</i></sup><span class="k-val"><i>V</i>(<i>s</i><sub><i>t</i>+<i>n</i></sub>)</span> <span class="no">(2.19)</span></p>
+  <p>Put into (2.18) as the target, it gives the <i>n</i>-step TD update (2.22). A reward at the end then reaches <i>n</i> states back in one episode, where TD(0) reaches one. The <b>λ-return</b> avoids the choice of <i>n</i> by averaging over all of them with weights that shrink by a factor λ ∈ [0, 1]:</p>
+  <p class="eq"><i>G<sub>t</sub></i><sup>λ</sup> = (1 − λ) ∑<sub><i>n</i>=1</sub><sup>∞</sup> λ<sup><i>n</i>−1</sup> <i>G</i><sub><i>t</i>:<i>t</i>+<i>n</i></sub> <span class="no">(2.23)</span></p>
+  <p class="eq">&nbsp;&nbsp; = (1 − λ) ∑<sub><i>n</i>=1</sub><sup><i>T</i>−<i>t</i>−1</sup> λ<sup><i>n</i>−1</sup> <i>G</i><sub><i>t</i>:<i>t</i>+<i>n</i></sub> + λ<sup><i>T</i>−<i>t</i>−1</sup> <i>G<sub>t</sub></i> <span class="no">(2.24)</span></p>
+  <p>The first form needs λ &lt; 1. The second is for an episode that ends at step <i>T</i>: from there on all <i>n</i>-step returns are equal to <i>G<sub>t</sub></i>, so their weights add up in one term.</p>
+  <figure id="s-lambda" class="wide"><figcaption><b>Scene 12</b>Four targets for one state, and their weighted mean</figcaption></figure>
+  <figure id="w-weights" class="widget wide"><figcaption><b>Explore</b>The weights of the <i>n</i>-step returns (Figure 2.4)</figcaption></figure>
+  <p>The recursion in the last step of the scene is the way to compute it:</p>
+  <p class="eq"><i>G<sub>t</sub></i><sup>λ</sup> = <i>r<sub>t</sub></i> + γ [ (1 − λ) <i>V</i>(<i>s</i><sub><i>t</i>+1</sub>) + λ <i>G</i><sup>λ</sup><sub><i>t</i>+1</sub> ] <span class="no">(2.25)</span></p>
+  <div class="note book">
+    <span class="tag">Starting (2.25) · p. 37</span>
+    <p>The survey initialises the recursion with <i>G<sub>T</sub></i> = <i>v<sub>t</sub></i>. The index should be <i>T</i>: <i>G</i><sup>λ</sup><sub><i>T</i></sub> = <i>V</i>(<i>s<sub>T</sub></i>), which is 0 if <i>s<sub>T</sub></i> is terminal. If the episode was only cut off at <i>T</i>, it is the estimate for the state where it was cut. <a href="#sc4">Self-check 4</a> works out what the difference costs.</p>
+  </div>
+  <p class="listing-cap"><b>Code</b><code>code/ch02a_examples.py</code> · λ-returns of one stretch of experience</p>
+  <pre class="listing" data-lang="py" data-src="code/ch02a_examples.py#lambda_returns">def lambda_returns(r, v_next, terminal, gamma, lam):
+    """Equation (2.25), from the last step to the first.
+    r[t], v_next[t] = V(s_{t+1}) and terminal[t] (did s_{t+1} end the episode?), all of length T."""
+    G, out = v_next[-1], np.zeros(len(r))                    # start from V(s_T); the mask removes it if s_T is terminal
+    for t in reversed(range(len(r))):
+        G = r[t] + gamma * (1 - terminal[t]) * ((1 - lam) * v_next[t] + lam * G)
+        out[t] = G
+    return out</pre>
+  <p>For the walk of the scene it returns 0.47655, 0.459, 0.72 and 1. Subtract <i>V</i>(<i>s<sub>t</sub></i>) and you have the generalised advantage estimate that PPO uses, which <a href="ch03a.html">Section 3.2</a> derives. In that setting several episodes lie in one array, and the mask must cut the recursion at each true end. Where an episode is only cut by a time limit, the recursion must also be cut, and yet the value of the last state must stay.</p>
+
+  <h3>2.3.4 Eligibility traces</h3>
+  <p>The λ-return needs the future. A backward view gives an online method: keep a <b>trace</b>, a fading sum of the gradients seen so far, and apply each new TD error along it.</p>
+  <p class="eq"><b>z</b><sub><i>t</i></sub> = γλ <b>z</b><sub><i>t</i>−1</sub> + ∇<sub><b>w</b></sub><i>V</i><sub><b>w</b></sub>(<i>s<sub>t</sub></i>), &nbsp;&nbsp; <b>w</b><sub><i>t</i>+1</sub> = <b>w</b><sub><i>t</i></sub> + η <span class="k-adv">δ<sub><i>t</i></sub></span> <b>z</b><sub><i>t</i></sub> <span class="no">(2.26), (2.27)</span></p>
+  <p>The trace is set to 0 at the start of each episode.</p>
+  <figure id="s-trace" class="wide"><figcaption><b>Scene 13</b>One TD error, credited to all recent states</figcaption></figure>
+  <p>If the values are held fixed during an episode and the updates are added up at its end, the two views give the same total. In 200 random cases the largest difference was 1.4 · 10<sup>−14</sup>. Online, <i>V</i> changes while the walk goes on, and the plain rule (2.27) only approximates the forward view. Starting from <i>V</i> = (0.1, 0.3, 0.6), one walk with λ = 0.8 and η = 0.5 moves <i>V</i>(<i>s</i><sub>2</sub>) by 0.402 in the forward view and by 0.376 online. </p>
+  <p>The survey refers here to van Seijen and others, <a href="https://arxiv.org/abs/1512.04087">True Online Temporal-Difference Learning</a> (2016; we read the abstract). Their corrected rule, true online TD(λ), equals a forward view exactly when <i>V</i> is linear in its parameters, but it is a different forward view, made for online use. Each λ-return is cut off at the present step and uses the tables of the steps so far. We ran both on the same walk, and they agree up to rounding error. They move <i>V</i>(<i>s</i><sub>2</sub>) by 0.324, so the corrected rule does not give back the 0.402 of the frozen table. The companion to Sutton and Barto, Chapter 12 explains the rule.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch02a_examples.py</code> · the whole of online TD(λ) for a table</p>
+  <pre class="listing" data-lang="py" data-src="code/ch02a_examples.py#td_lambda">def td_lambda(episode, V, gamma, lam, lr):
+    """Online TD(lambda) for a table: equations (2.26) and (2.27). episode = [(s, r, s2, terminal), ...]."""
+    z = np.zeros_like(V)                                     # the trace is reset at the start of each episode
+    for s, r, s2, terminal in episode:
+        delta = r + gamma * V[s2] * (1 - terminal) - V[s]
+        z *= gamma * lam                                     # every state's trace fades
+        z[s] += 1.0                                          # the gradient of V(s) for a table: 1 at s, 0 elsewhere
+        V += lr * delta * z                                  # one error, credited to all recent states
+    return V</pre>
+  <p>Which λ is best? The column of 9 cells again, now for the first 10 walks only:</p>
+  <figure id="w-lam" class="widget wide"><figcaption><b>Measured</b>Error of online TD(λ) against λ, 200 seeds</figcaption></figure>
+  <p>The error is again the root mean square over the 9 cells, now averaged over the ends of walks 1 to 10, and the step size with the least such average is picked for each λ from nine. The middle wins: 0.116 at λ = 0.6, against 0.146 at λ = 0 and 0.171 at λ = 1 (paired differences 0.030 ± 0.001 and 0.056 ± 0.002). The larger λ is, the smaller the step size has to be. The λ = 1 of this figure updates online, so it is not exactly the Monte Carlo method of the earlier figure. More on this trade-off, on longer walks, is in the same companion chapter.</p>
+  <div class="tablewrap"><table class="data prose">
+    <thead><tr><th>Method</th><th>Target for <i>V</i>(<i>s<sub>t</sub></i>)</th><th>Bootstraps</th><th>Updates</th></tr></thead>
+    <tbody>
+      <tr><td>Policy evaluation by sweeps (needs a model)</td><td>mean of <i>r<sub>t</sub></i> + γ<i>V</i>(<i>s</i><sub><i>t</i>+1</sub>)</td><td>yes</td><td>any time, all states</td></tr>
+      <tr><td>Value iteration (needs a model)</td><td>the same mean, for the best action</td><td>yes</td><td>any time, all states</td></tr>
+      <tr><td>TD(0)</td><td><i>r<sub>t</sub></i> + γ<i>V</i>(<i>s</i><sub><i>t</i>+1</sub>)</td><td>yes</td><td>after one move</td></tr>
+      <tr><td><i>n</i>-step TD</td><td><i>G</i><sub><i>t</i>:<i>t</i>+<i>n</i></sub></td><td>yes, after <i>n</i> rewards</td><td>after <i>n</i> moves</td></tr>
+      <tr><td>TD(λ) with traces</td><td><i>G<sub>t</sub></i><sup>λ</sup>, roughly if online</td><td>yes, for λ &lt; 1</td><td>after one move</td></tr>
+      <tr><td>Monte Carlo</td><td><i>G<sub>t</sub></i></td><td>no</td><td>after the episode</td></tr>
+    </tbody>
+  </table></div>
+  <p>All rows but the second evaluate a fixed policy. To find a good one from samples, the TD update is applied to <i>Q</i> and combined with improvement: that is SARSA and Q-learning, <a href="ch02b.html">the next page</a>.</p>
+</section>
+
+<section id="since">
+  <h2><span class="sec">Since the book · written 22 December 2026</span>What has changed</h2>
+  <p>The equations of these sections are settled, and version 5 of the survey is still the newest on arXiv (page opened on 22 December 2026). One fact about policy iteration is new. Our argument that it must stop only counts policies, and there are |𝒜|<sup>|𝒮|</sup> of them. In practice it takes a handful of rounds, as in Scene 7, and whether a small number is guaranteed for deterministic MDPs had been an open question (from memory, not checked). Zhong and Ye, <a href="https://arxiv.org/abs/2609.40147">Policy Iteration Is Not Polynomial for Deterministic Markov Decision Processes</a> (arXiv, September 2026; we read the abstract), construct deterministic MDPs with a constant number of actions per state on which policy iteration, improving all states at once as here, needs exponentially many rounds. This is a preprint. The discount factor matters for how to read it: with γ held fixed, a bound that is polynomial in the numbers of states and actions has been known since Ye’s work of 2011 (from memory, not checked).</p>
+</section>
+
+<section id="recap">
+  <h2><span class="sec">Recap</span>What to carry into the next page</h2>
+  <ul>
+    <li><i>V</i><sub>π</sub> is the mean return from a state, <i>Q</i><sub>π</sub> fixes the first action, and the advantage is their difference. Under π it averages to zero.</li>
+    <li>In a finite MDP with γ &lt; 1 <i>V</i><sub>π</sub> is the only solution of the equation that averages over actions, and <i>V</i>* the only solution of the one that takes the maximum.</li>
+    <li>For γ &lt; 1 a sweep of value iteration shrinks the largest error at least by the factor γ. The greedy policy is often right long before the values are.</li>
+    <li>RTDP backs up only the states it meets. With greedy moves a first guess that is nowhere below <i>V</i>* guarantees a best path from the start; without it the agent can settle on a longer one.</li>
+    <li>Policy iteration evaluates exactly and then acts greedily. In a finite MDP with γ &lt; 1 no state ever gets worse, and it stops at an optimal policy.</li>
+    <li>Monte Carlo targets are real returns: no bias, more noise, available at the end. TD targets are one reward plus an estimate: less noise, biased while the estimate is wrong, available at once.</li>
+    <li>TD is a semi-gradient. The target must be held constant when differentiating.</li>
+    <li>The λ-return mixes all <i>n</i>-step returns, from TD(0) at λ = 0 to Monte Carlo at λ = 1. Traces compute it online, exactly if <i>V</i> is frozen during the episode and approximately otherwise.</li>
+  </ul>
+</section>
+
+<!-- ============================================================ self-checks -->
+<section id="exercises">
+  <h2><span class="sec">Self-checks</span>Five questions of our own</h2>
+  <p>The survey has no exercises; these are the companion’s own. All can be done with pencil and paper.</p>
+
+  <article class="ex" id="sc1">
+    <h3><span class="num">Self-check 1</span>The column by hand<span class="where">Sections 2.1.1 and 2.2.3, pp. 31 and 34</span></h3>
+    <p class="q">Take the column of <a href="#s-values">Scene 1</a> with γ = 0.9, but let the policy be “always up”. (a) Find <i>V</i><sub>π</sub> in the three cells. (b) Find <i>Q</i><sub>π</sub> and the advantages. (c) Do policy iteration from here, keeping the old action on a tie. How many policies are evaluated, and why does it take so many?</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>(a)</b> Always up means that every walk ends at the top exit and collects nothing. <i>V</i><sub>π</sub> = 0 in all three cells.</p>
+      <p><b>(b)</b> <i>Q</i><sub>π</sub>(<i>s</i>, <i>a</i>) is the reward of the first move plus 0.9 times the value of the next cell under π, and those values are all 0. So only a first move that pays has a value: <i>Q</i><sub>π</sub>(<i>s</i><sub>3</sub>, down) = 1, and all the others are 0. Since <i>V</i><sub>π</sub> = 0, the advantages are the same numbers. Check the rule that they average to zero under π: the policy always goes up, and the advantage of up is 0 in every cell. The advantage of 1 belongs to an action that π never takes.</p>
+      <p><b>(c)</b> <b>Round 1.</b> In <i>s</i><sub>3</sub> down beats up, 1 against 0. In <i>s</i><sub>1</sub> and <i>s</i><sub>2</sub> both actions are worth 0, a tie, so the old action stays. The new policy is up, up, down.</p>
+      <p><b>Round 2.</b> Its values are 0, 0, 1. Now down in <i>s</i><sub>2</sub> is worth 0.9 · 1 = 0.9 and up is worth 0. The policy becomes up, down, down. In <i>s</i><sub>1</sub> both actions still give 0.</p>
+      <p><b>Round 3.</b> The values are 0, 0.9, 1. Down in <i>s</i><sub>1</sub> is worth 0.81. The policy becomes down, down, down.</p>
+      <p><b>Round 4.</b> The values are 0.81, 0.9, 1. Going up is worth 0, 0.729 and 0.81 in the three cells, so nothing improves and the method stops. The policy is optimal, and these are the numbers of Figure 2.1(d).</p>
+      <p>Four policies were evaluated, and the program finds the same. Each round looks only one step ahead, so the good news travels one cell per round. This is the slow case. From the coin-tossing policy a single improvement is enough: its values 0.170, 0.378 and 0.670 already rise toward the star, because a random walk finds it from everywhere. A first policy that reaches the reward from every state carries information that a first policy which never sees it cannot give.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="sc2">
+    <h3><span class="num">Self-check 2</span>What breaks at γ = 1<span class="where">Sections 2.1.2 and 2.1.3, pp. 32–33</span></h3>
+    <p class="q">Use the column of <a href="#s-gamma">Scene 3</a> with γ = 1. (a) Find every solution (<i>V</i>(<i>s</i><sub>1</sub>), <i>V</i>(<i>s</i><sub>2</sub>), <i>V</i>(<i>s</i><sub>3</sub>)) of the optimality equation (2.4), with the exits fixed at 0. (b) Value iteration starts from <i>V</i> = 5 in all three cells. Where does it end? (c) Equation (2.7) says that a policy greedy for <i>Q</i>* is optimal. Is that still true? (d) Name two ways out.</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>(a)</b> Write <i>a</i>, <i>b</i>, <i>c</i> for the three values. The equations are</p>
+      <p class="eq"><i>a</i> = max(0, <i>b</i>), &nbsp;&nbsp; <i>b</i> = max(<i>a</i>, <i>c</i>), &nbsp;&nbsp; <i>c</i> = max(<i>b</i>, 1)</p>
+      <p>The third gives <i>c</i> ≥ 1 and <i>c</i> ≥ <i>b</i>. The second gives <i>b</i> ≥ <i>c</i>. So <i>b</i> = <i>c</i> ≥ 1, and then <i>a</i> = <i>b</i>. Every triple (<i>c</i>, <i>c</i>, <i>c</i>) with <i>c</i> ≥ 1 is a solution, and there are no others. The true <i>V</i>* is the smallest of them, <i>c</i> = 1. The survey’s statement that the optimal values are the only solutions holds for γ &lt; 1. At γ = 1 it can fail, as here, unless something else rules the extra solutions out, such as a cost for every move.</p>
+      <p><b>(b)</b> At (5, 5, 5), which is one of those solutions. Nothing changes from the first sweep on, and the stopping rule sees a change of 0 and reports success. With γ = 1 the bound (2.10) only says that errors do not grow. From <i>V</i> = 0 value iteration does find 1, 1, 1, after three sweeps.</p>
+      <p><b>(c)</b> No. In <i>s</i><sub>2</sub> up and down both have <i>Q</i>* = 1. In <i>s</i><sub>1</sub> down has 1. The policy “down in <i>s</i><sub>1</sub>, up in <i>s</i><sub>2</sub>” is greedy in both cells, and it walks back and forth for ever. Its return is 0. <i>Q</i>*(<i>s</i><sub>2</sub>, up) = 1 is a promise: the star can still be reached afterwards. At γ = 1 a promise can be renewed for ever and never kept, because waiting is free. For γ = 0.9 this cannot happen. A greedy move with reward 0 satisfies <i>V</i>*(<i>s</i>) = 0.9 <i>V</i>*(<i>s</i>′), so a loop <i>s</i><sub>2</sub>, <i>s</i><sub>1</sub>, <i>s</i><sub>2</sub> of greedy moves would need <i>V</i>*(<i>s</i><sub>2</sub>) = 0.81 <i>V</i>*(<i>s</i><sub>2</sub>), that is <i>V</i>*(<i>s</i><sub>2</sub>) = 0. But <i>V</i>*(<i>s</i><sub>2</sub>) is 0.9.</p>
+      <p><b>(d)</b> Use γ &lt; 1. Or keep γ = 1 and charge a small cost per move, as in the shortest-path problem of <a href="#s-rtdp">Scene 6</a>. Then a walk that never ends is infinitely bad and the solution is unique again. A third way is a fixed horizon, where the time left is part of the state.</p>
+      <p>The same question is asked about language models trained with γ = 1. There it is harmless for this particular reason: a response has a maximal length, so every episode ends.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="sc3">
+    <h3><span class="num">Self-check 3</span>Find the bug<span class="where">Section 2.3.2, p. 36</span></h3>
+    <p class="q">A colleague shortened the TD loss of <a href="#s-td">Section 2.3.2</a> to the version below. It trains smoothly, and on the column under the coin-tossing policy its loss ends lower than ours. Its values settle at 0.312, 0.488 and 0.668 in place of 0.170, 0.378 and 0.670. What is wrong? Derive the first set of numbers.</p>
+    <p class="listing-cap"><b>Code</b><code>code/ch02a_examples.py</code> · as written</p>
+    <pre class="listing" data-lang="py" data-src="code/ch02a_examples.py#torch_bug">def td_loss_as_written(net, x, r, x2, terminal, gamma):
+    target = r + gamma * (1 - terminal) * net(x2).squeeze(-1)
+    v = net(x).squeeze(-1)
+    return 0.5 * ((target - v) ** 2).mean()</pre>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>The bug.</b> The target is no longer held constant. PyTorch differentiates through <code>net(x2)</code> as well, so this is true gradient descent on the squared TD error. In the literature it is called the residual gradient method. It has an objective, and the objective is the wrong one.</p>
+      <p><b>Why it is wrong.</b> Take one state and let the next state be random. The mean of δ² is the square of the mean of δ, plus the variance of δ. The first part is the squared error in the averaging equation of the policy, which is 0 at <i>V</i><sub>π</sub>. The second is the spread of the target <i>r</i> + γ<i>V</i>(<i>s</i>′) over next states. The method can lower that by making the values of the possible next states more alike, and it does so at the expense of the first part. On the column the loss without the factor ½ is 0.0628 at <i>V</i><sub>π</sub>, all of it spread. At the colleague’s answer it is 0.0553, of which 0.0045 is error in the equation.</p>
+      <p><b>The numbers.</b> Write <i>a</i>, <i>b</i>, <i>c</i> for the three values. The six transitions are equally likely, so minimise</p>
+      <p class="eq">(0 − <i>a</i>)² + (0.9<i>b</i> − <i>a</i>)² + (0.9<i>a</i> − <i>b</i>)²</p>
+  <p class="eq">&nbsp;&nbsp; + (0.9<i>c</i> − <i>b</i>)² + (0.9<i>b</i> − <i>c</i>)² + (1 − <i>c</i>)²</p>
+      <p>Set the three derivatives to zero:</p>
+      <p class="eq">2.81 <i>a</i> = 1.8 <i>b</i>, 3.62 <i>b</i> = 1.8 (<i>a</i> + <i>c</i>), 2.81 <i>c</i> = 1 + 1.8 <i>b</i></p>
+      <p>Insert the outer two into the middle one: 3.62 <i>b</i> = 1.8 (3.6 <i>b</i> + 1)/2.81, so <i>b</i> = 0.4875. Then <i>a</i> = 0.3123 and <i>c</i> = 0.6682. The run gives the same four digits.</p>
+      <p><b>What it means.</b> The top cell shows the damage best: 0.312 where the truth is 0.170. If every move had only one possible next state, the variance would be 0 and both versions would agree, so a test in a deterministic world with a deterministic policy does not catch this. The lower loss is no evidence either, because the two versions are judged by a number that is not the error of the values. The cure is <code>torch.no_grad()</code> or <code>.detach()</code> on the target. The residual method can be repaired by drawing two independent next states for every state, which is easy with a simulator and hard on a single walk.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="sc4">
+    <h3><span class="num">Self-check 4</span>Where does the recursion start?<span class="where">Section 2.3.3, p. 37</span></h3>
+    <p class="q">Three moves pay 1, 0 and 2. The present estimates are <i>V</i>(<i>s</i><sub>1</sub>) = 1 and <i>V</i>(<i>s</i><sub>2</sub>) = 2, with γ = 0.9 and λ = 0.5. Compute the λ-returns of the three steps by (2.25) as in <a href="#s-lambda">Scene 12</a>, (a) if <i>s</i><sub>3</sub> is a terminal state, (b) if the episode was only cut by a time limit in <i>s</i><sub>3</sub>, whose estimate is 5. (c) Check the first number of (a) with the sum (2.24). (d) The survey prints the start as <i>G<sub>T</sub></i> = <i>v<sub>t</sub></i>. What happens if that is taken literally, with the value 2 of the last state acted in?</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>(a)</b> After a terminal state nothing follows, so <i>V</i>(<i>s</i><sub>3</sub>) = 0 and <i>G</i><sub>3</sub> = 0. Going backwards:</p>
+      <p class="eq"><i>G</i><sub>2</sub> = 2 + 0.9 (0.5 · 0 + 0.5 · 0) = 2</p>
+      <p class="eq"><i>G</i><sub>1</sub> = 0 + 0.9 (0.5 · 2 + 0.5 · 2) = 1.8</p>
+      <p class="eq"><i>G</i><sub>0</sub> = 1 + 0.9 (0.5 · 1 + 0.5 · 1.8) = 2.26</p>
+      <p>In each bracket the first number is the estimate of the next state and the second is the λ-return just computed.</p>
+      <p><b>(b)</b> The future after <i>s</i><sub>3</sub> exists and was not seen, and the best stand-in is the estimate. Start from <i>G</i><sub>3</sub> = <i>V</i>(<i>s</i><sub>3</sub>) = 5. Then <i>G</i><sub>2</sub> = 2 + 0.9 · 5 = 6.5, <i>G</i><sub>1</sub> = 0.9 (0.5 · 2 + 0.5 · 6.5) = 3.825 and <i>G</i><sub>0</sub> = 1 + 0.9 (0.5 · 1 + 0.5 · 3.825) = 3.171. The two cases differ a lot, and the rewards alone do not tell them apart. The environment has to report which one it was.</p>
+      <p><b>(c)</b> The <i>n</i>-step returns from the first step are 1 + 0.9 · 1 = 1.9, then 1 + 0 + 0.81 · 2 = 2.62, then the full return 1 + 0 + 0.81 · 2 = 2.62. The weights are 0.5, 0.25 and 0.25. The sum is 0.95 + 0.655 + 0.655 = 2.26, as before.</p>
+      <p><b>(d)</b> In case (a) the last step would become <i>G</i><sub>2</sub> = 2 + 0.9 (0.5 · 0 + 0.5 · 2) = 2.9. The state <i>s</i><sub>2</sub> is then credited with a share of its own old estimate, as if the agent stood there again after the end. The error travels back with a factor γλ = 0.45 per step: <i>G</i><sub>1</sub> = 2.205 instead of 1.8, and <i>G</i><sub>0</sub> = 2.442 instead of 2.26. It fades quickly here. With γ = 0.99 and λ = 0.95, common values in practice, the factor is 0.94 and dozens of steps are affected. A test with an episode of three steps, like this one, finds such a mistake at once.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="sc5">
+    <h3><span class="num">Self-check 5</span>Two views of one update<span class="where">Sections 2.3.3 and 2.3.4, pp. 37–38</span></h3>
+    <p class="q">Let <i>V</i> be a table that stays fixed during one episode. (a) Show that <i>G<sub>t</sub></i><sup>λ</sup> − <i>V</i>(<i>s<sub>t</sub></i>) = ∑<sub><i>k</i>≥<i>t</i></sub> (γλ)<sup><i>k</i>−<i>t</i></sup> δ<sub><i>k</i></sub>. (b) Conclude that the updates of the traces in <a href="#s-trace">Scene 13</a>, added up over the episode, equal the updates toward the λ-returns. (c) Which step fails when <i>V</i> is updated after every move?</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>(a)</b> Subtract <i>V</i>(<i>s<sub>t</sub></i>) from the recursion (2.25), and add and subtract γλ<i>V</i>(<i>s</i><sub><i>t</i>+1</sub>):</p>
+      <p class="eq"><i>G<sub>t</sub></i><sup>λ</sup> − <i>V</i>(<i>s<sub>t</sub></i>) = <i>r<sub>t</sub></i> + γ<i>V</i>(<i>s</i><sub><i>t</i>+1</sub>) − <i>V</i>(<i>s<sub>t</sub></i>)</p>
+  <p class="eq">&nbsp;&nbsp; + γλ [<i>G</i><sup>λ</sup><sub><i>t</i>+1</sub> − <i>V</i>(<i>s</i><sub><i>t</i>+1</sub>)]</p>
+      <p>The first line is δ<sub><i>t</i></sub>. So the λ-error at <i>t</i> is δ<sub><i>t</i></sub> plus γλ times the λ-error at <i>t</i> + 1. After the end both are 0. Unrolling gives δ<sub><i>t</i></sub> + γλ δ<sub><i>t</i>+1</sub> + (γλ)² δ<sub><i>t</i>+2</sub> + …, the claim. The λ-error is a discounted sum of TD errors.</p>
+      <p><b>(b)</b> In the forward view a state <i>s</i> receives η times the λ-error at each of its visits. Written as one double sum,</p>
+      <p class="eq">η ∑<sub><i>t</i></sub> 𝕀(<i>s<sub>t</sub></i> = <i>s</i>) ∑<sub><i>k</i>≥<i>t</i></sub> (γλ)<sup><i>k</i>−<i>t</i></sup> δ<sub><i>k</i></sub></p>
+  <p class="eq">&nbsp;&nbsp; = η ∑<sub><i>k</i></sub> δ<sub><i>k</i></sub> ∑<sub><i>t</i>≤<i>k</i></sub> (γλ)<sup><i>k</i>−<i>t</i></sup> 𝕀(<i>s<sub>t</sub></i> = <i>s</i>)</p>
+      <p>Only the order of summation has changed. The first line fixes a visit and collects all later errors. The second fixes an error and collects all earlier visits, each faded by γλ per step. That inner sum is the trace: it satisfies <i>z<sub>k</sub></i>(<i>s</i>) = γλ <i>z</i><sub><i>k</i>−1</sub>(<i>s</i>) + 𝕀(<i>s<sub>k</sub></i> = <i>s</i>), which is (2.26) for a table. So the total is η ∑<sub><i>k</i></sub> δ<sub><i>k</i></sub> <i>z<sub>k</sub></i>(<i>s</i>), which is (2.27) summed over the episode.</p>
+      <p>In the scene only the last δ is not zero and equals 1, so the totals are the final traces, 1.093 for <i>s</i><sub>2</sub> and 1.518 for <i>s</i><sub>3</sub>. Added by visit they are 0.373 + 0.720 and 0.518 + 1.</p>
+      <p><b>(c)</b> Step (a) fails. The <i>V</i>(<i>s</i><sub><i>t</i>+1</sub>) that is added sits in δ<sub><i>t</i></sub>, computed at time <i>t</i>. The one that is subtracted sits in δ<sub><i>t</i>+1</sub>, computed one move later. If <i>V</i>(<i>s</i><sub><i>t</i>+1</sub>) has changed in between, the two do not cancel. The mismatch is of the size of one update, so it is proportional to η and is small for small steps. With the large step η = 0.5 and <i>V</i> = (0.1, 0.3, 0.6) the change of <i>V</i>(<i>s</i><sub>2</sub>) was 0.376 online and 0.402 in the forward view. The change of <i>V</i>(<i>s</i><sub>3</sub>) was 0.286 and 0.225. True online TD(λ) does not repair this step. It follows other targets, and moves the two values by 0.324 and 0.214.</p>
+      <p>For the same reason the discounted sum in (a), known as generalised advantage estimation, is computed with one frozen copy of the value network for the whole batch.</p>
+    </div></details>
+  </article>
+</section>
+
+<footer class="end">
+  <p>Companion to Chapter 2, Sections 2.1 to 2.3, of Kevin P. Murphy, <i>Reinforcement Learning: An Overview</i>, arXiv 2412.05265v5 (December 2025), pp. 31–38. The text paraphrases the survey. The column is the survey’s Figure 2.1; its slipping and its 9-cell versions, the grid, the maze and the walks are ours. All experiments are simulations. Every number comes from <code>checks/ch02a_checks.py</code> (log: <code>data/ch02a-checks-2026-12-22.txt</code>) or <code>code/ch02a_examples.py</code> (log: <code>data/ch02a-examples-2026-12-22.txt</code>), or is worked out on the page. See also Sutton and Barto, Chapter 4 on dynamic programming, Chapter 6 on TD learning, and Kochenderfer, Chapter 7 on exact solution methods.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch02a-data.js"></script>
+<script src="assets/ch02a.js"></script>
+<script src="assets/ch02a-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

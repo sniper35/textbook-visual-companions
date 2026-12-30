@@ -1,0 +1,53 @@
+# Appendix A hand-sized examples  numpy=2.0.0  2026-11-29 05:13
+
+## eq. 168 on a six-word vocabulary: 'the cat sat on'
+  after 'the'            probs the:0.074 cat:0.548 sat:0.122 on:0.027 mat:0.201 .:0.027   -> P(cat) = 0.5477, log = -0.6021
+  after 'the cat'        probs the:0.022 cat:0.060 sat:0.725 on:0.098 mat:0.036 .:0.060   -> P(sat) = 0.7249, log = -0.3217
+  after 'the cat sat'    probs the:0.156 cat:0.035 sat:0.035 on:0.423 mat:0.094 .:0.257   -> P(on) = 0.4234, log = -0.8594
+  log P = -1.7832  P = 0.1681  NLL (mean of 3) = 0.5944  perplexity = 1.8119  masked NLL (last 2) = 0.5905
+
+## A.1 heads: h = [0.8, -0.5, 1.2, 0.3]  LM logits = [0.5, 0.7, 0.7, 0.8, -0.9, -1.2]  probs = [0.191, 0.234, 0.234, 0.258, 0.047, 0.035]  reward = 1.9000
+  Qwen3-0.6B-Base: d = 1024, V = 151936, LM head 155,582,464 weights (tied to the embedding: True), a reward head d + 1 = 1,025
+
+## eq. 169  P = [0.5, 0.3, 0.2]  Q = [0.25, 0.25, 0.5]
+  terms P log(P/Q) = [0.346574, 0.054696, -0.183258]  KL(P||Q) = 0.218012   (CE - H route: residual 1.7e-16)
+  terms Q log(Q/P) = [-0.173287, -0.04558, 0.458145]  KL(Q||P) = 0.239278
+  20 draws from P: [0, 1, 0, 1, 0, 0, 1, 1, 1, 0, 2, 0, 1, 0, 0, 1, 2, 2, 0, 0]  running mean of log P/Q after 20 = 0.2729
+  1e6 draws: k1 mean 0.2183 sd 0.6087;  k3 mean 0.2180 sd 0.1983  (exact 0.2180)
+
+## A.3 pair: pi(y_c|x) = 0.3600  pi(y_r|x) = 0.04275  P(y_c > y_r | x) = sigma(1.7) = 0.8455
+
+## A.4 tree, gamma = 0.9: V(Yes) = 0.9000  V(No) = -0.2500  Q(s0,Yes) = 0.8100  Q(s0,No) = -0.2250  V(s0) = 0.4995  A(s0,Yes) = +0.3105  A(s0,No) = -0.7245   J by enumeration = 0.4995
+   trajectories: Yes. P=0.56 G=+0.90  Yes! P=0.14 G=+0.45  No. P=0.15 G=+0.00  No! P=0.15 G=-0.45
+
+## A.4 tree, gamma = 1.0: V(Yes) = 0.9000  V(No) = -0.2500  Q(s0,Yes) = 0.9000  Q(s0,No) = -0.2500  V(s0) = 0.5550  A(s0,Yes) = +0.3450  A(s0,No) = -0.8050   J by enumeration = 0.5550
+   trajectories: Yes. P=0.56 G=+1.00  Yes! P=0.14 G=+0.50  No. P=0.15 G=+0.00  No! P=0.15 G=-0.50
+   Monte Carlo, 200000 trajectories at gamma 0.9: mean return 0.4989 +- 0.0011
+
+## discounting: reward 1 on token 50: G_0 = gamma 1.0: 1.0000  gamma 0.99: 0.6111  gamma 0.95: 0.0810  gamma 0.9: 0.0057
+
+## eq. 172 at one position: teacher [0.711702, 0.096318, 0.04783, 0.096318, 0.04783]  student [0.35174, 0.260575, 0.213341, 0.09586, 0.078484]
+  NLL of the label = 1.0449   KD = 1.2946 = H(teacher) 0.9837 + KL 0.3110
+  gradient wrt student logits: KD [-0.359963, 0.164257, 0.165511, -0.000458, 0.030653]   NLL [-0.64826, 0.260575, 0.213341, 0.09586, 0.078484]   (finite-difference residual 2.1e-10)
+
+merged data/appA-models.json
+
+## residuals (largest |route 1 - route 2|)
+  nll: gather vs logit - logsumexp                     1.1e-16
+  nll: product of probabilities                        2.8e-17
+  heads: W h vs loop                                   0.0e+00
+  heads: reward                                        2.2e-16
+  kl: sum vs CE - H                                    1.7e-16
+  pair: product vs exp sum log                         0.0e+00
+  pair: sigmoid vs softmax of two                      0.0e+00
+  values: backward recursion vs enumeration (gamma=0.9) 0.0e+00
+  values: E[A] = 0 (gamma=0.9)                         1.1e-16
+  values: backward recursion vs enumeration (gamma=1.0) 1.1e-16
+  values: E[A] = 0 (gamma=1.0)                         2.8e-17
+  gamma: loop vs closed form (1.0)                     0.0e+00
+  gamma: loop vs closed form (0.99)                    0.0e+00
+  gamma: loop vs closed form (0.95)                    0.0e+00
+  gamma: loop vs closed form (0.9)                     0.0e+00
+  kd: CE = H + KL                                      0.0e+00
+  kd: gradient p_s - p_t vs finite differences         2.1e-10
+wrote data/appA-results.json and assets/appA-data.js

@@ -1,0 +1,655 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Ch 3 · Tensor parallelism and sequence parallelism · The Ultra-Scale Playbook</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+.ch03-sliders { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px 18px; align-items: center; }
+.ch03-sliders label { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ch03-sliders input[type="range"] { width: auto; min-width: 0; flex: 1; }
+.widget .seg button.on, .widget .seg button[aria-pressed="true"],
+.btn-row button.on, .btn-row button[aria-pressed="true"] {
+  background: rgba(88, 196, 221, 0.22);
+  border-color: var(--blue);
+  color: #fff;
+}
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>Ultra-Scale</b> · Ch 3</a>
+  <nav aria-label="Sections">
+    <a href="#s1"><span>1</span>Matmul TP</a>
+    <a href="#s2"><span>2</span>MLP &amp; GQA</a>
+    <a href="#s3"><span>3</span>NVLink cliff</a>
+    <a href="#s4"><span>4</span>Sequence parallel</a>
+    <a href="#s5"><span>5</span>Benchmarks</a>
+    <a href="#since">Since the book</a>
+    <a href="#recap">Recap</a>
+    <a href="#selfchecks">Self-checks</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Tazi et al., <i>The Ultra-Scale Playbook</i> (Hugging Face, 2025) · Chapter 3 · tiles 19–25</p>
+  <h1>Tensor parallelism and sequence parallelism</h1>
+  <p class="lede">ZeRO-3 shards static weights, gradients, and optimizer states across data-parallel ranks, yet leaves every GPU holding a full copy of layer activations. Tensor Parallelism (TP) splits individual matrix multiplications across GPUs without ever gathering full weight matrices, and Sequence Parallelism (SP) completes the activation cut across LayerNorm and Dropout at zero extra communication byte volume.</p>
+  <p class="thesis">
+    <span class="c-e"><i>m</i><sub>act</sub><sup>TP</sup> = <i>L</i>·<i>s</i><i>b</i><i>h</i>·(10 + 24/<i>t</i> + 5<i>a</i><i>s</i>/(<i>h</i><i>t</i>))</span>
+    &nbsp;→&nbsp;
+    <span class="c-t"><i>m</i><sub>act</sub><sup>TP+SP</sup> = (<i>L</i>·<i>s</i><i>b</i><i>h</i>/<i>t</i>)·(34 + 5<i>a</i><i>s</i>/<i>h</i>)</span>
+    <small>Replacing each layer's two AllReduces with two AllGathers plus two ReduceScatters moves the exact same bytes while sharding all 10<i>s</i><i>b</i><i>h</i> non-TP activations by 1/<i>t</i>.</small>
+  </p>
+  <p>Colour key used across all scenes and widgets in this book: <span class="c-q">blue</span> marks parameters, weights <i>W</i>, forward passes, and queries <i>Q</i>; <span class="c-h">orange</span> marks gradients, backward passes, and keys/values <i>K</i>, <i>V</i>; <span class="c-u">purple</span> marks optimizer states; <span class="c-t">teal</span> marks activations and sequence-sharded SP regions; <span class="c-r">gold</span> marks collective communication (AllReduce, AllGather, ReduceScatter); <span class="c-n">green</span> marks local compute, memory savings, and throughput gains; <span class="c-bad">red</span> marks the 80 GiB HBM limit, exposed stalls, and replicated memory floors; <span class="c-e">pink</span> marks TP hidden-dimension shards; <span class="c-pi">maroon</span> marks CP/PP next-chapter axes; and <span class="c-a">yellow</span> highlights active focus.</p>
+  <ol class="roadmap">
+    <li><a href="#s1"><span class="n">1</span><span>Tensor Parallelism from matrix multiplication<small>Column-linear and row-linear identities, concrete matrices, and collective requirements</small></span></a></li>
+    <li><a href="#s2"><span class="n">2</span><span>Tensor Parallelism in a Transformer block<small>Megatron-LM MLP, conjugate operators <i>f</i>/<i>f</i><sup>*</sup>, and MHA/MQA/GQA KV-head limits</small></span></a></li>
+    <li><a href="#s3"><span class="n">3</span><span>NVLink versus inter-node scaling limits<small>Critical-path exposed AllReduce, the TP = 8 to 16 cliff, and the overlap ratio</small></span></a></li>
+    <li><a href="#s4"><span class="n">4</span><span>Sequence Parallelism and activation savings<small>Conjugate operators <i>g</i>/<i>g</i><sup>*</sup>, exact volume equivalence, and Korthikanti's 34 = 10 + 24 split</small></span></a></li>
+    <li><a href="#s5"><span class="n">5</span><span>TP+SP benchmarks and limits<small>3B H100 scaling, LayerNorm gradient sync, and bridging to CP and PP</small></span></a></li>
+    <li><a href="#selfchecks"><span class="n">6</span><span>Companion self-checks<small>Three worked problems with folded step-by-step derivations</small></span></a></li>
+  </ol>
+</header>
+
+<section id="s1">
+  <h2><span class="sec">1 · tiles 19–20</span>Tensor Parallelism from matrix multiplication</h2>
+  <p>After ZeRO-1, ZeRO-2, and ZeRO-3 eliminate static parameter redundancy across data-parallel GPUs, long sequences and large micro-batches still overflow HBM because every data-parallel rank computes and stores full intermediate activations. <strong>Tensor Parallelism (TP)</strong> introduces an orthogonal sharding axis: it partitions weights, gradients, optimizer states, and activations simultaneously along the matrix multiplication dimensions inside each layer, without ever gathering a full weight matrix prior to a GEMM.</p>
+
+  <p>Every dense linear layer computes <i>Y</i> = <i>X</i> · <i>W</i>, where <i>X</i> holds activations and <i>W</i> holds the weight matrix. Block matrix multiplication admits exactly two exact decompositions across <i>t</i> GPUs:</p>
+
+  <p class="eq"><i>X</i> · [<i>W</i><sub>0</sub> &nbsp; <i>W</i><sub>1</sub> &nbsp; … &nbsp; <i>W</i><sub><i>t</i>−1</sub>] = [<i>X</i><i>W</i><sub>0</sub> &nbsp; <i>X</i><i>W</i><sub>1</sub> &nbsp; … &nbsp; <i>X</i><i>W</i><sub><i>t</i>−1</sub>] <span class="no">(tile 19)</span></p>
+  <p class="eq"><i>X</i> · <i>W</i> = Σ<sub><i>r</i>=0</sub><sup><i>t</i>−1</sup> <i>X</i><sub><i>r</i></sub> <i>W</i><sub><i>r</i></sub> <span class="no">(tile 19)</span></p>
+
+  <p>In <strong>column-linear</strong> sharding, every GPU receives the complete input matrix <i>X</i> (via Broadcast if inputs are not already synchronized), multiplies against its own vertical column slice <i>W</i><sub><i>r</i></sub>, and produces distinct output columns <i>Y</i><sub><i>r</i></sub> = <i>X</i><i>W</i><sub><i>r</i></sub> that concatenate via AllGather if a full output is needed. In <strong>row-linear</strong> sharding, <i>X</i> is split along its columns (via Scatter) and <i>W</i> is split along its matching rows; each GPU computes a full-shape partial sum <i>Y</i><sub><i>r</i></sub> = <i>X</i><sub><i>r</i></sub><i>W</i><sub><i>r</i></sub>, and an AllReduce sums those partial products into <i>Y</i>.</p>
+
+  <figure id="s-matmul-tp" class="wide">
+    <figcaption><b>Scene 1</b>Concrete 4×2 by 2×2 matrix multiplication under column-linear and row-linear sharding</figcaption>
+  </figure>
+
+  <div class="note book">
+    <span class="tag">Source diagram slip (tile 20)</span>
+    <p>In the "Tensor parallelism with column linear + row Linear" diagram on tile 20 (<code>p-20.png</code>), the left half correctly multiplies <i>X</i> by the column-split shards of <i>W</i><sub>1</sub> to get <i>Y</i><sub>1,0</sub> = [[20], [80], [140], [200]] and <i>Y</i><sub>1,1</sub> = [[40], [180], [320], [460]]. However, the right half copy-pastes the single row-linear outputs from the figure above it (<i>Y</i><sub>2,0</sub> = [[0, 0], [20, 60], [40, 120], [60, 180]], <i>Y</i><sub>2</sub> = [[20, 40], [80, 180], [140, 320], [200, 460]]). Verified in <code>checks/ch03_checks.py</code>, multiplying <i>Y</i><sub>1,0</sub> by <i>W</i><sub>2,0</sub> = [[10, 30]] and <i>Y</i><sub>1,1</sub> by <i>W</i><sub>2,1</sub> = [[20, 40]] actually produces <i>Y</i><sub>2,0</sub> = [[200, 600], [800, 2400], [1400, 4200], [2000, 6000]], <i>Y</i><sub>2,1</sub> = [[800, 1600], [3600, 7200], [6400, 12800], [9200, 18400]], and final sum <i>Y</i><sub>2</sub> = <i>X</i><i>W</i><sub>1</sub><i>W</i><sub>2</sub> = [[1000, 2200], [4400, 9600], [7800, 17000], [11200, 24400]].</p>
+  </div>
+
+  <div class="note box">
+    <span class="tag">Local verification scope</span>
+    <p>Every PyTorch forward/backward tensor-parallel parity check, GQA KV-head replication test, BF16 <code>saved_tensors_hooks</code> activation byte measurement, communication volume identity, and overlap calculation on this page is executed locally on an <strong>Apple M3 Max (arm64 CPU)</strong> using PyTorch 2.15.0 and NumPy 2.5.5 (<code>code/ch03_examples.py</code>, <code>checks/ch03_checks.py</code>). All multi-GPU H100 throughput bars, 3B maximum batch sizes, and NVLink versus AWS EFA cluster benchmarks are quoted directly from the playbook (tiles 21–25) and clearly separated from local CPU verification.</p>
+  </div>
+</section>
+
+<section id="s2">
+  <h2><span class="sec">2 · tiles 20–21</span>Tensor Parallelism in a Transformer block</h2>
+  <p>Running an AllGather after every column-linear layer and a Scatter before every row-linear layer would flood the interconnect with redundant traffic. Megatron-LM (Shoeybi et al., 2019, foundation of tiles 20–21) avoids that cost completely by chaining a <strong>column-linear</strong> layer directly into a <strong>row-linear</strong> layer across both Transformer sub-blocks: the feed-forward MLP and Multi-Head Attention.</p>
+
+  <h3>Feed-forward MLP and conjugate operators <i>f</i> and <i>f</i><sup>*</sup></h3>
+  <p>Consider a standard two-matrix MLP <i>Y</i> = GeLU(<i>X</i> <i>W</i><sub>1</sub>) <i>W</i><sub>2</sub> (the identical pattern holds for three-matrix SwiGLU, where both gate and up projections are column-linear and the down projection is row-linear). If <i>X</i> starts synchronized across all <i>t</i> GPUs, then splitting <i>W</i><sub>1</sub> column-wise produces local shards <i>Z</i><sub><i>r</i></sub> = <i>X</i><i>W</i><sub>1,<i>r</i></sub> of shape (<i>b</i>, <i>s</i>, 4<i>h</i>/<i>t</i>). Because GeLU acts strictly elementwise, applying GeLU locally on each GPU yields the exact sharded input expected by a row-sharded <i>W</i><sub>2,<i>r</i></sub> with <strong>zero mid-MLP communication</strong>. Only a single AllReduce is required after <i>W</i><sub>2</sub> to sum partial (<i>b</i>, <i>s</i>, <i>h</i>) outputs.</p>
+
+  <p>Reversing the order to row-linear followed by column-linear fails to skip the middle synchronization because nonlinearities do not distribute over partial sums: GeLU(<i>Y</i><sub>0</sub> + <i>Y</i><sub>1</sub>) ≠ GeLU(<i>Y</i><sub>0</sub>) + GeLU(<i>Y</i><sub>1</sub>). To make PyTorch autograd insert the exact minimal collectives in both passes, Megatron-LM wraps the TP boundary with a conjugate operator pair (tile 23): <strong><i>f</i></strong> entering the TP region (identity in forward, AllReduce in backward to sum partial input gradients d<i>X</i> = Σ<sub><i>r</i></sub> d<i>Z</i><sub><i>r</i></sub> <i>W</i><sub>1,<i>r</i></sub><sup>T</sup>) and <strong><i>f</i><sup>*</sup></strong> exiting the TP region (AllReduce in forward, identity in backward since upstream d<i>Y</i> is already replicated).</p>
+
+  <figure id="s-tp-mlp" class="wide">
+    <figcaption><b>Scene 2</b>Megatron-LM MLP forward and backward trace with conjugate operators <i>f</i> and <i>f</i><sup>*</sup></figcaption>
+  </figure>
+
+  <h3>Implementation example: Megatron-LM ColumnLinear and RowLinear MLP</h3>
+  <p>The runnable PyTorch implementation below defines the exact conjugate autograd functions <code>_CopyToTP</code> (<i>f</i>) and <code>_ReduceFromTP</code> (<i>f</i><sup>*</sup>) and executes a 4-way TP MLP. On Apple M3 Max CPU (<code>data/ch03-examples-2026-12-20.txt</code>), forward output and all parameter and input gradients match an unsharded reference to a maximum relative error of <code>6.36e-7</code> in FP32 and <code>9.34e-16</code> in FP64.</p>
+  <p class="listing-cap"><b>Listing 1</b>Column-linear to Row-linear TP MLP with conjugate <i>f</i> and <i>f</i><sup>*</sup> (<code>code/ch03_examples.py#col_row_mlp</code>)</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03_examples.py#col_row_mlp">class _CopyToTP(torch.autograd.Function):
+    """Conjugate operator f: identity in forward, AllReduce sum in backward."""
+
+    @staticmethod
+    def forward(ctx, x: torch.Tensor, tp: int) -&gt; tuple[torch.Tensor, ...]:
+        ctx.tp = tp
+        return tuple(x.clone() for _ in range(tp))
+
+    @staticmethod
+    def backward(ctx, *grad_outputs: torch.Tensor):
+        grad_sum = torch.stack(grad_outputs, dim=0).sum(dim=0)
+        return grad_sum, None
+
+
+class _ReduceFromTP(torch.autograd.Function):
+    """Conjugate operator f*: AllReduce sum in forward, identity in backward."""
+
+    @staticmethod
+    def forward(ctx, *partials: torch.Tensor) -&gt; torch.Tensor:
+        ctx.tp = len(partials)
+        return torch.stack(partials, dim=0).sum(dim=0)
+
+    @staticmethod
+    def backward(ctx, grad_output: torch.Tensor):
+        return tuple(grad_output.clone() for _ in range(ctx.tp))
+
+
+def tp_mlp_forward(
+    x: torch.Tensor,
+    w1_shards: list[torch.Tensor],
+    b1_shards: list[torch.Tensor],
+    w2_shards: list[torch.Tensor],
+    b2: torch.Tensor,
+) -&gt; torch.Tensor:
+    """Megatron-LM MLP: ColumnLinear -&gt; GeLU -&gt; RowLinear with 1 fwd + 1 bwd AllReduce.
+
+    Shapes (with intermediate width d_ff = 4h split across tp ranks):
+      x:         (b, s, h)
+      w1_shards: tp tensors of shape (d_ff // tp, h)   [column-parallel]
+      b1_shards: tp tensors of shape (d_ff // tp,)
+      w2_shards: tp tensors of shape (h, d_ff // tp)   [row-parallel]
+      b2:        (h,) added once after the RowLinear AllReduce
+    """
+    tp = len(w1_shards)
+    x_ranks = _CopyToTP.apply(x, tp)  # f: fwd no-op, bwd AllReduce
+    partials = []
+    for r in range(tp):
+        # ColumnLinear produces (b, s, d_ff // tp); GeLU runs locally with zero comm.
+        h_local = F.gelu(F.linear(x_ranks[r], w1_shards[r], b1_shards[r]))
+        # RowLinear contracts the sharded inner dim to produce partial (b, s, h).
+        partials.append(F.linear(h_local, w2_shards[r], None))
+    # f*: single forward AllReduce sums partial outputs; b2 added once post-reduction.
+    return _ReduceFromTP.apply(*partials) + b2</pre>
+  <p>Notice one subtle engineering detail on line 61: the row-linear bias <code>b2</code> is added <em>once after</em> the forward AllReduce rather than inside each local GEMM, because adding <code>b2</code> before summing across <i>t</i> ranks would scale the bias contribution by <i>t</i>× and corrupt both forward outputs and bias gradients.</p>
+
+  <h3>Multi-Head, Multi-Query, and Grouped-Query Attention (MHA, MQA, GQA)</h3>
+  <p>Self-attention maps cleanly onto the exact same ColumnLinear to RowLinear pattern because attention heads operate independently until the final output projection <i>W</i><sub><i>O</i></sub>. Column-sharding <i>W</i><sub><i>Q</i></sub>, <i>W</i><sub><i>K</i></sub>, and <i>W</i><sub><i>V</i></sub> assigns each GPU an intact subset of <i>n</i><sub>heads</sub>/<i>t</i> query heads and <i>n</i><sub>kv</sub>/<i>t</i> key/value heads. Each rank computes scaled dot-product attention (<i>QK</i><sup>T</sup>, causal mask, softmax, and value weighting) completely locally with zero cross-GPU communication, then multiplies by its row-sharded <i>W</i><sub><i>O</i>,<i>r</i></sub> slice and synchronizes via a single AllReduce at <i>f</i><sup>*</sup>.</p>
+
+  <p>This head-level partition imposes a strict architectural ceiling under Grouped-Query Attention (GQA) and Multi-Query Attention (MQA): every GPU needs intact key/value heads to run local attention without extra communication, so the playbook advises keeping <strong><i>t</i> ≤ <i>n</i><sub>kv</sub></strong>. For Llama-3 8B, 70B, and 405B (all of which use <i>n</i><sub>kv</sub> = 8), <i>t</i> ≤ 8 assigns at least one unique KV head per GPU. If you push past that ceiling (such as <i>t</i> = 16 on an 8-KV-head model, or <i>t</i> = 8 on a 2-KV-head model), each KV head must be <strong>duplicated across <i>t</i>/<i>n</i><sub>kv</sub> ranks</strong>, and backward must perform an additional AllReduce on ∇<i>W</i><sub><i>K</i></sub> and ∇<i>W</i><sub><i>V</i></sub> inside each replica group so copied KV weights do not drift apart.</p>
+
+  <figure id="s-tp-gqa" class="wide">
+    <figcaption><b>Scene 3</b>MHA and GQA head sharding across TP ranks and KV-head replication when TP exceeds <i>n</i><sub>kv</sub></figcaption>
+  </figure>
+
+  <h3>Implementation example: Tensor-Parallel GQA with KV replication</h3>
+  <p>Listing 2 implements tensor-parallel causal GQA for both regimes. Our local PyTorch self-test (<code>data/ch03-examples-2026-12-20.txt</code>) verifies exact parity against dense <code>F.scaled_dot_product_attention</code> at <code>TP = 4</code> with unique KV heads (FP64 relative error <code>3.40e-16</code>) and at <code>TP = 8, n_kv = 2</code> with 4× KV head replication and replica-group gradient AllReduce (FP64 relative error <code>6.08e-16</code>, FP32 <code>6.78e-7</code>).</p>
+  <p class="listing-cap"><b>Listing 2</b>Tensor-parallel GQA supporting unique KV shards and KV replication (<code>code/ch03_examples.py#tp_gqa</code>)</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03_examples.py#tp_gqa">def tp_gqa_attention_forward(
+    x: torch.Tensor,
+    wq_shards: list[torch.Tensor],
+    wk_shards: list[torch.Tensor],
+    wv_shards: list[torch.Tensor],
+    wo_shards: list[torch.Tensor],
+    n_heads: int,
+    n_kv_heads: int,
+) -&gt; torch.Tensor:
+    """Tensor-parallel MHA/GQA attention supporting both tp &lt;= n_kv_heads and KV replication.
+
+    When tp &lt;= n_kv_heads, each rank holds n_kv_heads // tp unique KV heads.
+    When tp &gt; n_kv_heads, each KV head is replicated across rep = tp // n_kv_heads
+    ranks; in backward, gradients on replica groups must be summed (AllReduced)
+    so duplicated KV weights remain identical across ranks.
+    """
+    tp = len(wq_shards)
+    b, s, h = x.shape
+    head_dim = h // n_heads
+    q_per_rank = n_heads // tp
+    kv_per_rank = max(1, n_kv_heads // tp)
+
+    x_ranks = _CopyToTP.apply(x, tp)  # f: fwd identity, bwd AllReduce
+    partials = []
+    for r in range(tp):
+        q = F.linear(x_ranks[r], wq_shards[r]).view(b, s, q_per_rank, head_dim).transpose(1, 2)
+        k = F.linear(x_ranks[r], wk_shards[r]).view(b, s, kv_per_rank, head_dim).transpose(1, 2)
+        v = F.linear(x_ranks[r], wv_shards[r]).view(b, s, kv_per_rank, head_dim).transpose(1, 2)
+
+        # Broadcast each local KV head across its assigned local Q heads.
+        q_per_kv = q_per_rank // kv_per_rank
+        if q_per_kv &gt; 1:
+            k_exp = k.repeat_interleave(q_per_kv, dim=1)
+            v_exp = v.repeat_interleave(q_per_kv, dim=1)
+        else:
+            k_exp, v_exp = k, v
+
+        # Independent causal self-attention on this rank's intact heads (zero comm).
+        attn = F.scaled_dot_product_attention(q, k_exp, v_exp, is_causal=True)
+        attn_flat = attn.transpose(1, 2).contiguous().view(b, s, q_per_rank * head_dim)
+        # Row-parallel output projection contracts local head channels.
+        partials.append(F.linear(attn_flat, wo_shards[r]))
+
+    return _ReduceFromTP.apply(*partials)  # f*: single forward AllReduce</pre>
+  <p>In production frameworks such as Megatron-LM and Nanotron, KV replication also requires managing a separate NCCL communicator subgroup per KV replica set during backward gradient reduction, plus duplicating KV parameter and optimizer memory across those replica ranks rather than sharding them by 1/<i>t</i>.</p>
+</section>
+
+<section id="s3">
+  <h2><span class="sec">3 · tiles 21–22</span>NVLink versus inter-node scaling limits</h2>
+  <p>Unlike ZeRO-1/2/3, where parameter AllGathers and gradient ReduceScatters can be prefetched and hidden behind layer compute on a second CUDA stream, vanilla TP places its two forward AllReduces and two backward AllReduces <strong>directly on the critical path</strong> of every Transformer block. The next LayerNorm cannot start until the RowLinear AllReduce finishes combining partial hidden states across all <i>t</i> GPUs.</p>
+
+  <p>We can quantify exactly when that exposed communication dominates by comparing forward communication time against forward GEMM compute time for one Transformer layer in BF16 (2 bytes per activation). Two forward Ring AllReduces on an activation tensor of size <i>M</i> = 2<i>b</i><i>s</i><i>h</i> bytes move 2 × 2((<i>t</i> − 1)/<i>t</i>)(2<i>b</i><i>s</i><i>h</i>) = 8<i>b</i><i>s</i><i>h</i>(<i>t</i> − 1)/<i>t</i> bytes per GPU across effective bus bandwidth <i>B</i>. Meanwhile, a GLU Transformer layer (16<i>h</i><sup>2</sup> weights, following Appendix A2/A3; non-GLU has 12<i>h</i><sup>2</sup>) executes 32<i>b</i><i>s</i><i>h</i><sup>2</sup>/<i>t</i> forward FLOPs per GPU at effective compute rate <i>F</i> (24<i>b</i><i>s</i><i>h</i><sup>2</sup>/<i>t</i> for non-GLU). Taking the ratio cancels both micro-batch size <i>b</i> and sequence length <i>s</i> identically:</p>
+
+  <p class="eq"><span class="fr"><span><i>t</i><sub>comm</sub></span><span><i>t</i><sub>compute</sub></span></span> = <span class="fr"><span><i>t</i> − 1</span><span>4<i>h</i></span></span> · <span class="fr"><span><i>F</i></span><span><i>B</i></span></span> <span class="no">(tiles 21, 67)</span></p>
+
+  <p>The denominator is 4<i>h</i> for a GLU layer and 3<i>h</i> for a non-GLU layer. Notice the fundamental consequence verified in <code>checks/ch03_checks.py</code>: unlike Data Parallelism or ZeRO-3 (where larger batch size or sequence length amortizes parameter communication), <strong>increasing <i>b</i> or <i>s</i> cannot hide TP communication</strong> because activation traffic and GEMM FLOPs both scale linearly with <i>b</i>·<i>s</i>. Only two levers improve the ratio: a wider hidden dimension <i>h</i> and a higher interconnect bandwidth <i>B</i>. Note also that Appendix A3 (tile 67) writes the single-linear AllGather overlap condition as ((<i>t</i> − 1)/(2<i>h</i>))·(<i>F</i>/<i>B</i>) ≤ 1 using element units rather than 2-byte BF16 factors; in every formulation the scaling with (<i>t</i> − 1)/<i>h</i> and <i>F</i>/<i>B</i> is identical.</p>
+
+  <figure id="s-nvlink-roof" class="wide">
+    <figcaption><b>Scene 4</b>Exposed TP AllReduce timeline, 3B H100 throughput cliff, and NVLink vs EFA comm/compute ratio</figcaption>
+  </figure>
+
+  <p>For <i>B</i> we use the playbook's own AllReduce measurement on 8×H100 nodes (256 MB messages, tiles 28–29): a median of <strong>436 GB/s</strong> on one node, <strong>361.7</strong> on two, <strong>160.1</strong> on four, and 32.9 on 64. Two nodes lose little. A likely reason is that NCCL can spread the traffic over all eight network cards of a node, and 8 × 50 GB/s is close to what one GPU's NVLink carries (450 GB/s in each direction, sold as 900 GB/s bidirectional). At an assumed 450 TFLOPS of effective compute, a 3B model (<i>h</i> = 3072) has a forward ratio of 0.59 at TP = 8, <strong>1.52</strong> at TP = 16 and <strong>7.09</strong> at TP = 32.</p>
+
+  <p>Compare that with the 3B benchmark on tile 21. Over a whole step the ratio is two thirds of the forward one, since the backward pass repeats the traffic but does twice the FLOPs. The model then predicts drops of −10%, −16%, −31% and −65% as TP doubles from 2 to 32. The playbook measured −10.8%, −12.2%, <strong>−42.7%</strong> and <strong>−65.6%</strong>. The shape agrees, and the first step out of the node is worse than the model says. With one 400 Gbps card per GPU as the only path (45 GB/s, the pessimistic setting in the lab below), the ratio at TP = 16 would be 12.2 and throughput would fall by 85%, far more than was measured. That setting describes groups whose members all sit on different nodes.</p>
+
+  <figure id="w-tp-roofline" class="widget wide">
+    <figcaption><b>Explore</b>Intra-node NVLink versus inter-node EFA/IB TP scaling roofline lab (analytical BF16 GLU model)</figcaption>
+  </figure>
+
+  <p>As the margin note on tile 21 observes, systems such as Megatron-LM, Nanotron, and Domino (Wang et al., 2024) partially hide TP collectives by slicing matrix multiplications into tiles and overlapping asynchronous communication of finished tiles with computation of remaining tiles. With 35% overlap in the lab above, the 3B model at TP = 16 falls just below a ratio of 1, while TP = 32 stays far above it. In practice, <strong>TP is almost always capped at the number of GPUs per node (TP ≤ 8 on 8×H100 nodes)</strong>.</p>
+</section>
+
+<section id="s4">
+  <h2><span class="sec">4 · tiles 22–24</span>Sequence Parallelism, conjugate operators, and activation savings</h2>
+  <p>Even inside an 8-GPU node, vanilla TP leaves a large fraction of activation memory untouched. Every operation outside the Attention and MLP GEMMs, specifically LayerNorm, Dropout, and residual additions, requires the full hidden dimension <i>h</i>:</p>
+
+  <p class="eq">LayerNorm(<i>x</i>) = <i>γ</i> · <span class="fr"><span><i>x</i> − <i>μ</i></span><span>√(<i>σ</i><sup>2</sup> + <i>ε</i>)</span></span> + <i>β</i> <span class="no">(tile 22)</span></p>
+
+  <p>Because mean <i>μ</i> and variance <i>σ</i><sup>2</sup> reduce across <i>h</i>, vanilla TP replicates the full (<i>b</i>, <i>s</i>, <i>h</i>) activation tensor on every GPU entering LayerNorm and Dropout. Yet LayerNorm and Dropout act completely independently across distinct tokens along the sequence axis <i>s</i>. <strong>Sequence Parallelism (SP)</strong>, introduced by Korthikanti et al. (2022) as a tight companion to Megatron-LM TP (distinct from Context Parallelism in Chapter 4, which shards attention across long contexts), splits those non-TP regions along sequence length <i>s</i>/<i>t</i> so every GPU stores only (<i>b</i>, <i>s</i>/<i>t</i>, <i>h</i>) outside GEMMs.</p>
+
+  <h3>Conjugate operators <i>g</i> and <i>g</i><sup>*</sup> and activation shape transitions</h3>
+  <p>To transition cleanly between sequence-sharded SP regions and hidden-sharded TP regions without ever materializing an AllReduce in the SP region, SP replaces the TP operator pair (<i>f</i>, <i>f</i><sup>*</sup>) with a new conjugate pair (<strong><i>g</i></strong>, <strong><i>g</i><sup>*</sup></strong>):</p>
+  <ul>
+    <li><strong><i>g</i> (SP → TP, entering ColumnLinear)</strong>: executes an <strong>AllGather</strong> along sequence length in forward, restoring (<i>b</i>, <i>s</i>/<i>t</i>, <i>h</i>) → (<i>b</i>, <i>s</i>, <i>h</i>) for the column-parallel GEMM, and a <strong>ReduceScatter</strong> in backward to sum partial input gradients across TP ranks while scattering them back to (<i>b</i>, <i>s</i>/<i>t</i>, <i>h</i>).</li>
+    <li><strong><i>g</i><sup>*</sup> (TP → SP, exiting RowLinear)</strong>: executes a <strong>ReduceScatter</strong> along sequence length in forward, simultaneously summing partial RowLinear outputs and scattering them to (<i>b</i>, <i>s</i>/<i>t</i>, <i>h</i>), and an <strong>AllGather</strong> in backward to rebuild full (<i>b</i>, <i>s</i>, <i>h</i>) upstream gradients for RowLinear.</li>
+  </ul>
+
+  <figure id="s-sp-regions" class="wide">
+    <figcaption><b>Scene 5</b>Side-by-side vanilla TP (<i>f</i>/<i>f</i><sup>*</sup>) versus TP+SP (<i>g</i>/<i>g</i><sup>*</sup>) activation shapes across 2 GPUs</figcaption>
+  </figure>
+
+  <p>Tracking which axis is sharded at each layer boundary is easy to get wrong; the summary table below reproduces the playbook's forward-pass shape map (tile 24), including vocabulary-parallel embeddings:</p>
+
+  <div class="tablewrap mid"><table class="data prose">
+    <thead>
+      <tr>
+        <th>Region in forward pass</th>
+        <th>Vanilla TP only</th>
+        <th>TP with Sequence Parallelism (TP+SP)</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Embedding layer (vocab-sharded row linear)</td>
+        <td><i>h</i>: full (AllReduce for correctness); <i>s</i>: full</td>
+        <td><i>h</i>: full (ReduceScatter for correctness); <i>s</i>: sharded (<i>s</i>/<i>t</i>)</td>
+      </tr>
+      <tr>
+        <td>SP region (LayerNorm, Dropout, residual)</td>
+        <td><i>h</i>: full; <i>s</i>: full (replicated on every rank)</td>
+        <td><i>h</i>: full; <i>s</i>: sharded (<i>s</i>/<i>t</i>)</td>
+      </tr>
+      <tr>
+        <td>Enter TP (gate <i>f</i> vs <i>g</i> + ColumnLinear)</td>
+        <td><i>h</i>: sharded output; <i>s</i>: full (no-op)</td>
+        <td><i>h</i>: sharded output; <i>s</i>: AllGather to full <i>s</i></td>
+      </tr>
+      <tr>
+        <td>Inside TP region (GeLU, local attention)</td>
+        <td><i>h</i>: sharded (4<i>h</i>/<i>t</i> or heads/<i>t</i>); <i>s</i>: full</td>
+        <td><i>h</i>: sharded (4<i>h</i>/<i>t</i> or heads/<i>t</i>); <i>s</i>: full</td>
+      </tr>
+      <tr>
+        <td>Exit TP (RowLinear + gate <i>f</i><sup>*</sup> vs <i>g</i><sup>*</sup>)</td>
+        <td><i>h</i>: full (AllReduce); <i>s</i>: full</td>
+        <td><i>h</i>: full (ReduceScatter); <i>s</i>: scattered to <i>s</i>/<i>t</i></td>
+      </tr>
+    </tbody>
+  </table></div>
+
+  <h3>Exact communication volume equivalence: AllReduce equals ReduceScatter plus AllGather</h3>
+  <p>At first glance, TP+SP appears to double communication because each Transformer block executes 4 forward collectives (2 AllGathers + 2 ReduceScatters) instead of 2 forward AllReduces (and likewise 4 collectives in backward). Yet in Ring communication (Appendix A0), a single AllReduce of tensor size <i>M</i> = 2<i>b</i><i>s</i><i>h</i> bytes is implemented as one ReduceScatter plus one AllGather, moving 2((<i>t</i> − 1)/<i>t</i>)<i>M</i> bytes per GPU. Each standalone ReduceScatter or AllGather moves exactly half that volume, ((<i>t</i> − 1)/<i>t</i>)<i>M</i> bytes per GPU:</p>
+
+  <p class="eq"><i>V</i><sub>TP</sub> = 4 · 2<span class="fr"><span><i>t</i> − 1</span><span><i>t</i></span></span><i>M</i> = 8<span class="fr"><span><i>t</i> − 1</span><span><i>t</i></span></span><i>M</i> <span class="no">(4 AR)</span></p>
+  <p class="eq"><i>V</i><sub>TP+SP</sub> = 4<span class="fr"><span><i>t</i> − 1</span><span><i>t</i></span></span><i>M</i> + 4<span class="fr"><span><i>t</i> − 1</span><span><i>t</i></span></span><i>M</i> = 8<span class="fr"><span><i>t</i> − 1</span><span><i>t</i></span></span><i>M</i> <span class="no">(tile 24)</span></p>
+
+  <p>Verified in <code>checks/ch03_checks.py</code> for a 70B layer (<i>h</i> = 8192, <i>s</i> = 4096, <i>b</i> = 1, BF16, <i>M</i> = 64 MiB) at TP = 8, both vanilla TP and TP+SP move exactly <strong>224.00 MiB/GPU</strong> in forward and <strong>448.00 MiB/GPU</strong> across forward plus backward. The sole extra traffic in TP+SP is synchronizing LayerNorm parameter gradients across TP ranks (112.0 KiB per layer at TP = 8, just <strong>0.0244%</strong> of activation communication).</p>
+
+  <figure id="s-comm-equiv" class="wide">
+    <figcaption><b>Scene 6</b>Ring AllReduce decomposition into ReduceScatter plus AllGather and MLP timeline comparison</figcaption>
+  </figure>
+
+  <h3>Korthikanti's activation breakdown: eliminating the 10<i>s</i><i>b</i><i>h</i> unsharded floor</h3>
+  <p>In Chapter 1 (tile 7), total BF16 activation memory per layer without parallelism was <i>s</i><i>b</i><i>h</i>(34 + 5<i>a</i><i>s</i>/<i>h</i>) bytes. Korthikanti et al. (2022) decompose the 34-byte linear coefficient into two pieces: <strong>24<i>s</i><i>b</i><i>h</i></strong> inside the TP GEMMs (<i>Q</i>, <i>K</i> = 4; <i>V</i> = 2; attention output before <i>W</i><sub><i>O</i></sub> = 2; GeLU input = 8; FC2 input = 8) plus <strong>10<i>s</i><i>b</i><i>h</i></strong> sitting outside TP (two LayerNorm inputs = 4, two post-LayerNorm ColumnLinear inputs = 4, and two 1-byte Dropout masks = 2). Under vanilla TP of degree <i>t</i>, the 24<i>s</i><i>b</i><i>h</i> and quadratic 5<i>a</i><i>s</i><sup>2</sup><i>b</i> terms shrink by 1/<i>t</i>, whereas all 10<i>s</i><i>b</i><i>h</i> stay replicated:</p>
+
+  <p class="eq"><i>m</i><sub>act</sub><sup>TP</sup> = <i>L</i> · <i>s</i><i>b</i><i>h</i> · <big>(</big>10 + <span class="fr"><span>24</span><span><i>t</i></span></span> + <span class="fr"><span>5<i>a</i><i>s</i></span><span><i>h</i><i>t</i></span></span><big>)</big> <span class="no">(vanilla TP)</span></p>
+  <p class="eq"><i>m</i><sub>act</sub><sup>TP+SP</sup> = <i>L</i> · <i>s</i><i>b</i><i>h</i> · <big>(</big><span class="fr"><span>34</span><span><i>t</i></span></span> + <span class="fr"><span>5<i>a</i><i>s</i></span><span><i>h</i><i>t</i></span></span><big>)</big> <span class="no">(TP + SP, tile 23)</span></p>
+
+  <p>Under modern training with FlashAttention or selective recomputation (which drops the 5<i>a</i><i>s</i>/(<i>h</i><i>t</i>) term), the unsharded 10<i>s</i><i>b</i><i>h</i> floor quickly dominates vanilla TP: at <strong>TP = 8</strong>, vanilla TP holds 10 + 24/8 = <strong>13.00<i>s</i><i>b</i><i>h</i></strong>, while TP+SP drops to 34/8 = <strong>4.25<i>s</i><i>b</i><i>h</i></strong>, a <strong>67.31% activation reduction (3.06× smaller)</strong> at zero extra communication byte volume. On the playbook's 70B memory charts (tiles 22 and 24, which plot 12<i>N</i> static states = 2<i>N</i> weights + 2<i>N</i> grads + 8<i>N</i> AdamW moments plus selective activations at <i>mbs</i> = 1), vanilla TP = 16 at <i>s</i> = 16,384 hits <strong>164.28 GiB</strong> (OOM), whereas TP+SP = 16 saves 93.75 GiB and fits cleanly at <strong>70.53 GiB</strong> under the 80 GiB H100 cap. Adding 4<i>N</i> FP32 master weights (16<i>N</i> static, +16.42 GiB at TP = 16) lifts both bars by 16.42 GiB (180.70 GiB vs 86.95 GiB), preserving the exact 93.75 GiB SP saving.</p>
+
+  <figure id="s-act-savings" class="wide">
+    <figcaption><b>Scene 7</b>Korthikanti's 34 = 10 + 24 activation anatomy, 70B HBM fit, and PyTorch saved-tensor verification</figcaption>
+  </figure>
+
+  <figure id="w-tpsp-mem" class="widget wide">
+    <figcaption><b>Explore</b>TP versus TP+SP activation memory and Korthikanti breakdown explorer (with GQA KV-head check)</figcaption>
+  </figure>
+
+  <h3>Implementation example: TP+SP Transformer MLP with fused <i>g</i> and real PyTorch activation byte hooks</h3>
+  <p>One crucial systems trap hides behind PyTorch autograd: if you write <code>y = AllGather(x_shard)</code> followed by a plain <code>F.linear(y, W_col)</code>, PyTorch's linear backward hook saves the full gathered tensor <code>y</code> of shape (<i>b</i>, <i>s</i>, <i>h</i>) across the forward pass, forfeiting 4<i>s</i><i>b</i><i>h</i> of SP savings. Megatron-LM fuses <i>g</i> and ColumnLinear into one custom <code>autograd.Function</code> (<code>_ColumnLinearSP</code> below) that saves only the sequence shard (<i>b</i>, <i>s</i>/<i>t</i>, <i>h</i>) and re-AllGathers it on demand during backward.</p>
+  <p class="listing-cap"><b>Listing 3</b>TP+SP MLP residual sub-block with fused <i>g</i> + ColumnLinear and conjugate <i>g</i><sup>*</sup> (<code>code/ch03_examples.py#tp_sp_block</code>)</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03_examples.py#tp_sp_block">class _ColumnLinearSP(torch.autograd.Function):
+    """Fused SP -&gt; TP operator g (AllGather) + ColumnLinear.
+
+    Saves only the sequence-sharded input (b, s/tp, h) per rank rather than the
+    full gathered (b, s, h) tensor, re-gathering on demand during backward.
+    This mirrors Megatron-LM and eliminates the replicated input activation copy.
+    """
+
+    @staticmethod
+    def forward(ctx, tp: int, *tensors: torch.Tensor):
+        x_shards = tensors[:tp]
+        w_shards = tensors[tp : 2 * tp]
+        b_shards = tensors[2 * tp : 3 * tp]
+        ctx.tp = tp
+        ctx.save_for_backward(*x_shards, *w_shards)
+        # g in forward: AllGather sequence chunks (b, s/tp, h) -&gt; full (b, s, h).
+        x_full = torch.cat(x_shards, dim=1)
+        return tuple(F.linear(x_full, w_shards[r], b_shards[r]) for r in range(tp))
+
+    @staticmethod
+    def backward(ctx, *grad_outs: torch.Tensor):
+        tp = ctx.tp
+        saved = ctx.saved_tensors
+        x_shards = saved[:tp]
+        w_shards = saved[tp : 2 * tp]
+        # Re-AllGather input shard for dW; never stored full (b, s, h) across forward.
+        x_full = torch.cat(x_shards, dim=1)
+        # Partial dX on each rank: (b, s, h), then g in backward = ReduceScatter along seq.
+        dx_partials = [torch.matmul(grad_outs[r], w_shards[r]) for r in range(tp)]
+        dx_full = torch.stack(dx_partials, dim=0).sum(dim=0)
+        dx_shards = torch.chunk(dx_full, tp, dim=1)
+
+        dw_shards = []
+        db_shards = []
+        x_2d = x_full.reshape(-1, x_full.shape[-1])
+        for r in range(tp):
+            g_2d = grad_outs[r].reshape(-1, grad_outs[r].shape[-1])
+            dw_shards.append(g_2d.transpose(0, 1) @ x_2d)
+            db_shards.append(g_2d.sum(dim=0))
+        return (None, *dx_shards, *dw_shards, *db_shards)
+
+
+class _ReduceScatterSeq(torch.autograd.Function):
+    """Conjugate operator g*: ReduceScatter along seq in fwd, AllGather in bwd."""
+
+    @staticmethod
+    def forward(ctx, *partials: torch.Tensor) -&gt; tuple[torch.Tensor, ...]:
+        tp = len(partials)
+        ctx.tp = tp
+        summed = torch.stack(partials, dim=0).sum(dim=0)
+        return tuple(torch.chunk(summed, tp, dim=1))
+
+    @staticmethod
+    def backward(ctx, *grad_shards: torch.Tensor):
+        grad_full = torch.cat(grad_shards, dim=1)
+        return tuple(grad_full.clone() for _ in range(ctx.tp))
+
+
+def tp_sp_mlp_block(
+    x_shards: tuple[torch.Tensor, ...],
+    ln_weights: list[torch.Tensor],
+    ln_biases: list[torch.Tensor],
+    w1_shards: list[torch.Tensor],
+    b1_shards: list[torch.Tensor],
+    w2_shards: list[torch.Tensor],
+    b2_shards: list[torch.Tensor],
+    drop_masks: list[torch.Tensor],
+    drop_p: float = 0.1,
+) -&gt; tuple[torch.Tensor, ...]:
+    """Full SP -&gt; TP -&gt; SP Transformer MLP residual sub-block across tp ranks.
+
+    SP region 1: LayerNorm runs on local (b, s/tp, h) chunks.
+    g + ColumnLinear: AllGather -&gt; (b, s, h) -&gt; local (b, s, d_ff/tp) -&gt; GeLU.
+    RowLinear + g*: local partial (b, s, h) -&gt; ReduceScatter -&gt; (b, s/tp, h).
+    SP region 2: Dropout + residual add on local (b, s/tp, h) chunks.
+    """
+    tp = len(x_shards)
+    h = x_shards[0].shape[-1]
+    scale = 1.0 / (1.0 - drop_p)
+
+    # SP region 1: sequence-sharded LayerNorm on each rank.
+    ln_outs = tuple(
+        F.layer_norm(x_shards[r], (h,), ln_weights[r], ln_biases[r], eps=1e-5)
+        for r in range(tp)
+    )
+    # Transition g (AllGather) fused with ColumnLinear -&gt; local GeLU -&gt; RowLinear.
+    fc1_outs = _ColumnLinearSP.apply(tp, *ln_outs, *w1_shards, *b1_shards)
+    partials = [F.linear(F.gelu(fc1_outs[r]), w2_shards[r], None) for r in range(tp)]
+    # Transition g* (ReduceScatter along seq dim) returns (b, s/tp, h) per rank.
+    rs_outs = _ReduceScatterSeq.apply(*partials)
+    # SP region 2: bias, sequence-sharded dropout, and residual add.
+    return tuple(
+        x_shards[r] + (rs_outs[r] + b2_shards[r]) * drop_masks[r] * scale
+        for r in range(tp)
+    )</pre>
+
+  <p>We verified Listing 3 on Apple M3 Max CPU in two independent ways (<code>data/ch03-examples-2026-12-20.txt</code>, <code>data/ch03-checks-2026-12-20.txt</code>). First, forward outputs and all gradients match a dense reference to <code>3.54e-7</code> (FP32) and <code>8.48e-16</code> (FP64) once LayerNorm gradients are AllReduced across TP ranks, while skipping that AllReduce leaves a <code>1.107</code> relative gradient error on rank 0. Second, attaching <code>torch.autograd.graph.saved_tensors_hooks</code> to a BF16 MLP sub-block (<i>b</i> = 2, <i>s</i> = 256, <i>h</i> = 512, <i>d</i><sub>ff</sub> = 2048) measures exact single-byte elimination of all 5<i>s</i><i>b</i><i>h</i> + 4<i>s</i><i>b</i> SP-region activation bytes (LN input + LN output + Dropout mask + BF16 LN stats):</p>
+
+  <div class="tablewrap"><table class="data">
+    <thead>
+      <tr>
+        <th>TP degree</th>
+        <th>Vanilla TP saved (B)</th>
+        <th>TP+SP saved (B)</th>
+        <th>Exact reduction (B)</th>
+        <th>Saving (%)</th>
+        <th>Factor</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>2</td>
+        <td>3,409,920</td>
+        <td>2,753,536</td>
+        <td>656,384</td>
+        <td>19.25%</td>
+        <td>1.24×</td>
+      </tr>
+      <tr>
+        <td>4</td>
+        <td>2,361,344</td>
+        <td>1,376,768</td>
+        <td>984,576</td>
+        <td>41.70%</td>
+        <td>1.72×</td>
+      </tr>
+      <tr>
+        <td>8</td>
+        <td>1,837,056</td>
+        <td>688,384</td>
+        <td>1,148,672</td>
+        <td>62.53%</td>
+        <td>2.67×</td>
+      </tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="s5">
+  <h2><span class="sec">5 · tiles 24–25</span>TP+SP scaling benchmarks and the bridge to CP and PP</h2>
+  <p>Putting both techniques head to head on the playbook's 3B H100 benchmark at <i>s</i> = 4,096 (tiles 21 and 25) shows the same pattern. Inside a single 8-GPU NVLink node, TP+SP matches vanilla TP throughput closely (~10.8k tok/s/GPU at TP = 8) while boosting maximum batch size from <strong>12 to 20</strong> (+67%). Scaling out to TP = 32 across inter-node EFA expands maximum batch size by <strong>5.0×</strong> (100 vs 20), yet both methods suffer the same severe inter-node throughput cliff (−42.7% for TP and −43.4% for TP+SP from TP = 8 to TP = 16).</p>
+
+  <div class="tablewrap mid"><table class="data">
+    <thead>
+      <tr>
+        <th>TP degree</th>
+        <th>Fabric (8-GPU node)</th>
+        <th>TP step drop</th>
+        <th>TP+SP step drop</th>
+        <th>TP max batch</th>
+        <th>TP+SP max batch</th>
+        <th>Batch gain</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>2</td>
+        <td>NVLink</td>
+        <td>baseline</td>
+        <td>baseline</td>
+        <td>3</td>
+        <td>4</td>
+        <td>1.33×</td>
+      </tr>
+      <tr>
+        <td>4</td>
+        <td>NVLink</td>
+        <td>−10.8%</td>
+        <td>−5.0%</td>
+        <td>8</td>
+        <td>10</td>
+        <td>1.25×</td>
+      </tr>
+      <tr>
+        <td>8</td>
+        <td>NVLink</td>
+        <td>−12.2%</td>
+        <td>−19.1%</td>
+        <td>12</td>
+        <td>20</td>
+        <td>1.67×</td>
+      </tr>
+      <tr>
+        <td>16</td>
+        <td>Inter-node EFA</td>
+        <td>−42.7%</td>
+        <td>−43.4%</td>
+        <td>16</td>
+        <td>40</td>
+        <td>2.50×</td>
+      </tr>
+      <tr>
+        <td>32</td>
+        <td>Inter-node EFA</td>
+        <td>−65.6%</td>
+        <td>−41.4%</td>
+        <td>20</td>
+        <td>100</td>
+        <td>5.00×</td>
+      </tr>
+    </tbody>
+  </table></div>
+
+  <figure id="s-tpsp-bench" class="wide">
+    <figcaption><b>Scene 8</b>Playbook 3B H100 benchmarks comparing TP vs TP+SP and the two limits motivating CP and PP</figcaption>
+  </figure>
+
+  <div class="note box">
+    <span class="tag">LayerNorm synchronization rule (tiles 22 and 25)</span>
+    <p>In <strong>vanilla TP</strong>, every rank feeds identical replicated activations and upstream gradients into LayerNorm, so LayerNorm parameter gradients stay automatically identical across ranks without an AllReduce (only Dropout RNG seeds must match across ranks). Note a minor phrasing slip in the tile 22 note box, which says "after the all-gather" when vanilla TP exits RowLinear with an AllReduce. In <strong>TP+SP</strong>, each rank runs LayerNorm on a distinct <i>s</i>/<i>t</i> sequence slice, so LayerNorm weight gradients differ across ranks and <strong>must be AllReduced</strong> in backward (tile 25); because LayerNorm holds only 2<i>h</i> parameters per norm, this adds less than 0.03% to layer communication.</p>
+  </div>
+
+  <p>Two hard boundaries remain after TP+SP: first, scaling context length toward 128k+ tokens still overflows activations inside the TP attention region (which sees full sequence length <i>s</i>), calling for <strong>Context Parallelism</strong> in Chapter 4; second, training models too large to fit inside a single 8-GPU node cannot safely push TP across inter-node EFA links, calling for <strong>Pipeline Parallelism</strong> in Chapter 5.</p>
+</section>
+
+<section id="since">
+  <h2><span class="sec">Beyond the book · December 2026</span>Since the book</h2>
+  <p>The mathematical identities behind Megatron-LM TP and Korthikanti Sequence Parallelism remain unchanged since the playbook's February 2025 publication, while three hardware and compiler advances have reshaped how TP collectives execute at scale:</p>
+  <ul>
+    <li><strong>Symmetric-memory Async TP and GEMM-collective fusion</strong>: PyTorch's native symmetric memory (<code>torch.distributed._symmetric_memory</code>) and NVIDIA Transformer Engine's Userbuffers (CUDA NVSHMEM / NVLink direct writes, 2024–2025, from memory, not checked) decompose <code>AllGather + ColumnLinear</code> and <code>RowLinear + ReduceScatter</code> into micro-tiled producer-consumer pipelines, recovering much of the exposed intra-node TP stall noted on tile 21.</li>
+    <li><strong>Composable DTensor TP+SP in TorchTitan</strong>: Rather than rewriting custom layer classes as in Picotron, PyTorch's <code>parallelize_module</code> with <code>ColwiseParallel</code>, <code>RowwiseParallel</code>, and <code>SequenceParallel</code> placements on <code>DTensor</code> composes TP+SP cleanly with FSDP2 and Context Parallelism over a unified <code>DeviceMesh</code> (PyTorch / TorchTitan, 2024–2025, from memory, not checked).</li>
+    <li><strong>Rack-scale NVLink 5 domains (GB200 NVL72)</strong>: NVIDIA Blackwell GB200 NVL72 racks extend full-bandwidth NVLink switching from 8 GPUs up to 72 GPUs (1.8 TB/s bidirectional per GPU, NVIDIA 2024–2025, from memory, not checked), relaxing the classic 8-GPU single-node NVLink cliff for high-TP inference and very large hidden widths, though GQA's <i>t</i> ≤ <i>n</i><sub>kv</sub> constraint still limits training TP unless KV heads are replicated or Attention uses Context Parallelism.</li>
+  </ul>
+</section>
+
+<section id="recap">
+  <h2><span class="sec">Recap</span>What this chapter establishes</h2>
+  <ul>
+    <li><strong>Column-linear and row-linear matmul sharding</strong> split dense layers across <i>t</i> GPUs without gathering weights. Chaining <code>ColumnLinear → elementwise nonlinearity → RowLinear</code> in a Transformer MLP or attention block needs zero mid-block sync, yielding 1 forward AllReduce (at <i>f</i><sup>*</sup>) and 1 backward AllReduce (at <i>f</i>) per sub-block (4 AllReduces per layer).</li>
+    <li><strong>GQA head ceiling</strong>: column-sharding <i>Q</i>, <i>K</i>, <i>V</i> keeps attention local only when every GPU holds intact heads. Keep <i>t</i> ≤ <i>n</i><sub>kv</sub> (for Llama-3's 8 KV heads, <i>t</i> ≤ 8); exceeding <i>n</i><sub>kv</sub> forces KV weight replication and an extra replica-group gradient AllReduce in backward.</li>
+    <li><strong>Intra-node NVLink constraint</strong>: for a BF16 GLU layer with exposed TP collectives, <i>t</i><sub>comm</sub>/<i>t</i><sub>compute</sub> = ((<i>t</i> − 1)/(4<i>h</i>))·(<i>F</i>/<i>B</i>) (3<i>h</i> for non-GLU). Batch size <i>b</i> and sequence length <i>s</i> cancel out, so a larger batch does not help when AllReduce bandwidth falls as TP leaves the node (436 GB/s on one node, 361.7 on two, 160.1 on four in the playbook). The playbook measured −42.7% per GPU at TP = 16 and advises keeping TP within one 8-GPU node.</li>
+    <li><strong>Sequence Parallelism (SP)</strong> shards LayerNorm and Dropout along sequence length <i>s</i>/<i>t</i>, replacing (<i>f</i>, <i>f</i><sup>*</sup>) with (<i>g</i>: AG/RS, <i>g</i><sup>*</sup>: RS/AG). Total activation communication volume stays identical at 8((<i>t</i> − 1)/<i>t</i>)·2<i>b</i><i>s</i><i>h</i> bytes/layer, while non-attention activations drop from <i>L</i><i>s</i><i>b</i><i>h</i>(10 + 24/<i>t</i>) to <i>L</i><i>s</i><i>b</i><i>h</i>(34/<i>t</i>), a 67.31% cut (3.06× smaller) at TP = 8, provided <i>g</i> + ColumnLinear saves only the sequence shard and backward AllReduces LayerNorm weight gradients.</li>
+  </ul>
+</section>
+
+<section id="selfchecks">
+  <h2><span class="sec">Companion self-checks</span>Companion self-checks (the playbook has no end-of-chapter exercises)</h2>
+  <p>Tazi et al. (2025) include no numbered end-of-chapter exercises. The three companion self-checks below test every tensor-parallel sharding, GQA replication, sequence-parallel memory, and interconnect overlap formula from tiles 19–25 on fresh model configurations. Work each problem by hand before opening its folded solution.</p>
+
+  <article class="ex" id="ex1">
+    <h3><span class="num">Self-Check 1</span><span>SwiGLU MLP sharding, GQA KV replication, and layer communication volume</span><span class="where">Sections 1–2 · tiles 19–21</span></h3>
+    <p class="q">Consider a 14B-scale decoder Transformer with hidden width <i>h</i> = 5,120, SwiGLU intermediate width <i>d</i><sub>ff</sub> = 14,336 (three matrices: <i>W</i><sub>gate</sub>, <i>W</i><sub>up</sub>, and <i>W</i><sub>down</sub>), <i>n</i><sub>heads</sub> = 40 query heads, and <i>n</i><sub>kv</sub> = 4 key/value heads, trained in BF16 (2 bytes/element) at micro-batch <i>b</i> = 2 and sequence length <i>s</i> = 4,096. Using <a href="#s-tp-mlp">Scene 2</a> and <a href="#s-tp-gqa">Scene 3</a>: (a) state the per-GPU weight shapes of <i>W</i><sub>gate</sub>, <i>W</i><sub>up</sub>, and <i>W</i><sub>down</sub> at TP = 4 and at TP = 8, and explain why SwiGLU still needs only 1 forward AllReduce; (b) determine the number of Q heads and KV heads stored per GPU at TP = 4 versus TP = 8, and explain what extra synchronization backward requires at TP = 8; and (c) calculate the exact forward-plus-backward Ring AllReduce volume per GPU per Transformer layer in MiB at TP = 4 and at TP = 8.</p>
+    <details class="answer">
+      <summary>Show the worked answer</summary>
+      <div>
+        <p><strong>Part (a): SwiGLU weight shapes and minimal AllReduce count.</strong> A SwiGLU MLP computes <i>Y</i> = (SiLU(<i>X</i> <i>W</i><sub>gate</sub><sup>T</sup>) ⊙ (<i>X</i> <i>W</i><sub>up</sub><sup>T</sup>)) <i>W</i><sub>down</sub><sup>T</sup>, where ⊙ is elementwise multiplication and weights follow PyTorch <code>nn.Linear</code> (out, in) layout. Both <i>W</i><sub>gate</sub> and <i>W</i><sub>up</sub> have full shape (<i>d</i><sub>ff</sub>, <i>h</i>) = (14336, 5120) and are sharded <strong>column-parallel</strong> (along their output axis <i>d</i><sub>ff</sub>), while <i>W</i><sub>down</sub> has full shape (5120, 14336) and is sharded <strong>row-parallel</strong> (along its input axis <i>d</i><sub>ff</sub>). Dividing 14,336 by TP yields:</p>
+        <p class="eq">TP = 4: &nbsp; <i>W</i><sub>gate,<i>r</i></sub>, <i>W</i><sub>up,<i>r</i></sub> ∈ ℝ<sup>3584 × 5120</sup></p>
+        <p class="eq">TP = 4: &nbsp; <i>W</i><sub>down,<i>r</i></sub> ∈ ℝ<sup>5120 × 3584</sup></p>
+        <p class="eq">TP = 8: &nbsp; <i>W</i><sub>gate,<i>r</i></sub>, <i>W</i><sub>up,<i>r</i></sub> ∈ ℝ<sup>1792 × 5120</sup></p>
+        <p class="eq">TP = 8: &nbsp; <i>W</i><sub>down,<i>r</i></sub> ∈ ℝ<sup>5120 × 1792</sup></p>
+        <p>Because both SiLU and the Hadamard product ⊙ operate strictly elementwise on matching local channels, each GPU computes its local (<i>b</i>, <i>s</i>, <i>d</i><sub>ff</sub>/<i>t</i>) gated activation independently with zero mid-MLP synchronization. <i>W</i><sub>down,<i>r</i></sub> then contracts that sharded axis into a partial (<i>b</i>, <i>s</i>, <i>h</i>) sum, requiring only <strong>1 forward AllReduce</strong> (at <i>f</i><sup>*</sup>) and <strong>1 backward AllReduce</strong> (at <i>f</i>) for the entire SwiGLU block, identical to a two-matrix GeLU MLP.</p>
+        <p><strong>Part (b): Q heads versus KV heads at TP = 4 and TP = 8.</strong> At <strong>TP = 4</strong>, <i>t</i> = 4 ≤ <i>n</i><sub>kv</sub> = 4, so every rank holds 40 / 4 = <strong>10 Q heads</strong> and 4 / 4 = <strong>1 unique KV head</strong> with no weight duplication. At <strong>TP = 8</strong>, each rank holds 40 / 8 = <strong>5 Q heads</strong>, but <i>t</i> = 8 exceeds <i>n</i><sub>kv</sub> = 4. Each KV head must therefore be replicated across 8 / 4 = <strong>2 GPUs</strong> (four replica pairs, each holding 1 copied KV head). Because both GPUs in a replica pair compute different gradient contributions from their distinct 5 query heads, the backward pass must run an extra <strong>AllReduce on ∇<i>W</i><sub><i>K</i></sub> and ∇<i>W</i><sub><i>V</i></sub> inside each 2-GPU replica pair</strong> before the optimizer step so the duplicated KV weights remain synchronized.</p>
+        <p><strong>Part (c): Exact Ring AllReduce volume per layer in MiB.</strong> One BF16 hidden-state tensor has size <i>M</i> = 2 · <i>b</i> · <i>s</i> · <i>h</i> = 2 × 2 × 4096 × 5120 = 83,886,080 bytes = <strong>80.00 MiB</strong> exactly. One Transformer layer performs 4 AllReduces across forward plus backward (2 in forward at <i>f</i><sup>*</sup>, 2 in backward at <i>f</i>). Using the Ring AllReduce volume 2((<i>t</i> − 1)/<i>t</i>)<i>M</i> per collective gives 8((<i>t</i> − 1)/<i>t</i>)<i>M</i> bytes/layer:</p>
+        <p class="eq">TP = 4: &nbsp; 8 × <span class="fr"><span>3</span><span>4</span></span> × 80.00 MiB = <strong>480.00 MiB / GPU / layer</strong></p>
+        <p class="eq">TP = 8: &nbsp; 8 × <span class="fr"><span>7</span><span>8</span></span> × 80.00 MiB = <strong>560.00 MiB / GPU / layer</strong></p>
+        <p>Moving from TP = 4 to TP = 8 increases per-GPU communication traffic by 16.7% (from 3/4 to 7/8 of the asymptotic ring factor) while halving per-GPU GEMM compute, explaining why communication-to-compute ratio worsens sharply with TP. All values are verified identically in <code>checks/ch03_checks.py</code>.</p>
+      </div>
+    </details>
+  </article>
+
+  <article class="ex" id="ex2">
+    <h3><span class="num">Self-Check 2</span><span>TP versus TP+SP activation savings and LayerNorm gradient overhead</span><span class="where">Section 4 · tiles 22–25</span></h3>
+    <p class="q">A 32B-scale Transformer has <i>L</i> = 64 layers, hidden size <i>h</i> = 6,144, and <i>a</i> = 48 attention heads, trained in BF16 at sequence length <i>s</i> = 8,192 and micro-batch size <i>b</i> = 1 with <strong>selective recomputation (FlashAttention)</strong> at TP = 8. Using <a href="#s-comm-equiv">Scene 6</a>, <a href="#s-act-savings">Scene 7</a>, and the <a href="#w-tpsp-mem">TP vs TP+SP Memory Explorer</a>: (a) compute exact per-GPU activation memory in binary GiB for no parallelism, vanilla TP = 8, and TP+SP = 8, plus the percentage reduction gained purely by turning on SP; (b) confirm that TP+SP's forward-plus-backward activation communication volume per layer in MiB matches vanilla TP identically; and (c) calculate the extra backward Ring AllReduce volume (in KiB) needed to synchronize LayerNorm weight and bias gradients (2<i>h</i> BF16 parameters per norm, 2 norms per layer) and express it as a percentage of one layer's activation traffic.</p>
+    <details class="answer">
+      <summary>Show the worked answer</summary>
+      <div>
+        <p><strong>Part (a): Exact binary GiB activation memory with selective recomputation.</strong> Under selective recomputation (FlashAttention), the quadratic 5<i>a</i><i>s</i><sup>2</sup><i>b</i> attention term is eliminated, leaving only the linear Korthikanti terms. First compute the common factor <i>L</i>·<i>s</i>·<i>b</i>·<i>h</i> in binary gibibytes (1 GiB = 2<sup>30</sup> bytes):</p>
+        <p class="eq"><i>L</i>·<i>s</i>·<i>b</i>·<i>h</i> = 64 × 8,192 × 1 × 6,144</p>
+        <p class="eq">= 2<sup>6</sup> × 2<sup>13</sup> × (3 × 2<sup>11</sup>) = 3 × 2<sup>30</sup> B = <strong>3.00 GiB</strong></p>
+        <p>Multiplying 3.00 GiB by the exact linear byte coefficients under each parallelism mode yields:</p>
+        <p class="eq">No TP (<i>t</i> = 1): &nbsp; 34 × 3.00 GiB = <strong>102.00 GiB</strong></p>
+        <p class="eq">Vanilla TP = 8: &nbsp; 13.00 × 3.00 GiB = <strong>39.00 GiB</strong></p>
+        <p class="eq">TP + SP = 8: &nbsp; 4.25 × 3.00 GiB = <strong>12.75 GiB</strong></p>
+        <p>Enabling Sequence Parallelism on top of TP = 8 eliminates 39.00 − 12.75 = <strong>26.25 GiB</strong> of replicated LayerNorm, ColumnLinear input, and Dropout activations, a <strong>67.31%</strong> reduction (3.06× smaller activation footprint), freeing 26.25 / 80 = 32.8% of an 80 GiB H100, just under a third, for larger batches or static weights.</p>
+        <p><strong>Part (b): Exact forward-plus-backward activation communication equivalence.</strong> One BF16 hidden-state tensor has size <i>M</i> = 2 · <i>b</i> · <i>s</i> · <i>h</i> = 2 × 1 × 8,192 × 6,144 = 96 × 2<sup>20</sup> B = <strong>96.00 MiB</strong>. At <i>t</i> = 8, the ring factor is (<i>t</i> − 1)/<i>t</i> = 7/8. Vanilla TP executes 4 AllReduces per layer (2 fwd + 2 bwd), while TP+SP executes 4 AllGathers plus 4 ReduceScatters:</p>
+        <p class="eq"><i>V</i><sub>TP</sub> = 4 × (2 × <span class="fr"><span>7</span><span>8</span></span> × 96 MiB) = <strong>672.00 MiB</strong></p>
+        <p class="eq"><i>V</i><sub>TP+SP</sub> = 4 × (<span class="fr"><span>7</span><span>8</span></span> × 96) + 4 × (<span class="fr"><span>7</span><span>8</span></span> × 96) = <strong>672.00 MiB</strong></p>
+        <p>Both transfer 672.00 MiB per GPU per layer with zero residual.</p>
+        <p><strong>Part (c): LayerNorm gradient AllReduce overhead.</strong> Because each SP rank evaluates LayerNorm on a distinct <i>s</i>/8 = 1,024-token chunk, the two LayerNorms per layer accumulate different parameter gradients across ranks and must AllReduce them in backward. Two norms hold 2 × 2<i>h</i> = 4 × 6,144 = 24,576 BF16 parameters, occupying 24,576 × 2 = 49,152 bytes = <strong>48.00 KiB</strong>. One Ring AllReduce at <i>t</i> = 8 transfers:</p>
+        <p class="eq"><i>V</i><sub>LN</sub> = 2 × <span class="fr"><span>7</span><span>8</span></span> × 48.00 KiB = <strong>84.00 KiB / GPU / layer</strong></p>
+        <p>Dividing 84.00 KiB by 672.00 MiB (688,128 KiB) gives 84 / 688,128 = <strong>0.0122%</strong> of the layer's activation traffic. In practice, synchronizing LayerNorm gradients is completely negligible compared to saving 26.25 GiB of HBM. Every figure matches <code>checks/ch03_checks.py</code> exactly.</p>
+      </div>
+    </details>
+  </article>
+
+  <article class="ex" id="ex3">
+    <h3><span class="num">Self-Check 3</span><span>Intra-node NVLink versus inter-node EFA overlap threshold</span><span class="where">Section 3 · tiles 21, 67</span></h3>
+    <p class="q">Consider a cluster delivering effective BF16 compute <i>F</i> = 480 TFLOPS per GPU, intra-node NVLink effective bus bandwidth <i>B</i><sub>NV</sub> = 380 GB/s, and an inter-node bandwidth <i>B</i><sub>EFA</sub> = 45 GB/s per GPU (the pessimistic case in which each GPU's traffic goes through one 400 Gbps card), training a GLU Transformer layer (16<i>h</i><sup>2</sup> weights, 32<i>b</i><i>s</i><i>h</i><sup>2</sup>/<i>t</i> forward FLOPs per GPU, and two exposed forward Ring AllReduces totaling 8<i>b</i><i>s</i><i>h</i>(<i>t</i> − 1)/<i>t</i> bytes per GPU). Using <a href="#s-nvlink-roof">Scene 4</a> and the <a href="#w-tp-roofline">TP Scaling Roofline Lab</a>: (a) derive the communication-to-compute ratio <i>t</i><sub>comm</sub>/<i>t</i><sub>compute</sub> and explain why neither micro-batch size <i>b</i> nor sequence length <i>s</i> can rescue an inter-node TP bottleneck; (b) evaluate <i>t</i><sub>comm</sub>/<i>t</i><sub>compute</sub> at TP = 8 (NVLink) and TP = 16 (EFA) for both a 3B-width model (<i>h</i> = 3,072) and a large model (<i>h</i> = 12,288); and (c) find the minimum hidden dimension <i>h</i><sub>min</sub> required to keep <i>t</i><sub>comm</sub>/<i>t</i><sub>compute</sub> ≤ 0.5 at TP = 8 on NVLink and at TP = 16 on EFA.</p>
+    <details class="answer">
+      <summary>Show the worked answer</summary>
+      <div>
+        <p><strong>Part (a): Derivation and cancellation of <i>b</i> and <i>s</i>.</strong> Computing forward communication time and forward compute time directly from the given per-GPU volumes and FLOPs gives:</p>
+        <p class="eq"><i>t</i><sub>comm</sub> = <span class="fr"><span>8<i>b</i><i>s</i><i>h</i>(<i>t</i> − 1)</span><span><i>t</i> · <i>B</i></span></span>, &nbsp; <i>t</i><sub>compute</sub> = <span class="fr"><span>32<i>b</i><i>s</i><i>h</i><sup>2</sup></span><span><i>t</i> · <i>F</i></span></span></p>
+        <p>Dividing <i>t</i><sub>comm</sub> by <i>t</i><sub>compute</sub> cancels <i>b</i>, <i>s</i>, and the outer 1/<i>t</i> factor identically:</p>
+        <p class="eq"><span class="fr"><span><i>t</i><sub>comm</sub></span><span><i>t</i><sub>compute</sub></span></span> = <span class="fr"><span>8<i>b</i><i>s</i><i>h</i>(<i>t</i> − 1)</span><span>32<i>b</i><i>s</i><i>h</i><sup>2</sup></span></span> · <span class="fr"><span><i>F</i></span><span><i>B</i></span></span> = <span class="fr"><span><i>t</i> − 1</span><span>4<i>h</i></span></span> · <span class="fr"><span><i>F</i></span><span><i>B</i></span></span></p>
+        <p>Because both the number of activation elements communicated across TP ranks and the number of GEMM FLOPs scale linearly with the token count <i>b</i>·<i>s</i>, doubling micro-batch size or sequence length doubles compute time and communication time in exact lockstep. Unlike ZeRO-3 (where weights have fixed size independent of <i>b</i>·<i>s</i>), scaling batch size cannot amortize TP communication.</p>
+        <p><strong>Part (b): Evaluating NVLink (TP = 8) versus EFA (TP = 16).</strong> First compute the hardware arithmetic intensity ratios <i>F</i>/<i>B</i>: on NVLink, 480 × 10<sup>12</sup> / (380 × 10<sup>9</sup>) = <strong>1,263.16 FLOP/byte</strong>; on inter-node EFA, 480 × 10<sup>12</sup> / (45 × 10<sup>9</sup>) = <strong>10,666.67 FLOP/byte</strong> (an 8.44× jump). Plugging into ((<i>t</i> − 1)/(4<i>h</i>))·(<i>F</i>/<i>B</i>) yields:</p>
+        <p class="eq"><i>h</i> = 3,072, TP = 8 (NVLink): &nbsp; <span class="fr"><span>7</span><span>12,288</span></span> × 1,263.16 = <strong>0.720</strong></p>
+        <p class="eq"><i>h</i> = 3,072, TP = 16 (EFA): &nbsp; <span class="fr"><span>15</span><span>12,288</span></span> × 10,666.67 = <strong>13.02</strong></p>
+        <p class="eq"><i>h</i> = 12,288, TP = 8 (NVLink): &nbsp; <span class="fr"><span>7</span><span>49,152</span></span> × 1,263.16 = <strong>0.180</strong></p>
+        <p class="eq"><i>h</i> = 12,288, TP = 16 (EFA): &nbsp; <span class="fr"><span>15</span><span>49,152</span></span> × 10,666.67 = <strong>3.26</strong></p>
+        <p>Increasing model width by 4× (from 3,072 to 12,288) cuts the ratio by 4×, turning TP = 8 on NVLink from a moderate 0.72 overhead into a comfortable 0.18. Yet even at <i>h</i> = 12,288, crossing to TP = 16 over EFA pushes communication to 3.26× longer than compute.</p>
+        <p><strong>Part (c): Minimum hidden width <i>h</i><sub>min</sub> for ratio ≤ 0.5.</strong> Solving ((<i>t</i> − 1)/(4<i>h</i>))·(<i>F</i>/<i>B</i>) ≤ 0.5 for <i>h</i> yields <i>h</i><sub>min</sub> = ((<i>t</i> − 1)/2)·(<i>F</i>/<i>B</i>):</p>
+        <p class="eq">TP = 8 on NVLink: &nbsp; <i>h</i><sub>min</sub> = <span class="fr"><span>7</span><span>2</span></span> × 1,263.16 = <strong>4,421.1</strong></p>
+        <p class="eq">TP = 16 on EFA: &nbsp; <i>h</i><sub>min</sub> = <span class="fr"><span>15</span><span>2</span></span> × 10,666.67 = <strong>80,000.0</strong></p>
+        <p>Inside one 8-GPU NVLink node, any 8B+ model (<i>h</i> ≥ 4,096–8,192) comfortably sits near or below the 0.5 threshold. Across two nodes over 400G EFA, maintaining the same efficiency at TP = 16 would require a hidden width of 80,000, nearly 5× wider than Llama-3 405B (<i>h</i> = 16,384). The bandwidth assumption carries that conclusion. With the 361.7 GB/s the playbook measured for AllReduce over two nodes, <i>F</i>/<i>B</i> is 1,327.1 FLOP/byte and <i>h</i><sub>min</sub> = 7.5 × 1,327.1 = <strong>9,953</strong>, within reach of a very wide model. Production training still prefers to keep TP inside a node and to cross nodes with Pipeline Parallelism (Chapter 5) or ZeRO/DP, whose traffic is smaller or can be overlapped.</p>
+      </div>
+    </details>
+  </article>
+</section>
+
+<footer class="end">
+  <p>Source: Nouamane Tazi, Ferdinand Mom, Haojun Zhao, Phuc Nguyen, Mohamed Mekkouri, Leandro von Werra, and Thomas Wolf, <i>The Ultra-Scale Playbook: Training LLMs on GPU Clusters</i> (Hugging Face, Feb 2025), Chapter 3 (tiles 19–25: Tensor Parallelism, Transformer MLP and MHA/MQA/GQA sharding, NVLink versus EFA scaling limits, and Sequence Parallelism). PyTorch implementations, gradient parity checks, and BF16 saved-tensor measurements verified locally on Apple M3 Max arm64 CPU in <code>code/ch03_examples.py</code> (log <code>data/ch03-examples-2026-12-20.txt</code>) and <code>checks/ch03_checks.py</code> (log <code>data/ch03-checks-2026-12-20.txt</code>); H100 3B throughput and batch-size benchmarks are quoted from the playbook.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch03-data.js"></script>
+<script src="assets/ch03.js"></script>
+<script src="assets/ch03-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

@@ -1,0 +1,24 @@
+Environment: Python 3.13.9, arm64, PyTorch 2.15.0, NumPy 2.5.5 (CPU execution)
+Note: H100 GPU hardware specs are analytical playbook models; benchmarks run on Apple M3 Max CPU.
+
+=== 1. FlashAttention-1 & FlashAttention-2 Exact Parity & HBM Traffic (FP64 & FP32) ===
+  non-causal regular       N=128 d=64 Br=32 Bc=32 | FP64 err FA1=5.55e-16 FA2=6.11e-16 | FP32 err FA1=2.68e-07 FA2=2.38e-07 | BF16 HBM B: Std= 196608 FA1= 229376 FA2= 163840
+  non-causal asym Br>Bc    N=128 d=64 Br=64 Bc=32 | FP64 err FA1=6.66e-16 FA2=7.77e-16 | FP32 err FA1=2.98e-07 FA2=2.98e-07 | BF16 HBM B: Std= 196608 FA1= 229376 FA2=  98304
+  non-causal non-dividing  N=137 d=64 Br=32 Bc=24 | FP64 err FA1=5.55e-16 FA2=5.55e-16 | FP32 err FA1=3.58e-07 FA2=3.58e-07 | BF16 HBM B: Std= 220296 FA1= 350720 FA2= 210432
+  causal asym Br>Bc        N=128 d=64 Br=64 Bc=32 | FP64 err FA1=1.11e-15 FA2=1.11e-15 | FP32 err FA1=8.34e-07 FA2=4.77e-07 | BF16 HBM B: Std= 196608 FA1= 180224 FA2=  81920
+  causal non-dividing      N=137 d=64 Br=32 Bc=24 | FP64 err FA1=8.88e-16 FA2=6.66e-16 | FP32 err FA1=2.68e-07 FA2=2.38e-07 | BF16 HBM B: Std= 220296 FA1= 240128 FA2= 160512
+  boundary N=1             N=  1 d=64 Br=32 Bc=32 | FP64 err FA1=0.00e+00 FA2=0.00e+00 | FP32 err FA1=0.00e+00 FA2=0.00e+00 | BF16 HBM B: Std=    520 FA1=    640 FA2=    512
+
+=== 2. RMSNorm + SwiGLU Unfused vs Fused Equivalence ===
+  Max abs diff (FP64): 1.78e-15
+  HBM elements moved: unfused=720,896 (11N) vs fused=262,144 (4N) -> 2.75x traffic reduction
+
+=== 3. Compiled C (clang -O3) Microbenchmarks on Apple M3 Max arm64 CPU ===
+  Cache lines (same 268 MB buffer, 2,097,152 lines of 128 B, 9 trials):
+    Every float      (stride 1):  median 3.4550 ms (IQR 0.0260 ms), useful BW = 77.69 GB/s
+    1 float per line (stride 32): median 5.3130 ms (IQR 0.0190 ms), useful BW = 1.58 GB/s, 49.2x less
+  RMSNorm + ReLU^2 Gate + Residual (2048x4096 FP32, 33.55 MB/tensor > L2, 9 trials):
+    Unfused 4-pass (10N DRAM elems w/ row-L1 reuse; 11N if 2-kernel HBM): median 9.0610 ms (IQR 0.4290 ms)
+    Fused 1-pass   (4N DRAM elems):                                       median 7.0830 ms (IQR 0.0310 ms) -> speedup = 1.28x (max diff 1.19e-07)
+
+ALL CH07 EXAMPLES PASSED.

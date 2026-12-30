@@ -1,0 +1,525 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>RLHF Chapter 16 Companion</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+  /* This chapter numbers its sections down to 16.1.5: give the Contents sidebar's number column room for them. */
+  .toc a { grid-template-columns: 3.5em minmax(0, 1fr); }
+  .toc-sub a { padding-left: calc(3.5em + 12px); }
+  pre.prompt { white-space: pre-wrap; font-family: var(--mono); font-size: 13px; line-height: 1.45; border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; color: var(--muted); max-height: 22em; overflow: auto; }
+  td.ok { color: #83C167; } td.no { color: #FC6255; }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>RLHF</b> · Chapter 16</a>
+  <nav aria-label="Sections">
+    <a href="#s16"><span>16</span>Eras</a>
+    <a href="#s161"><span>16.1</span>Prompting</a>
+    <a href="#s1611"><span>16.1.1</span>Log-likelihood</a>
+    <a href="#s1612"><span>16.1.2</span>CoT</a>
+    <a href="#s1613"><span>16.1.3</span>Zero-shot</a>
+    <a href="#s1614"><span>16.1.4</span>Reasoning</a>
+    <a href="#s1615"><span>16.1.5</span>Agents</a>
+    <a href="#s162"><span>16.2</span>Unreliable</a>
+    <a href="#s163"><span>16.3</span>Inside labs</a>
+    <a href="#s164"><span>16.4</span>Contamination</a>
+    <a href="#s165"><span>16.5</span>Tooling</a>
+    <a href="#since"><span>+</span>Since the book</a>
+    <a href="#lines"><span>≡</span>Recap</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Lambert, Reinforcement Learning from Human Feedback, web edition of 11 November 2026 · Chapter 16 · book pp. 193–202 · PDF pp. 193–202</p>
+  <h1>Evaluation</h1>
+  <p class="lede">Every training method in this book is judged by a number on a benchmark. This chapter is about where that number comes from: how a question is put to the model, how its reply is turned into right or wrong, how much the number moves when nothing has changed, why two labs’ numbers cannot be compared, what labs do with their own evaluations, how test questions leak into training data, and which open tools run all of this.</p>
+  <p class="thesis"><span class="c-r">score</span> = <i>f</i>( <span class="c-q">model</span>, prompt, sampling, <span class="c-r">scorer</span>, questions ) ± <span class="c-e">noise</span>
+    <small>A benchmark score is the output of a whole pipeline. Change any input and it moves; rerun it with a new seed and it moves. Everything below measures one of those movements.</small></p>
+  <p>Every scene can be played, stepped or scrubbed: <b>Play</b> runs it, <b>Next</b> and <b>Back</b> move one idea at a time, and the arrow keys do the same once a figure has focus. The colours are the ones every page of this companion uses: <span class="c-q">the model being evaluated and its log-probabilities are blue</span>, <span class="c-t">anything that must stay fixed (an answer key, a held-out test set, a frozen reference) is teal</span>, <span class="c-r">a score, a reward or a verifier’s 0/1 is gold</span>, <span class="c-n">a right answer is green</span>, <span class="c-bad">a wrong answer, and contaminated data, are red</span>, <span class="c-e">sampling (temperature, seeds, reruns) is pink</span>, <span class="c-u">an error bar or a threshold is lavender</span>, and <span class="c-a">yellow marks what is being worked on now</span>. Prompt text that is not scored is grey.</p>
+  <p>The book writes no equations in this chapter. Where this page needs symbols they are its own: <i>N</i> questions, and <i>p<sub>i</sub></i> the probability that the model answers question <i>i</i> right when it samples. The book reports practice and runs no experiments here, so every measurement on this page is mine, on small open models: <b>Qwen3-0.6B-Base</b> and <b>Qwen3-0.6B</b> on 1,000 MMLU questions (<code>checks/ch16_box_mmlu.py</code> and <code>checks/ch16_box_shots.py</code>, one RTX 5080), and 131,900 thinking-mode completions of <b>Qwen3-0.6B</b> on the 1,319 GSM8K test questions from the book’s own rollout dataset (<code>checks/ch16_rollouts.py</code>). Every listing comes from <code>code/ch16_examples.py</code>, whose self-test log is <code>data/ch16-examples-2026-11-29.txt</code>.</p>
+  <ol class="roadmap">
+    <li><a href="#s16"><span class="n">16</span><span>Three eras of evaluation<small>Chat and judges, many skills, reasoning and tools</small></span></a></li>
+    <li><a href="#s161"><span class="n">16.1</span><span>Prompting formatting<small>The same completions, five scorers: 77.5% down to 0.1%</small></span></a></li>
+    <li><a href="#s1611"><span class="n">16.1.1</span><span>Few-shot prompting and log-likelihood scoring<small>Scoring the letters, scoring the words, and exact match</small></span></a></li>
+    <li><a href="#s1612"><span class="n">16.1.2</span><span>Chain-of-thought prompting<small>Examples that show their working</small></span></a></li>
+    <li><a href="#s1613"><span class="n">16.1.3</span><span>Zero-shot instruction following<small>No examples: what a base model and a chat model do</small></span></a></li>
+    <li><a href="#s1614"><span class="n">16.1.4</span><span>Reasoning-era evaluation prompts<small>The Tülu 3 prompt, the exact phrase, and the token bill</small></span></a></li>
+    <li><a href="#s1615"><span class="n">16.1.5</span><span>Agentic evaluations<small>Fig. 48: every box moves the score</small></span></a></li>
+    <li><a href="#s162"><span class="n">16.2</span><span>Why external comparisons are unreliable<small>Rerun noise, best-of-K selection, token budgets, saturation</small></span></a></li>
+    <li><a href="#s163"><span class="n">16.3</span><span>How labs use evaluations internally<small>Statistical power, and why pairing buys it</small></span></a></li>
+    <li><a href="#s164"><span class="n">16.4</span><span>Contamination<small>8-gram decontamination, measured on GSM8K</small></span></a></li>
+    <li><a href="#s165"><span class="n">16.5</span><span>Tooling<small>The open harnesses, and one Inspect AI task</small></span></a></li>
+    <li><a href="#since"><span class="n">+</span><span>Since the book<small>Error bars, leaderboard selection, saturation studies, renamed institutes</small></span></a></li>
+    <li><a href="#lines"><span class="n">≡</span><span>Recap<small>The chapter in seven lines. The book has no exercises for this chapter.</small></span></a></li>
+  </ol>
+</header>
+
+<!-- ============================================================ 16 -->
+<section id="s16">
+  <h2><span class="sec">16 · book p. 193 · PDF p. 193</span>Three eras of evaluation</h2>
+  <p>A <b>benchmark</b> is a fixed set of questions or environments built to measure one property of a model: MMLU for broad knowledge, GPQA for graduate science, SWE-bench for repairing real software, MATH for competition mathematics. The book’s key claim comes first: the evaluations in fashion at any moment mirror the training goals in fashion. Most evaluation exists to give useful signal for building the next model, and only some of it is made hard on purpose to pull the field somewhere new.</p>
+  <p>The book divides the short history of post-training evaluation into three phases, and the scene follows them.</p>
+
+  <figure id="s-eras" class="wide"><figcaption><b>Scene 1</b>What was measured, and who did the grading, in each era</figcaption></figure>
+
+  <p>As AI became an industry, the people producing evaluations multiplied: private leaderboards such as Scale’s SEAL, community voting such as Arena (Chapter 11 builds its ratings), and independent measurement companies such as Artificial Analysis and Epoch AI. Each of them makes the implementation choices the rest of this chapter is about, and each choice moves the number.</p>
+</section>
+
+<!-- ============================================================ 16.1 -->
+<section id="s161">
+  <h2><span class="sec">16.1 · book p. 194 · PDF p. 194</span>Prompting formatting</h2>
+  <p>A <b>prompt</b> is how information and context are laid out for a model. For everyday use it is short. In evaluation it is part of the measuring instrument, and the book gives the scale of the effect: a formatting choice alone can take a model from 60% to nearly 0. It adds a lesson from training strong models: it is much easier to break a good model’s score than to find a little more performance, and the gains available from prompting are smaller than those from better data or algorithms, though they matter in a product.</p>
+  <p>The drop to nearly 0 is easy to reproduce. The book’s rollout dataset holds 100 completions of Qwen3-0.6B, in thinking mode, for each of the 1,319 GSM8K test questions. Nothing about the completions changes below. Only the rule that reads the final answer out of each one changes.</p>
+
+  <figure id="w-scorers" class="widget wide"><figcaption><b>Measured</b>The same 131,900 completions, five ways of reading the answer</figcaption></figure>
+
+  <div class="note box">
+    <span class="tag">Measured · checks/ch16_rollouts.py · 2026-11-29</span>
+    <p>The model never writes GSM8K’s own “#### 18” format unless it happens to, and almost never writes “The answer is: 18”. A scorer that insists on either format marks most right answers wrong: 77.5% becomes 43.6% (“####”), 2.2% (<code>\boxed{}</code>) or 0.1% (“The answer is:”). Reading the last number after the thinking block agrees with the dataset’s labels on 99.8% of completions. Chapter 7 built these extraction rules for RL rewards and found the same agreement; here the point is that the evaluation number is a property of the scorer as much as of the model.</p>
+    <p class="src">Log: <code>data/ch16-rollouts-2026-11-29.txt</code>. Data: Hugging Face <code>RLHF-Book/gsm8k-qwen3-0.6B-rollouts</code> (temperature 1.0, up to 16,384 new tokens).</p>
+  </div>
+  <p>Long, careful prompts are now normal: an evaluation prompt can be a page of instructions, and a modern model may write thousands of tokens before it answers. The subsections follow how evaluation prompts got there.</p>
+</section>
+
+<!-- ============================================================ 16.1.1 -->
+<section id="s1611">
+  <h2><span class="sec">16.1.1 · book pp. 194–196 · PDF pp. 194–196</span>Few-shot prompting and log-likelihood scoring</h2>
+  <p>Early language models were autocomplete engines. To get an answer out of one, you showed it a few worked examples and then an unfinished one, and let it continue the pattern. This is <b>few-shot</b> or <b>in-context learning</b> (Brown et al., 2020), and it needed no instruction tuning. The book prints two such prompts; the second is MMLU-style, with two solved questions and a third left open.</p>
+
+  <figure id="s-fewshot" class="wide"><figcaption><b>Scene 2</b>The book’s MMLU prompt (p. 195), and two ways to read an answer out of it</figcaption></figure>
+
+  <p>The two ways have names. Generating text and checking it is <b>exact match</b> for a single attempt, <b>majority voting</b> over several samples, and, for code tested by execution, <b>pass@<i>k</i></b> (Chapter 7 derives the unbiased estimator). Comparing the model’s probabilities for the candidate answers is <b>(conditional) log-likelihood scoring</b>, conditional because it is conditioned on the prompt. Sampling adds randomness; the log-probabilities are fixed numbers, up to small numerical differences between kernels.</p>
+  <p>Log-likelihood scoring has two versions: score the letter, or score the words of each answer. The letter is one short continuation per choice. The words are several tokens, and their sum of log-probabilities favours short answers, which is why harnesses also report a length-normalised version. The scene below runs the letter version with the variables of the listing lit as they are computed, on the book’s question, with the real numbers of Qwen3-0.6B-Base.</p>
+
+  <figure id="s-loglik" class="wide"><figcaption><b>Scene 3</b>Log-likelihood scoring, token by token</figcaption></figure>
+
+  <h3>Implementation example</h3>
+  <p>Two functions do all of it. The first rebuilds the book’s prompt from any list of solved examples. The second scores continuations. The one subtle line is the boundary: the context and each candidate are tokenized separately and then joined, so every candidate is scored against identical context tokens. Tokenizing the joined string instead can merge the last context character with the first answer character into one token and silently change what is being compared.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch16_examples.py</code> · the book’s few-shot format</p>
+  <pre class="listing" data-lang="py" data-src="code/ch16_examples.py#fewshot">LETTERS = "ABCDEFGHIJ"
+
+
+def format_question(question, choices):
+    return "\n".join([f"Q: {question}", "Choices:"] + [f"({LETTERS[i]}) {c}" for i, c in enumerate(choices)])
+
+
+def fewshot_prompt(shots, question, choices, answer="letter"):
+    """The book's few-shot MMLU format (pp. 194-195).
+
+    shots: [(question, choices, index of the right choice)]; [] gives the zero-shot prompt.
+    answer="letter" ends each example with 'Correct Answer: (A)'; "text" with the answer's words.
+    """
+    parts = ["Below are examples of MMLU-style questions and answers:", ""] if shots else []
+    for k, (q, ch, a) in enumerate(shots, 1):
+        shown = f"({LETTERS[a]})" if answer == "letter" else ch[a]
+        parts += [f"### Example {k}", format_question(q, ch), "", f"Correct Answer: {shown}", ""]
+    if shots:
+        parts += ["### Now answer the new question in the same style:", ""]
+    return "\n".join(parts + [format_question(question, choices), "", "Correct Answer:"])</pre>
+  <p class="listing-cap"><b>Code</b><code>code/ch16_examples.py</code> · log-likelihood scoring with a Hugging Face causal LM</p>
+  <pre class="listing" data-lang="py" data-src="code/ch16_examples.py#loglik">def continuation_logprobs(model, tok, context, continuations):
+    """log P(continuation | context), summed over the continuation's tokens, for each candidate: (n,).
+
+    Context and continuation are tokenized separately and joined, so every candidate is scored on
+    exactly the same context tokens (the boundary rule lm-eval-harness uses).
+    """
+    ctx = tok(context, add_special_tokens=False).input_ids                  # Lc token ids
+    conts = [tok(c, add_special_tokens=False).input_ids for c in continuations]
+    L = len(ctx) + max(map(len, conts))
+    pad = tok.pad_token_id or 0
+    ids = torch.tensor([ctx + c + [pad] * (L - len(ctx) - len(c)) for c in conts])   # (n, L), padded on the right
+    keep = L - len(ctx) + 1                                                  # positions Lc-1 .. L-1 predict the continuation
+    with torch.no_grad():
+        logits = model(ids.to(model.device), logits_to_keep=keep).logits    # (n, keep, V): skip the context's logits
+    logp = torch.log_softmax(logits.float(), dim=-1).cpu()                  # (n, keep, V)
+    return torch.stack([logp[i, torch.arange(len(c)), torch.tensor(c)].sum()  # row j predicts continuation token j
+                        for i, c in enumerate(conts)])                       # (n,)
+
+
+def pick(logprobs, continuations, normalize=False):
+    """The chosen answer. normalize=True divides by the continuation's length in bytes (lm-eval's acc_norm)."""
+    if normalize:
+        logprobs = logprobs / torch.tensor([len(c.encode()) for c in continuations])
+    return int(logprobs.argmax())</pre>
+  <p class="src">Self-test: on a bigram toy model the function matches the chain rule worked by hand for five candidates to 10⁻⁵. On Qwen3-0.6B-Base (CPU, float32) with the book’s two-example prompt it gives (A) 0.005, (B) 0.002, (C) 0.970, (D) 0.023 after normalising over the four letters, and picks the Extreme Value Theorem whether it scores letters or words. Log: <code>data/ch16-examples-2026-11-29.txt</code>.</p>
+  <p>The engineering difficulty is not in these lines. It is in everything that must be held fixed for the numbers to mean anything: the tokenizer and its whitespace rules, whether a beginning-of-sequence token is added, the exact few-shot examples and their order, truncation when a prompt is longer than the context, and batching with padding that does not leak into the scores. Run the same function under two of these settings and you have two different benchmarks with one name.</p>
+
+  <h3>Exact match: the reply has to be read</h3>
+  <p>Generation needs a rule that reads the letter out of free text. The book names two kinds: insist on a fixed suffix such as “The answer is:”, or search the whole reply with a regular expression for “(C)” or for the answer’s words. If the format the evaluation expects does not match the format the model writes, the score collapses. Format-agnostic evaluation is the goal, and the book notes it is rare because it takes much tinkering.</p>
+
+  <figure id="s-parse" class="wide"><figcaption><b>Scene 4</b>Real replies, three rules</figcaption></figure>
+
+  <p class="listing-cap"><b>Code</b><code>code/ch16_examples.py</code> · three ways to read a multiple-choice reply, and two maths conventions</p>
+  <pre class="listing" data-lang="py" data-src="code/ch16_examples.py#extract">PHRASE = re.compile(r"Therefore, the answer is \(([A-J])\)")    # what the p. 197 prompt tells the model to write
+PREFIX = re.compile(r"\s*\(([A-J])\)")                          # the few-shot format: the reply starts with (X)
+ANY = re.compile(r"\(([A-J])\)")                                # any letter in parentheses
+
+
+def extract_choice(text, rule):
+    """The letter a generated reply commits to, or None. None is scored as wrong, like a wrong letter."""
+    if rule == "phrase":
+        m = PHRASE.search(text)
+        return m.group(1) if m else None
+    if rule == "prefix":
+        m = PREFIX.match(text)
+        return m.group(1) if m else None
+    hits = ANY.findall(text)                                    # rule == "any": the last one, because
+    return hits[-1] if hits else None                           # the reasoning may mention other letters
+
+
+def last_boxed(text):
+    """Contents of the last \\boxed{...}, with nested braces (\\boxed{\\frac{1}{2}})."""
+    i = text.rfind("\\boxed{")
+    if i &lt; 0:
+        return None
+    depth, j = 1, i + len("\\boxed{")
+    for k in range(j, len(text)):
+        depth += {"{": 1, "}": -1}.get(text[k], 0)
+        if depth == 0:
+            return text[j:k]
+    return None                                                 # unclosed: the reply was cut off
+
+
+def extract_math(text, style):
+    """The two answer conventions of p. 199: NuminaMath's \\boxed{XYZ} and MetaMath's 'The answer is: XYZ'."""
+    if style == "boxed":
+        return last_boxed(text)
+    hits = re.findall(r"The answer is:?\s*([^\n]+)", text)
+    return hits[-1].strip().rstrip(".") if hits else None</pre>
+  <p>“Prefix” is the few-shot contract: the reply must open with the letter. “Phrase” is the contract of the Tülu 3 prompt in 16.1.4. “Any” is the lenient fallback, and it has its own failure: a reply that discusses (A) and (B) before settling on (C) is read correctly only because the rule takes the last letter. A reply that ends by quoting a rejected option would be read wrongly. Every lenient rule trades one kind of error for another.</p>
+
+  <h3>One model, one benchmark, every method</h3>
+  <p>The same 1,000 MMLU test questions (all 57 subjects, drawn with seed 0), two models, and every method the chapter describes. Because every method saw the same questions, any two bars can be compared question by question.</p>
+
+  <figure id="w-mmlu" class="widget wide"><figcaption><b>Measured</b>MMLU, 1,000 questions: the score depends on how you ask and how you read</figcaption></figure>
+  <div class="note box" id="n-mmlu">
+    <span class="tag">Measured · checks/ch16_box_mmlu.py · Qwen3-0.6B-Base and Qwen3-0.6B · 2026-11-29</span>
+    <ul>
+      <li><b>The base model</b> gets the same score from every letter method, 50.0% to 50.6%, with or without examples. Scoring the answer’s words instead costs about 4 points (45.5% summed, 46.1% per byte; 4.2 ± 1.6 points below the letter, question by question).</li>
+      <li><b>The post-trained model</b> scores 44.0% by letter log-likelihood, 6.3 ± 1.6 points below the base model on the same questions. Generating after five examples it scores 46.1%, and with its chat template and the Tülu 3 prompt 48.2%. Which of the two models is “better at MMLU” depends on the method.</li>
+      <li><b>Reading rules.</b> Asked for the exact phrase, the base model wrote it in only 47.8% of its replies, so its chain-of-thought score is 22.4% by the phrase rule and 48.6% by the lenient rule: 26.2 ± 2.0 points from the reader alone. The post-trained model wrote the phrase every time, and the two rules agree to 0.2 points.</li>
+      <li><b>Reruns.</b> Sampling the post-trained model’s chain-of-thought replies at temperature 0.7 with three seeds gives 46.0%, 46.2% and 47.6% (standard deviation 0.87 points on 500 questions), each below its greedy 48.2%.</li>
+    </ul>
+    <div id="t-mmlu"></div>
+    <p class="src">Log: <code>data/ch16-mmlu-2026-11-29.txt</code>. Error bars are ± one standard error over questions. Generation is greedy (temperature 0) except the seeded reruns.</p>
+  </div>
+
+  <div class="note book">
+    <span class="tag">Checked against the book · p. 195</span>
+    <p>Both of the book’s worked examples have the answer (A). Nothing is wrong with them, but a pattern in the examples is a pattern the model can copy, and few-shot label bias is documented (Zhao et al., 2021, “Calibrate before use”). I scored the same 1,000 questions after four prompts that differ only in their examples.</p>
+    <p id="p-shots">For the base model the pattern leaks. The book’s two (A) examples raise the share of questions answered (A) from 23.0% with no examples to 27.5%; rotating the same two examples so that their answers are (C) and (B) drops (A) to 20.7% and raises (C) to 30.8%. A share out of 1,000 has a standard error of about 1.3 points, so both shifts are several times the noise. Accuracy hardly moves: 51.6% with the rotated examples against 50.4% with the book’s, a paired difference of 1.2 ± 0.9 points, which is within the noise. The post-trained model behaves differently: with or without examples it over-predicts (D) (34% to 43% of its answers, where 27% would be right), and the book’s examples do not raise its share of (A). The figure below has both. Log: <code>data/ch16-shots-2026-11-29.txt</code>.</p>
+  </div>
+  <figure id="w-shots" class="widget wide"><figcaption><b>Measured</b>How often each letter is predicted, against how often it is right</figcaption></figure>
+</section>
+
+<!-- ============================================================ 16.1.2 -->
+<section id="s1612">
+  <h2><span class="sec">16.1.2 · book p. 196 · PDF p. 196</span>Chain-of-thought prompting</h2>
+  <p>The next step kept the few-shot format but changed what the examples contain. In <b>chain-of-thought</b> prompting (Wei et al., 2022) each example writes out its reasoning before its answer, and the model copies the habit. Later the examples became unnecessary: an instruction to reason (“think step by step”, Kojima et al., 2022) was enough.</p>
+
+  <figure id="s-cot" class="wide"><figcaption><b>Scene 5</b>The book’s tennis-ball example: an answer at once, or after the working</figcaption></figure>
+
+  <p>For evaluation this changes two things at once. The answer now sits at the end of a variable amount of text, so it must be found, which brings back the scorer problem of Scene 4. And the score now depends on how much the model is allowed to write, which 16.2 measures.</p>
+</section>
+
+<!-- ============================================================ 16.1.3 -->
+<section id="s1613">
+  <h2><span class="sec">16.1.3 · book pp. 196–197 · PDF pp. 196–197</span>Zero-shot instruction following</h2>
+  <p>FLAN (Wei et al., 2022) and T0 (Sanh et al., 2022) showed that models fine-tuned on many tasks phrased as instructions answer new tasks with no examples at all: they became “zero-shot learners”. This is instruction fine-tuning, the direct ancestor of the post-training in this book (Chapter 4). A zero-shot question is just the question and an open turn for the assistant.</p>
+  <p>With InstructGPT and then ChatGPT, use became open-ended, and evaluation moved toward sampling text from the model because that mirrors how it is used. Multiple-choice evaluations lingered for years, run by setting the temperature to zero and sampling the letter, because practice changes slowly.</p>
+  <p id="p-zero">The MMLU figure in 16.1.1 has the zero-shot rows. Without examples, the question is whether the model still answers in the expected format. The base model does: it opens its reply with a letter in parentheses every time, and scores 50.2% with no examples against 50.0% with five. The post-trained model, given the same plain-text prompt without its chat template, leaves the letter out of 31.4% of its replies and falls from 46.1% to 28.9%. Its replies without a letter are scored wrong by every rule, so most of that drop is format. A likely reason, not isolated here: a bare “Q: … Correct Answer:” prompt is far from the chat format it was post-trained on; through its chat template, with the instruction of 16.1.4, it never missed the format.</p>
+</section>
+
+<!-- ============================================================ 16.1.4 -->
+<section id="s1614">
+  <h2><span class="sec">16.1.4 · book p. 197 · PDF p. 197</span>Reasoning-era evaluation prompts</h2>
+  <p>Reasoning models (late 2024 and 2025) write a long chain of thought before every answer without being asked. Evaluation became generation with chain of thought and exact-match answer checking, almost always at a temperature above zero because that is where these models perform best. Tülu 3 (Lambert et al., 2024) published per-task prompts of this kind; its MMLU prompt asks for concise reasoning and an exact final phrase:</p>
+  <pre class="prompt">Answer the following multiple-choice question by giving the correct answer letter in parentheses.
+Provide CONCISE reasoning for the answer, and make sure to finish the response with "Therefore, the answer is (ANSWER_LETTER)" where (ANSWER_LETTER) is one of (A), (B), (C), (D), (E), etc.
+
+Question: {question}
+(A) {choice_A}
+(B) {choice_B}
+(C) ...
+
+Answer the above question and REMEMBER to finish your response with the exact phrase "Therefore, the answer is (ANSWER_LETTER)" where (ANSWER_LETTER) is one of (A), (B), (C), (D), (E), etc.</pre>
+  <p id="p-cot">The phrase is asked for twice because the scorer depends on it, and the measured rows of the MMLU figure show what happens when a model does not comply: the base model, which was never taught to follow instructions, ends with the phrase in under half of its replies and loses 26 points under the strict rule. The post-trained model, in Qwen3’s non-thinking mode, always complies, and writes very little reasoning (a median of 14 tokens), so its 48.2% is close to answering directly. I did not run its thinking mode on MMLU, which would cost thousands of tokens per question; the GSM8K completions used in 16.2 are thinking-mode. When a model separates its thinking tokens from its answer tokens with special markers, the scorer must also read only the part after the thinking, which is the most recent change the book records.</p>
+  <p>Temperature above zero brings sampling noise into every score, and long reasoning brings a token bill: the GSM8K completions behind this page average 1,397 tokens each (median 721), so one pass over the 1,319 questions is about 1.8 million generated tokens. Both costs come back in 16.2.</p>
+</section>
+
+<!-- ============================================================ 16.1.5 -->
+<section id="s1615">
+  <h2><span class="sec">16.1.5 · book pp. 197–198 · PDF pp. 197–198</span>The complexity of agentic evaluations</h2>
+  <p>When the model acts as an agent, more layers sit between it and the score. A <b>harness</b> is the loop that drives the model: its system prompt, its tools and skills, how it manages context (compaction when the conversation outgrows the window), credentials. The model usually acts inside a <b>sandbox</b>, a defined world with the files the task needs and fixed tool definitions, so that a run can be repeated. Sandboxes need CPUs as well as the GPUs that run the model. Terminal-Bench (2025) and the harder Terminal-Bench 2.0 (Merrill et al., 2026) are the book’s examples of evaluations of this era. The book’s Figure 48, recreated from a talk by Florian Brand, lays out the parts.</p>
+
+  <figure id="s-agentic" class="wide"><figcaption><b>Scene 6</b>Fig. 48 redrawn: the parts of an agentic evaluation</figcaption></figure>
+
+  <p>Chapter 13 has the agent loop itself, and Chapter 7 the sandboxed execution of code for rewards. An agentic evaluation is the same machinery with a grader at the end, which is why its score cannot be quoted without the harness and sandbox it was run in.</p>
+</section>
+
+<!-- ============================================================ 16.2 -->
+<section id="s162">
+  <h2><span class="sec">16.2 · book pp. 198–199 · PDF pp. 198–199</span>Why many external evaluation comparisons are unreliable</h2>
+  <p>Scores in model announcements can only be compared with large error bars, the book says, because each lab’s evaluation process is uncontrolled across models and undocumented. A model slightly ahead or behind should be treated as equal. It quotes the Olmo 3 report: with the setup held fixed, most post-training evaluations of reasoning models have standard deviations between 0.25 and 1.5 points. Different prompts or sampling settings move scores more than that.</p>
+
+  <h3>Noise you get for free</h3>
+  <p>Rerun the same model on the same questions with a new sampling seed and the score moves. The rollout dataset makes this exact: its 100 completions per question are 100 independent reruns of the whole benchmark.</p>
+
+  <figure id="s-noise" class="wide"><figcaption><b>Scene 7</b>One model, one benchmark, 100 reruns</figcaption></figure>
+
+  <div class="note box">
+    <span class="tag">Measured · 100 reruns of Qwen3-0.6B on GSM8K test · 2026-11-29</span>
+    <p>The 100 one-sample scores have a standard deviation of <b>0.80 points</b>, inside the Olmo 3 range, and run from 75.4% to 79.6%. The formula √(Σ <i>p<sub>i</sub></i>(1 − <i>p<sub>i</sub></i>)) / <i>N</i>, from the per-question pass rates alone, predicts 0.795; the 100 reruns give 0.795. Of the 1,319 questions, 173 are always solved and 40 never; only the other 1,106 contribute any noise.</p>
+    <p>Averaging <i>k</i> samples per question divides the spread by √<i>k</i>: measured 0.77, 0.57, 0.41, 0.27 and 0.19 points for <i>k</i> = 1, 2, 4, 8, 16, against 0.79, 0.56, 0.40, 0.28 and 0.20 predicted. A smaller benchmark is noisier: one fixed set of 100 questions gives 2.5 points.</p>
+    <p class="src">This is rerun noise on fixed questions. The usual standard error of one run’s score over its questions, √(<i>p̄</i>(1 − <i>p̄</i>)/<i>N</i>), is 1.15 points, and it contains two parts: the 0.80 of rerun noise, and 0.83 from which questions happen to be in the benchmark (the spread of the <i>p<sub>i</sub></i>), with 1.15² ≈ 0.80² + 0.83². More samples per question shrink only the first. Logs: <code>data/ch16-rollouts-2026-11-29.txt</code>, <code>data/ch16-build-2026-11-29.txt</code>.</p>
+  </div>
+
+  <figure id="w-noise" class="widget wide"><figcaption><b>Explore</b>Benchmark size, samples per question, and the spread of reruns</figcaption></figure>
+
+  <h3>Implementation example</h3>
+  <p>Three functions turn a list of right and wrong into a number with an honest error bar.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch16_examples.py</code> · standard error, rerun spread, paired difference</p>
+  <pre class="listing" data-lang="py" data-src="code/ch16_examples.py#stats">def score_se(correct):
+    """A benchmark score and its standard error over questions: one 0/1 result per question."""
+    c = np.asarray(correct, float)
+    return c.mean(), c.std(ddof=1) / math.sqrt(len(c))
+
+
+def rerun_sd(pass_rates):
+    """How much the score moves between reruns with a new sampling seed, same N questions.
+
+    Question i is a coin that comes up right with probability p_i; the score is the mean of N coins,
+    so its variance is sum p_i (1 - p_i) / N^2. Questions the model always or never solves add nothing.
+    """
+    p = np.asarray(pass_rates, float)
+    return math.sqrt((p * (1 - p)).sum()) / len(p)
+
+
+def paired_diff(correct_a, correct_b):
+    """Model A minus model B on the same questions, with the standard error of the difference.
+
+    Pairing cancels what both runs share (which questions are easy), so this is far tighter
+    than combining the two separate standard errors.
+    """
+    d = np.asarray(correct_a, float) - np.asarray(correct_b, float)
+    return d.mean(), d.std(ddof=1) / math.sqrt(len(d))</pre>
+  <p class="src">Self-test: on 500 simulated questions the formula gives 1.543 points and 20,000 simulated reruns give 1.544. The same mean accuracy with every question equally hard would give 2.178: questions a model always or never solves add no noise.</p>
+  <p>The hard part in practice is knowing which of these quantities a published number carries, if any. Most announcements report one run, one prompt, and no error bar at all.</p>
+
+  <h3>Hillclimbing, and the best of many runs</h3>
+  <p>Labs <b>hillclimb</b>: they make models better step by step on a chosen set of benchmarks, with the usual split into training, development (validation) and held-out test data. For the public benchmarks everyone compares on, outsiders cannot know which were climbed on and which were held out. Climbing has a statistical cost of its own even with no training on the test: if you try many variants and report the best, part of its lead is luck. The scene uses 100 reruns that are all the same model, so every difference between them is noise.</p>
+
+  <figure id="s-curse" class="wide"><figcaption><b>Scene 8</b>Choose the best of <i>K</i> identical runs on public questions, then look at held-out ones</figcaption></figure>
+  <figure id="w-curse" class="widget wide"><figcaption><b>Measured</b>The lead bought by picking the best of <i>K</i> equal runs</figcaption></figure>
+
+  <h3>Custom prompts, inference-time scaling, and formats</h3>
+  <p>The book reports rumours of labs using custom prompts for evaluations such as GSM8K and MATH, and describes evaluation stacks as tuned to each lab’s needs: what is shared is the output of the function, the score, without its inputs, which are sensitive configurations that differ at every lab. Even fully open evaluation standards are hard to reproduce. Evaluating your own models is the only way to get close to repeatable numbers.</p>
+  <p>A second confusion is <b>inference-time scaling</b>: a model that may write more tokens scores higher, so scores should be compared at equal token budgets, which the book notes is not yet common. Measured on the same GSM8K completions, cutting each one off at a budget (a completion that has not finished by then gives no answer):</p>
+
+  <figure id="w-budget" class="widget wide"><figcaption><b>Measured</b>GSM8K accuracy of Qwen3-0.6B at different token budgets</figcaption></figure>
+
+  <p>The same model scores 56.3% at 1,024 tokens, 68.7% at 2,048 and 77.5% at 16,384. Two reports of “this model on GSM8K” that differ only in the maximum generation length can be 20 points apart. Wrong completions are also much longer than right ones (2,640 tokens on average against 1,036), so a budget removes wrong answers first only in the sense that it removes long ones.</p>
+  <p>Training data format matters as well. NuminaMath puts final answers in <code>\boxed{XYZ}</code> and MetaMath after “The answer is: XYZ”; the book reports that training on both can do worse than either alone. A model trained on one format has a strongest format, and an evaluation that reads the other one measures the mismatch. The <code>extract_math</code> function above is the two conventions, and the scorer figure at the top of 16.1 shows how far apart they can put one set of completions.</p>
+  <p>The book sums up what outsiders cannot know about closed models: the test sets labs climb on (so some public evaluations are only proxies), what special system prompts and tokens do at inference, and the formats and details behind each reported number.</p>
+
+  <h3>Saturation</h3>
+  <p>Together with fast progress, all this produces the book’s Figure 49 (Epoch AI, CC-BY): benchmark after benchmark, from MNIST and Switchboard to MMLU, MATH and GPQA, goes from far below human level to at or above it, each faster than the one before. Near 100% a benchmark loses its use: only the hardest questions and the mislabelled ones are left, so it can no longer tell training progress from noise, or one model from another. The figure below is not the book’s data. It is a simple model of why that happens: each question has a difficulty, a model’s chance on it rises with its ability, and a few questions have a wrong answer key.</p>
+
+  <figure id="w-saturation" class="widget wide"><figcaption><b>Explore</b>Why a benchmark near its ceiling stops separating models</figcaption></figure>
+</section>
+
+<!-- ============================================================ 16.3 -->
+<section id="s163">
+  <h2><span class="sec">16.3 · book pp. 199–201 · PDF pp. 199–201</span>How labs actually use evaluations internally to improve models</h2>
+  <p>The book calls frontier evaluation as much art as science, and gives the pieces that are known. Each group keeps some evaluations untouched as true tests, and nobody says which. MATH and GSM8K have training splits of high quality; a lab that is not tracking one of those benchmarks as a core metric may reasonably train on its training split, because good data is scarce. Labs climb on a few key evaluations and report the public set at the end, and some of their tracking sets are private, such as the data behind the loss predictions of the GPT-4 report.</p>
+  <p>Post-training also leans on human evaluation: Elo-style rankings between models, agreement with human labels for reward models, and A/B tests that serve two models to users (Chapter 11). Labs reshape evaluations to fit their needs, as OpenAI did with SWE-bench Verified, a human-checked subset of SWE-bench. The book picks out the reason that matters most for training: <b>better evaluations improve the statistical power of comparisons between training runs</b>. A lab deciding whether a change helped needs to see a one-point difference through the noise.</p>
+
+  <figure id="s-power" class="wide"><figcaption><b>Scene 9</b>Two models on the same questions: comparing totals, or comparing question by question</figcaption></figure>
+  <figure id="w-power" class="widget wide"><figcaption><b>Explore</b>How many questions to see a given improvement</figcaption></figure>
+
+  <p>This is why the stats listing in 16.2 has a <code>paired_diff</code>. Comparing two runs question by question cancels the part of the variance that comes from which questions happen to be easy, which both runs share. Generating many tokens per question also makes evaluation expensive, so every question has to pay for itself. The book closes the section by noting that small tricks to raise scores are accepted practice at frontier labs, the commonest being one-off prompts for particular evaluations.</p>
+</section>
+
+<!-- ============================================================ 16.4 -->
+<section id="s164">
+  <h2><span class="sec">16.4 · book pp. 201–202 · PDF pp. 201–202</span>Contamination</h2>
+  <p><b>Dataset contamination</b> is training on data from an evaluation set, on purpose or not; it is a form of data leakage, and the fix is <b>decontamination</b>. The usual method searches for overlap between training and test text: shared n-grams of words or subword tokens, or shared fixed-length character strings such as 50 characters (Singh et al., 2024). The commonest route in is web scraping: benchmarks are posted on crawled pages, and users paste benchmark questions into models whose logs feed later training sets. The Tülu 3 team found, with 8-gram matching of training prompts against evaluation prompts, that UltraFeedback contained TruthfulQA questions, Evol-CodeAlpaca contained HumanEval, NuminaMath contained MATH, and WildChat contained safety evaluations.</p>
+
+  <figure id="s-ngram" class="wide"><figcaption><b>Scene 10</b>8-gram decontamination on real GSM8K questions</figcaption></figure>
+
+  <div class="note box">
+    <span class="tag">Measured · GSM8K train (7,473 prompts) against GSM8K test (1,319) · 2026-11-29</span>
+    <div class="tablewrap"><table class="data">
+      <thead><tr><th>Detector</th><th>Test prompts flagged against the train split</th><th>Test prompts still flagged after every number is changed</th></tr></thead>
+      <tbody>
+        <tr><td>shared 8-gram of words</td><td>80 (6.1%)</td><td>1,294 of 1,319 (98.1%)</td></tr>
+        <tr><td>shared 13-gram of words</td><td>3 (0.2%)</td><td>1,027 (77.9%)</td></tr>
+        <tr><td>shared 50-character string</td><td>13 (1.0%)</td><td>1,230 (93.3%)</td></tr>
+      </tbody>
+    </table></div>
+    <p>The middle column measures how often the detector fires between GSM8K’s own two splits. Read the flagged pairs and most 8-gram hits are stock phrases (“how much does he need to pay for”, “what was the original price of”); the three 13-gram hits are true near-duplicates, problems written from one template with new names and numbers. The last column asks the book’s question (p. 202) about questions that keep their words and change their numbers: compared with the original question, all three detectors still fire on most of them, because the words between the numbers are long enough to share n-grams.</p>
+    <p class="src">Words are lower-cased with punctuation removed; each number was raised by 1 to 8 at random (seeded). Log: <code>data/ch16-rollouts-2026-11-29.txt</code>.</p>
+  </div>
+
+  <h3>Implementation example</h3>
+  <p class="listing-cap"><b>Code</b><code>code/ch16_examples.py</code> · n-gram decontamination</p>
+  <pre class="listing" data-lang="py" data-src="code/ch16_examples.py#decontam">def words(text):
+    return re.findall(r"[a-z0-9]+", text.lower())              # lower-case words; punctuation dropped
+
+
+def ngrams(text, n=8):
+    w = words(text)
+    return {tuple(w[i:i + n]) for i in range(len(w) - n + 1)}
+
+
+def build_index(train_texts, n=8):
+    """Every n-gram of the training prompts, mapped to one prompt that contains it."""
+    index = {}
+    for j, text in enumerate(train_texts):
+        for g in ngrams(text, n):
+            index.setdefault(g, j)
+    return index
+
+
+def contaminated(test_texts, index, n=8):
+    """Test items that share at least one n-gram with the training data: [(test i, train j, the n-gram)]."""
+    hits = []
+    for i, text in enumerate(test_texts):
+        shared = sorted(g for g in ngrams(text, n) if g in index)
+        if shared:
+            hits.append((i, index[shared[0]], " ".join(shared[0])))
+    return hits</pre>
+  <p class="src">Self-test: the duck question has 46 distinct 8-grams; a training copy with two numbers changed still shares 33 of them and is flagged. Log: <code>data/ch16-examples-2026-11-29.txt</code>.</p>
+  <p>The code is the easy part; the scale is the hard part. A pretraining corpus has trillions of tokens, so the index is a Bloom filter or a suffix array rather than a Python dictionary, and the choices of <i>n</i>, tokenization and normalisation decide how many false alarms (stock phrases) and misses (paraphrases, translations, reformatted copies) you accept. No n-gram method catches a paraphrase, and none can be run at all on a model whose training data is not released.</p>
+
+  <h3>When the training data is not available</h3>
+  <p>Some contamination is close rather than exact: a maths problem with its words kept and its numbers changed. The book points to a striking symptom. RL with <b>random rewards</b> improved benchmark scores of Qwen 2.5 base models (Shao et al., 2025, “Spurious rewards”), which should only happen if the model already knew the answers in some form; Wu et al. (2025) traced such gains to contamination of the base models. This made many early RLVR results built on Qwen 2.5 and Qwen 3 hard to interpret. For models whose data is closed, evaluators build perturbed versions of benchmarks, such as MATH-Perturb (Huang et al., 2025), and look for models that do much worse on them. The book is careful: a large drop does not prove contamination, which is hard to prove. It may only mean the model was trained to a particular format that will not carry over to real use.</p>
+</section>
+
+<!-- ============================================================ 16.5 -->
+<section id="s165">
+  <h2><span class="sec">16.5 · book p. 202 · PDF p. 202</span>Tooling</h2>
+  <p>The book lists six open evaluation tools. Each is the same idea under a different interface: a dataset, a prompt template, a way to call the model, and a scorer, with logging of every sample.</p>
+  <div class="tablewrap"><table class="data prose">
+    <thead><tr><th>Tool</th><th>From</th><th>What it is known for</th></tr></thead>
+    <tbody>
+      <tr><td>Inspect AI</td><td>UK AI Security Institute (the book: “UK Safety Institute”)</td><td>Tasks as Python objects (dataset, solver, scorer); agent and sandbox support; a large set of ready tasks</td></tr>
+      <tr><td>LightEval</td><td>Hugging Face</td><td>Powered the Open LLM Leaderboard</td></tr>
+      <tr><td>lm-evaluation-harness</td><td>EleutherAI</td><td>The reference for log-likelihood multiple choice (<code>acc</code>, <code>acc_norm</code>) and GPT-3-era few-shot setups</td></tr>
+      <tr><td>OLMES</td><td>Ai2</td><td>A written standard for how each task is prompted and scored, so numbers are reproducible</td></tr>
+      <tr><td>HELM</td><td>Stanford CRFM</td><td>Many scenarios and metrics reported side by side</td></tr>
+      <tr><td>Eval Gauntlet</td><td>Mosaic (now Databricks)</td><td>A grouped suite for pretraining checkpoints</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>Implementation example</h3>
+  <p>Stripped down, a harness is one loop. Writing it out makes plain that each argument is a choice that moves the score, so a report should name all four and the spread over seeds.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch16_examples.py</code> · the shape every harness has</p>
+  <pre class="listing" data-lang="py" data-src="code/ch16_examples.py#harness">@dataclass
+class Sample:
+    question: str
+    choices: list
+    target: str                                                 # "A", "B", ...
+
+
+def run_eval(samples, generate, template, rule, seeds=(0, 1, 2)):
+    """One evaluation is a dataset, a prompt template, a model call and a scorer. Each is a choice
+    that moves the number, so a report should name all four, and the spread over seeds."""
+    scores = []
+    for seed in seeds:
+        right = [extract_choice(generate(template(s), seed), rule) == s.target for s in samples]
+        scores.append(float(np.mean(right)))
+    return float(np.mean(scores)), float(np.std(scores, ddof=1)) if len(scores) &gt; 1 else 0.0</pre>
+  <p class="src">Self-test: a stand-in model that always knows the answer but ends “So the answer is (C).” 30% of the time scores 68.0% ± 4.0 over three seeds with the “phrase” rule and 100% with the “any” rule.</p>
+  <p>The same question as a task in Inspect AI, the first tool on the book’s list. Its built-in mock model stands in for a real one, so the listing runs with no API key; replacing one string points it at a hosted model or a local vLLM server.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch16_examples.py</code> · the book’s MMLU question as an Inspect AI task (inspect-ai 0.3.292)</p>
+  <pre class="listing" data-lang="py" data-src="code/ch16_examples.py#inspect">from inspect_ai import Task, eval as inspect_eval            # Inspect's runner, not Python's eval
+from inspect_ai.dataset import Sample
+from inspect_ai.model import ModelOutput, get_model
+from inspect_ai.scorer import choice
+from inspect_ai.solver import multiple_choice
+
+question = Sample(
+    input="Which theorem states that if a function f is continuous on a closed interval [a,b], "
+          "then f must attain both a maximum and a minimum on that interval?",
+    choices=["The Mean Value Theorem", "The Intermediate Value Theorem",
+             "The Extreme Value Theorem", "Rolle's Theorem"],
+    target="C")
+task = Task(dataset=[question], solver=multiple_choice(), scorer=choice())   # dataset, prompt, scorer
+
+# A stand-in model that always replies "ANSWER: C"; swap in e.g. "openai/gpt-4.1" or "vllm/Qwen/Qwen3-0.6B".
+mock = get_model("mockllm/model", custom_outputs=[
+    ModelOutput.from_content(model="mockllm/model", content="ANSWER: C")])
+log = inspect_eval(task, model=mock, display="none", log_dir=".inspect-logs")[0]</pre>
+  <p class="src">Output: accuracy 1.0. Inspect’s <code>multiple_choice()</code> solver wrote its own prompt, which asks for “ANSWER: $LETTER”, a fourth format beside the three of Scene 4. Log: <code>data/ch16-inspect-2026-11-29.txt</code>.</p>
+  <p>What a tool cannot do for you is decide the settings. Comparing two models fairly means the same prompt, the same few-shot examples, the same sampling settings and token budget, the same scorer, and several seeds, and writing all of it down next to the number.</p>
+</section>
+
+<!-- ============================================================ since -->
+<section id="since">
+  <h2><span class="sec">Beyond the book · written 2026-11-29</span>Since the book</h2>
+  <p class="src">Post-book developments and external citations below that were not opened locally are summarized from memory, not checked.</p>
+  <p>The edition is eighteen days old, and the book itself says this is the part of the field that turns over fastest. What follows separates established, citable work from my reading. My own knowledge of releases runs to mid-2026; I have not verified individual leaderboard numbers reported after that, and leave them out.</p>
+
+  <h3>Error bars became a stated practice</h3>
+  <p>The statistics of 16.2 and 16.3 now have a standard reference: Miller (2024), “Adding error bars to evals” (Anthropic), recommends standard errors clustered by question group, paired differences between models on the same questions, and resampling the model several times per question to remove sampling noise, which are the three functions of the stats listing. Madaan et al. (2024) measured seed variance across many benchmarks and checkpoints. The Olmo 3 report the book cites (Olmo et al., 2025) is the post-training instance. Established.</p>
+
+  <h3>Choosing the best of many variants, on public leaderboards</h3>
+  <p>Scene 8’s effect has a public case: Singh et al. (2025), “The Leaderboard Illusion”, reported that some providers tested many private variants on Chatbot Arena and published only the best, which inflates their rank by the same mechanism as best-of-<i>K</i>. Arena, now run as the company LMArena, published a response disputing parts of the analysis. Established that the paper and the response exist; how much of any one rank is selection cannot be measured from outside.</p>
+
+  <h3>Saturation, measured</h3>
+  <p>Akhtar et al. (2026), “When AI benchmarks plateau”, analysed 60 language-model benchmarks and found that nearly half show saturation, that the rate rises with a benchmark’s age, and that expert curation resists saturation better than keeping the test data private. That last finding is worth setting beside 16.4: hiding a benchmark protects it from contamination, but not from being solved. Established (arXiv 2602.16763, revised August 2026).</p>
+
+  <h3>Benchmark names, and where they went</h3>
+  <ul>
+    <li><b>Retired or replaced.</b> Hugging Face archived the Open LLM Leaderboard that LightEval powered (2025). MMLU is saturated for frontier models and reports moved to MMLU-Pro (Wang et al., 2024) and GPQA Diamond; GSM8K and MATH have given way to recent AIME contests and harder sets. Established.</li>
+    <li><b>Fresh-question benchmarks</b> are the main answer to 16.4 for closed models: LiveBench (White et al., 2024) and LiveCodeBench (cited by the book) refresh their questions, and MathArena (Balunović et al., 2025) scores models on competitions held after their release. GSM1k (Zhang et al., 2024) rewrote GSM8K from scratch and found drops for some models. Established.</li>
+    <li><b>Agentic evaluation</b> kept moving from SWE-bench Verified toward harder or broader sets: SWE-bench Pro (Scale AI, 2025), the Terminal-Bench line the book cites, and τ-bench and τ²-bench for tool-using customer-service agents (Yao et al., 2024; Barres et al., 2025). Reported scores on these depend on the harness, exactly as Scene 6 shows; my reading is that harness-matched leaderboards (run by a third party with one harness for every model) are the numbers worth quoting.</li>
+    <li><b>Token budgets.</b> Independent evaluators such as Artificial Analysis now publish the number of tokens used to run their suites next to the scores, which is the control the book says was not yet common. My reading: it is common among third parties and still rare in lab announcements.</li>
+  </ul>
+
+  <h3>Tooling</h3>
+  <p>All six tools on the book’s list are maintained as of my knowledge. The UK institute behind Inspect was renamed the AI Security Institute in February 2025, so the book’s “UK Safety Institute” (p. 202 and reference [391]) is an old name. Inspect now ships a large shared collection of tasks (Inspect Evals) and sandboxed agent evaluation, which is the agentic setting of 16.1.5; the version run on this page is 0.3.292.</p>
+  <div class="note book">
+    <span class="tag">For the errata list · checked on the page images</span>
+    <p>p. 202: “Inspect AI from the UK Safety Institute”: the institute has been the UK AI Security Institute since February 2025 (reference [391] uses the older “UK AI Safety Institute”). p. 194: the section title “Prompting Formatting” reads like a merge of “Prompting” and “Formatting”. Neither changes any content.</p>
+  </div>
+</section>
+
+<!-- ============================================================ recap -->
+<section id="lines">
+  <h2><span class="sec">Recap</span>The chapter in seven lines</h2>
+  <ol>
+    <li>Evaluations in fashion mirror training goals in fashion: chat judged by GPT-4, then many skills, now reasoning and tools.</li>
+    <li>A score is a pipeline’s output: the prompt, the examples, the sampling settings, the token budget and the scorer all move it.</li>
+    <li>Log-likelihood scoring compares the model’s probabilities for the candidates; exact match generates and reads a reply, and the reading rule can take a score from 77.5% to 0.1%.</li>
+    <li>Reruns of one model on fixed questions move by about √(Σ <i>p<sub>i</sub></i>(1 − <i>p<sub>i</sub></i>))/<i>N</i>; 0.8 points on GSM8K for Qwen3-0.6B.</li>
+    <li>Picking the best of many equal runs on public questions buys a lead that held-out questions take back.</li>
+    <li>Labs improve their evaluations for statistical power; comparing runs question by question is the cheapest way to get it.</li>
+    <li>Decontamination looks for shared n-grams with the training data; it needs that data, catches stock phrases as well as copies, and misses paraphrases.</li>
+  </ol>
+</section>
+
+<footer class="end">
+  <p>Companion to Chapter 16 of Nathan Lambert, <i>Reinforcement Learning from Human Feedback</i> (web edition of 11 November 2026; print edition Manning, 2026). The text paraphrases the book; the prompts quoted are the book’s. Measurements: <code>checks/ch16_box_mmlu.py</code>, <code>checks/ch16_box_shots.py</code> (Qwen3-0.6B-Base and Qwen3-0.6B, transformers, bfloat16, one RTX 5080) and <code>checks/ch16_rollouts.py</code> (the book’s GSM8K rollouts of Qwen3-0.6B), all 2026-11-29; numbers for the page are collected by <code>checks/ch16_build_data.py</code>.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/ch16-data.js"></script>
+<script src="assets/ch16.js"></script>
+<script src="assets/ch16-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

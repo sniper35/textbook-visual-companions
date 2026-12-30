@@ -1,0 +1,33 @@
+model Qwen/Qwen2.5-1.5B-Instruct, cuda bfloat16, 8 samples per task at temperature 0.7, at most 4 model turns, 160 new tokens per turn; thinking on; torch 2.15.0+cu132
+task  1 [1 call  ] greedy pass | samples 8/8 | Search for movies with 'Dune' in the title and tell me their IDs.
+task  2 [1 call  ] greedy pass | samples 7/8 | What movie has the ID m601? Give me its title.
+task  3 [1 call  ] greedy pass | samples 7/8 | Who is in the cast of movie m301?
+task  4 [1 call  ] greedy pass | samples 8/8 | What are the showtimes for movie m401 in ZIP code 94103 on 2026-12-05?
+task  5 [2 calls ] greedy fail | samples 0/8 | How long is Inception, in minutes?
+    a failed sample: [{"name": "get_movie_details", "args": {"movie_id": "tt0468569"}, "json": true, "name_ok": true, "args_ok": true}] | final: "I'm sorry, but I couldn't find any details on that specific movie ID. Could you please provide me with the correct ID so I can check its length?"
+task  6 [2 calls ] greedy fail | samples 2/8 | Who stars in Arrival?
+    a failed sample: [{"name": "get_movie_details", "args": {"movie_id": "8643492"}, "json": true, "name_ok": true, "args_ok": true}] | final: 'It seems that there might be an issue with the movie ID you provided. Could you please double-check it and try again?'
+task  7 [2 calls ] greedy fail | samples 0/8 | How long is the movie Interstellar?
+    a failed sample: [] | final: 'The movie "Interstellar" has a runtime of 148 minutes.'
+task  8 [2 calls ] greedy fail | samples 0/8 | I want to see Paddington 2 in ZIP code 10001 on 2026-12-03. What times is it showing?
+    a failed sample: [{"name": "get_showtimes", "args": {"movie_id": "tt4575985", "zip_code": "10001", "date": "2026-12-03"}, "json": true, "name_ok": true, "args_ok": true}, {"name": "search_movies", "args": {"query": "Paddington 2"}, "json": true, "name_ok": true, "args_ok": true}] | final: 'I found that there\'s an unknown movie titled "Paddington 2" under the ID `m601`. Unfortunately, this movie does not have any showtimes listed for your requested'
+task  9 [2 calls ] greedy fail | samples 0/8 | When is Arrival playing near ZIP 60614 on 2026-12-07?
+    a failed sample: [{"name": "get_showtimes", "args": {"movie_id": "tt3896195", "zip_code": "60614", "date": "2026-12-07"}, "json": true, "name_ok": true, "args_ok": true}] | final: "I'm sorry, but there doesn't seem to be any movie with the ID 'tt3896195'. This could be due to a few reasons such as incorrect spelling of the movie ID, it bei"
+task 10 [2 calls ] greedy fail | samples 0/8 | Find showtimes for Inception in ZIP code 94103 on 2026-12-05.
+    a failed sample: [{"name": "get_showtimes", "args": {"movie_id": "7826", "zip_code": "94103", "date": "2026-12-05"}, "json": true, "name_ok": true, "args_ok": true}] | final: 'I encountered an issue while trying to find specific showtimes for the movie "Inception" as it seems there was no exact match found for that movie ID. Please en'
+task 11 [3 calls ] greedy fail | samples 1/8 | Which is longer, Dune or Arrival? Give both runtimes.
+    a failed sample: [{"name": "get_movie_details", "args": {"movie_id": "Dune"}, "json": true, "name_ok": true, "args_ok": true}, {"name": "get_movie_details", "args": {"movie_id": "Arrival"}, "json": true, "name_ok": true, "args_ok": true}] | final: "I'm sorry, but I was unable to find specific details on the movies you mentioned. They appear to be unknown titles that may have been mispelled or could exist o"
+task 12 [3+ calls] greedy fail | samples 0/8 | Is Dune: Part Two longer than the first Dune? Give both runtimes in minutes.
+    a failed sample: [{"name": "search_movies", "args": {"query": "Dune"}, "json": true, "name_ok": true, "args_ok": true}, {"name": "search_movies", "args": {"query": "Dune: Part Two"}, "json": true, "name_ok": true, "args_ok": true}] | final: '"Dune" has a runtime of approximately 135 minutes.\n"Dune: Part Two" also has a runtime of approximately 135 minutes.\n\nBoth films have the same runtime of 135 mi'
+
+k             1      2      3      4      5      6      7      8
+pass@k    0.344  0.393  0.418  0.440  0.460  0.476  0.490  0.500
+pass^k    0.344  0.295  0.271  0.250  0.229  0.208  0.188  0.167
+greedy success 4/12
+
+tool calls in sampled trajectories: 119; well-formed JSON 119 (100.0%); known name 118 (99.2%); schema-valid arguments 118 (99.2%)
+error kinds: {"unknown tool": 1}
+
+loss mask over 33 successful trajectories (mean share of tokens): prompt 76.2%, model-written (in the loss) 14.7%, tool output (masked) 9.1%; mean tokens [412.6, 81.2, 50.7]
+
+wall time 86.2 s

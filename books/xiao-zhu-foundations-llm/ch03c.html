@@ -1,0 +1,465 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Learning to Prompt</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+  /* The colour key of this book, as text classes. */
+  .k-x { color: #58C4DD; } .k-y { color: #83C167; } .k-th { color: #5CD0B3; } .k-fz { color: #ECABC1; }
+  .k-h { color: #CAA3E8; } .k-q { color: #D147BD; } .k-kv { color: #FF862F; } .k-r { color: #F0AC5F; }
+  .k-del { color: #FC6255; } .k-cur { color: #F4D345; }
+  /* Section numbers run to 3.3.2.3: give the Contents sidebar's number column room for them. */
+  .toc a { grid-template-columns: 3.3em minmax(0, 1fr); }
+  .toc-sub a { padding-left: calc(3.3em + 12px); }
+  /* The prompt-shortening figure: one span per GPT-2 token. */
+  .toks { font-family: var(--mono); font-size: 13.5px; line-height: 2.05; white-space: pre-wrap; word-break: break-word; }
+  .toks span { border-radius: 3px; padding: 1px 0; }
+  .toks span.gone { color: #FC6255; text-decoration: line-through; opacity: 0.55; }
+  .toks span.book { box-shadow: inset 0 -2px 0 rgba(252, 98, 85, 0.55); }
+  .widget .split .readout .big small { font-size: 0.5em; color: var(--muted); }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>FoundLLM</b> · Chapter 3c</a>
+  <nav aria-label="Sections">
+    <a href="#s33"><span>3.3</span>Learning to prompt</a>
+    <a href="#s331"><span>3.3.1</span>Optimization</a>
+    <a href="#s332"><span>3.3.2</span>Soft prompts</a>
+    <a href="#s333"><span>3.3.3</span>Shorter prompts</a>
+    <a href="#s34"><span>3.4</span>Summary</a>
+    <a href="#since"><span>+</span>Since the book</a>
+    <a href="#lines"><span>≡</span>Recap</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Xiao &amp; Zhu, Foundations of Large Language Models (arXiv:2501.09223v2, June 2025) · Chapter 3, Sections 3.3–3.4 · book pp. 138–154 · PDF pp. 145–161</p>
+  <h1>Learning to prompt</h1>
+  <p class="lede">Every prompt earlier in this chapter was written by a person. Writing them is slow, it depends on who writes them, and the results are often longer than they need to be. The last part of the chapter hands the job to optimisation. A program can search over prompt strings and keep the ones that score best. A prompt can stop being words at all and become a few trained vectors. A long prompt can be distilled into the weights, or into a handful of vectors, or simply cut down to the words that carry information.</p>
+  <p class="thesis">Pr<sub>θ</sub>( <span class="k-y"><b>y</b></span> | <span class="k-x"><b>c</b></span>, <span class="k-x"><b>z</b></span> ) &nbsp;→&nbsp; Pr<sub>θ</sub>( <span class="k-y"><b>y</b></span> | <span class="k-th"><b>p</b></span>, <span class="k-x"><b>z</b></span> )
+    <small>Keep the user input <b>z</b> and the frozen model θ. Replace the hand-written instruction <b>c</b> by something chosen by optimisation: better words (3.3.1), trained vectors <b>p</b> (3.3.2), or fewer words (3.3.3).</small></p>
+  <p>Every scene can be played, stepped or scrubbed: <b>Play</b> runs it, <b>Next</b> and <b>Back</b> move one idea at a time, and the arrow keys do the same once a figure has focus. The colours are the ones every page of this companion uses: <span class="k-x">the prompt, its instruction <b>c</b> and the user input <b>z</b> are blue</span>, <span class="k-y">outputs <b>y</b> and newly generated text are green</span>, <span class="k-th">anything trained, such as soft prompts <b>p</b>, σ and the student Pr<sup>s</sup><sub>θ</sub>, is teal</span>, <span class="k-fz">the frozen teacher Pr<sup>t</sup> is rose</span>, <span class="k-h">hidden states <b>h</b> and embeddings <b>e</b> are lavender</span>, <span class="k-r">a score is gold</span>, <span class="k-del">a loss and anything deleted or pruned are red</span>, <span class="k-kv">memory carried from segment to segment is orange</span>, and <span class="k-cur">the layer or step being worked on is yellow</span>. Grey boxes are frozen.</p>
+  <p>The book has no exercises. All measured numbers come from one tiny model (two layers, width 64, 108,191 weights) trained by <code>checks/ch03c_softprompt.py</code> on a toy instruction-following task, and from GPT-2 small in <code>checks/ch03c_selfinfo.py</code>. Their logs are in <code>data/</code> under the same names, and every listing is a region of <code>code/ch03c_examples.py</code>, whose self-test is <code>data/ch03c-examples-2026-11-29.txt</code>.</p>
+  <ol class="roadmap">
+    <li><a href="#s33"><span class="n">3.3</span><span>Learning to prompt<small>Three problems with hand-written prompts, and three questions</small></span></a></li>
+    <li><a href="#s331"><span class="n">3.3.1</span><span>Prompt optimization<small>Search a space of prompts: evaluate, prune, expand. One run on a real (tiny) model</small></span></a></li>
+    <li><a href="#s332"><span class="n">3.3.2</span><span>Soft prompts<small>Context distillation, prefix tuning, prompt tuning, and compressing a context into vectors; all measured</small></span></a></li>
+    <li><a href="#s333"><span class="n">3.3.3</span><span>Prompt length reduction<small>Delete what a small model already predicts, with GPT-2 on the book’s example</small></span></a></li>
+    <li><a href="#s34"><span class="n">3.4</span><span>Summary<small>The chapter’s two questions</small></span></a></li>
+    <li><a href="#since"><span class="n">+</span><span>Since the book<small>Prompt optimisers as programs, LoRA, prompt compression and prompt caching</small></span></a></li>
+    <li><a href="#lines"><span class="n">≡</span><span>Recap<small>The section in seven lines</small></span></a></li>
+  </ol>
+</header>
+
+<!-- ============================================================ 3.3 -->
+<section id="s33">
+  <h2><span class="sec">3.3 · book pp. 138–139 · PDF pp. 145–146</span>Learning to prompt</h2>
+  <p>The book names three problems with prompts written by hand. Good ones take a lot of trial and error, and a prompt that works for one model may not work for another. They depend on the writer’s experience, which narrows what gets tried and misses prompts that work for reasons a person would not guess. And people write long, redundant prompts, which cost computation on every call.</p>
+  <p>So the section asks three questions. Can the design of a prompt be automated? Does a prompt have to be a string, and if not, how is another kind of prompt learned? Can a prompt be made shorter without losing what it does? The scene puts the three answers side by side on one prompt <b>x</b> = (<span class="k-x"><b>c</b></span>, <span class="k-x"><b>z</b></span>), an instruction and a user input, which is the form (3.11) gives it later.</p>
+
+  <figure id="s-three" class="wide"><figcaption><b>Scene 1</b>Three ways to stop writing the instruction by hand</figcaption></figure>
+
+  <p>The settings differ: a prompt can be tuned for one model or meant to work across models, and the model may be open to gradients or reachable only through an API. The methods below overlap more than the three headings suggest.</p>
+</section>
+
+<!-- ============================================================ 3.3.1 -->
+<section id="s331">
+  <h2><span class="sec">3.3.1 · book pp. 139–142 · PDF pp. 146–149</span>Prompt optimization</h2>
+  <p>Finding the best prompt for a task automatically is <b>automatic prompt design</b> or <b>prompt optimization</b>. The book places it inside automated machine learning (AutoML), next to <b>neural architecture search</b>: both search a space of discrete structures. Any such search has three parts.</p>
+  <ul>
+    <li><b>A search space</b>: all the prompts the method may visit, for example the edits of a few seed prompts.</li>
+    <li><b>Performance estimation</b>: a score for one prompt, for example the model’s accuracy on a validation set when given that prompt, or the log-likelihood it assigns to the correct outputs.</li>
+    <li><b>A search strategy</b>: which prompts to try next, given the scores so far. The result is the best prompt seen when the search stops.</li>
+  </ul>
+  <p>A common design uses an LLM for all three. The book follows Zhou et al. (2023c), the “automatic prompt engineer”, which keeps a pool of candidates <span class="k-x"><i>C</i></span> and repeats four steps.</p>
+  <ul>
+    <li><b>Initialization.</b> Fill <i>C</i> with prompts written by hand, or ask an LLM to write them, from a description of the task (“Please write a prompt to guide the LLMs”) or from input–output pairs (“Please write an instruction for performing this task”).</li>
+    <li><b>Evaluation.</b> Run each prompt on a validation set and score it with a metric, or with the log-likelihood of the correct outputs.</li>
+    <li><b>Pruning.</b> Keep the best few and drop the rest, so that later rounds cost less.</li>
+    <li><b>Expansion.</b> Make new prompts from the survivors with a model <i>f</i>:</li>
+  </ul>
+  <p class="eq"><span class="k-y"><i>C</i>′</span> = Expand( <span class="k-x"><i>C</i></span>, <i>f</i> )<span class="no">(3.10)</span></p>
+  <p>For example, ask <i>f</i> for “some new prompts to perform the same task”. Then <i>C</i> is replaced by <i>C</i>′ and the loop repeats.</p>
+  <p>The scene runs this loop for real. The “LLM” is the tiny model of this page, trained to follow instructions such as <code>reverse the letters</code> or <code>sort it</code>; the task is to reverse a string of letters; and the score of a prompt <b>c</b> is the average log-probability per output token the model gives the right answers on 64 validation inputs. Expansion is done by word edits, one of the variants the book lists (Prasad et al., 2023). To make the search do some work, the initial pool contains neither “reverse” nor “backwards”.</p>
+
+  <figure id="s-search" class="wide"><figcaption><b>Scene 2</b>Evaluate, prune, expand: a measured search over prompts</figcaption></figure>
+
+  <div class="note box" id="search-note">
+    <span class="tag">Measured · the frozen tiny model · task: reverse · 2026-11-29</span>
+    <div class="tablewrap" id="t-search"></div>
+    <p class="src">Log: <code>data/ch03c-search-2026-11-29.txt</code>. Score: mean log-probability per output token on 64 validation inputs. Accuracy: exact match on 500 held-out inputs.</p>
+  </div>
+  <p id="search-read">The searches improved the score a lot and the task much less. In all five runs the best per-token probability rose from between 0.003 and 0.02 at the start to between 0.07 and 0.49, but exact match on held-out inputs ended between 11% and 34%, far from the 100% of the instructions the model was trained with. Two runs ended at “reverse in”. The highest score went to “write letters sort”, which contains no word about reversing: the kind of prompt the book says a person would not think of. Score and accuracy also disagree: in Scene 2, “reverse up” scores a little below “reverse in” but is exactly right more often, 38% against 34%. With 64 validation inputs and a proxy score, that is to be expected. I chose these settings after a first, shorter run (keep 3, six rounds, one seed) that never produced “reverse” or “backwards” and ended at 0% exact match; all five runs of the longer search are in the table.</p>
+
+  <p>Expansion is where methods differ. Paraphrasing systems rewrite a prompt into equivalent forms (Jiang et al., 2020). Edit operations insert, delete or replace words, and evaluation and pruning filter the results (Prasad et al., 2023), as in the scene. An LLM can also be asked to criticise a prompt and then revise it, round after round (Pryzant et al., 2023), which is the self-refinement of Section 3.2.3 applied to the prompt. Evolutionary algorithms treat the pool as a population that breeds and mutates (Guo et al., 2024).</p>
+  <p>If the LLM used for these steps is weak, it makes bad expansions. One alternative trains a dedicated prompt generator with reinforcement learning (Deng et al., 2022): a small trainable adaptor inside a frozen LLM is the policy, it writes prompts, and the reward is how well another LLM does with them.</p>
+  <p>The book ends the subsection with a distinction. Most work optimises the <b>instruction</b>. Optimising the <b>demonstrations</b> of a few-shot prompt is a different problem: good demonstrations are easy to generate, so the work is in choosing which to show (Liu et al., 2022; Rubin et al., 2022; Zhang et al., 2023b). Instructions are hard because a pre-trained model cannot judge an instruction’s quality, and each test on a task is expensive.</p>
+
+  <h3>Implementation example</h3>
+  <p>The loop is short. The search strategy is in the pruning and in what <code>expand</code> returns; everything else is bookkeeping.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch03c_examples.py</code> · evaluate, prune, expand</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03c_examples.py#search">def prompt_search(init, score, expand, keep=3, rounds=5):
+    """Section 3.3.1: evaluate the pool C, prune it to the best `keep`, expand, repeat.
+
+    score(prompt) -&gt; float, higher is better (here: log-likelihood of the right answers on a validation set).
+    expand(C) -&gt; new prompts made from C, the C' = Expand(C, f) of (3.10)."""
+    C, seen, history = list(dict.fromkeys(init)), {}, []
+    for _ in range(rounds):
+        for c in C:
+            if c not in seen:
+                seen[c] = score(c)                                   # performance estimation
+        ranked = sorted(C, key=seen.get, reverse=True)
+        history.append([(c, seen[c], i &lt; keep) for i, c in enumerate(ranked)])
+        C = ranked[:keep]                                            # pruning
+        C = list(dict.fromkeys(C + expand(C)))                       # expansion; the survivors stay in the pool
+    best = max(seen, key=seen.get)
+    return best, seen[best], history
+
+
+def edit_expand(words, rng, per=4):
+    """Word-level edits of each prompt (delete, insert, substitute, swap), in the spirit of Prasad et al. (2023)."""
+    def expand(C):
+        out = []
+        for c in C:
+            for _ in range(per):
+                w, op = c.split(), rng.choice(["delete", "insert", "substitute", "swap"])
+                i = rng.randrange(len(w))
+                if op == "delete" and len(w) &gt; 1:
+                    del w[i]
+                elif op == "insert" and len(w) &lt; 4:
+                    w.insert(rng.randrange(len(w) + 1), rng.choice(words))
+                elif op == "swap" and len(w) &gt; 1:
+                    j = rng.randrange(len(w))
+                    w[i], w[j] = w[j], w[i]
+                else:
+                    w[i] = rng.choice(words)
+                out.append(" ".join(w))
+        return out
+    return expand</pre>
+  <p class="src">The self-test runs the loop on a stub scorer with no model (minus the number of words that differ from a target prompt); the measured search above runs the same function with the tiny model’s log-likelihood as the score.</p>
+  <p>The hard part is the score. Each evaluation is a pass over a validation set, so a search of a few hundred prompts with a few hundred examples each is tens of thousands of model calls, and with an API every call costs money. The validation set is also small, so the best of many noisy scores is biased upward: the winning prompt is partly the one that fitted those examples by chance. Practical systems hold out a second set to report the final score and cache every result, because expansion proposes the same prompt more than once (the <code>seen</code> dictionary above).</p>
+</section>
+
+<!-- ============================================================ 3.3.2 -->
+<section id="s332">
+  <h2><span class="sec">3.3.2 · book pp. 142–151 · PDF pp. 149–158</span>Soft prompts</h2>
+  <p>A prompt written in words, a <b>hard prompt</b>, has two costs. It can be long, and a user who sends the same long prompt with every request pays for it every time. And the model never sees the words: it turns them into vectors, its embeddings and then its hidden states. Why not work with vectors from the start?</p>
+  <p>A <b>soft prompt</b> is a prompt that exists only as vectors inside the model. Take “Translate the sentence into Chinese.” as a hard prompt, tokens <i>c</i><sub>1</sub> … <i>c</i><sub>5</sub>. The model turns them into hidden states <span class="k-h"><b>h</b></span><sub>1</sub> … <b>h</b><sub>5</sub>, and those can be thought of as a soft prompt (Fig. 3.3). But nothing requires a soft prompt to come from text. Its vectors can be trained directly, like any other parameters, and then they need not mean anything a person could read.</p>
+
+  <figure id="s-soft" class="wide"><figcaption><b>Scene 3</b>Fig. 3.3: a hard prompt, its hidden states, and a soft prompt that never was text</figcaption></figure>
+
+  <h3>3.3.2.1 Adapting LLMs with less prompting</h3>
+  <p class="src">book pp. 143–146 · PDF pp. 150–153</p>
+  <p>The plainest way to make a model need less prompting is to fine-tune it. Write a prompt as an instruction and a user input,</p>
+  <p class="eq"><b>x</b> = ( <span class="k-x"><b>c</b></span>, <span class="k-x"><b>z</b></span> )<span class="no">(3.11)</span></p>
+  <p>and fine-tune on prompt–response pairs 𝒟 = {(<b>x</b>, <b>y</b>)} by maximum likelihood:</p>
+  <p class="eq"><span class="k-th"><i>θ̂</i></span> = arg max<sub><i>θ</i></sub> Σ<sub>(<b>x</b>, <b>y</b>) ∈ 𝒟</sub> log <span class="k-th">Pr<sub><i>θ</i></sub></span>( <span class="k-y"><b>y</b></span> | <span class="k-x"><b>c</b></span>, <span class="k-x"><b>z</b></span> )<span class="no">(3.12)</span></p>
+  <p>Nothing in (3.12) says what <b>c</b> must look like. The instruction “Translate the following sentence from English to Chinese.” can become “Translate this into Chinese.” or even “Translate!”, and after fine-tuning the model follows the short form. Short instructions are cheaper at every call. The risk is overfitting: a short instruction carries less information, the fine-tuning data are limited, and a model trained on clipped instructions may generalise worse.</p>
+  <p>The alternative the book develops is <b>context distillation</b> (Snell et al., 2022). A <span class="k-fz">teacher</span> reads the full context <b>c</b>; a <span class="k-th">student</span> reads a simplified context <b>c</b>′; the student is trained to make the teacher’s predictions. Each training example is <b>x</b>′ = (<b>c</b>, <b>c</b>′, <b>z</b>), and the training set 𝒟′ needs no reference answers at all, because the teacher provides them:</p>
+  <p class="eq"><span class="k-th"><i>θ̂</i></span> = arg min<sub><i>θ</i></sub> Σ<sub><b>x</b>′ ∈ 𝒟′</sub> <span class="k-del">Loss</span>( <span class="k-fz">Pr<sup><i>t</i></sup></span>(·|·), <span class="k-th">Pr<sup><i>s</i></sup><sub><i>θ</i></sub></span>(·|·), <b>x</b>′ )<span class="no">(3.13)</span></p>
+  <p>The book gives three choices of loss. The first sums over every possible output <b>y</b>, which is infeasible. The second uses the teacher’s best output <b>ŷ</b> = arg max<sub><b>y</b></sub> log Pr<sup><i>t</i></sup>(<b>y</b> | <b>c</b>, <b>z</b>) as the target. The third compares whole distributions (Askell et al., 2021):</p>
+  <p class="eq left">
+    <span class="k-del">Loss</span> = − Σ<sub><b>y</b></sub> <span class="k-fz">Pr<sup><i>t</i></sup></span>(<b>y</b> | <b>c</b>, <b>z</b>) log <span class="k-th">Pr<sup><i>s</i></sup><sub><i>θ</i></sub></span>(<b>y</b> | <b>c</b>′, <b>z</b>)<span class="no">(3.14), sign corrected</span><br>
+    <span class="k-del">Loss</span> = − log <span class="k-th">Pr<sup><i>s</i></sup><sub><i>θ</i></sub></span>( <b>ŷ</b> | <b>c</b>′, <b>z</b> )<span class="no">(3.15), sign corrected</span><br>
+    <span class="k-del">Loss</span> = KL( <span class="k-fz">P<sup><i>t</i></sup></span> ‖ <span class="k-th">P<sup><i>s</i></sup><sub><i>θ</i></sub></span> ), &nbsp; <span class="k-fz">P<sup><i>t</i></sup></span> = Pr<sup><i>t</i></sup>(· | <b>c</b>, <b>z</b>), &nbsp; <span class="k-th">P<sup><i>s</i></sup><sub><i>θ</i></sub></span> = Pr<sup><i>s</i></sup><sub><i>θ</i></sub>(· | <b>c</b>′, <b>z</b>)<span class="no">(3.16)–(3.18)</span></p>
+
+  <figure id="s-distill" class="wide"><figcaption><b>Scene 4</b>Fig. 3.4 and (3.16): one student distribution pulled toward the teacher’s</figcaption></figure>
+
+  <div class="note book">
+    <span class="tag">Checked against the book · pp. 145–146 · PDF pp. 152–153</span>
+    <p>(3.14) and (3.15) are printed without a minus sign: Loss = Σ<sub><b>y</b></sub> Pr<sup><i>t</i></sup> log Pr<sup><i>s</i></sup><sub><i>θ</i></sub> and Loss = log Pr<sup><i>s</i></sup><sub><i>θ</i></sub>(<b>ŷ</b> | <b>c</b>′, <b>z</b>). Both are log-likelihoods, to be maximised, while (3.13) minimises the loss. Minimised as printed, they push the student away from the teacher. <code>checks/ch03c_identities.py</code> runs 50 gradient-descent steps on each sign for a random teacher over 31 symbols: with the minus sign the KL to the teacher falls from 1.94 to 0.24; as printed it rises to 28.0. With the sign corrected, (3.14) is the cross-entropy, which differs from (3.16) only by the teacher’s entropy, a constant: the two losses have the same gradient (largest residual over 20 random students 8.9 × 10<sup>−16</sup>, log <code>data/ch03c-identities-2026-11-29.txt</code>). The book’s own (3.24) gets the sign right by writing arg max.</p>
+  </div>
+
+  <p>The scene uses one output position and lets the student’s logits stand in for θ. In a real model the gradient flows on from the logits into θ, but its first factor is always this one: <span class="k-th">P<sup><i>s</i></sup></span> − <span class="k-fz">P<sup><i>t</i></sup></span> per position, a vector that sums to zero. For whole sequences, practice replaces the sum over all <b>y</b> in (3.14) by a sum over positions along one sampled or greedy output, with the KL computed at each position. That is the version measured below.</p>
+
+  <figure id="w-distill" class="widget wide"><figcaption><b>Measured</b>Context distillation on the tiny model: a 19-character instruction replaced by one letter</figcaption></figure>
+
+  <p id="distill-read">The student that reads only “r” learns the task from the teacher alone, with no reference answers: from 0% to 98–99% exact match after 125 steps, 99.6–100% after 150, and 100% in all three seeds by step 175. The two losses give the same curves to within a run’s rounding, because this teacher is nearly certain: the entropy of its distribution along its own outputs averages 0.0006 nats, so (3.16) and (3.15) are almost the same function. The difference shown at the end of Scene 4 needs a teacher with real doubt.</p>
+  <p>The table is the book’s warning about generalisation, in a strong form. After 300 steps on one short instruction, the fine-tuned student has lost the other tasks: given their full instructions it now copies 22–36% of inputs correctly, sorts 12–22%, shifts at most 1.2%, and reverses at most 1.2% when told “reverse the letters”, the teacher’s own instruction. Nothing in the distillation data asked it to keep them. The σ student, four vectors in front of the frozen model trained with (3.25), learns faster (68–97% after 25 steps, 99.6–100% by 125) and cannot lose anything, because the model under it does not change. The book does not measure this; the size of the forgetting is a property of this toy, where the student saw a single task, and a real pipeline mixes the distillation data with other data for exactly this reason.</p>
+  <p>The book’s point at the end of this subsection is that the method is general. Once a student has learned from the teacher, the knowledge in the prompt lives in the student’s parameters, which is itself a kind of soft prompt. The same recipe compresses long contexts and trains soft prompts as parts of the model, which is where the next two subsections go.</p>
+
+  <h4>Implementation example</h4>
+  <p class="listing-cap"><b>Code</b><code>code/ch03c_examples.py</code> · the two distillation losses, token by token</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03c_examples.py#distill">def distill_loss(student_logits, teacher_logits, mask, kind="kl"):
+    """Context distillation, token by token along the teacher's own output y-hat.
+
+    student_logits: (B, T, V) from Pr^s_theta(. | c', z, y-hat_&lt;t);  teacher_logits: (B, T, V) from
+    Pr^t(. | c, z, y-hat_&lt;t), computed without gradient;  mask: (B, T), 1 on the positions of y-hat.
+      kind="kl"   : KL(P^t || P^s_theta) at each position, the token-level form of (3.16)
+      kind="hard" : -log Pr^s_theta(y-hat_t), the hard-target loss (3.15) with its minus sign
+    """
+    logp_s = F.log_softmax(student_logits, dim=-1)
+    if kind == "kl":
+        logp_t = F.log_softmax(teacher_logits, dim=-1)
+        per_token = (logp_t.exp() * (logp_t - logp_s)).sum(-1)     # sum over the vocabulary
+    else:
+        y_hat = teacher_logits.argmax(-1, keepdim=True)              # the teacher's greedy token
+        per_token = -logp_s.gather(-1, y_hat).squeeze(-1)
+    return (per_token * mask).sum() / mask.sum()</pre>
+  <p class="src">Self-test: the gradient of the <code>"kl"</code> loss with respect to the student’s logits equals <i>P<sup>s</sup></i> − <i>P<sup>t</sup></i> to 6 × 10<sup>−8</sup> (float32), and the cross-entropy (3.14, sign corrected) has the same gradient to 6 × 10<sup>−8</sup>. Log: <code>data/ch03c-examples-2026-11-29.txt</code>.</p>
+  <p>Two things make this harder in practice than in the listing. The teacher and the student read different prefixes, so their output positions must be lined up before the losses are compared; in the check this is one slice, because the two prefixes differ by a known number of tokens, and with real tokenisers and chat templates it is where bugs live. And the teacher must be run on every training input, which for a large teacher costs more than training the student; production pipelines generate the teacher’s outputs once and store their top log-probabilities, not the whole distribution over a vocabulary of 100,000 tokens.</p>
+
+  <h3>3.3.2.2 Learning soft prompts for parameter-efficient fine-tuning</h3>
+  <p class="src">book pp. 146–149 · PDF pp. 153–156</p>
+  <p>Fine-tuning all parameters is the usual way to adapt a model, and it is expensive. <b>Parameter-efficient fine-tuning</b> updates as few as possible. One approach, <b>prefix fine-tuning</b> (Li and Liang, 2021), adds a few trainable vectors at the start of the input of every Transformer layer. Write the input of layer <i>l</i> as <span class="k-h"><b>H</b><sup><i>l</i></sup></span> = <b>h</b><sub>0</sub><sup><i>l</i></sup> … <b>h</b><sub><i>m</i></sub><sup><i>l</i></sup>, so that</p>
+  <p class="eq"><span class="k-h"><b>H</b><sup><i>l</i>+1</sup></span> = Layer( <span class="k-h"><b>H</b><sup><i>l</i></sup></span> )<span class="no">(3.19)</span></p>
+  <p>Prefix fine-tuning puts <i>n</i> + 1 vectors in front:</p>
+  <p class="eq"><span class="k-h"><b>H</b><sup><i>l</i></sup></span> = <span class="k-th"><b>p</b><sub>0</sub><sup><i>l</i></sup> <b>p</b><sub>1</sub><sup><i>l</i></sup> … <b>p</b><sub><i>n</i></sub><sup><i>l</i></sup></span> <span class="k-h"><b>h</b><sub>0</sub><sup><i>l</i></sup> <b>h</b><sub>1</sub><sup><i>l</i></sup> … <b>h</b><sub><i>m</i></sub><sup><i>l</i></sup></span><span class="no">(3.20)</span></p>
+  <p>The layer’s output has a vector for every position. Only the last <i>m</i> + 1 are kept, and the next layer gets new prefixes of its own:</p>
+  <p class="eq left">
+    <span class="k-h"><b>H̄</b><sup><i>l</i>+1</sup></span> = Layer( <b>H</b><sup><i>l</i></sup> )[ −<i>m</i> − 1 : ] = <b>h</b><sub>0</sub><sup><i>l</i>+1</sup> … <b>h</b><sub><i>m</i></sub><sup><i>l</i>+1</sup><span class="no">(3.21)</span><br>
+    <span class="k-h"><b>H</b><sup><i>l</i>+1</sup></span> = <span class="k-th"><b>p</b><sub>0</sub><sup><i>l</i>+1</sup> … <b>p</b><sub><i>n</i></sub><sup><i>l</i>+1</sup></span> <span class="k-h"><b>H̄</b><sup><i>l</i>+1</sup></span><span class="no">(3.22)</span></p>
+  <p>Each <span class="k-th"><b>p</b><sub><i>i</i></sub></span> ∈ ℝ<sup><i>d</i></sup> is trained; every weight of the original model stays fixed. At test time the trained prefixes are put back in front, and the model does the task with no instruction in its input.</p>
+
+  <figure id="s-prefix" class="wide"><figcaption><b>Scene 5</b>Fig. 3.5 in motion: prefixes in, prefix outputs out, at every layer</figcaption></figure>
+
+  <div class="note book">
+    <span class="tag">Checked against the book · p. 147–148 · PDF pp. 154–155</span>
+    <p>The text says prefix fine-tuning adds <i>L</i> × <i>n</i> × <i>d</i> parameters. With prefixes numbered <b>p</b><sub>0</sub> … <b>p</b><sub><i>n</i></sub>, as in (3.20), there are <i>n</i> + 1 per layer, so the count is <i>L</i> × (<i>n</i> + 1) × <i>d</i>; Fig. 3.5 shows <b>p</b><sub>0</sub>, <b>p</b><sub>1</sub>, “two prefixes”, with <i>n</i> = 1. The difference is one prefix and does not change the argument. On this page <i>n</i> counts the vectors, so prefix tuning trains <i>L</i> × <i>n</i> × <i>d</i> numbers. Separately, Fig. 3.5 numbers the token states of layers <i>l</i> − 1 and <i>l</i> + 1 as <b>h</b><sub>0</sub>, <b>h</b><sub>1</sub>, <b>h</b><sub>3</sub>, <b>h</b><sub>4</sub>, <b>h</b><sub>5</sub> (no <b>h</b><sub>2</sub>), while layer <i>l</i> has <b>h</b><sub>0</sub> … <b>h</b><sub>4</sub>.</p>
+  </div>
+  <div class="note next">
+    <span class="tag">Where the book simplifies</span>
+    <p>The book’s prefixes are extra input vectors, <i>d</i> numbers per position and layer. Li and Liang’s implementation, and the <code>peft</code> library’s, train a key and a value for each prefix position in each layer instead, 2 × <i>L</i> × <i>n</i> × <i>d</i> numbers. In a Transformer layer a prefix position influences the others only through its key and value, so the book’s form is the special case in which both come from one vector through the frozen projections. Li and Liang also reparameterise the prefixes through a small network during training, because training them directly was unstable.</p>
+  </div>
+
+  <p>Prefix fine-tuning still reaches inside every layer. <b>Prompt tuning</b> (Lester et al., 2021) touches only the input. Each token <i>z<sub>i</sub></i> enters the model as its embedding <span class="k-h"><b>e</b><sub><i>i</i></sub></span>; prompt tuning puts trainable <b>pseudo embeddings</b> in front of them, and the model reads</p>
+  <p class="eq"><span class="k-th"><b>p</b><sub>0</sub> <b>p</b><sub>1</sub> … <b>p</b><sub><i>n</i></sub></span> &nbsp; <span class="k-h"><b>e</b><sub>0</sub> <b>e</b><sub>1</sub> … <b>e</b><sub><i>m</i></sub></span></p>
+  <p>The pseudo embeddings need not be the embedding of any token. Since the model’s architecture and weights are untouched, one deployed model can serve many tasks, each with its own few vectors (Fig. 3.6). The book mentions three extensions: encode <b>p</b><sub>0</sub> … <b>p</b><sub><i>n</i></sub> with a second, small sequence model before handing them to the LLM; mix soft and hard prompts, for example soft prompt, then the embeddings of a hard prompt, then the user input (Liu et al., 2023b); and treat the soft prompt as a compressed context trained by distillation from a model that reads the full prompt (Mu et al., 2024).</p>
+  <p>More broadly, the book counts many parameter-efficient methods as learning a soft prompt in some part of the model (Lialin et al., 2023). Fine-tuning a few layers, or an <b>adaptor</b> inserted between layers, injects task information into that part. Scene 6 puts the four placements of Fig. 3.7 side by side, with the trainable-number counts of the tiny model.</p>
+
+  <figure id="s-where" class="wide"><figcaption><b>Scene 6</b>Fig. 3.7: four places to put the trainable numbers</figcaption></figure>
+
+  <figure id="w-count" class="widget wide"><figcaption><b>Explore</b>How many numbers each method trains, from the tiny model to 70 billion parameters</figcaption></figure>
+
+  <p>Counting is one thing; does it work? The book gives no measurements, so the check trains every method on the same frozen tiny model, for two tasks. In <b>task A</b> the model already knows how to reverse a string when told “reverse the letters”, but now it gets no instruction at all: the soft prompt has to find the skill. In <b>task B</b> (fixed before any run) the output is the input reversed and then shifted one letter up the alphabet, a combination the model was never trained on.</p>
+
+  <figure id="w-soft" class="widget wide"><figcaption><b>Measured</b>Accuracy against trained numbers: prompt tuning, prefix tuning, LoRA and full fine-tuning on one frozen model</figcaption></figure>
+
+  <p id="soft-read">Three things stand out. First, one or two vectors are not enough, on either task, for either method. Second, from four vectors on, both methods mostly work with a few hundred to a couple thousand trained numbers out of 108,191: on task A, four prompt vectors (256 numbers) reach 89%; on task B, the combination the model never saw, eight prompt vectors reach 99.6% and sixteen 100%. So in this toy a soft prompt did more than find a skill the model had: it steered the frozen model into combining two of them. Third, the runs are unstable. On task A, prompt tuning with 8 and with 16 vectors reached 99–100% in two seeds and 0% in the third, and prefix tuning lost one seed of three at 16 vectors. A mean with a standard error hides that, so the chart shows every run. Prefix tuning trains <i>L</i> = 2 times as many numbers per vector. Counted in vectors it is ahead in places (two vectors on task A, 28 ± 7% against 6 ± 5%; four on task B, 94 ± 2% against 84 ± 6%), behind at sixteen on task B, and within the noise elsewhere. Counted in trained numbers, the chart’s horizontal axis, it is not clearly ahead outside the noise: at 256 numbers prompt tuning has 89% on task A where prefix tuning has 28%, and at 512 and 1,024 numbers on task A prefix tuning’s higher mean (84.1% ± 8.6% against 66.5% ± 33.1%, and 87.8% ± 10.9% against 66.7% ± 33.3%) occurs where one prompt seed collapses near 0% (0.2% and 0.0%) while the other two reach 99–100%. The learning rate for prefix tuning on both tasks (and for prompt tuning on task B, which already reached 100% at <i>n</i> = 16) was the top of its grid (1.0), so a wider grid might help prefix tuning; I did not try. LoRA is discussed in “Since the book”.</p>
+  <div class="note trap" id="pos-note">
+    <span class="tag">A detail that decided the first run</span>
+    <p>My first run put the input tokens straight after the soft vectors, at positions <i>n</i>, <i>n</i> + 1, …. With four vectors the input starts at position 5, earlier than anything the model saw in training (the shortest instruction, “copy it”, puts it at position 8), and prompt tuning failed: 1%, 1% and 2% exact match on task A over three seeds. Giving the tokens the positions they would have after a 16-character instruction, the same runs reach 87%, 93% and 88%. All results above use that placement. The tiny model has learned absolute position embeddings. With relative schemes such as RoPE (Section 2.3.5) only distances between positions matter, so this particular failure should not arise; that is my reading, not something measured here.</p>
+  </div>
+
+  <h4>Implementation example</h4>
+  <p>The model’s forward pass takes the soft vectors as arguments, so both methods are a few lines around it. Line by line, the prefix branch is (3.20) and (3.21).</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch03c_examples.py</code> · a tiny pre-norm Transformer whose forward pass accepts soft prompts and prefixes</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03c_examples.py#tiny_lm">class Block(nn.Module):
+    """Pre-norm Transformer layer with causal self-attention."""
+
+    def __init__(self, d, heads):
+        super().__init__()
+        self.heads = heads
+        self.ln1, self.ln2 = nn.LayerNorm(d), nn.LayerNorm(d)
+        self.q, self.k, self.v, self.o = (nn.Linear(d, d) for _ in range(4))
+        self.ff = nn.Sequential(nn.Linear(d, 4 * d), nn.GELU(), nn.Linear(4 * d, d))
+
+    def forward(self, x):                                    # x: (B, T, d)
+        B, T, d = x.shape
+        a = self.ln1(x)
+        q, k, v = (f(a).view(B, T, self.heads, -1).transpose(1, 2) for f in (self.q, self.k, self.v))
+        y = F.scaled_dot_product_attention(q, k, v, is_causal=True)   # (B, heads, T, d / heads)
+        x = x + self.o(y.transpose(1, 2).reshape(B, T, d))
+        return x + self.ff(self.ln2(x))
+
+
+class TinyLM(nn.Module):
+    def __init__(self, V=len(VOCAB), d=64, L=2, heads=4, ctx=64):
+        super().__init__()
+        self.tok, self.pos = nn.Embedding(V, d), nn.Embedding(ctx, d)
+        self.blocks = nn.ModuleList(Block(d, heads) for _ in range(L))
+        self.ln_f, self.head = nn.LayerNorm(d), nn.Linear(d, V)
+
+    def forward(self, ids, soft=None, prefix=None, start=0):
+        """ids: (B, m) tokens.  soft: (n, d) prompt-tuning vectors.  prefix: (L, n, d), one set per layer.
+        start: position number of the first token (soft vectors carry no position of their own).
+
+        Returns logits (B, m, V) for the m tokens only: outputs at soft or prefix positions are dropped."""
+        B, m = ids.shape
+        h = self.tok(ids) + self.pos(torch.arange(start, start + m))
+        if soft is not None:                                         # prompt tuning: p_0 ... p_n e_0 ... e_m
+            h = torch.cat([soft.expand(B, -1, -1), h], dim=1)
+        for l, block in enumerate(self.blocks):
+            if prefix is not None:                                   # (3.20): H^l = p^l_0 ... p^l_n h^l_0 ... h^l_m
+                h = torch.cat([prefix[l].expand(B, -1, -1), h], dim=1)
+            h = block(h)
+            if prefix is not None:                                   # (3.21): keep the last m outputs
+                h = h[:, -m:]
+        return self.head(self.ln_f(h[:, -m:]))</pre>
+  <p class="listing-cap"><b>Code</b><code>code/ch03c_examples.py</code> · prompt tuning and prefix tuning around a frozen model</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03c_examples.py#soft_prompt">START = 16        # the tokens keep the positions they would have after a 16-character instruction
+
+
+class PromptTuning(nn.Module):
+    """n trainable vectors in front of the token embeddings (Lester et al., 2021). The LLM is frozen."""
+
+    def __init__(self, lm, n, init=None, start=START):
+        super().__init__()
+        self.lm = lm.requires_grad_(False)                           # every original weight stays fixed
+        d = lm.tok.embedding_dim
+        std = lm.tok.weight.std().item()                             # start at the scale of real embeddings
+        self.p = nn.Parameter(init.clone() if init is not None else std * torch.randn(n, d))   # (n, d)
+        self.start = start
+
+    def forward(self, ids):
+        return self.lm(ids, soft=self.p, start=self.start)
+
+
+class PrefixTuning(nn.Module):
+    """n trainable vectors in front of the input of every layer, as in (3.20)-(3.22)."""
+
+    def __init__(self, lm, n, start=START):
+        super().__init__()
+        self.lm = lm.requires_grad_(False)
+        L, d = len(lm.blocks), lm.tok.embedding_dim
+        self.p = nn.Parameter(lm.tok.weight.std().item() * torch.randn(L, n, d))   # (L, n, d): L x n x d numbers
+        self.start = start
+
+    def forward(self, ids):
+        return self.lm(ids, prefix=self.p, start=self.start)
+
+
+def trainable(module):
+    return sum(p.numel() for p in module.parameters() if p.requires_grad)</pre>
+  <p class="src">Self-test: the tiny model has 108,191 weights; prompt tuning with <i>n</i> = 4 trains 256 numbers and prefix tuning 512. Feeding a prompt-tuned model’s own outputs at the soft positions back in as the next layer’s prefixes reproduces its logits exactly (difference 0), so prompt tuning is the special case of (3.20)–(3.22) in which only <b>p</b><sup>0</sup> is free. A 4-vector soft prompt on a briefly pre-trained model goes from 0% to 94% exact match on task A in 400 steps.</p>
+  <p>In practice nobody writes this by hand: Hugging Face <code>peft</code> wraps a model with <code>PromptTuningConfig</code>, <code>PrefixTuningConfig</code> or <code>PromptEncoderConfig</code> (P-tuning) and trains only the new vectors. What is hard is everything the toy hides. Soft prompts are known to be sensitive to the learning rate and the initialisation, and need far higher learning rates than full fine-tuning (Lester et al. used 0.3); the check above had to choose a rate for each method from a grid. They take up context positions, so with absolute position embeddings the positions given to the real tokens matter (the note above), and they shorten the room left for the user’s input. Serving many tasks from one model needs a batch in which each request carries its own prefix, which inference engines support for adapters more readily than for prefixes.</p>
+
+  <h3>3.3.2.3 Learning soft prompts with compression</h3>
+  <p class="src">book pp. 149–151 · PDF pp. 156–158</p>
+  <p>The last view of soft prompts is compression (Wingate et al., 2022). A long context <span class="k-x"><b>c</b></span>, such as long instructions and demonstrations, is to be replaced by a short sequence of vectors <span class="k-th">σ</span> such that the model’s prediction from <b>z</b> and σ matches its prediction from <b>z</b> and <b>c</b>:</p>
+  <p class="eq"><span class="k-th"><i>σ̂</i></span> = arg min<sub><i>σ</i></sub> <i>s</i>( <b>ŷ</b>, <b>ŷ</b><sub><i>σ</i></sub> )<span class="no">(3.23)</span></p>
+  <p>where <b>ŷ</b> = arg max<sub><b>y</b></sub> Pr(<b>y</b> | <b>c</b>, <b>z</b>) and <b>ŷ</b><sub>σ</sub> = arg max Pr(<b>y</b> | σ, <b>z</b>), and <i>s</i> is a loss or distance. This is context distillation again, with the student’s prompt made of vectors, so the losses of (3.15) and (3.16) carry over:</p>
+  <p class="eq left">
+    <span class="k-th"><i>σ̂</i></span> = arg max<sub><i>σ</i></sub> log Pr( <b>ŷ</b> | <span class="k-th"><i>σ</i></span>, <b>z</b> )<span class="no">(3.24)</span><br>
+    <span class="k-th"><i>σ̂</i></span> = arg min<sub><i>σ</i></sub> KL( Pr(· | <b>c</b>, <b>z</b>) ‖ Pr(· | <span class="k-th"><i>σ</i></span>, <b>z</b>) )<span class="no">(3.25)</span></p>
+  <p>The vectors σ are called <b>prompt embeddings</b>. The teacher Pr(· | <b>c</b>, <b>z</b>) and the student Pr(· | σ, <b>z</b>) need not be the same model; usually the teacher is stronger and the student smaller. The measured figure above has one such run: the curve “σ, 4 vectors” is (3.25) with the frozen tiny model as both teacher and student, compressing the 19-character instruction into 4 vectors.</p>
+  <p>Compressing a whole long context at once needs a teacher that can read it, which may be exactly what is too expensive. AutoCompressors (Chevalier et al., 2023) compress as they read. The context is cut into segments <b>z</b><sup>1</sup>, …, <b>z</b><sup><i>K</i></sup>. With each segment the model reads the soft prompt so far, σ<sup>&lt;<i>i</i></sup>, and a few <b>summary tokens</b> ⟨g<sub>1</sub>⟩ … ⟨g<sub>κ</sub>⟩; its last-layer outputs at the summary positions become σ<sup>&lt;<i>i</i>+1</sup>. The model works like a recurrent network whose state is a soft prompt, and the σ after the last segment stands for the whole context. The model has to be fine-tuned to produce useful summaries.</p>
+
+  <figure id="s-compress" class="wide"><figcaption><b>Scene 7</b>Fig. 3.8: a long context compressed segment by segment into two vectors</figcaption></figure>
+
+  <div class="note book">
+    <span class="tag">Checked against the book · p. 151 · PDF p. 158</span>
+    <p>Fig. 3.8 prints <b>h</b><sub>1</sub><sup>&lt;<i>i</i></sup> twice at the top left (the second position should be <b>h</b><sub>2</sub><sup>&lt;<i>i</i></sup>), and the prose below writes that “the σ<sup>&lt;<i>i</i></sup> produced at the last segment” represents the whole context, meaning σ<sup>&lt;<i>K</i>+1</sup> (after segment <i>K</i>). Neither affects the algorithm.</p>
+  </div>
+
+  <p>The book adds that it has used “prompt” and “context” almost interchangeably here, and that these methods apply to text compression in general.</p>
+</section>
+
+<!-- ============================================================ 3.3.3 -->
+<section id="s333">
+  <h2><span class="sec">3.3.3 · book pp. 152–153 · PDF pp. 159–160</span>Prompt length reduction</h2>
+  <p>Soft prompts are compact but cannot be read, and they are rigid: changing what one says means training it again. The other way to a cheaper prompt keeps it in words and makes it shorter. The book’s example is a task description for a healthcare and finance assistant. Deleting the unimportant parts by hand gives one shorter version; paraphrasing gives another.</p>
+  <p>This is <b>text simplification</b>, an old NLP problem, and the book lists three approaches: heuristics that score each token’s contribution and delete the low scorers (Li et al., 2023c; Jiang et al., 2023b); a sequence-to-sequence model trained on simplification data; or simply prompting an aligned LLM to shorten the text within a length limit. The first is easy to run. The scene and the figure below score every token of the book’s task description by its <b>self-information</b>, −log<sub>2</sub> Pr(<i>x<sub>i</sub></i> | <i>x</i><sub>&lt;<i>i</i></sub>), under GPT-2 small, and drops the most predictable ones: what a small model can guess from the words before, a large model can probably do without.</p>
+
+  <figure id="s-selfinfo" class="wide"><figcaption><b>Scene 8</b>Self-information, token by token, and the cut that keeps half</figcaption></figure>
+
+  <p>The figure below shows the whole description and lets you choose how much to keep.</p>
+
+  <figure id="w-shorten" class="widget wide"><figcaption><b>Explore</b>The book’s prompt, with the tokens GPT-2 found most predictable struck out</figcaption></figure>
+
+  <p id="shorten-read">GPT-2 splits the description into 60 tokens; the book’s hand deletion leaves 31 and its paraphrase 27. Keeping half, the scorer drops 30 tokens, and 17 of them lie inside the spans the book deleted: 57%, where picking at random would give 48% (29 of the 60 tokens are in those spans). The scorer agrees with the human editor only a little more than chance. It drops first the function words GPT-2 predicts almost surely, such as “of” after “capable” and “on” after “emphasis”, both under 0.1 bits. It keeps whatever surprises it, such as “healthcare” (12.8 bits) and “Considering” (12.7), and the second opens the clause the book deleted. The result is no longer English: “…capable understanding responding user inquiries across various healthcare finance…”. A large model may still read it correctly, which is what Selective Context and LLMLingua rely on, but that has to be measured on the task, and it was not measured here.</p>
+
+  <h3>Implementation example</h3>
+  <p class="listing-cap"><b>Code</b><code>code/ch03c_examples.py</code> · score tokens with a small LM, keep the surprising ones</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03c_examples.py#shorten">def self_information(text, lm, tokenizer):
+    """Bits of surprise of every token given the tokens before it, -log2 Pr(x_i | x_&lt;i), from a small causal LM."""
+    ids = tokenizer(text, return_tensors="pt").input_ids                  # (1, m)
+    with torch.no_grad():
+        logp = F.log_softmax(lm(ids).logits[0, :-1], dim=-1)              # (m - 1, V)
+    bits = -logp.gather(-1, ids[0, 1:, None])[:, 0] / math.log(2)
+    tokens = [tokenizer.decode(int(i)) for i in ids[0]]
+    return tokens, [math.inf] + bits.tolist()                             # the first token has no context: keep it
+
+
+def keep_most_informative(tokens, bits, keep=0.6):
+    """Drop the least surprising tokens until a fraction `keep` of them is left, in the original order."""
+    k = max(1, round(keep * len(tokens)))
+    order = sorted(range(len(tokens)), key=lambda i: -bits[i])[:k]
+    return "".join(tokens[i] for i in sorted(order))</pre>
+  <p>This is the core of Selective Context (Li et al., 2023c), which works on phrases rather than single tokens, and of LLMLingua (Jiang et al., 2023b), which adds a budget per prompt part and scores tokens iteratively so that each deletion is judged in the context of the earlier ones. The difficulty is evaluation: whether a compressed prompt still works can only be measured by running the large model on the task with both versions, and token deletion can silently drop a negation or a number. Tokens are also not words: the scorer sees GPT-2’s tokens, the target model has its own tokeniser, and the saving is counted in the target’s tokens.</p>
+</section>
+
+<!-- ============================================================ 3.4 -->
+<section id="s34">
+  <h2><span class="sec">3.4 · book pp. 153–154 · PDF pp. 160–161</span>Summary</h2>
+  <p>The chapter has asked two questions: how to design prompts, and refine them, so that an LLM solves a problem well and cheaply (Sections 3.1 and 3.2), and how to automate the design and the representation of prompts (Section 3.3).</p>
+  <p>The book traces prompts back to hand-crafted features: a machine translation system could be given a feature saying whether the input is formal, and condition on it. The modern idea came with large pre-trained models. BERT-style models were first adapted by fine-tuning, until researchers found that adding a few words or sentences to the input could trigger a task without it, which pushed the field toward foundation models that are prompted rather than retrained. Prompting was tried on small models first and became effective with GPT-3, and prompt engineering followed. For more, the book points to surveys of in-context learning (Li, 2023; Dong et al., 2022), chain of thought (Chu et al., 2023; Yu et al., 2023; Zhang et al., 2023a), efficient prompting (Chang et al., 2024) and prompt engineering in general (Liu et al., 2023c; Chen et al., 2023a).</p>
+  <p>Its closing caution is that prompting depends on the model. A strong commercial model may need only a simple prompt; a weaker one needs careful prompt design, and often fine-tuning, before it follows a sophisticated prompting strategy. The toy measurements on this page point the same way: a search over words never came close to the instructions the model was trained with, soft prompts worked in most runs and failed outright in some, and fine-tuning every weight was reliable but erased the model’s other skills.</p>
+</section>
+
+<!-- ============================================================ since -->
+<section id="since">
+  <h2><span class="sec">Beyond the book · written 2026-11</span>Since the book</h2>
+  <p>The book is from 2025 and cites work up to 2024. Three of its threads have moved, and one has largely been replaced.</p>
+
+  <h3>Prompt optimisers became programs</h3>
+  <p>The search of Section 3.3.1 is now usually run by a library. DSPy (Khattab et al., 2023) has a pipeline declare what each LLM call should do and then compiles the prompts, choosing instructions and few-shot demonstrations by search against a metric; its optimisers include MIPRO (Opsahl-Ong et al., 2024), which proposes instructions with an LLM and picks combinations with Bayesian optimisation. Other lines treat the LLM itself as the optimiser: OPRO shows the model past prompts with their scores and asks for a better one (Yang et al., 2023), TextGrad passes written criticism backward through a pipeline like a gradient (Yuksekgonul et al., 2024), and GEPA evolves prompts with reflection on execution traces (Agrawal et al., 2025). These are the book’s evaluate–prune–expand loop with an LLM doing the expansion, as in Zhou et al. (2023c). My reading is that the change is in packaging and scale rather than in the idea: optimisers now tune several prompts of a multi-step program jointly against an end-to-end metric.</p>
+
+  <h3>LoRA displaced prefix and prompt tuning</h3>
+  <p>The book never mentions LoRA (Hu et al., 2021), which adds a trainable low-rank product <b>BA</b> to chosen weight matrices and leaves the rest frozen. With QLoRA (Dettmers et al., 2023), which trains LoRA on a 4-bit quantised model, it became the default way to fine-tune open models on one GPU, and it is what <code>peft</code> users mostly reach for; prefix and prompt tuning remain in the library. Two reasons are well documented. Prompt tuning matches full fine-tuning only for large models, about ten billion parameters and up in Lester et al. (2021), and P-tuning v2 (Liu et al., 2022) needed prefixes in every layer to close the gap on smaller ones. And a LoRA update can be merged into the weights after training, so it adds no inference cost and takes no context positions. The measured figure above includes LoRA on the same toy problem.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch03c_examples.py</code> · LoRA on the query and value maps</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03c_examples.py#lora">class LoRALinear(nn.Module):
+    """y = W x + B A x with W frozen, A (r, d_in) and B (d_out, r) trained (Hu et al., 2021)."""
+
+    def __init__(self, base, r):
+        super().__init__()
+        self.base = base.requires_grad_(False)
+        self.A = nn.Parameter(torch.randn(r, base.in_features) / math.sqrt(base.in_features))
+        self.B = nn.Parameter(torch.zeros(base.out_features, r))     # B = 0: training starts at the base model
+
+    def forward(self, x):
+        return self.base(x) + (x @ self.A.T) @ self.B.T
+
+
+def add_lora(lm, r):
+    """Freeze the model and put rank-r adapters on the query and value maps of every layer."""
+    lm.requires_grad_(False)
+    for block in lm.blocks:
+        block.q, block.v = LoRALinear(block.q, r), LoRALinear(block.v, r)
+    return lm</pre>
+  <p id="lora-read">On the toy problem of Section 3.3.2.2 (the purple points in the measured figure), LoRA with rank 4, 2,048 trained numbers, reached 92–100% exact match in every seed on task A and 98–100% on task B. Rank 1, 512 numbers, was weaker and less steady: 18–80% on task A and 67–83% on task B. At rank 4 it had the highest worst-seed score among the parameter-efficient methods here across both tasks (92.4% on task A, 98.0% on task B), though it trains more numbers than four or eight soft vectors and rank 1 was much less steady. One toy model says nothing general about the methods; the published comparisons above do.</p>
+
+  <h3>Prompt compression and prompt caching</h3>
+  <p>The hard-prompt line of Section 3.3.3 continued with LongLLMLingua (Jiang et al., 2024) for long contexts and LLMLingua-2 (Pan et al., 2024), which trains a small encoder to classify tokens as keep or drop, using labels distilled from GPT-4. The soft line continued with gist tokens (Mu et al., cited by the book as 2024) and the in-context autoencoder (Ge et al., 2024), which compress a context into a few memory vectors with a fine-tuned encoder.</p>
+  <p>For the commonest cost problem the book raises, the same long prompt sent with every request, deployed systems took a different route: <b>prompt caching</b>. The keys and values computed for a prompt prefix are kept and reused when the next request starts with the same tokens. vLLM’s automatic prefix caching and SGLang’s RadixAttention (Zheng et al., 2024) do this inside open inference engines, and Anthropic (August 2024), Google (Gemini context caching, 2024) and OpenAI (October 2024) offer it in their APIs at a discount on cached input tokens. The prompt stays exactly as written and costs less without any training, which is why it beat compression for long, reused system prompts. Chapter 5 of the book covers the KV cache that makes it possible.</p>
+
+  <h3>Context distillation in training pipelines</h3>
+  <p>Context distillation survives inside post-training. Askell et al. (2021), who introduced it, distilled a long helpful-honest-harmless prompt into the model this way. Llama 2’s Ghost Attention (Touvron et al., 2023) keeps a system instruction in force across a dialogue: it generates dialogues with the instruction attached to every user turn, then fine-tunes on them with the instruction kept only in the first turn; the paper describes it as inspired by context distillation. Models that follow system prompts well have made the cheapest version of the book’s idea, a short instruction that works, the normal case.</p>
+</section>
+
+<!-- ============================================================ recap -->
+<section id="lines">
+  <h2><span class="sec">Recap</span>The section in seven lines</h2>
+  <ol>
+    <li>Hand-written prompts are slow to find, limited by the writer, and longer than they need to be.</li>
+    <li>Prompt optimisation is search: a space of prompts, a score on validation data, and a strategy. Evaluate, prune, expand, repeat.</li>
+    <li>A soft prompt is a prompt made of vectors. It can be trained like any parameter and need not correspond to text.</li>
+    <li>Context distillation trains a student with a short prompt to predict what a teacher with the full prompt predicts. The losses are minus log-likelihoods (the book drops the sign) or a KL divergence; their gradient at the logits is <i>P<sup>s</sup></i> − <i>P<sup>t</sup></i>.</li>
+    <li>Prefix tuning puts trainable vectors in front of every layer’s input; prompt tuning only in front of the embeddings. The model stays frozen.</li>
+    <li>A long context can be compressed into a few vectors, at once by distillation or segment by segment with summary tokens.</li>
+    <li>A hard prompt can be shortened by deleting what a small model finds predictable; in deployed systems, caching the prompt’s keys and values usually saves more.</li>
+  </ol>
+</section>
+
+<footer class="end">
+  <p>Companion to Sections 3.3–3.4 of Tong Xiao and Jingbo Zhu, <i>Foundations of Large Language Models</i>, arXiv:2501.09223v2 (June 2025), CC BY-NC 4.0. The text paraphrases the book; the book’s examples are quoted where a figure needs them. Measurements: <code>checks/ch03c_softprompt.py</code>, <code>checks/ch03c_selfinfo.py</code> and <code>checks/ch03c_identities.py</code>, PyTorch 2.15 on two CPU threads, 2026-11-29.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/ch03c-data.js"></script>
+<script src="assets/ch03c.js"></script>
+<script src="assets/ch03c-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

@@ -1,0 +1,29 @@
+# Chapter 4: the chat template of p. 34, rendered with jinja2 3.1.4
+book     plain jinja2  one turn   matches p. 35: False   (273 chars, book 203)
+          differs: +26 newlines, 38 leading whitespace chars; first 60 chars '\n    \n    \n\n\n\n\n\n\n\n    \n    \n\n    \n    <|im_start|>system\nYou'
+book     plain jinja2  two turns  matches p. 35: False   (412 chars, book 298)
+          differs: +38 newlines, 38 leading whitespace chars; first 60 chars '\n    \n    \n\n\n\n\n\n\n\n    \n    \n\n    \n    <|im_start|>system\nYou'
+book     HF settings   one turn   matches p. 35: False   (224 chars, book 203)
+          differs: +9 newlines, 8 leading whitespace chars; first 60 chars '\n\n\n\n    <|im_start|>system\nYou are a friendly chatbot who al'
+book     HF settings   two turns  matches p. 35: False   (331 chars, book 298)
+          differs: +13 newlines, 8 leading whitespace chars; first 60 chars '\n\n\n\n    <|im_start|>system\nYou are a friendly chatbot who al'
+compact  plain jinja2  one turn   matches p. 35: True   (203 chars, book 203)
+compact  plain jinja2  two turns  matches p. 35: True   (298 chars, book 298)
+compact  HF settings   one turn   matches p. 35: True   (203 chars, book 203)
+compact  HF settings   two turns  matches p. 35: True   (298 chars, book 298)
+
+book template, HF settings, one turn, repr:
+  '\n\n\n\n    <|im_start|>system\nYou are a friendly chatbot who always responds in the style of a pirate<|im_end|>\n\n\n    <|im_start|>user\nHow many helicopters can a human eat in one sitting?<|im_end|>\n\n\n    <|im_start|>assistant\n\n'
+after stripping indentation and blank lines it matches p. 35: True
+
+alternation check on every role sequence of length 1-4 over {system, user, assistant}:
+  template agrees with the stated rule on 113 of 120 sequences
+  disagreement: ('user', 'system') template accepts True, rule accepts False
+  disagreement: ('system', 'user', 'system') template accepts True, rule accepts False
+  disagreement: ('user', 'system', 'user') template accepts True, rule accepts False
+  disagreement: ('system', 'user', 'system', 'user') template accepts True, rule accepts False
+  disagreement: ('user', 'system', 'user', 'system') template accepts True, rule accepts False
+  disagreement: ('user', 'system', 'user', 'assistant') template accepts True, rule accepts False
+  disagreement: ('user', 'assistant', 'user', 'system') template accepts True, rule accepts False
+
+wrote 12 test vectors for the page's renderer

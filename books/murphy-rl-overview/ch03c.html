@@ -1,0 +1,501 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Murphy RL Chapter 3c Companion: RL as Inference</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+  .k-state { color: #58C4DD; } .k-act { color: #FF862F; } .k-rew { color: #F0AC5F; } .k-val { color: #83C167; } .k-pol { color: #5CD0B3; }
+  .k-adv { color: #E07BD2; } .k-model { color: #CAA3E8; } .k-off { color: #ECABC1; } .k-post { color: #fff; font-weight: 600; }
+  .widget .scroll svg { min-width: 0; }
+  @media (max-width: 700px) { .tablewrap table.data.prose th, .tablewrap table.data.prose td, .tablewrap table.data.prose td:first-child { white-space: normal; padding: 7px 5px; font-size: 12.5px; } }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>Murphy RL</b> · Chapter 3c</a>
+  <nav aria-label="Sections">
+    <a href="#s361"><span>3.6.1</span>Planning</a>
+    <a href="#s362"><span>3.6.2</span>The bound</a>
+    <a href="#s363"><span>3.6.3</span>EM and KL control</a>
+    <a href="#s365"><span>3.6.5</span>MPO, SMC, AWR</a>
+    <a href="#s368"><span>3.6.8</span>Soft actor-critic</a>
+    <a href="#s369"><span>3.6.9</span>Active inference</a>
+    <a href="#since"><span>+</span>Since the book</a>
+    <a href="#recap"><span>+</span>Recap</a>
+    <a href="#exercises"><span>?</span>Self-checks</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Murphy, Reinforcement Learning: An Overview (arXiv 2412.05265v5, December 2025) · Chapter 3, Section 3.6 · pp. 73–82 (PDF pages are the same)</p>
+  <h1>RL as inference</h1>
+  <p class="lede">Suppose the agent succeeded. What did it probably do? Turning the search for a good policy into this question connects planning, maximum entropy RL, MPO and soft actor-critic. It also has a trap: an agent that conditions on success starts to believe in luck.</p>
+  <p class="thesis"><i>q</i>(<i>a</i> | <i>s</i>) ∝ π(<i>a</i> | <i>s</i>) exp(<i>G</i>(<i>s</i>, <i>a</i>) / η)<small>Start from a policy you have. Reweight each action by how good it is. The temperature decides how much you believe the scores.</small></p>
+  <p>Three kinds of quantity look alike here, since all are non-negative and sum to 1. The line at the top of each scene says which one is drawn. A <span class="k-post">posterior</span> (white) is what conditioning on success gives. A <span class="k-pol">policy</span> (teal) is something an agent can carry out. A <span class="k-off">normalised weight</span> (maroon) belongs to a sample. The other colours are as in the whole book: <span class="k-off">prior or old policy</span>, <span class="k-act">actions</span>, <span class="k-rew">rewards</span>, <span class="k-val">values and critics</span>, <span class="k-model">the dynamics</span>, <span class="k-state">states and beliefs</span>.</p>
+  <ol class="roadmap">
+    <li><a href="#s361"><span class="n">3.6.1</span><span>Planning as inference<small>Optimality variables, and eight plans listed in full</small></span></a></li>
+    <li><a href="#s362"><span class="n">3.6.2</span><span>When the world is random<small>The optimistic posterior, and the bound that keeps the dice honest</small></span></a></li>
+    <li><a href="#s363"><span class="n">3.6.3</span><span>EM control and KL control<small>Move the prior policy, or leave it where it is</small></span></a></li>
+    <li><a href="#s365"><span class="n">3.6.5</span><span>MPO, SMC-PO, AWR and AWAC<small>One weighted regression with different weights</small></span></a></li>
+    <li><a href="#s368"><span class="n">3.6.8</span><span>Soft actor-critic<small>The soft Bellman equation, three losses, two critics, one Jacobian</small></span></a></li>
+    <li><a href="#s369"><span class="n">3.6.9</span><span>Active inference<small>Acting to learn, and a sign to watch</small></span></a></li>
+    <li><a href="#exercises"><span class="n">?</span><span>Five self-checks<small>A lottery, a door, three samples, a bug, a missing importance weight</small></span></a></li>
+  </ol>
+</header>
+
+<!-- ============================================================ 3.6, 3.6.1 -->
+<section id="s361">
+  <h2><span class="sec">3.6 and 3.6.1 · pp. 73–74</span>Planning as inference</h2>
+  <p>Add one binary variable to every step of an MDP. The <b>optimality variable</b> 𝒪<sub><i>t</i></sub> says whether the action at time <i>t</i> was optimal, and we simply define its probability:</p>
+  <p class="eq"><i>p</i>(𝒪<sub><i>t</i></sub> = 1 | <i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>) ∝ exp(η<sup>−1</sup> <span class="k-rew"><i>G</i>(<i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>)</span>) <span class="no">(3.124)</span></p>
+  <p>Here η &gt; 0 is a <b>temperature</b> and <i>G</i> a quality function: the reward, a Q-value or an advantage. The proportionality sign hides a constant that must be the same for all states and actions, so that the right side is at most 1. The constant cancels as soon as we condition on 𝒪 = 1, our short form for 𝒪<sub><i>t</i></sub> = 1 at every step. So the event is a device: it turns rewards into weights.</p>
+  <figure id="s-model" class="wide"><figcaption><b>Scene 1</b>An MDP with optimality variables, after Figure 3.3</figcaption></figure>
+  <p>In symbols, the posterior over trajectories is the prior times the weights:</p>
+  <p class="eq"><i>p</i>(<b>τ</b> | 𝒪 = 1, π) ∝ <i>p</i>(<i>s</i><sub>0</sub>) ∏<sub><i>t</i></sub> <span class="k-off">π(<i>a<sub>t</sub></i> | <i>s<sub>t</sub></i>)</span> <span class="k-model"><i>p</i>(<i>s</i><sub><i>t</i>+1</sub> | <i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>)</span></p>
+  <p class="eq">&nbsp;&nbsp; × ∏<sub><i>t</i></sub> <span class="k-rew"><i>p</i>(𝒪<sub><i>t</i></sub> = 1 | <i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>)</span> <span class="no">(3.125)</span></p>
+  <p>In a <b>deterministic</b> world a trajectory from a known start is fixed by its actions, so the agent needs only a <b>plan</b>. With <i>G</i> = <i>R</i> and a uniform prior the posterior of a plan is proportional to exp of its total reward over η. The most probable plan is the best <b>open-loop</b> plan. With rewards that are minus the distances, it is a shortest path.</p>
+  <figure id="s-paths" class="wide"><figcaption><b>Scene 2</b>All plans on a small road map, and their posterior</figcaption></figure>
+  <div class="note book">
+    <span class="tag">Equation (3.125) · p. 74</span>
+    <p>The survey’s product of policy factors stops at <i>T</i> − 1, together with the transitions, while the product of optimality factors runs to <i>T</i>. The last action then appears without its probability under π. With a uniform prior this makes no difference. For another prior it does: with P(up) = 0.9 in every node of our map the posterior of the best plan is 0.027, and the printed product gives 0.162. Equation (3.128), further down the page, has all the factors. Equation (3.126) writes the case η = 1.</p>
+  </div>
+</section>
+
+<!-- ============================================================ 3.6.2 -->
+<section id="s362">
+  <h2><span class="sec">3.6.2 · pp. 74–75</span>Random worlds, and policy learning as variational inference</h2>
+  <p>When transitions are random, conditioning on success changes the belief about everything that led to it, chance included. A lottery shows it with three trajectories.</p>
+  <figure id="s-lottery" class="wide"><figcaption><b>Scene 3</b>Conditioning on success bends the dice</figcaption></figure>
+  <p>In formulas: the exact posterior values an action by η log E[exp(<i>V</i>(<i>s</i>′)/η)], an average in exp space, where one large outcome dominates. For the ticket this is log(0.1 · e<sup>5</sup> + 0.9) = 2.756 and for work it is 1. The honest average for the ticket is 0.5. By Jensen’s inequality the first kind of average is never below the second, and they agree only if every possible outcome has the same value. The exact posterior is therefore <b>risk-seeking</b>. <a href="https://arxiv.org/abs/1805.00909">Levine’s tutorial</a> of 2018, which the survey cites, makes the same point in Sections 2.3 and 2.4.</p>
+  <p>The remedy is to give up on the exact posterior. Search among distributions over trajectories that may choose the actions and must keep the true dynamics:</p>
+  <p class="eq"><i>q</i>(<b>τ</b>) = <i>p</i>(<i>s</i><sub>0</sub>) ∏<sub><i>t</i></sub> <span class="k-model"><i>p</i>(<i>s</i><sub><i>t</i>+1</sub> | <i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>)</span> <span class="k-pol">π<sub><i>q</i></sub>(<i>a<sub>t</sub></i> | <i>s<sub>t</sub></i>)</span> <span class="no">(3.129)</span></p>
+  <p>This is <b>variational inference</b>. For every such <i>q</i> the log evidence splits into two parts:</p>
+  <p class="eq">log <i>p</i><sub>π</sub>(𝒪 = 1) = <i>J</i>(π<sub><i>p</i></sub>, π<sub><i>q</i></sub>)</p>
+  <p class="eq">&nbsp;&nbsp; + <i>D</i><sub>KL</sub>(<i>q</i>(<b>τ</b>) ‖ <i>p</i><sub>π</sub>(<b>τ</b> | 𝒪 = 1)) <span class="no">(3.133)</span></p>
+  <p class="eq"><i>J</i>(π<sub><i>p</i></sub>, π<sub><i>q</i></sub>) = ∑<sub><i>t</i></sub> E<sub><i>q</i></sub>[ η<sup>−1</sup> <span class="k-rew"><i>G</i>(<i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>)</span></p>
+  <p class="eq">&nbsp;&nbsp; − <i>D</i><sub>KL</sub>(<span class="k-pol">π<sub><i>q</i></sub>(· | <i>s<sub>t</sub></i>)</span> ‖ <span class="k-off">π<sub><i>p</i></sub>(· | <i>s<sub>t</sub></i>)</span>) ] <span class="no">(3.135)</span></p>
+  <p>A KL divergence is never negative, so <i>J</i> is a lower bound on the log evidence, the <b>evidence lower bound</b> or <b>ELBO</b>. In (3.135) the dynamics have dropped out, because <i>q</i> and the prior use the same ones. What is left reads: collect reward, and stay close to the prior policy.</p>
+  <figure id="s-elbo" class="wide"><figcaption><b>Scene 4</b>Every term of the bound, computed for every policy</figcaption></figure>
+  <figure id="w-lottery" class="widget wide"><figcaption><b>Explore</b>Your own lottery</figcaption></figure>
+  <p>We also enumerated 200 random MDPs with three states, two actions and three steps. In each the best <i>J</i>, summed over all trajectories, equals the value from a backward pass that averages the next state with the true dynamics. The log evidence was strictly larger every time. One line of code separates the two answers.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch03c_examples.py</code> · both backward passes</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03c_examples.py#messages">def backward(P, R, prior, eta, T, optimistic):
+    """Condition a T-step MDP on O = 1. P[s, a, s2], R[s, a], prior[s, a] = pi_p(a | s).
+    optimistic=True : exact posterior. The next state is averaged in exp space, so luck counts.
+    optimistic=False: the answer of (3.129). The next state is averaged with the true dynamics.
+    Returns the action distribution of every step, pi[t][s, a], and the value of the first step."""
+    V, pi = np.zeros(len(P)), []
+    for _ in range(T):
+        nxt = eta * np.log(P @ np.exp(V / eta)) if optimistic else P @ V
+        Q = R + nxt                                          # [S, A]
+        V = eta * np.log((prior * np.exp(Q / eta)).sum(axis=1))
+        pi.insert(0, prior * np.exp((Q - V[:, None]) / eta))
+    return pi, V</pre>
+  <p>For an endless, discounted task the survey replaces the sum over time by an average over states, weighted with the discounted distribution <i>d<sub>q</sub></i>(<i>s</i>) of the states that <i>q</i> visits (3.136). The two policies are then the unknowns of one optimisation problem, and the next section solves it in two ways.</p>
+  <div class="note book">
+    <span class="tag">Equations (3.137) and (3.138) · p. 75</span>
+    <p>The text asks that both policies sum to 1 over the actions in every state. The formula beside it has one constraint for all states together, ∫ <i>d<sub>q</sub></i>(<i>s</i>) ∫ π(<i>a</i>|<i>s</i>) d<i>a</i> d<i>s</i> = 1. A normalised policy violates it, because <i>d</i> as defined in (3.136) has total mass γ/(1 − γ), which is 9 for γ = 0.9. And a policy may satisfy it without being normalised in any state. The constraint that is meant, ∫ π(<i>a</i>|<i>s</i>) d<i>a</i> = 1 for each <i>s</i>, has one multiplier per state, and this is where the <i>Z</i>(<i>s</i>) in the solution (3.139) comes from.</p>
+    <p>In (3.138) the first π<sub><i>q</i></sub>(<i>s</i>|<i>a</i>) should be π<sub><i>q</i></sub>(<i>a</i>|<i>s</i>), and <i>d</i><sub>π(<i>s</i>)</sub> should be <i>d<sub>q</sub></i>(<i>s</i>). In the paragraph above it, a bound method for maximisation is minorize/maximize; majorize goes with minimise.</p>
+  </div>
+</section>
+
+<!-- ============================================================ 3.6.3, 3.6.4 -->
+<section id="s363">
+  <h2><span class="sec">3.6.3 and 3.6.4 · pp. 75–76</span>EM control and KL control</h2>
+  <p><b>EM control</b> alternates. In the <b>E step</b> the prior policy π<sub><i>p</i></sub> is held fixed and <i>J</i> is maximised over π<sub><i>q</i></sub>, with no restriction on its form. The answer is a reweighted prior, normalised in each state:</p>
+  <p class="eq"><span class="k-pol">π<sub><i>q</i></sub>(<i>a</i> | <i>s</i>)</span> = <span class="fr"><span><span class="k-off">π<sub><i>p</i></sub>(<i>a</i> | <i>s</i>)</span> exp(η<sup>−1</sup> <i>G</i>(<i>s</i>, <i>a</i>))</span><span><i>Z</i>(<i>s</i>)</span></span> <span class="no">(3.139)</span></p>
+  <p class="eq"><i>Z</i>(<i>s</i>) = ∫ π<sub><i>p</i></sub>(<i>a</i> | <i>s</i>) exp(η<sup>−1</sup> <i>G</i>(<i>s</i>, <i>a</i>)) d<i>a</i> <span class="no">(3.140)</span></p>
+  <p>In the <b>M step</b> π<sub><i>q</i></sub> is held fixed and the parametric policy is fitted to it, by <b>weighted maximum likelihood</b>:</p>
+  <p class="eq">max<sub>θ</sub> E<sub><i>d<sub>q</sub></i>(<i>s</i>) π<sub><i>q</i></sub>(<i>a</i>|<i>s</i>)</sub>[ log π<sub>θ</sub>(<i>a</i> | <i>s</i>) ] <span class="no">(3.141)</span></p>
+  <figure id="s-em" class="wide"><figcaption><b>Scene 5</b>Close the gap, raise the evidence, repeat</figcaption></figure>
+  <p>In the scene <i>G</i> is fixed, and each round raises the log evidence, as EM must. When <i>G</i> is the Q-function of the current policy, the target moves along with the policy, and this guarantee no longer applies as it stands. With a table and exact Q-values another one takes over: π<sub><i>p</i></sub> exp(<i>Q</i>/η) is the natural policy gradient step for a softmax policy, which <a href="ch03a.html">the page on policy gradients</a> treats.</p>
+  <p><b>KL control</b> has only the E step. The prior policy never moves, and π<sub><i>q</i></sub> itself is the parametric policy. If the prior is uniform and <i>G</i> = <i>R</i>, the KL divergence is log |𝒜| minus the entropy ℍ, and the objective becomes <b>maximum entropy RL</b>:</p>
+  <p class="eq">η <i>J</i> = ∑<sub><i>t</i></sub> E<sub><i>q</i></sub>[ <span class="k-rew"><i>R</i>(<i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>)</span> + η <span class="k-pol">ℍ(π<sub><i>q</i></sub>(· | <i>s<sub>t</sub></i>))</span> ] + const <span class="no">(3.142)</span></p>
+  <div class="note book">
+    <span class="tag">Equation (3.142) · p. 76</span>
+    <p>The formula has <i>R</i> − ηℍ, and the sign of the entropy should be plus, as in the survey’s own (3.150). As printed it rewards a deterministic policy: on our lottery its maximum is “always work”, and with plus it is the 0.378 of Scene 4. The rest of the passage is right. The sentence below the formula calls −ℍ the negative entropy and writes it as the KL divergence from the uniform policy, with a constant <i>c</i> in the sum. With <i>c</i> = 1/|𝒜| that divergence is log |𝒜| − ℍ(<i>q</i>), so subtracting it adds the entropy. Scene 10 shows when the constant can be dropped.</p>
+  </div>
+</section>
+
+<!-- ============================================================ 3.6.5 to 3.6.7 -->
+<section id="s365">
+  <h2><span class="sec">3.6.5 to 3.6.7 · pp. 76–77</span>MPO, SMC-PO, AWR and AWAC</h2>
+
+  <h3>3.6.5 Maximum a posteriori policy optimisation</h3>
+  <p><b>MPO</b> is EM control with <i>G</i> = <i>Q</i>. The critic comes from one-step Bellman updates or from <a href="ch03b.html">Retrace</a>. For the E step we cannot integrate over all actions, so we sample <i>M</i> of them from the old policy and give each a weight. That is (3.143) and (3.144) in one line, with the normalisation by the sample average:</p>
+  <p class="eq"><span class="k-off"><i>w<sub>j</sub></i></span> = <span class="fr"><span>exp(<i>Q</i>(<i>s</i>, <i>a<sub>j</sub></i>)/η)</span><span>∑<sub><i>i</i></sub> exp(<i>Q</i>(<i>s</i>, <i>a<sub>i</sub></i>)/η)</span></span>, &nbsp; <i>a<sub>j</sub></i> ~ <span class="k-off">π<sub>old</sub>(· | <i>s</i>)</span></p>
+  <p>The factor π<sub>old</sub> does not appear in the weight, because the samples already come from it. The <b>effective sample size</b> 1/∑<i>w<sub>j</sub></i>² tells how many samples still count.</p>
+  <figure id="s-mpo" class="wide"><figcaption><b>Scene 6</b>Sample, weigh, fit</figcaption></figure>
+  <p>The temperature is not set by hand. MPO fixes how far the E step may move, E<sub><i>s</i></sub>[<i>D</i><sub>KL</sub>(<i>q</i> ‖ π<sub>old</sub>)] ≤ ε, and η is the multiplier of that constraint. It minimises the convex <b>dual</b></p>
+  <p class="eq"><i>g</i>(η) = ηε + η E<sub><i>d<sub>q</sub></i>(<i>s</i>)</sub>[ log E<sub>π<sub>old</sub>(<i>a</i>|<i>s</i>)</sub>[ exp(<i>Q</i>(<i>s</i>, <i>a</i>)/η) ] ]</p>
+  <p>Its derivative is ε minus the mean KL divergence, so at the minimum the two are equal. If the critic’s values grow tenfold, so does η, and the step stays the same. The price of a cold temperature is fewer effective samples. For the quadratic <i>Q</i> of the scene and many samples the share that counts is 0.50 at η = 1.18 and 0.07 at η = 0.1.</p>
+  <figure id="w-estep" class="widget wide"><figcaption><b>Explore</b>Temperature against effective samples</figcaption></figure>
+  <p>The M step gets a restraint of its own: a Gaussian prior on the parameters around the old ones, which to second order is a penalty on the KL divergence from the old policy, or the same thing as a constraint,</p>
+  <p class="eq">max<sub>θ</sub> E<sub><i>d<sub>q</sub></i>(<i>s</i>)</sub>[ E<sub><i>q</i>(<i>a</i>|<i>s</i>)</sub>[log π<sub>θ</sub>(<i>a</i> | <i>s</i>)]</p>
+  <p class="eq">&nbsp;&nbsp; − λ <i>D</i><sub>KL</sub>(π<sub>old</sub>(· | <i>s</i>) ‖ π<sub>θ</sub>(· | <i>s</i>)) ] <span class="no">(3.148)</span></p>
+  <p>The last step of the scene shows why it is needed in practice. With 20 samples a round and no such limit, the policy’s mean stopped at 3.32 (standard error 0.10) on the way to 4. With the limit it reached 3.88 (0.04) in the same 60 rounds, a paired difference of 0.56 (0.08). With exact expectations the unrestrained method arrives at 4.00. So the loss is due to fitting a variance to few weighted samples.</p>
+  <div class="note book">
+    <span class="tag">Equation (3.145) · p. 76</span>
+    <p>The survey is right that η comes from minimising a dual, and for a single state its formula is the correct one. With several states it takes their average inside the logarithm, log E<sub><i>d<sub>q</sub></i>(<i>s</i>) π(<i>a</i>|<i>s</i>)</sub>[exp(<i>Q</i>/η)]. This does not match a solution with one <i>Z</i>(<i>s</i>) per state. We tried two states where <i>Q</i> is (1, 0, 0) and (6, 5, 5), with a uniform old policy and ε = 0.1. Minimising the form above gives η = 1.11 and a mean KL divergence of exactly 0.1. Minimising the printed form gives η = 5.42 and 0.004: the difference between the states has been mistaken for a difference between actions. The printed form is the dual of another problem, in which <i>q</i> may also change how often each state occurs. The <a href="https://arxiv.org/abs/1806.06920">MPO paper</a>, equation (9), has the state average outside the logarithm. The text above the formula says “(inverse) temperature”; as η is used here and on p. 73, it is the temperature.</p>
+  </div>
+  <div class="note book">
+    <span class="tag">Equation (3.147) · p. 76</span>
+    <p>The survey’s idea is right: a Gaussian around the old parameters stands for a KL penalty to second order, and (3.148) and (3.149) are the correct result. Formula (3.147) is not. The prior is printed as 𝒩(θ | θ<sub><i>k</i></sub>, λ<b>F</b><sub><i>k</i></sub>), with exponent −λ(θ − θ<sub><i>k</i></sub>)<sup>T</sup><b>F</b><sub><i>k</i></sub><sup>−1</sup>(θ − θ<sub><i>k</i></sub>). These two do not match each other, and neither gives (3.148). Near θ<sub><i>k</i></sub> the KL divergence is ½(θ − θ<sub><i>k</i></sub>)<sup>T</sup><b>F</b><sub><i>k</i></sub>(θ − θ<sub><i>k</i></sub>), with the Fisher matrix itself. So the prior needs covariance (λ<b>F</b><sub><i>k</i></sub>)<sup>−1</sup>. Example: for the mean of a normal policy with σ = 0.5 the Fisher information is 4, and moving the mean by 0.1 costs a KL divergence of 0.02. With <b>F</b> the formula gives 0.02, with <b>F</b><sup>−1</sup> and no factor ½ it gives 0.0025.</p>
+  </div>
+  <p class="listing-cap"><b>Code</b><code>code/ch03c_examples.py</code> · the E and M steps</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03c_examples.py#mpo">def temperature(q_values, eps):
+    """E step, part 1: the eta that makes KL(q || pi_old) = eps, averaged over states.
+    It minimises the convex dual g(eta) = eta * eps + eta * mean_s log mean_a exp(Q(s, a) / eta).
+    q_values[s, j] = Q(s, a_j) with a_j drawn from pi_old."""
+    top = q_values.max(axis=1, keepdims=True)
+
+    def g(log_eta):
+        eta = np.exp(log_eta)
+        log_mean = np.log(np.exp((q_values - top) / eta).mean(axis=1))
+        return eta * eps + np.mean(top[:, 0] + eta * log_mean)
+    lo, hi = np.log(1e-4), np.log(1e4)
+    for _ in range(100):  # ternary search on one convex function of log eta
+        a, b = lo + (hi - lo) / 3, hi - (hi - lo) / 3
+        lo, hi = (lo, b) if g(a) &lt; g(b) else (a, hi)
+    return np.exp((lo + hi) / 2)
+
+
+def e_step(q_values, eta):
+    """E step, part 2: one normalised weight per sampled action. They sum to 1 in each state."""
+    w = np.exp((q_values - q_values.max(axis=1, keepdims=True)) / eta)
+    return w / w.sum(axis=1, keepdims=True)
+
+
+def ess(w):
+    return 1 / (w ** 2).sum(axis=1)  # effective sample size: M if all equal, 1 if one has it all
+
+
+def m_step(actions, w):
+    """Weighted maximum likelihood for a Gaussian in one state: weighted mean and variance."""
+    mu = (w * actions).sum(axis=-1)
+    return mu, (w * (actions - mu[..., None]) ** 2).sum(axis=-1)</pre>
+  <p>With 200,000 samples and ε = 0.5 this code finds η = 1.176 and the policy 𝒩(0.919, 0.540), and the closed form gives 1.177 and 𝒩(0.919, 0.541). The engineering difficulty lies in the critic. A few sampled actions with overrated values take most of the weight, and the regression then copies them.</p>
+
+  <h3>3.6.6 Sequential Monte Carlo policy optimisation</h3>
+  <p><b>SMC-PO</b> is MPO with a model. In place of weighing single actions by a critic, it looks ahead: many particles walk through the model under the current policy, and are weighted and <b>resampled</b> after each step. The first actions of the survivors form the target <i>q</i>(<i>a</i> | <i>s</i>) for the usual M step. The algorithm itself belongs to <a href="ch04a.html">Section 4.2.3</a>. Here we look at what its E step estimates.</p>
+  <figure id="s-smc" class="wide"><figcaption><b>Scene 7</b>Particles as an E step</figcaption></figure>
+  <p>The last step repeats the lesson of Scene 3. Resampling after a random transition selects lucky transitions. The <a href="https://arxiv.org/abs/2402.07963">paper behind this section</a> says so itself: it applies the method only in deterministic settings and warns that the weights can lead to the selection of the dynamics most advantageous to the agent (we read most of the paper).</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch03c_examples.py</code> · SMC for the first action</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03c_examples.py#smc">def smc_first_action(P, R, prior, eta, T, s0, N, rng):
+    """Sequential Monte Carlo: N particles walk through the model.
+    Each step weights them by exp(r / eta) and resamples. The share of survivors that began with
+    action a estimates the posterior of the first action, q(a | s0)."""
+    s, first = np.full(N, s0), None
+    for _ in range(T):
+        # propose with the policy
+        a = (rng.random(N)[:, None] &gt; prior[s].cumsum(axis=1)[:, :-1]).sum(axis=1)
+        first = a if first is None else first
+        logw = R[s, a] / eta
+        # move with the model
+        s = (rng.random(N)[:, None] &gt; P[s, a].cumsum(axis=1)[:, :-1]).sum(axis=1)
+        w = np.exp(logw - logw.max())
+        keep = rng.choice(N, N, p=w / w.sum())  # resample
+        s, first = s[keep], first[keep]
+    return np.bincount(first, minlength=P.shape[1]) / N</pre>
+
+  <h3>3.6.7 AWR and AWAC</h3>
+  <p><b>Advantage weighted regression</b> (AWR) and the <b>advantage weighted actor critic</b> (AWAC) are EM control as well, with η as a hyperparameter. Their weights go to actions that are already in the data, so no action has to be sampled and no density of the old policy is needed. The regression is the same.</p>
+  <figure id="s-awr" class="wide"><figcaption><b>Scene 8</b>Which states does the fit listen to?</figcaption></figure>
+  <div class="tablewrap"><table class="data prose">
+    <thead><tr><th>Method</th><th>Quality <i>G</i></th><th>Actions come from</th><th>Temperature</th><th>Weights normalised</th></tr></thead>
+    <tbody>
+      <tr><td>MPO</td><td><i>Q</i>, one-step or Retrace</td><td>the old policy, sampled fresh</td><td>from the dual, given ε</td><td>in each state</td></tr>
+      <tr><td>SMC-PO</td><td>advantages along model rollouts</td><td>the old policy and the model</td><td>from a dual</td><td>over particles, at each step</td></tr>
+      <tr><td>AWR</td><td>advantage: return minus <i>V</i></td><td>the replay data</td><td>fixed by hand</td><td>no; large weights are clipped</td></tr>
+      <tr><td>AWAC</td><td>advantage from a <i>Q</i> learned by TD(0)</td><td>the replay data</td><td>fixed by hand</td><td>no</td></tr>
+    </tbody>
+  </table></div>
+  <p>The last two rows of the table follow the papers of <a href="https://arxiv.org/abs/1910.00177">AWR</a> and <a href="https://arxiv.org/abs/2006.09359">AWAC</a>, which we read in large part. The survey writes <i>G</i> = <i>Q</i> for AWAC. With a per-state <i>Z</i>(<i>s</i>) that is the same thing. The AWAC paper drops <i>Z</i>(<i>s</i>) in its practical version and puts the advantage in the exponent, for which Scene 8 gives a reason.</p>
+  <p>Taking actions from the data has a consequence. An action that never occurs there gets no weight, so the new policy is pulled toward the data and away from inventions. That is welcome for learning from a fixed data set. It also limits how far one can improve, as <a href="#sc4">Self-check 4</a> works out.</p>
+  <div class="note book">
+    <span class="tag">The average of past policies · p. 77</span>
+    <p>For AWR the survey prints the average policy as (1/<i>k</i>) ∑ from <i>j</i> = 0 to <i>j</i> − 1. The upper limit should be <i>k</i> − 1, the number of the last policy that added data.</p>
+  </div>
+</section>
+
+<!-- ============================================================ 3.6.8 -->
+<section id="s368">
+  <h2><span class="sec">3.6.8 · pp. 77–80</span>Soft actor-critic</h2>
+  <p><b>Soft actor-critic</b> (SAC) is KL control with a uniform prior. Its temperature is written α, and it maximises</p>
+  <p class="eq"><i>J</i><sup>SAC</sup>(θ) = E[ <span class="k-rew"><i>R</i>(<i>s</i>, <i>a</i>)</span> + α <span class="k-pol">ℍ(π<sub>θ</sub>(· | <i>s</i>))</span> ] <span class="no">(3.150)</span></p>
+  <p>with states and actions as the policy meets them. It learns from a replay buffer without importance weights. <a href="#sc5">Self-check 5</a> explains why that is allowed.</p>
+
+  <h3>3.6.8.2 The soft Bellman equation</h3>
+  <p>For a fixed policy, give each state credit for the randomness of the policy there:</p>
+  <p class="eq"><span class="k-val"><i>Q</i>(<i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>)</span> = <i>r</i>(<i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>) + γ E<sub><i>p</i></sub>[<span class="k-val"><i>V</i>(<i>s</i><sub><i>t</i>+1</sub>)</span>] <span class="no">(3.151)</span></p>
+  <p class="eq"><span class="k-val"><i>V</i>(<i>s<sub>t</sub></i>)</span> = E<sub>π</sub>[<i>Q</i>(<i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>) − α log π(<i>a<sub>t</sub></i> | <i>s<sub>t</sub></i>)] <span class="no">(3.152)</span></p>
+  <p>The next state is averaged with the true dynamics, so this is the variational answer of Scene 4 and not the optimistic one. Now let the policy be the best possible. In each state it maximises mean <i>Q</i> plus α times entropy. A Lagrange multiplier for ∑π = 1 gives a softmax, and putting it back gives the value:</p>
+  <p class="eq"><span class="k-pol">π*(<i>a</i> | <i>s</i>)</span> = <span class="fr"><span>exp(<i>Q</i>*(<i>s</i>, <i>a</i>)/α)</span><span>∑<sub><i>a</i>′</sub> exp(<i>Q</i>*(<i>s</i>, <i>a</i>′)/α)</span></span> <span class="no">(3.157)</span></p>
+  <p class="eq"><span class="k-val"><i>V</i>*(<i>s</i>)</span> = α log ∑<sub><i>a</i></sub> exp(<i>Q</i>*(<i>s</i>, <i>a</i>)/α) <span class="no">(3.161)</span></p>
+  <figure id="s-soft" class="wide"><figcaption><b>Scene 9</b>The hard maximum, softened</figcaption></figure>
+  <p>The hard maximum and the soft one differ by at most α log |𝒜|. Over many steps this pay for randomness adds up, and that has an effect a single state cannot show.</p>
+  <figure id="s-grid" class="wide"><figcaption><b>Scene 10</b>The same temperature with and without a constant</figcaption></figure>
+  <p>So “a high temperature means a uniform policy” is exact for the KL form in this grid, and for the entropy form it needs a condition. When every ending of the grid is replaced by a restart, so that the pay never stops, the two forms give the same policy at both temperatures we tried, 0.1 and 20. For fixed horizons and tasks without an end the constant is the same for every policy and drops out. When actions can end the episode, it is an extra reward of α log |𝒜| for each step survived. The 22 percent of the scene belong to rewards of size 1, γ = 0.9 and our cut-off of 50 moves. Only the ratio of α to the rewards counts: with rewards ten times larger all episodes are over by then, and with γ = 0.8 it is 92 percent. The episodes do end. At α = 0.1 they last 177 moves on average with the entropy bonus and 12 with the KL penalty. <a href="#sc2">Self-check 2</a> does this with one state.</p>
+  <figure id="w-grid" class="widget wide"><figcaption><b>Explore</b>From greedy to uniform, or to something else</figcaption></figure>
+  <p><b>Soft policy iteration</b> alternates evaluation by (3.151) and (3.152) with improvement by a softmax. If the policy class Π does not contain the softmax, take the member closest to it:</p>
+  <p class="eq">π<sub>new</sub> = argmin<sub>π′ ∈ Π</sub></p>
+  <p class="eq">&nbsp;&nbsp; <i>D</i><sub>KL</sub>( π′(· | <i>s</i>) ‖ exp(<i>Q</i><sup>π<sub>old</sub></sup>(<i>s</i>, ·)/α) / <i>Z</i>(<i>s</i>) ) <span class="no">(3.166)</span></p>
+  <p>As long as π<sub>old</sub> belongs to Π, the evaluation is exact and the minimum is found in every state, the new Q-values are nowhere lower.</p>
+  <figure id="s-softpi" class="wide"><figcaption><b>Scene 11</b>Exact soft policy iteration on the grid</figcaption></figure>
+  <p class="listing-cap"><b>Code</b><code>code/ch03c_examples.py</code> · soft policy iteration with tables</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03c_examples.py#soft">def soft_backup(P, R, gamma, V):
+    return R + gamma * P @ V  # (3.151): the next state is averaged with the true dynamics
+
+
+def soft_max(Q, alpha):
+    """(3.161) and (3.157): V = alpha log sum_a exp(Q / alpha), and softmax(Q / alpha)."""
+    top = Q.max(axis=1, keepdims=True)  # subtract the maximum, or exp overflows for small alpha
+    e = np.exp((Q - top) / alpha)
+    return top[:, 0] + alpha * np.log(e.sum(axis=1)), e / e.sum(axis=1, keepdims=True)
+
+
+def soft_evaluate(P, R, gamma, pi, alpha):
+    """The fixed point of (3.151) and (3.152) for a fixed policy pi[s, a], solved as a linear
+    system. The last state is 'over': no more reward and no more entropy."""
+    ent = -(pi * np.log(np.where(pi &gt; 0, pi, 1))).sum(axis=1)
+    ent[-1] = 0
+    T = np.einsum('sa,sax-&gt;sx', pi, P)
+    V = np.linalg.solve(np.eye(len(P)) - gamma * T, (pi * R).sum(axis=1) + alpha * ent)
+    return V, soft_backup(P, R, gamma, V)
+
+
+def soft_policy_iteration(P, R, gamma, alpha, rounds):
+    pi, history = np.full(R.shape, 1 / R.shape[1]), []
+    for _ in range(rounds):
+        V, Q = soft_evaluate(P, R, gamma, pi, alpha)         # policy evaluation
+        history.append((pi, V, Q))
+        pi = soft_max(Q, alpha)[1]  # policy improvement, (3.166) with every policy allowed
+    return history</pre>
+
+  <h3>3.6.8.3 The critics</h3>
+  <p>With networks each of the two steps becomes a loss, and a third loss tunes α. The critics are regressed on a frozen target. We write <i>r<sub>t</sub></i> for the reward that follows <i>a<sub>t</sub></i>, as in (3.151) and Algorithm 11. Equations (3.162) to (3.165) call the same number <i>r</i><sub><i>t</i>+1</sub>.</p>
+  <p class="eq"><i>J<sub>Q</sub></i>(<i>w<sub>i</sub></i>) = E<sub>𝒟</sub>[½ (<span class="k-val"><i>Q<sub>w<sub>i</sub></sub></i>(<i>s<sub>t</sub></i>, <i>a<sub>t</sub></i>)</span> − <i>y</i>)²] <span class="no">(3.162)</span></p>
+  <p class="eq"><i>y</i> = <i>r<sub>t</sub></i> + γ [ min<sub><i>i</i>=1,2</sub> <i>Q</i><sub><i>w̄<sub>i</sub></i></sub>(<i>s</i><sub><i>t</i>+1</sub>, <i>ã</i>)</p>
+  <p class="eq">&nbsp;&nbsp; − α log π<sub>θ</sub>(<i>ã</i> | <i>s</i><sub><i>t</i>+1</sub>) ] <span class="no">(3.165)</span></p>
+  <p>Here <i>ã</i> is a fresh sample from the current policy and <i>w̄</i> a slowly moving average of <i>w</i>.</p>
+  <figure id="s-sac" class="wide"><figcaption><b>Scene 12</b>One transition through Algorithm 11 and the temperature loss</figcaption></figure>
+  <p>Why two critics? The policy moves toward actions that the critic likes, and among those the overrated ones are too frequent. If the same critic then supplies the target, its own luck enters the target. <a href="ch02b.html#s-maxbias">Maximization bias</a> has the same origin, and <a href="ch03a.html">TD3</a> uses the same cure. New here is the part played by the temperature.</p>
+  <figure id="s-critics" class="wide"><figcaption><b>Scene 13</b>The error of the target, with one critic and with two</figcaption></figure>
+  <p>In our run of Algorithm 11 the effect is visible and small. After 1,000 steps the error of a single critic was higher by 0.092 (paired, standard error 0.013), and after 4,000 steps by 0.025 (0.004). The learned policies were equally good: the difference in value at the end was 0.001 (0.002). This is an easy problem with one action dimension. It shows the bias, and it does not show that two critics are worth their price.</p>
+  <figure id="w-sac" class="widget wide"><figcaption><b>Measured</b>Algorithm 11 with two critics and with one</figcaption></figure>
+
+  <h3>3.6.8.4 The policy</h3>
+  <p>Multiply the KL divergence in (3.166) by α, drop log <i>Z</i>, and average over stored states:</p>
+  <p class="eq"><i>J</i><sub>π</sub>(θ) = E<sub><i>s</i>~𝒟</sub> E<sub><i>a</i>~π<sub>θ</sub></sub>[ α log π<sub>θ</sub>(<i>a</i> | <i>s</i>) − <i>Q<sub>w</sub></i>(<i>s</i>, <i>a</i>) ] <span class="no">(3.167)</span></p>
+  <p>The parameters θ also decide which actions are drawn. The <b>reparameterization trick</b> writes the action as a function of θ and of noise that does not depend on θ, <i>a</i> = <i>f</i><sub>θ</sub>(<i>s</i>, ε), so the gradient passes through the sample. The score-function estimator, REINFORCE, is unbiased too. On the one-state problem of the next scene, at μ = 0 and σ = 1, single-sample estimates of the gradient for μ had a standard deviation of 1.51 with the trick, 2.66 with the score function and 1.75 when that one gets a constant baseline.</p>
+  <p>For bounded actions the usual policy is a normal variable pushed through tanh. The survey’s formulas assume a plain Gaussian. The squashed one needs an extra term, given in the appendix of the <a href="https://arxiv.org/abs/1812.05905">second SAC paper</a>:</p>
+  <p class="eq">log π(<i>a</i> | <i>s</i>) = log 𝒩(<i>u</i> | μ, σ²) − ∑<sub><i>i</i></sub> log(1 − tanh²(<i>u<sub>i</sub></i>))</p>
+  <p class="eq"><i>a</i> = tanh(<i>u</i>)</p>
+  <figure id="s-squash" class="wide"><figcaption><b>Scene 14</b>The density of a squashed sample</figcaption></figure>
+  <p>Without the correction the loss has no minimum at all. As σ grows, mean <i>Q</i> stays bounded and the entropy of <i>u</i> grows like log σ without end. In our run the drift was slow at first and σ was 0.71 after 3,000 steps, a value that alarms nobody. After 30,000 steps it was 87.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch03c_examples.py</code> · sampling with the right log-density</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03c_examples.py#squash">def sample_action(mu, log_std, eps):
+    """Reparameterised sample from a squashed Gaussian and its log-density, one dimension."""
+    u = mu + log_std.exp() * eps                             # standard deviation, not variance
+    a = torch.tanh(u)
+    log_normal = -0.5 * eps ** 2 - log_std - 0.5 * math.log(2 * math.pi)       # log-density of u
+    # log(1 - tanh(u)^2), safe for large |u|
+    log_slope = 2 * (math.log(2) - u - torch.nn.functional.softplus(-2 * u))
+    return a, log_normal - log_slope                         # log-density of a</pre>
+  <p class="listing-cap"><b>Code</b><code>code/ch03c_examples.py</code> · the two updates of Algorithm 11</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03c_examples.py#sac">def update_critics(critics, targets, actor, opt, batch, alpha, gamma, rho, eps):
+    """Algorithm 11, lines 14 to 21. critics and targets are lists of N networks Q(s, a)."""
+    s, a, r, s2 = batch
+    with torch.no_grad():                                    # sg(y): the target is a constant
+        mu, log_std = actor(s2).chunk(2, -1)
+        # a fresh action from the current policy, not from the buffer
+        a2, logp2 = sample_action(mu, log_std, eps)
+        q2 = torch.stack([t(torch.cat([s2, a2], -1)) for t in targets]).amin(0)
+        y = r + gamma * (q2 - alpha * logp2)                 # (3.165)
+    loss = sum(((q(torch.cat([s, a], -1)) - y) ** 2).mean(1).sum() for q in critics)
+    opt.zero_grad()
+    loss.backward()
+    opt.step()
+    with torch.no_grad():
+        for q, t in zip(critics, targets):
+            for w, w_bar in zip(q.parameters(), t.parameters()):
+                w_bar.lerp_(w, 1 - rho)                      # line 20
+
+
+def update_actor(critics, actor, opt, s, alpha, eps):
+    """Lines 23 to 27, as descent on (3.167). The gradient reaches theta through the action."""
+    mu, log_std = actor(s).chunk(2, -1)
+    a, logp = sample_action(mu, log_std, eps)
+    # line 24: the average critic
+    q = torch.stack([c(torch.cat([s, a], -1)) for c in critics]).mean(0)
+    loss = (alpha * logp - q).mean(1).sum()
+    opt.zero_grad()
+    loss.backward()  # also fills the critics' .grad, which their optimiser clears
+    opt.step()
+    return -logp.detach().mean(1)  # an estimate of the entropy, for the temperature loss</pre>
+  <p>We ran these updates on a small problem of our own: stand on a segment, push with <i>a</i> in (−1, 1), be paid for standing near 0.5, with wind and noisy rewards. Dynamic programming on a fine grid gives <i>V</i>* for α = 0.1. After 4,000 steps the learned policies were within 0.0733 of it on average (standard error 0.005, 20 seeds). The best squashed Gaussian policy, found by exact projection, is within 0.0357. The remaining 0.0376 is what learning left undone. Policies before training were 5.07 away.</p>
+  <p>With discrete actions there is no need to sample. All expectations over actions are finite sums, and the losses can use them directly. This is <b>SAC-Discrete</b>. A Gumbel-softmax sample is the other option.</p>
+  <div class="note book">
+    <span class="tag">Section 3.6.8.4 and Algorithm 11 · pp. 79–80</span>
+    <p>For π<sub>θ</sub> = 𝒩(μ, σ²<b>I</b>) the survey writes the sample as <i>a</i> = μ + σ²ε. The factor should be σ. With σ = 0.5 the printed version has variance 0.0625 where 0.25 is meant.</p>
+    <p>One choice in Algorithm 11 to know about: the policy ascends the average of the critics (line 24). The second SAC paper uses the minimum there as well as in the target. Both appear in practice, and our code follows the algorithm. The listing also leaves α fixed, and the names update-policy and update-actor mean the same routine.</p>
+  </div>
+
+  <h3>3.6.8.5 The temperature</h3>
+  <p>A good α depends on the scale of the rewards and changes during training. It is easier to say how random the policy should be. SAC states a <b>target entropy</b> <i>H̄</i> and minimises over α</p>
+  <p class="eq"><i>J</i>(α) = E<sub><i>s</i>~𝒟, <i>a</i>~π<sub>θ</sub></sub>[ −α (log π<sub>θ</sub>(<i>a</i> | <i>s</i>) + <i>H̄</i>) ]</p>
+  <p class="eq">&nbsp;&nbsp; = α (E[ℍ(π<sub>θ</sub>)] − <i>H̄</i>)</p>
+  <p>The slope is entropy minus target. A policy that is too random lowers α, and one that is too certain raises it.</p>
+  <figure id="s-temp" class="wide"><figcaption><b>Scene 15</b>Descent on α until the entropy is right</figcaption></figure>
+  <p>For continuous actions the usual target is minus the number of action dimensions. A negative entropy is nothing strange for a density. In one dimension −1 is the entropy of a uniform density on an interval of length e<sup>−1</sup> = 0.37, out of the full length 2.</p>
+  <div class="note book">
+    <span class="tag">The last sentence of Section 3.6.8.5 · p. 79</span>
+    <p>“This objective is approximated by sampling actions from the replay buffer.” The formula above that sentence draws <i>s</i> from the buffer and <i>a</i> from π<sub>θ</sub>, and that is what works. The slope must measure the entropy of the current policy. Actions stored earlier come from other policies, and the mean of −log π<sub>θ</sub> over them is a cross-entropy, which can be far larger than the entropy.</p>
+  </div>
+</section>
+
+<!-- ============================================================ 3.6.9 -->
+<section id="s369">
+  <h2><span class="sec">3.6.9 · pp. 81–82</span>Active inference</h2>
+  <p><b>Active inference</b> comes from neuroscience and has its own words for familiar things. The <b>free energy principle</b> says that perception and learning minimise the <b>variational free energy</b>. That is the negative ELBO of a latent variable model with hidden state <i>z</i> and observation <i>o</i>:</p>
+  <p class="eq">ℱ(<i>o</i> | <i>q</i>, θ) = <i>D</i><sub>KL</sub>(<i>q</i>(<i>z</i> | <i>o</i>) ‖ <i>p</i>(<i>z</i> | <i>o</i>, θ)) − log <i>p</i>(<i>o</i> | θ) <span class="no">(3.170)</span></p>
+  <p>Minimising over <i>q</i> is state estimation, minimising over θ is model fitting, and together they are EM. For decisions one asks about observations that have not happened yet. The <b>expected free energy</b> of an action has an <b>extrinsic</b> part, which prefers outcomes that are likely under a prior <i>p</i>(<i>o</i>) ∝ exp(<i>R</i>(<i>o</i>)), and an <b>epistemic</b> part, which rewards learning about the hidden state. The first is control as inference again. The second is new, and it makes an agent look before it pulls.</p>
+  <figure id="s-efe" class="wide"><figcaption><b>Scene 16</b>Look first, or pull at once?</figcaption></figure>
+  <div class="note book">
+    <span class="tag">Equation (3.172) · p. 81</span>
+    <p>The survey takes the average of the variational free energy over future observations. That gives + E[<i>D</i><sub>KL</sub>(<i>q</i>(<i>z</i>|<i>o</i>) ‖ <i>p</i>(<i>z</i>|<i>o</i>))] − E[log <i>p</i>(<i>o</i>)], and the algebra is right. The text then says that minimising the first term maximises the mutual information between <i>o</i> and <i>z</i>. It does not. The term measures how badly the agent approximates its posterior, and it is 0 for every action if the agent computes the posterior exactly. In Scene 16 the printed formula therefore pulls at once.</p>
+    <p>The definition that matches the text is E<sub><i>q</i>(<i>o</i>,<i>z</i>|<i>a</i>)</sub>[log <i>q</i>(<i>z</i>|<i>a</i>) − log <i>p̃</i>(<i>o</i>, <i>z</i>)]. With exact posteriors it equals − E[<i>D</i><sub>KL</sub>(<i>q</i>(<i>z</i>|<i>o</i>) ‖ <i>q</i>(<i>z</i>|<i>a</i>))] − E[log <i>p̃</i>(<i>o</i>)], where the first term is minus the mutual information. <a href="https://arxiv.org/abs/2004.08128">Millidge, Tschantz and Buckley</a> (2020; we read most of it) compare the two definitions and note that the information term enters them with opposite signs.</p>
+  </div>
+  <p>The survey closes with two remarks. The search for the best action can be amortised by training a policy network on the expected free energy, called deep active inference. And <b>predictive coding</b> is the special case with a hierarchical Gaussian model, where the posterior is approximated by its mode, found by gradient descent, and the curvature there.</p>
+</section>
+
+<section id="since">
+  <h2><span class="sec">Since the book · written 22 December 2026</span>What has changed</h2>
+  <p>The survey is a year old and the equations of this section have not changed. Two preprints of 2026 pick up threads from this page. We read their abstracts and nothing more.</p>
+  <ul>
+    <li>Tolpin, <a href="https://arxiv.org/abs/2602.17375">MDP Planning as Policy Inference</a> (February 2026, third version August 2026), treats the policy itself as the unknown, with expected return as its log-density up to a constant. The dice are then averaged before anything is exponentiated, which avoids the optimism of Scene 3 by another route. It uses a variational form of sequential Monte Carlo and compares the behaviour with entropy-regularised policies.</li>
+    <li>He and co-authors, <a href="https://arxiv.org/abs/2605.08733">Generative Actor-Critic with Soft Bridge Policies</a> (May 2026, revised October 2026), work on maximum entropy actors that are richer than a squashed Gaussian. For such policies the log-density that Scene 14 computes by hand is often not available, and they replace the entropy by a KL divergence between whole sampling paths.</li>
+  </ul>
+</section>
+
+<section id="recap">
+  <h2><span class="sec">Recap</span>What to carry into the next page</h2>
+  <ul>
+    <li>Optimality variables turn rewards into weights exp(<i>G</i>/η). In a deterministic world with a uniform prior the most probable plan is the best plan.</li>
+    <li>In a random world the exact posterior also conditions the dice. It overrates risky actions. The variational answer fixes the true dynamics and changes only the policy.</li>
+    <li>The evidence lower bound is reward over η minus the KL divergence from the prior policy. With a uniform prior that is reward plus entropy, up to a constant per step.</li>
+    <li>EM control moves the prior policy each round and becomes greedy at any fixed temperature when <i>G</i> is fixed and the best action is unique. KL control keeps the prior and stays soft.</li>
+    <li>MPO, SMC-PO, AWR and AWAC share one M step, a weighted regression. They differ in where the actions come from and how they are weighted. Weights that are not normalised per state should use advantages.</li>
+    <li>A low temperature leaves few effective samples. MPO picks the temperature from a KL limit, with the average over states outside the logarithm.</li>
+    <li>The soft maximum α log ∑ exp(<i>Q</i>/α) replaces the maximum in Bellman’s equation. If actions can end the episode, the entropy bonus also pays for staying alive.</li>
+    <li>SAC has a critic loss with a fresh next action, a policy loss with a reparameterised action, and a temperature loss. For tanh policies log π needs the Jacobian term.</li>
+    <li>One critic errs high, the more so the greedier the policy. The minimum of two errs less for cold policies and errs low for warm ones.</li>
+    <li>Expected free energy adds a drive to gain information. Check that the information enters with a minus sign.</li>
+  </ul>
+</section>
+
+<!-- ============================================================ self-checks -->
+<section id="exercises">
+  <h2><span class="sec">Self-checks</span>Five questions of our own</h2>
+  <p>The survey has no exercises; these are the companion’s own. All can be done with pencil, paper and a pocket calculator.</p>
+
+  <article class="ex" id="sc1">
+    <h3><span class="num">Self-check 1</span>A cheaper lottery<span class="where">Section 3.6.2, pp. 74–75</span></h3>
+    <p class="q">The lottery of <a href="#s-lottery">Scene 3</a> with other numbers. Work pays 0.5 for certain. A ticket pays 2 with probability 0.2 and 0 otherwise. The prior policy is uniform. (a) For η = 1 find the exact posterior probability of the ticket, and the posterior probability that a ticket wins. (b) Find the variational policy and the mean reward of both. (c) What do the two answers become as η goes to 0? (d) Show that the posterior never gives a risky action less weight than the variational policy would, when the alternative is certain.</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>(a)</b> Each action gets the prior times the average of exp(reward). The prior ½ cancels.</p>
+      <p class="eq">ticket: 0.2 · e² + 0.8 · 1 = 1.478 + 0.8 = 2.278</p>
+      <p class="eq">work: e<sup>0.5</sup> = 1.649</p>
+      <p>The posterior of the ticket is 2.278/(2.278 + 1.649) = 0.580. Given a ticket and success, a win has probability 1.478/2.278 = 0.649, against a true 0.2.</p>
+      <p><b>(b)</b> The variational policy averages the reward first and exponentiates afterwards. The ticket is worth 0.4 on average. So its probability is e<sup>0.4</sup>/(e<sup>0.4</sup> + e<sup>0.5</sup>) = 1.492/3.141 = 0.475. The mean reward of the posterior’s action choice is 0.580 · 0.4 + 0.420 · 0.5 = 0.4420. For the variational policy it is 0.475 · 0.4 + 0.525 · 0.5 = 0.4525. The difference is small, but the first policy prefers the worse action.</p>
+      <p><b>(c)</b> For small η the largest exponent wins. In the posterior the ticket’s weight is close to 0.2 · e<sup>2/η</sup> and work has e<sup>0.5/η</sup>, so the ticket gets probability 1. The posterior asks only for the best possible outcome, however rare. The variational weights are e<sup>0.4/η</sup> and e<sup>0.5/η</sup>, so work gets probability 1. That is the action with the better mean. At η = 0.5 the two numbers for the ticket are already 0.812 and 0.450.</p>
+      <p><b>(d)</b> Let the risky action have random reward <i>X</i>. The posterior weighs it by E[e<sup><i>X</i>/η</sup>] and the variational policy by e<sup>E[<i>X</i>]/η</sup>. The exponential function is convex, so by Jensen’s inequality the first is at least as large as the second. The weight of the certain action is the same in both. A larger weight against the same rival means a larger probability. Equality holds only if <i>X</i> is constant. This also proves that the log evidence is larger than the bound whenever a risky action has positive prior probability.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="sc2">
+    <h3><span class="num">Self-check 2</span>The door<span class="where">Sections 3.6.4 and 3.6.8.2, pp. 76–78</span></h3>
+    <p class="q">The smallest version of <a href="#s-grid">Scene 10</a>: one state, two actions, γ = 0.9. “Stay” pays 0 and leads back to the state. “Exit” pays 1 and ends the episode. (a) Write the soft Bellman equation with an entropy bonus, and with a penalty on the KL divergence from the uniform policy. (b) At which α does the policy with the entropy bonus exit with probability exactly ½? (c) What happens in both cases as α grows without limit? (d) A colleague trains SAC on a task where the robot should reach a goal quickly, and it hovers in front of the goal. Which three things would you check?</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>(a)</b> <i>Q</i>(exit) = 1 and <i>Q</i>(stay) = 0.9 <i>V</i>. With the entropy bonus</p>
+      <p class="eq"><i>V</i> = α log( e<sup>0.9<i>V</i>/α</sup> + e<sup>1/α</sup> )</p>
+      <p>The KL divergence from the uniform policy is log 2 minus the entropy. So with the KL penalty the right side gets an extra −α log 2. In both cases the policy is the softmax of the two Q-values.</p>
+      <p><b>(b)</b> The two actions tie when 0.9 <i>V</i> = 1, so <i>V</i> = 1.111. Then the logarithm is 1/α + log 2 and the equation reads 1.111 = 1 + α log 2. This gives α = 0.111/0.693 = 0.160. Above this temperature the agent prefers to stay, although staying never pays anything. At α = 0.1 it still exits with probability 0.648, at α = 0.2 with 0.441, at α = 1 with 0.222.</p>
+      <p>With the KL penalty the two actions never tie for finite α. There <i>V</i> is at most the larger of 0.9 <i>V</i> and 1, because a mean in exp space cannot exceed the maximum. So <i>V</i> ≤ 1, staying is worth at most 0.9, and exit is always the more probable action. At α = 1 its probability is 0.544.</p>
+      <p><b>(c)</b> Divide the equation by α and let <i>v</i> = <i>V</i>/α. The reward term 1/α vanishes, leaving <i>v</i> = log(e<sup>0.9<i>v</i></sup> + 1) for the entropy form. Its solution gives an exit probability of 0.165. The agent does not become uniform: ending the game costs it all later entropy. In the KL form <i>v</i> = 0 solves the equation and the policy becomes ½, ½.</p>
+      <p><b>(d)</b> First the temperature: look at α log π next to the reward per step, and see if hovering collects more bonus than the goal pays. Second the ending: when the goal really ends the episode, the target must not contain a future value. When a time limit ended it, the target must contain one. Third the reward itself: a cost for each step of at least α times the usual entropy removes the incentive to wait. Lowering the target entropy works in the same direction.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="sc3">
+    <h3><span class="num">Self-check 3</span>One round of MPO by hand<span class="where">Section 3.6.5, p. 76</span></h3>
+    <p class="q">Repeat <a href="#s-mpo">Scene 6</a> with three samples. In one state the old Gaussian policy produced the actions 0, 1 and 2. The critic says <i>Q</i> = 0, 1 and 2. (a) For η = 1 compute the weights, the effective sample size and the new mean and variance. (b) Compute the KL divergence of the weights from equal weights. The limit is ε = 0.1. Must η go up or down? (c) Show that the derivative of the dual is <i>g</i>′(η) = ε − KL, and use it to confirm (b). (d) The critic’s values are all shifted by +100. What changes?</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>(a)</b> The exponentials are 1, 2.718 and 7.389, with sum 11.107. The weights are 0.090, 0.245 and 0.665. Their squares sum to 0.0081 + 0.0599 + 0.4425 = 0.5105, so the effective sample size is 1/0.5105 = 1.96 of 3. The new mean is 0.245 · 1 + 0.665 · 2 = 1.575. The mean square is 0.2447 + 0.6652 · 4 = 2.906, so the variance is 2.906 − 1.575² = 0.424.</p>
+      <p><b>(b)</b> KL = ∑ <i>w<sub>j</sub></i> log(3<i>w<sub>j</sub></i>) = 0.090 · log 0.270 + 0.245 · log 0.734 + 0.665 · log 1.996 = −0.118 − 0.076 + 0.460 = 0.266. This is above 0.1, so the step is too large. A higher temperature makes the weights more equal, so η must go up. The answer is η = 1.756, where the weights are 0.170, 0.300 and 0.530 and the effective sample size is 2.50.</p>
+      <p><b>(c)</b> For one state <i>g</i>(η) = ηε + η log <i>Z</i>(η) with <i>Z</i> = mean of exp(<i>Q<sub>j</sub></i>/η). By the product rule</p>
+      <p class="eq"><i>g</i>′ = ε + log <i>Z</i> + η · <i>Z</i>′/<i>Z</i> = ε + log <i>Z</i> − ∑ <i>w<sub>j</sub></i> <i>Q<sub>j</sub></i>/η</p>
+      <p>On the other hand 3<i>w<sub>j</sub></i> = exp(<i>Q<sub>j</sub></i>/η)/<i>Z</i>, so log(3<i>w<sub>j</sub></i>) = <i>Q<sub>j</sub></i>/η − log <i>Z</i>. Averaging with the weights gives KL = ∑ <i>w<sub>j</sub></i> <i>Q<sub>j</sub></i>/η − log <i>Z</i>. The two together give <i>g</i>′ = ε − KL. At η = 1 the slope is 0.1 − 0.266 = −0.166. It is negative, so the minimum lies at a larger η. As a check, <i>g</i>(1) = 1.409 and <i>g</i>(2) = 1.363.</p>
+      <p><b>(d)</b> Nothing that matters. All exponentials get the same factor e<sup>100/η</sup>, which cancels in the weights. The dual rises by 100 for every η, so its minimum stays where it is. In code one must still subtract the maximum before exponentiating, because e<sup>200</sup> does not fit into single precision. With several states the shift may differ from state to state and still cancels, as long as the logarithm is taken state by state. Under the printed form (3.145) it would not cancel.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="sc4">
+    <h3><span class="num">Self-check 4</span>Find the bug<span class="where">Sections 3.6.5 and 3.6.7, pp. 76–77</span></h3>
+    <p class="q">A colleague implements MPO for the state of <a href="#s-em">Scene 5</a> with three actions, <i>Q</i> = (1, 0.5, 0) and η = 1. To save time the E step reuses the actions stored in the replay buffer, which were collected by the uniform policy. After the first round the policy looks right. Then it stops improving. (a) What does every later round return? (b) What should the policy be after five rounds? (c) Repair the function. (d) Is the version as written ever what you want?</p>
+    <p class="listing-cap"><b>Code</b><code>code/ch03c_examples.py</code> · as written</p>
+    <pre class="listing" data-lang="py" data-src="code/ch03c_examples.py#replay">def one_round_as_written(policy, buffer_actions, q, eta):
+    """MPO for one state with a few discrete actions: E step on samples, tabular M step."""
+    w = np.exp(q[buffer_actions] / eta)
+    w /= w.sum()
+    return np.bincount(buffer_actions, weights=w, minlength=len(policy))</pre>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>(a)</b> The argument <code>policy</code> is used only for its length. The weights are exp(<i>Q</i>/η), and the actions they belong to were drawn from the buffer’s policy μ. So the function estimates μ(<i>a</i>) exp(<i>Q</i>(<i>a</i>)/η), normalised, in every round. With a uniform μ that is the softmax of <i>Q</i>: (0.506, 0.307, 0.186). In the first round the old policy happens to equal μ, so the result is correct. In the second round it should start from the new policy and does not. The self-test of our file finds (0.505, 0.308, 0.187) after five rounds.</p>
+      <p><b>(b)</b> Each correct round multiplies by exp(<i>Q</i>/η) once more. After five rounds the policy is the softmax of 5<i>Q</i>, that is e<sup>5</sup>, e<sup>2.5</sup> and 1 over their sum: 148.4, 12.2 and 1 over 161.6, or (0.918, 0.075, 0.006).</p>
+      <p><b>(c)</b> The weight exp(<i>Q</i>/η) alone is right only if the samples come from the policy that stands in front of it in (3.139). So draw them from the current policy. The buffer supplies states, and the critic judges actions that nobody has carried out:</p>
+      <p class="listing-cap"><b>Code</b><code>code/ch03c_examples.py</code> · repaired</p>
+      <pre class="listing" data-lang="py" data-src="code/ch03c_examples.py#replay_fixed">def one_round(policy, M, q, eta, rng):
+    # the current policy proposes; the buffer supplies states only
+    actions = rng.choice(len(policy), M, p=policy)
+    w = np.exp(q[actions] / eta)
+    w /= w.sum()
+    return np.bincount(actions, weights=w, minlength=len(policy))</pre>
+      <p>One could also keep the stored actions and multiply each weight by π(<i>a</i>)/μ(<i>a</i>). That is an importance weight, with the variance that the whole approach set out to avoid.</p>
+      <p><b>(d)</b> Yes. Read as a method of its own, it is the regression of AWR and AWAC: improve on the behaviour in the data and stay near it. An action that the data does not contain gets weight 0, whatever the critic believes about it. If the buffer holds only the last two actions, the result is (0, 0.622, 0.378). For a fixed data set this caution is the purpose, because the critic’s opinion about unseen actions is a guess. When the agent keeps collecting data with its new policy, μ moves too and the improvement continues, more slowly. The mistake is to expect one behaviour and to run the other.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="sc5">
+    <h3><span class="num">Self-check 5</span>Where did the importance weight go?<span class="where">Sections 3.6 and 3.6.8, pp. 73 and 77–79</span></h3>
+    <p class="q">SAC learns from transitions of old policies, as in <a href="#s-sac">Scene 12</a>, and uses no importance weights. (a) Why is the target of (3.165) correct for the current policy π although <i>a<sub>t</sub></i> came from another policy <i>b</i>? (b) In the next state two actions are worth 0 and 2. The old policy chose them with probabilities 0.9 and 0.1, the current one with 0.2 and 0.8. Leave out the entropy, set γ = 0.9, and compute the mean target with a fresh next action and with the stored one. (c) Why does a two-step target break the argument? (d) What does the state distribution of the buffer change?</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>(a)</b> <i>Q</i><sub>π</sub>(<i>s</i>, <i>a</i>) asks what happens if we take <i>a</i> in <i>s</i> now and follow π afterwards. The action <i>a</i> is an input of the function. It does not matter who chose it. Given <i>s</i> and <i>a</i>, the reward and the next state come from the environment, and the environment is the same for every policy. The first quantity that depends on a policy is the next action, and SAC draws that one from the current π. So for a fixed value of <i>w̄</i> the mean of the target, given (<i>s</i>, <i>a</i>), is the soft Bellman backup under π. An importance weight corrects for a sample from the wrong distribution, and here no such sample is used. (With two critics the minimum adds a bias of another kind.)</p>
+      <p><b>(b)</b> With a fresh action the next value is 0.2 · 0 + 0.8 · 2 = 1.6, and the target is <i>r</i> + 0.9 · 1.6 = <i>r</i> + 1.44. With the stored action it is 0.9 · 0 + 0.1 · 2 = 0.2, and the target is <i>r</i> + 0.18. The second is the value of continuing with the old policy, which is what SARSA would learn from this data. If one insists on the stored action, the ratios π/<i>b</i> are 0.222 and 8, and the weighted mean is 0.1 · 8 · 2 = 1.6 again. The mean is right, but nine out of ten samples contribute 0 and the tenth contributes 16.</p>
+      <p><b>(c)</b> The two-step target is <i>r<sub>t</sub></i> + γ<i>r</i><sub><i>t</i>+1</sub> + γ² <i>V</i>(<i>s</i><sub><i>t</i>+2</sub>). The reward <i>r</i><sub><i>t</i>+1</sub> and the state <i>s</i><sub><i>t</i>+2</sub> follow from the stored action <i>a</i><sub><i>t</i>+1</sub>, which the old policy chose. It cannot be replaced by a fresh one, because we never saw what a fresh one leads to. Its probability has to be corrected by a ratio, and that is the business of Retrace and V-trace on <a href="ch03b.html">the page on off-policy methods</a>.</p>
+      <p><b>(d)</b> The buffer decides which states and actions count most in the average loss. With a table every pair can be fitted exactly, so as long as all pairs keep occurring the answer does not change. With a network the errors are traded against each other, and then the weighting matters: the critic is accurate where the data is. The policy loss, too, averages over stored states. SAC accepts this. It replaces the exact objective by one with another weighting of states, and it does not correct for it.</p>
+    </div></details>
+  </article>
+</section>
+
+<footer class="end">
+  <p>Companion to Chapter 3, Section 3.6, of Kevin P. Murphy, <i>Reinforcement Learning: An Overview</i>, arXiv 2412.05265v5 (December 2025), pp. 73–82. The text paraphrases the survey. The road map, the lottery, the grid with its two bonuses, the control problem and the two arms are ours. All experiments are simulations. Every number comes from <code>checks/ch03c_checks.py</code> (log: <code>data/ch03c-checks-2026-12-22.txt</code>), <code>checks/ch03c_train.py</code> (results: <code>data/ch03c-sac-2026-12-22.json</code>) or <code>code/ch03c_examples.py</code> (log: <code>data/ch03c-examples-2026-12-22.txt</code>), or is worked out on the page. See also Probabilistic Machine Learning: Advanced Topics, Chapter 35, for an earlier version of this material with SAC on a pendulum, and <a href="ch03a.html">Chapter 3a</a> and <a href="ch03b.html">3b</a> for policy gradients, TRPO and PPO.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch03c-data.js"></script>
+<script src="assets/ch03c.js"></script>
+<script src="assets/ch03c-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

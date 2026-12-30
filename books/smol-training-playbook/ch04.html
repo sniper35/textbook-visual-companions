@@ -1,0 +1,594 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Ch 4 · Optimisers, Learning Rate Schedules and Scaling Laws · Smol Playbook</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+  .c-base { color: #58C4DD; }
+  .c-cand { color: #5CD0B3; }
+  .c-lr   { color: #F0AC5F; }
+  .c-loss { color: #FF862F; }
+  .c-spk  { color: #FC6255; }
+  .c-ok   { color: #83C167; }
+  .c-data { color: #9A72AC; }
+  .c-pref { color: #FF729F; }
+  .c-hi   { color: #F4D345; }
+  .c-mem  { color: #C55F73; }
+  .widget .btn-row { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+  .widget .btn-row button { font: 500 12.5px var(--sans); padding: 5px 10px; border-radius: 6px; border: 1px solid var(--line); background: #0b0d12; color: var(--muted); cursor: pointer; }
+  .widget .btn-row button.on, .widget .btn-row button[aria-pressed="true"] { background: #58C4DD; border-color: #58C4DD; color: #06181f; font-weight: 600; }
+  .widget label { min-width: 190px; }
+  .widget input[type="range"] { width: auto; min-width: 0; flex: 1; }
+  .widget .ctrl-grid { display: grid; gap: 10px 18px; }
+  .tablewrap.mid { max-width: var(--wide-w); margin-inline: auto; margin-block: 18px; }
+  .stage canvas { min-width: 0; }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>Smol Playbook</b> · Ch 4</a>
+  <nav aria-label="Sections">
+    <a href="#s1">Optimisers</a>
+    <a href="#s2">Schedules</a>
+    <a href="#s3">LR Sweeps</a>
+    <a href="#s4">Batch Size</a>
+    <a href="#s5">Scaling Laws</a>
+    <a href="#since">Since</a>
+    <a href="#selfchecks">Checks</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Allal et al. · The Smol Training Playbook (Hugging Face, Oct. 2025) · Ch 4 · pp. 80–94 (PDF pp. 80–94)</p>
+  <h1>Optimisers, Learning Rate Schedules and Scaling Laws</h1>
+  <p class="lede">Once the model block and tokenizer are frozen, five coupled choices govern how fast training descends, whether long runs stay stable, and how total FLOPs split between parameters and tokens: the optimiser, the learning rate schedule, the peak learning rate, the global batch size, and the overtraining ratio.</p>
+  <p class="thesis">Stability and flexibility beat fragile peak loss<small>SmolLM3 picks AdamW (0.9, 0.95, wd 0.1), WSD with 10% decay, η = 2e-4, batch 2.36M tokens, and 3B × 11T tokens (183× Chinchilla 20N).</small></p>
+  <p>Colour key: <span class="c-base">AdamW / Cosine / 20N baseline</span>, <span class="c-cand">Muon / WSD candidate / iso-loss</span>, <span class="c-lr">learning rate η / compute C / momentum</span>, <span class="c-loss">training loss / V2 split</span>, <span class="c-spk">divergence / coupled L2 / instability</span>, <span class="c-ok">sweet spot / √k scaling / SmolLM3</span>, <span class="c-data">warmup / batch size B / WSD 20%</span>, <span class="c-pref">DeepSeek V3 schedule</span>, and <span class="c-hi">active highlight / critical point</span>.</p>
+  <ol class="roadmap">
+    <li><a href="#s1"><span class="n">1</span><span>Optimisers: AdamW decoupled decay and Muon polar steps (pp. 80–82)</span></a></li>
+    <li><a href="#s2"><span class="n">2</span><span>Warmup and schedules: Cosine, Multi-Step, DeepSeek V2/V3, and WSD (pp. 82–87)</span></a></li>
+    <li><a href="#s3"><span class="n">3</span><span>Learning rate sweeps and stability boundaries at 1B and 3B (pp. 87–89)</span></a></li>
+    <li><a href="#s4"><span class="n">4</span><span>Batch size, gradient covariance, and √k LR scaling (pp. 89–90)</span></a></li>
+    <li><a href="#s5"><span class="n">5</span><span>Hyperparameter scaling laws, C ≈ 6ND, and overtraining (pp. 90–94)</span></a></li>
+    <li><a href="#selfchecks"><span class="n">6</span><span>Three quantitative companion self-checks (worked answers folded)</span></a></li>
+  </ol>
+</header>
+
+<section id="s1">
+  <h2><span class="sec">1 · pp. 80–82 (PDF pp. 80–82)</span>Optimisers: AdamW and Muon</h2>
+  <p>Borrowing hyperparameters from a published frontier model saves time, yet those values were tuned for a different architecture, data mixture, and run duration (p. 80). Before launching SmolLM3, the team opened the core optimisation loop and surveyed the 2025 landscape: Kimi K2 and GLM-4.5 adopted Muon, while nearly every other large open release stayed on AdamW.</p>
+  <p>Comparing optimisers fairly is expensive because each method demands its own hyperparameter sweep across learning rate, momentum, and weight decay (p. 80, citing Wen et al., 2025). Every local script, Newton-Schulz check, and linear-regression run on this page executes on an Apple M3 Max arm64 CPU via <code>.venv/bin/python</code> (Python 3.13.9, PyTorch 2.15.0, NumPy 2.5.5); SmolLM3’s 1B and 3B ablations ran on NVIDIA H100 GPUs (no multi-GPU or remote box runs are reproduced here).</p>
+
+  <figure id="s-landscape" class="wide">
+    <figcaption><b>Scene 1</b>The five Chapter 4 optimisation decisions paired with SmolLM3’s final recipe from pp. 92–94.</figcaption>
+  </figure>
+
+  <p>Standard Adam with coupled L2 regularisation adds (1/2)<i>λθ</i><sup>2</sup> to the loss so the penalty gradient <i>λθ</i> passes inside Adam’s adaptive denominator (note: p. 81 omits the factor of 1/2 when writing <i>λθ</i><sup>2</sup>). The effective decay then depends on gradient size: weights with large noisy gradients shrink far less than intended, and weights with tiny gradients shrink more, because <i>λθ</i> itself fills the denominator (Scene 2, left). If <i>λθ</i> outweighs an opposing <i>g</i>, the update even changes sign. AdamW takes weight decay out of the adaptive step. Its hyperparameters have barely moved from Llama 1 to 3 and DeepSeek-V1 to V3 (p. 81): <i>β</i><sub>1</sub> = 0.9, <i>β</i><sub>2</sub> = 0.95, gradient norm clipping 1.0, and weight decay 0.1 (0.01 on Llama-3-405B). SmolLM3 also sets decay to zero on embeddings (p. 52).</p>
+
+  <p class="eq"><i>G</i><sub><i>t</i></sub> = ∇<sub><i>θ</i></sub> ℒ<sub><i>t</i></sub>(<i>θ</i><sub><i>t</i>−1</sub>)</p>
+  <p class="eq"><i>B</i><sub><i>t</i></sub> = <i>μ</i><i>B</i><sub><i>t</i>−1</sub> + <i>G</i><sub><i>t</i></sub></p>
+  <p class="eq"><i>O</i><sub><i>t</i></sub> = NewtonSchulz5(<i>B</i><sub><i>t</i></sub>) ≈ <i>UV</i><sup>⊤</sup></p>
+  <p class="eq"><i>θ</i><sub><i>t</i></sub> = <i>θ</i><sub><i>t</i>−1</sub> − <i>η</i><i>O</i><sub><i>t</i></sub> <span class="no">(p. 81)</span></p>
+
+  <p>In Muon, writing the SVD of the momentum matrix as <i>B</i><sub><i>t</i></sub> = <i>UΣV</i><sup>⊤</sup> reveals why it behaves differently from coordinate-wise AdamW. Discarding the diagonal singular values <i>Σ</i> leaves the polar factor <i>UV</i><sup>⊤</sup>, giving every active row and column subspace an isotropic unit step so small singular directions are not crushed by dominant ones. In practice, Keller Jordan’s five-step quintic iteration uses <i>p</i>(<i>s</i>) = 3.4445<i>s</i> − 4.7750<i>s</i><sup>3</sup> + 2.0315<i>s</i><sup>5</sup> after Frobenius normalisation <i>X</i><sub>0</sub> = <i>B</i><sub><i>t</i></sub> / (‖<i>B</i><sub><i>t</i></sub>‖<sub>F</sub> + <i>ε</i>), avoiding any costly SVD.</p>
+
+  <figure id="s-adamw-muon" class="wide">
+    <figcaption><b>Scene 2</b>Decoupled AdamW weight decay stays constant across gradient scales while Muon maps an anisotropic momentum ellipse toward an isotropic polar factor.</figcaption>
+  </figure>
+
+  <figure id="s-newton-schulz" class="wide">
+    <figcaption><b>Scene 3</b>Iterated quintic Newton-Schulz polynomial on [0, 1], singular-value compression on a 64 × 48 PyTorch matrix, and a tuned linear-regression comparison.</figcaption>
+  </figure>
+
+  <p>Notice an honest lesson from our linear-regression check in Scene 3 (80 steps, input condition number ≈ 50, WSD-25% cooldown, identical logarithmic LR grid from 0.02 to 80.0): Muon reaches 1.9 × 10<sup>−5</sup> MSE at <i>η</i> = 0.10, AdamW reaches 1.3 × 10<sup>−4</sup> at <i>η</i> = 0.20, and SGD with momentum reaches 3.0 × 10<sup>−5</sup> at <i>η</i> = 60.0 (just below its divergence cliff at 80.0). Fixing one LR for all three gives the opposite ranking: at 0.02 AdamW is far ahead (1.0 × 10<sup>−3</sup>) of Muon (2.3 × 10<sup>−2</sup>) and SGD (1.4 × 10<sup>−1</sup>). The tuned order (Muon, SGD, AdamW) held on all 8 random problems we tried. This small noiseless linear task isolates matrix conditioning on CPU and says nothing about 3B transformers.</p>
+  <p>SmolLM3’s own comparison (p. 92) has two halves. On a 1B model trained on 100B tokens, well-tuned Muon beat AdamW but was sensitive to learning rate and prone to divergence, AdEMAMix reached a similar loss with less sensitivity, and AdamW was the most stable at a higher final loss. At 3B, Muon and AdEMAMix diverged more often. The authors add that a parallelism bug found after the ablations (Chapter 5) may have caused this and that they have not confirmed it, so the 3B result is not clean evidence against Muon.</p>
+
+  <h3>Implementation example</h3>
+  <p class="listing-cap"><code>books/smol-training-playbook/code/ch04_examples.py</code> · Decoupled AdamW and Muon with five-step quintic Newton-Schulz</p>
+  <pre class="listing" data-lang="py" data-src="code/ch04_examples.py#adamw_muon">def newton_schulz_5(
+    G: torch.Tensor,
+    steps: int = 5,
+    a: float = 3.4445,
+    b: float = -4.7750,
+    c: float = 2.0315,
+    eps: float = 1e-7,
+) -&gt; torch.Tensor:
+    """Approximate the polar factor UV^T of a 2D matrix G via 5 quintic iterations.
+
+    Coefficients (a, b, c) are Keller Jordan's Muon tuning, which push singular values
+    into a band around 1 instead of iterating to machine-precision orthogonality.
+    """
+    assert G.ndim == 2, f"expected 2D matrix, got shape {tuple(G.shape)}"
+    X = G.to(torch.float32)
+    transposed = X.shape[0] &gt; X.shape[1]
+    if transposed:
+        X = X.T
+    # Frobenius norm upper-bounds the spectral norm so every singular value lies in [0, 1].
+    X = X / (X.norm() + eps)
+    for _ in range(steps):
+        A = X @ X.T          # (r, r) where r = min(rows, cols)
+        B = b * A + c * (A @ A)
+        X = a * X + B @ X
+    return X.T if transposed else X
+
+
+@torch.no_grad()
+def adamw_step(
+    param: torch.Tensor,
+    grad: torch.Tensor,
+    m: torch.Tensor,
+    v: torch.Tensor,
+    step: int,
+    lr: float = 2e-4,
+    beta1: float = 0.9,
+    beta2: float = 0.95,
+    wd: float = 0.1,
+    eps: float = 1e-8,
+) -&gt; None:
+    """In-place decoupled AdamW update (set wd=0.0 on embeddings and RMSNorm gains)."""
+    if wd != 0.0:
+        param.mul_(1.0 - lr * wd)
+    m.mul_(beta1).add_(grad, alpha=1.0 - beta1)
+    v.mul_(beta2).addcmul_(grad, grad, value=1.0 - beta2)
+    m_hat = m / (1.0 - beta1 ** step)
+    v_hat = v / (1.0 - beta2 ** step)
+    param.addcdiv_(m_hat, v_hat.sqrt().add_(eps), value=-lr)
+
+
+@torch.no_grad()
+def muon_step(
+    weight: torch.Tensor,
+    grad: torch.Tensor,
+    buf: torch.Tensor,
+    lr: float = 0.02,
+    momentum: float = 0.95,
+    nesterov: bool = True,
+    wd: float = 0.0,
+) -&gt; torch.Tensor:
+    """In-place Muon update for a 2D hidden weight matrix, returning its orthogonal step.
+
+    Adds practical Nesterov momentum (`nesterov=True`) and aspect-ratio scaling
+    `sqrt(max(1, rows / cols))` beyond the simplified four-line equation on p. 81.
+    """
+    if wd != 0.0:
+        weight.mul_(1.0 - lr * wd)
+    buf.mul_(momentum).add_(grad)
+    update_in = grad + momentum * buf if nesterov else buf
+    ortho = newton_schulz_5(update_in, steps=5)
+    scale = math.sqrt(max(1.0, weight.shape[0] / weight.shape[1]))
+    weight.add_(ortho, alpha=-lr * scale)
+    return ortho</pre>
+  <p>Measured self-test output (<code>data/ch04-examples-2026-12-21.txt</code>): on a 64 × 48 matrix with singular values spanning <code>[0.0100, 1.0000]</code> (100× spread), 5 quintic iterations compress the spectrum to <code>[0.6819, 1.2016]</code> (1.76× spread, cosine alignment 0.9838 with exact <i>UV</i><sup>⊤</sup>, scalar-vs-matrix residual 8.70 × 10<sup>−7</sup>). Note that <code>muon_step</code> adds two practical refinements beyond the simplified four-line display on p. 81: Nesterov momentum (<code>nesterov=True</code>) and aspect-ratio scaling √max(1, rows/cols). The real engineering subtlety is placing 1D norms and embeddings under AdamW with zero weight decay while routing only 2D hidden weight matrices through Muon, matching tensor-parallel sharding so the Gram matrix <i>XX</i><sup>⊤</sup> is computed across the full matrix rather than local slices.</p>
+
+  <div class="note book">
+    <span class="tag">Note · Source checks (pp. 80–82)</span>
+    <p>Page 80 introduces “trusty old AdamW (Kingma, 2014)”. Kingma &amp; Ba (2014, bibliography entry 53) proposed Adam; decoupled weight decay (AdamW) was introduced by Loshchilov &amp; Hutter (2017/2019, from memory, not checked in the playbook bibliography). Page 81 writes coupled L2 as adding <i>λθ</i><sup>2</sup> to the loss (omitting the 1/2 factor needed so the gradient is <i>λθ</i> rather than 2<i>λθ</i>; <code>checks/ch04_checks.py</code> tests both same-sign and opposite-sign updates). Page 81 also calls Muon a “second-order optimizer” whose second-order step happens inside Newton-Schulz. Looking directly at the four displayed lines on p. 81, Newton-Schulz forms no Hessian or second derivative; it runs an odd matrix polynomial on the first-order momentum <i>B</i><sub><i>t</i></sub> to approximate its polar factor <i>UV</i><sup>⊤</sup> (spectral-norm steepest descent). Finally, p. 82 cites “Table 1” for LLM warmup step counts, which is not printed inside pp. 80–94.</p>
+  </div>
+</section>
+
+<section id="s2">
+  <h2><span class="sec">2 · pp. 82–87 (PDF pp. 82–87)</span>Learning Rate Warmup and Schedules</h2>
+  <p>High learning rates make fast progress early, while low learning rates settle cleanly into narrow basins late in training (p. 82). Every major pretraining recipe therefore opens with a short linear warmup from zero to avoid chaotic early updates. Most long LLM runs use a fixed count such as 2,000 warmup steps regardless of model scale, while short ablations allocate 1% to 5% of total steps (p. 82).</p>
+  <p>Cosine decay (Loshchilov &amp; Hutter, 2017) has a structural flaw for research and open-science runs: it requires fixing the total horizon <i>T</i> upfront. If validation loss has not plateaued or extra compute arrives mid-run, Cosine forces either an awkward re-warm or a restart. Two families decouple training duration from the cooldown: Multi-Step schedules (DeepSeek-AI et al., 2024) and Warmup-Stable-Decay, or WSD (Hu et al., 2024; Hägele et al., 2024).</p>
+
+  <figure id="s-schedules" class="wide">
+    <figcaption><b>Scene 4</b>Exact 30k-step schedules (2k warmup) normalised by peak LR, comparing cumulative average LR across Cosine, Multi-Step, DeepSeek V2/V3, and WSD.</figcaption>
+  </figure>
+
+  <div class="tablewrap mid">
+    <table class="data prose">
+      <thead>
+        <tr>
+          <th>Schedule</th>
+          <th>Phase split</th>
+          <th>Cooldown target</th>
+          <th>Mean <i>η</i> / <i>η</i><sub>peak</sub> (30k)</th>
+          <th>Horizon-agnostic?</th>
+          <th>Playbook note</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td>Cosine (baseline)</td><td>2k warmup + 28k cosine</td><td>0.10× peak</td><td>0.5467</td><td>No</td><td>Rigid horizon <i>T</i></td></tr>
+        <tr><td>DeepSeek-LLM</td><td>80 / 10 / 10 Multi-Step</td><td>0.316× then 0.10×</td><td>0.8083</td><td>Partially</td><td>70/15/15 and 60/20/20 also strong</td></tr>
+        <tr><td>DeepSeek V2</td><td>60 / 30 / 10 Multi-Step</td><td>0.316× then 0.10×</td><td>0.6714</td><td>Partially</td><td>No ablation published (p. 84)</td></tr>
+        <tr><td>DeepSeek V3</td><td>67% stable, cosine to 97%, flat to 99%</td><td>0.10× then 0.033×</td><td>0.8040</td><td>Partially</td><td>No ablation published (p. 84)</td></tr>
+        <tr><td>WSD 20%</td><td>80% stable + 20% linear</td><td>0.00× peak</td><td>0.8667</td><td>Yes</td><td>Matches Cosine at 45B</td></tr>
+        <tr><td>WSD 10%</td><td>90% stable + 10% linear</td><td>0.00× peak</td><td>0.9167</td><td>Yes</td><td>Chosen for SmolLM3 (p. 87)</td></tr>
+      </tbody>
+    </table>
+    <p class="src">Values computed by <code>checks/ch04_checks.py</code> for <i>T</i> = 30,000 steps with 2,000 linear warmup steps; analytical integrals match Riemann sums to &lt; 5 × 10<sup>−4</sup>.</p>
+  </div>
+
+  <p>WSD delivers a major practical bonus: one shared stable trunk can branch off short decay runs at any intermediate checkpoint to track progress or fit scaling laws across multiple token horizons without restarting pretraining. In our 20B / 32B / 45B demonstration (10% decay window), one trunk of 40.5B tokens plus three decays (2.0B + 3.2B + 4.5B) totals 50.2B tokens versus 97.0B for three separate Cosine runs, cutting compute by 48.2%.</p>
+
+  <figure id="s-wsd-branches" class="wide">
+    <figcaption><b>Scene 5</b>WSD trunk-and-branch token savings alongside the 1B ablation loss curve and six final downstream scores read approximately from pp. 85–86 PNGs.</figcaption>
+  </figure>
+
+  <p>The p. 85–86 ablation explains an essential evaluation trap: during the stable phase (around 20B to 40B tokens), Cosine sits roughly 0.06 loss points below WSD because Cosine has already cooled its learning rate. Comparing an undecayed WSD checkpoint against Cosine misleads the team; once WSD enters its final 10% or 20% linear decay, both training loss (dropping to ≈ 2.18 to 2.20) and all six downstream benchmarks catch up to Cosine (p. 87). SmolLM3 therefore selected WSD with a 10% decay window.</p>
+
+  <figure id="w-wsd-schedules" class="widget wide">
+    <figcaption><b>Explore · Schedule curves, decay-branch reuse, and √<i>k</i> batch LR scaling</b>Adjust total steps, warmup, WSD decay window, branch checkpoints, and batch multiplier <i>k</i> (exact parity with <code>code/ch04_examples.py</code>).</figcaption>
+    <div class="ctrl-grid">
+      <div class="row">
+        <span>WSD horizon branches</span>
+        <div class="btn-row">
+          <button type="button" data-wsd-branches="1">1 (no branch)</button>
+          <button type="button" data-wsd-branches="2">2 (60% / 100%)</button>
+          <button type="button" data-wsd-branches="3" aria-pressed="true" class="on">3 (45% / 72% / 100%)</button>
+        </div>
+      </div>
+      <div class="row">
+        <label for="wsd-total-slider"><span>Total steps <i>T</i></span><input id="wsd-total-slider" type="range" min="10" max="100" step="5" value="30"><output id="wsd-total-out">30k</output></label>
+        <label for="wsd-warm-slider"><span>Warmup steps</span><input id="wsd-warm-slider" type="range" min="0" max="5000" step="250" value="2000"><output id="wsd-warm-out">2000</output></label>
+      </div>
+      <div class="row">
+        <label for="wsd-decay-slider"><span>WSD decay window</span><input id="wsd-decay-slider" type="range" min="5" max="30" step="1" value="10"><output id="wsd-decay-out">10%</output></label>
+        <label for="wsd-batch-slider"><span>Batch multiplier <i>k</i></span><input id="wsd-batch-slider" type="range" min="1" max="16" step="1" value="1"><output id="wsd-batch-out">1×</output></label>
+      </div>
+    </div>
+    <div class="scroll" id="wsd-svg-wrap"></div>
+    <div class="readout" id="wsd-readout"></div>
+  </figure>
+
+  <h3>Implementation example</h3>
+  <p class="listing-cap"><code>books/smol-training-playbook/code/ch04_examples.py</code> · Cosine, Multi-Step, DeepSeek V3, WSD, and branch token accounting</p>
+  <pre class="listing" data-lang="py" data-src="code/ch04_examples.py#lr_schedules">def lr_at_step(
+    step: int,
+    total_steps: int,
+    peak_lr: float,
+    kind: str,
+    warmup_steps: int = 2000,
+    min_ratio: float = 0.1,
+    decay_frac: float = 0.1,
+) -&gt; float:
+    """Return learning rate at 0-indexed `step` for LLM pretraining schedules (pp. 82-86)."""
+    if step &lt; warmup_steps:
+        return peak_lr * (step / max(1, warmup_steps))
+    if kind == "cosine":
+        prog = (step - warmup_steps) / max(1, total_steps - warmup_steps)
+        prog = min(1.0, max(0.0, prog))
+        return peak_lr * (min_ratio + 0.5 * (1.0 - min_ratio) * (1.0 + math.cos(math.pi * prog)))
+    if kind == "multistep_80_10_10":
+        # DeepSeek-LLM baseline: 80% stable, drop x0.316 at 80%, x0.10 at 90%.
+        frac = step / total_steps
+        if frac &lt; 0.80:
+            return peak_lr
+        return peak_lr * (0.316 if frac &lt; 0.90 else 0.10)
+    if kind == "deepseek_v2":
+        frac = step / total_steps
+        if frac &lt; 0.60:
+            return peak_lr
+        return peak_lr * (0.316 if frac &lt; 0.90 else 0.10)
+    if kind == "deepseek_v3":
+        # Constant to 67%, cosine to 0.10 at 97%, flat until 99%, then a sharp drop to 0.033.
+        frac = step / total_steps
+        if frac &lt; 0.67:
+            return peak_lr
+        if frac &lt; 0.97:
+            u = (frac - 0.67) / 0.30
+            return peak_lr * (0.10 + 0.5 * 0.90 * (1.0 + math.cos(math.pi * u)))
+        return peak_lr * (0.10 if frac &lt; 0.99 else 0.033)
+    if kind == "wsd":
+        decay_start = total_steps * (1.0 - decay_frac)
+        if step &lt; decay_start:
+            return peak_lr
+        u = min(1.0, max(0.0, (step - decay_start) / max(1.0, total_steps - decay_start)))
+        return peak_lr * (1.0 - u)
+    raise ValueError(f"unknown schedule kind: {kind}")
+
+
+def wsd_branch_tokens(targets_b: list[float], decay_frac: float) -&gt; dict[str, float]:
+    """Compare token cost of WSD decay branches from one trunk vs separate Cosine runs."""
+    sorted_t = sorted(targets_b)
+    trunk = sorted_t[-1] * (1.0 - decay_frac)
+    decays = sum(t * decay_frac for t in sorted_t)
+    wsd_total = trunk + decays
+    cosine_total = sum(sorted_t)
+    return {
+        "trunk_b": trunk,
+        "decays_b": decays,
+        "wsd_total_b": wsd_total,
+        "cosine_total_b": cosine_total,
+        "saved_pct": 100.0 * (1.0 - wsd_total / cosine_total),
+    }</pre>
+  <p>Measured self-test output (<code>data/ch04-examples-2026-12-21.txt</code>): evaluating 100B, 200B, and 300B checkpoints with a 10% WSD decay spends 330.0B tokens instead of 600.0B for three separate Cosine runs (45.0% saved). The hidden engineering detail is checkpoint hygiene: each decay branch must load the exact stable-phase optimizer state (first and second moments plus RNG/dataloader cursor) and run a fresh data-annealing stream if domain weights change during cooldown.</p>
+
+  <div class="note book">
+    <span class="tag">Note · PDF export artifact (pp. 83–84)</span>
+    <p>In the Chromium PDF export of the interactive web playbook, every y-axis tick label on the schedule plots on pp. 83 and 84 rendered as <code>0</code> (likely integer rounding of 10<sup>−4</sup> values). Scene 4 therefore plots normalised <i>η</i> / <i>η</i><sub>peak</sub> using the exact horizontal step breakpoints visible on those PNGs (80/10/10, 60/30/10, 67% to 97% cosine, and 10%/20% WSD linear decay). Note also that the 1B ablation numbers in Scene 5 are approximate visual readings from the pp. 85–86 plots, not raw log files.</p>
+  </div>
+</section>
+
+<section id="s3">
+  <h2><span class="sec">3 · pp. 87–89 (PDF pp. 87–89)</span>Learning Rate Sweeps and Stability Boundaries</h2>
+  <p>Even a flexible schedule cannot rescue a bad peak learning rate. On the 1B ablation model trained on 45B tokens, pp. 87–88 sweep four values spanning a factor of 500: 1 × 10<sup>−4</sup>, 5 × 10<sup>−4</sup> (baseline), 5 × 10<sup>−3</sup>, and 5 × 10<sup>−2</sup>. Sweeps quickly rule out extreme values, though they remain imperfect because the optimal peak LR depends on training duration (p. 87) and falls as the compute budget grows (p. 91).</p>
+
+  <figure id="s-lr-sweep" class="wide">
+    <figcaption><b>Scene 6</b>The 1B LR sweep (approx. read from pp. 87–88 PNGs) alongside SmolLM3’s 3B sweep on 100B tokens (p. 89).</figcaption>
+  </figure>
+
+  <p>At 5 × 10<sup>−2</sup>, training collapses immediately: loss shoots above 8.0 and freezes near random chance across all six benchmarks (≈ 0.258 on HellaSwag, ≈ 0.25 on MMLU, ≈ 0.51 on PIQA). At 1 × 10<sup>−4</sup>, loss declines smoothly yet trails 5 × 10<sup>−4</sup> on every evaluation panel (≈ 0.430 versus 0.494 on HellaSwag). Moving up to SmolLM3’s 3B scale on 100B tokens (AdamW + WSD), 2 × 10<sup>−4</sup> decisively outperformed 1 × 10<sup>−4</sup>, while 3 × 10<sup>−4</sup> offered only a slight gain paired with greater risk of long-run instability, so the team locked in 2 × 10<sup>−4</sup> (p. 89).</p>
+
+  <div class="note book">
+    <span class="tag">Note · Source checks (pp. 88–89)</span>
+    <p>Page 88 writes that “5e-4 and 5e-3 show better convergence and comparable performance”, yet on every benchmark panel in the p. 88 PNG (and the loss plot on p. 87), the blue <code>LR 5e-3</code> line stops around 35B tokens, trailing slightly below <code>LR 5e-4</code> at that point (≈ 0.461 vs ≈ 0.480 on HellaSwag around 35B). On p. 89, the sentence about sweeps failing to account for planned training tokens is also printed twice in consecutive paragraphs.</p>
+  </div>
+</section>
+
+<section id="s4">
+  <h2><span class="sec">4 · pp. 89–90 (PDF pp. 89–90)</span>Batch Size, Gradient Variance, and √<i>k</i> Scaling</h2>
+  <p>Increasing global batch size improves GPU throughput until gradient averaging runs into diminishing returns. McCandlish et al. (2018) define the <b>critical batch size</b> <i>B</i><sub>crit</sub> as the turning point: below <i>B</i><sub>crit</sub>, doubling batch size (and retuning LR) hits the same loss in half the steps with nearly the same total tokens; above <i>B</i><sub>crit</sub>, wall-clock speed rises only by spending extra tokens and money (p. 89).</p>
+  <p>Averaging <i>B</i> independent single-example gradients <i>g̃</i><sup>(<i>i</i>)</sup> with mean <i>g</i> and covariance <i>Σ</i> leaves the mean unchanged while cutting covariance by 1/<i>B</i>:</p>
+
+  <p class="eq"><i>g̃</i><sub><i>B</i></sub> = (1 / <i>B</i>) Σ<sub><i>i</i>=1</sub><sup><i>B</i></sup> <i>g̃</i><sup>(<i>i</i>)</sup></p>
+  <p class="eq">𝔼[<i>g̃</i><sub><i>B</i></sub>] = <i>g</i>, &nbsp; Cov(<i>g̃</i><sub><i>B</i></sub>) = <i>Σ</i> / <i>B</i></p>
+  <p class="eq">Δ<i>w</i> = −<i>η</i><i>g̃</i><sub><i>B</i></sub>, &nbsp; Cov(Δ<i>w</i>) = <i>η</i><sup>2</sup> <i>Σ</i> / <i>B</i></p>
+  <p class="eq"><i>B</i> → <i>k</i><i>B</i><sub>0</sub> &nbsp; ⇒ &nbsp; <i>η</i> → √<i>k</i> · <i>η</i><sub>0</sub> <span class="no">(p. 89)</span></p>
+
+  <p>Keeping Cov(Δ<i>w</i>) unchanged when scaling batch size by <i>k</i> forces <i>η</i><sup>2</sup> / <i>k</i> to stay constant, giving the square-root LR scaling rule. (Page 89 writes Var(Δ<i>w</i>) ∝ <i>η</i><sup>2</sup><i>Σ</i>/<i>B</i>, mixing scalar variance with a covariance matrix; the exact matrix identity above holds strictly for i.i.d. mini-batch samples at fixed weights without momentum or adaptive preconditioning.)</p>
+
+  <figure id="s-batch-variance" class="wide">
+    <figcaption><b>Scene 7</b>2D mini-batch gradient clouds shrink as 1/√<i>B</i> across <i>B</i> = 1, 4, 16, 64, while √<i>k</i> LR scaling holds tr(Cov(Δ<i>w</i>)) flat across a 64× batch increase.</figcaption>
+  </figure>
+
+  <p>Because early gradients have large signal norm ‖<i>g</i>‖<sup>2</sup>, the critical batch size starts small and grows as training progresses (p. 90). Large frontier runs exploit this via <b>batch-size warmup</b>: DeepSeek-V3 begins at 12.6M tokens for roughly the first 469B tokens and raises batch size 5× to 62.9M tokens thereafter. MiniMax-01 pushes its final stage to 128M tokens without increasing LR, acting like an implicit learning-rate decay because variance shrinks by 1/<i>k</i> at constant <i>η</i>. For AdamW, <i>β</i><sub>1</sub> and <i>β</i><sub>2</sub> interact with batch size, so Merrill et al. (2025) recommend a practical branch-and-compare test rather than trusting noisy <i>B</i><sub>simple</sub> estimates: re-warm LR, reset optimiser state, and adopt the larger batch only if loss tracks within tolerance (p. 90).</p>
+
+  <figure id="s-critical-batch" class="wide">
+    <figcaption><b>Scene 8</b>Normalized McCandlish et al. (2018) Pareto frontier (<i>S</i>/<i>S</i><sub>min</sub> = 1 + <i>B</i><sub>crit</sub>/<i>B</i>, <i>E</i>/<i>E</i><sub>min</sub> = 1 + <i>B</i>/<i>B</i><sub>crit</sub>), cited batch sizes, and the Merrill et al. (2025) branch check.</figcaption>
+  </figure>
+
+  <h3>Implementation example</h3>
+  <p class="listing-cap"><code>books/smol-training-playbook/code/ch04_examples.py</code> · Empirical Cov(<i>g̃</i><sub><i>B</i></sub>) = <i>Σ</i>/<i>B</i> and constant/√<i>k</i>/linear LR scaling</p>
+  <pre class="listing" data-lang="py" data-src="code/ch04_examples.py#batch_variance">def simulate_batch_variance(
+    batch_sizes: tuple[int, ...] = (1, 4, 16, 64),
+    n_draws: int = 8000,
+    lr0: float = 0.01,
+    seed: int = 42,
+) -&gt; list[dict[str, float]]:
+    """Verify Cov(g_B) = Sigma / B and constant update variance under eta = sqrt(k) * eta0."""
+    rng = np.random.default_rng(seed)
+    true_g = np.array([1.2, -0.6])
+    cov = np.array([[2.5, 0.9], [0.9, 1.5]])
+    chol = np.linalg.cholesky(cov)
+    b0 = batch_sizes[0]
+    rows = []
+    for B in batch_sizes:
+        # Draw n_draws independent mini-batch means of size B.
+        z = rng.standard_normal((n_draws, B, 2))
+        grads = true_g + (z @ chol.T)
+        g_bar = grads.mean(axis=1)               # (n_draws, 2)
+        k = B / b0
+        lr_sqrt = lr0 * math.sqrt(k)
+        lr_lin = lr0 * k
+        rows.append({
+            "B": B,
+            "k": k,
+            "grad_trace_emp": float(np.trace(np.cov(g_bar.T))),
+            "grad_trace_th": float(np.trace(cov) / B),
+            "dw_trace_const": float(np.trace(np.cov((-lr0 * g_bar).T))),
+            "dw_trace_sqrt": float(np.trace(np.cov((-lr_sqrt * g_bar).T))),
+            "dw_trace_lin": float(np.trace(np.cov((-lr_lin * g_bar).T))),
+            "mean_step_sqrt": float(np.linalg.norm(-lr_sqrt * g_bar.mean(axis=0))),
+        })
+    return rows</pre>
+  <p>Measured output (<code>data/ch04-checks-2026-12-21.txt</code>, 8,000 draws per batch size, seed 42): theoretical tr(<i>Σ</i>) = 4.000 shrinks from 3.992 (<i>B</i> = 1) to 1.017 (<i>B</i> = 4), 0.243 (<i>B</i> = 16), and 0.062 (<i>B</i> = 64). Under √<i>k</i> scaling, tr(Cov(Δ<i>w</i>)) stays flat at 0.000399, 0.000407, 0.000388, and 0.000394 (within 2.8% Monte Carlo spread), whereas linear scaling explodes 63× to 0.025233. Note the practical caveat: in AdamW, increasing <i>B</i> without shortening the EMA window (in tokens) shifts effective momentum memory, so SmolLM3 simply swept 2M to 4M tokens and chose 2.36M tokens for best throughput (p. 92).</p>
+</section>
+
+<section id="s5">
+  <h2><span class="sec">5 · pp. 90–94 (PDF pp. 90–94)</span>Scaling Laws: <i>C</i> ≈ 6<i>ND</i> and Overtraining</h2>
+  <p>Optimal learning rate and batch size depend jointly on parameter count <i>N</i> and training tokens <i>D</i> through the pretraining compute budget (p. 91):</p>
+
+  <p class="eq"><i>C</i> ≈ 6 × <i>N</i> × <i>D</i> <span class="no">(p. 91)</span></p>
+  <p class="eq"><i>L</i>(<i>N</i>, <i>D</i>) = 1.69 + 406.4 / <i>N</i><sup>0.34</sup> + 410.7 / <i>D</i><sup>0.28</sup></p>
+  <p class="eq"><i>C</i><sub>total</sub>(<i>N</i>, <i>D</i>, <i>I</i>) = 6<i>ND</i> + 2<i>NI</i></p>
+
+  <p>DeepSeek’s hyperparameter scaling protocol sweeps (<i>η</i>, <i>B</i>) across compute budgets 10<sup>17</sup>, 5 × 10<sup>17</sup>, 10<sup>18</sup>, 5 × 10<sup>18</sup>, 10<sup>19</sup>, and 2 × 10<sup>19</sup> FLOPs (reusing WSD trunks to test multiple <i>D</i>), records every setting within 0.25% of best validation loss, and fits straight lines on log-log axes (p. 91). Crucially, performance forms a broad flat basin rather than a razor-thin optimum, giving forgiving margins when scaling up. (Because the two DeepSeek scatter plots failed to export into PDF p. 91, <code>checks/ch04_checks.py</code> tests the log-log OLS fitting procedure on a clearly labelled synthetic sweep across those six budgets, recovering slopes −0.143 with <i>R</i><sup>2</sup> = 0.972 and +0.306 with <i>R</i><sup>2</sup> = 0.999.)</p>
+
+  <p>For choosing (<i>N</i>, <i>D</i>) itself, Hestness et al. (2017) documented predictable power-law gains before Kaplan et al. (2020) formalised them, motivating GPT-3 (175B parameters on 300B tokens, just 1.71 tokens/parameter). Hoffmann et al. (2022) corrected Kaplan’s accounting and concluded that compute-optimal training scales parameters and tokens roughly equally, recommending 3.7T tokens for a 175B model (21.1 tokens/parameter, summarized as the 20<i>N</i> rule of thumb). Notice one subtlety uncovered by running the rounded Hoffmann et al. (2022) Approach 3 formula directly in Python: because <i>α</i> = 0.34 &gt; <i>β</i> = 0.28, minimizing <i>L</i>(<i>N</i>, <i>C</i>/(6<i>N</i>)) actually puts the exact formula optimum above 20<i>N</i>, rising from <i>D</i>/<i>N</i> = 40.1 at 10<sup>20</sup> FLOPs to 78.1 at 10<sup>23</sup> FLOPs and 122.3 at 10<sup>25</sup> FLOPs. We display both the classic 20<i>N</i> rule and the exact Approach 3 minimum below.</p>
+
+  <div class="tablewrap mid">
+    <table class="data prose">
+      <thead>
+        <tr>
+          <th>Model (playbook p. 94)</th>
+          <th>Params <i>N</i></th>
+          <th>Tokens <i>D</i></th>
+          <th>Ratio <i>D</i>/<i>N</i></th>
+          <th>Train FLOPs 6<i>ND</i></th>
+          <th>Approach 3 <i>L</i><sub>pred</sub></th>
+          <th>Regime</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td>GPT-3 (Kaplan era)</td><td>175B</td><td>0.30T</td><td>1.71</td><td>3.15 × 10<sup>23</sup></td><td>2.0023</td><td>Undertrained</td></tr>
+        <tr><td>Chinchilla-175B</td><td>175B</td><td>3.70T</td><td>21.14</td><td>3.885 × 10<sup>24</sup></td><td>1.8754</td><td>≈ 20<i>N</i> optimal</td></tr>
+        <tr><td>SmolLM3 3B</td><td>3B</td><td>11.0T</td><td>3,667</td><td>1.98 × 10<sup>23</sup></td><td>2.0252</td><td>183× Chinchilla 20<i>N</i></td></tr>
+        <tr><td>Qwen3 4B (claimed)</td><td>4B</td><td>36.0T</td><td>9,000</td><td>8.64 × 10<sup>23</sup></td><td>1.9767</td><td>450× Chinchilla 20<i>N</i></td></tr>
+      </tbody>
+    </table>
+    <p class="src">Model sizes and token counts from p. 94; <i>C</i> = 6<i>ND</i> and Hoffmann et al. (2022) rounded Approach 3 <i>L</i><sub>pred</sub> from <code>checks/ch04_checks.py</code>. Treat <i>L</i><sub>pred</sub> as comparative only because data quality and tokenizer efficiency differ dramatically across eras.</p>
+  </div>
+
+  <p>Why do modern open models train 183× to 450× past Chinchilla? Because Chinchilla minimizes one-time <i>training</i> FLOPs while ignoring deployment <i>inference</i> FLOPs (Sardana et al., 2023/2024; de Vries, 2023). Serving an autoregressive model costs roughly 2<i>N</i> FLOPs per token generated, so total lifecycle compute is 6<i>ND</i> + 2<i>NI</i> across <i>I</i> lifetime inference tokens. SmolLM3 targeted 3B parameters for fast local deployment and strong tool calling, then filled its 384-H100 month-long budget with 11T tokens. Note also de Vries’s warning (p. 94 box): shrinking <i>N</i> too far hits a <b>critical model size</b> below which capacity limits cause sharp diminishing returns even with massive token counts.</p>
+
+  <figure id="s-scaling-chinchilla" class="wide">
+    <figcaption><b>Scene 9</b>Compute-optimal <i>D</i> = 20<i>N</i> versus extreme overtraining in (<i>N</i>, <i>D</i>) space, alongside pure FLOP break-even for SmolLM3 3B × 11T against equal-loss larger models.</figcaption>
+  </figure>
+
+  <figure id="w-overtraining" class="widget wide">
+    <figcaption><b>Explore · Chinchilla 20<i>N</i> vs overtraining lifecycle FLOPs</b>Compare any (<i>N</i>, <i>D</i>/<i>N</i>) pair against its equal-loss 20<i>N</i> twin and optimal ratio across lifetime inference demand <i>I</i> (Hoffmann et al., 2022 rounded Approach 3).</figcaption>
+    <div class="ctrl-grid">
+      <div class="row">
+        <span>Model preset</span>
+        <div class="btn-row">
+          <button type="button" data-ot-preset="gpt3">GPT-3 (175B, 0.3T)</button>
+          <button type="button" data-ot-preset="chin175">Chinchilla (175B, 3.7T)</button>
+          <button type="button" data-ot-preset="smollm3" aria-pressed="true" class="on">SmolLM3 (3B, 11T)</button>
+          <button type="button" data-ot-preset="qwen3_4b">Qwen3 (4B, 36T*)</button>
+        </div>
+      </div>
+      <div class="row">
+        <span>Inference <i>I</i></span>
+        <div class="btn-row">
+          <button type="button" data-ot-inf="0">0 (train only)</button>
+          <button type="button" data-ot-inf="13" aria-pressed="true" class="on">10T</button>
+          <button type="button" data-ot-inf="14">100T</button>
+          <button type="button" data-ot-inf="15">1,000T</button>
+        </div>
+      </div>
+      <div class="row">
+        <label for="ot-n-slider"><span>Params <i>N</i></span><input id="ot-n-slider" type="range" min="-0.3" max="2.3" step="0.01" value="0.477"><output id="ot-n-out">3.00B</output></label>
+        <label for="ot-r-slider"><span>Ratio <i>D</i>/<i>N</i></span><input id="ot-r-slider" type="range" min="0.2" max="4.18" step="0.01" value="3.564"><output id="ot-r-out">3,667 tok/p</output></label>
+        <label for="ot-i-slider"><span>log<sub>10</sub>(<i>I</i>)</span><input id="ot-i-slider" type="range" min="10" max="15" step="0.05" value="13"><output id="ot-i-out">10.0T</output></label>
+      </div>
+    </div>
+    <div class="scroll" id="ot-svg-wrap"></div>
+    <div class="readout" id="ot-readout"></div>
+  </figure>
+
+  <h3>Implementation example</h3>
+  <p class="listing-cap"><code>books/smol-training-playbook/code/ch04_examples.py</code> · Compute budget 6<i>ND</i>, iso-loss bisection, and lifecycle FLOPs optimizer</p>
+  <pre class="listing" data-lang="py" data-src="code/ch04_examples.py#scaling_lifecycle"># Hoffmann et al. (2022) Approach 3 parametric loss coefficients (rounded published fit).
+CHIN_E, CHIN_A, CHIN_ALPHA, CHIN_B, CHIN_BETA = 1.69, 406.4, 0.34, 410.7, 0.28
+
+
+def chinchilla_loss(N: float, D: float) -&gt; float:
+    """Predicted pretraining cross-entropy loss L(N, D) = E + A/N^alpha + B/D^beta."""
+    return CHIN_E + CHIN_A / (N ** CHIN_ALPHA) + CHIN_B / (D ** CHIN_BETA)
+
+
+def training_flops(N: float, D: float) -&gt; float:
+    """Standard Transformer pretraining compute estimate C = 6ND (p. 91)."""
+    return 6.0 * N * D
+
+
+def lifecycle_flops(N: float, D: float, I: float) -&gt; float:
+    """Total training + inference FLOPs: 6ND + 2NI (Sardana et al., 2023/2024)."""
+    return 6.0 * N * D + 2.0 * N * I
+
+
+def solve_chinchilla_for_loss(target_loss: float, ratio: float = 20.0) -&gt; tuple[float, float]:
+    """Find (N, D) with D = ratio * N achieving target_loss via bisection on log10(N)."""
+    lo, hi = 6.0, 14.0  # 1e6 to 1e14 parameters
+    for _ in range(90):
+        mid = 0.5 * (lo + hi)
+        n_val = 10.0 ** mid
+        if chinchilla_loss(n_val, ratio * n_val) &gt; target_loss:
+            lo = mid
+        else:
+            hi = mid
+    n_opt = 10.0 ** (0.5 * (lo + hi))
+    return n_opt, ratio * n_opt
+
+
+def optimal_overtraining_for_loss(target_loss: float, I: float) -&gt; dict[str, float]:
+    """Minimize 6ND + 2NI subject to L(N, D) = target_loss over excess-loss share f in [0.02, 0.98]."""
+    gap = target_loss - CHIN_E
+    best = None
+    # Parameterize fraction f in (0, 1) of excess loss assigned to N: A/N^a = f*gap, B/D^b = (1-f)*gap.
+    # Matches the exact 4,000-point grid used in assets/ch04-widgets.js.
+    for f in np.linspace(0.02, 0.98, 4000):
+        N = (CHIN_A / (f * gap)) ** (1.0 / CHIN_ALPHA)
+        D = (CHIN_B / ((1.0 - f) * gap)) ** (1.0 / CHIN_BETA)
+        tot = lifecycle_flops(N, D, I)
+        if best is None or tot &lt; best["total_flops"]:
+            best = {
+                "N": float(N),
+                "D": float(D),
+                "ratio": float(D / N),
+                "train_flops": float(training_flops(N, D)),
+                "inf_flops": float(2.0 * N * I),
+                "total_flops": float(tot),
+            }
+    return best</pre>
+  <p>Measured self-test output (<code>data/ch04-examples-2026-12-21.txt</code>): SmolLM3 (3B × 11T) costs 1.980 × 10<sup>23</sup> FLOPs with <i>L</i><sub>pred</sub> = 2.0252, matching a 25.23B × 504.6B 20<i>N</i> model (7.64 × 10<sup>22</sup> FLOPs) whose inference penalty breaks even at just 2.7T lifetime tokens (or 7.2T against the Approach 3 min-<i>C</i> 12.15B × 914.8B model). At <i>I</i> = 100T inference tokens, the pure-FLOP optimum jumps to 4,754 tokens/parameter. Note the hardware caveat: pure 2<i>NI</i> FLOPs ignore KV-cache bandwidth and memory capacity limits, which favour smaller models even more strongly in practice.</p>
+
+  <div class="note book">
+    <span class="tag">Note · Source checks (pp. 91–94)</span>
+    <p>Two figures referenced on p. 91 (“as shown in the figure above” and “results of the scaling laws DeepSeek derived”) plus the top illustration above the <code>sea_snell</code> credit on p. 93 are blank in the Chromium PDF export. Page 91 also describes the constant 6 in <i>C</i> ≈ 6<i>ND</i> loosely as an “empirical estimate”; in fact, 6 = 2 (forward) + 4 (backward) FLOPs per parameter per token is an analytical matmul operation count that omits attention softmax, norms, and activation memory traffic. Page 94 spells Hoffmann as “Hoffman et al.” (bibliography entry 40 correctly spells Hoffmann). Reconciling p. 94’s “384 H100s roughly a month at ~30% MFU” with p. 199: using H100’s 989 TFLOPS dense BF16 peak gives 20.11 days on 384 GPUs, whereas p. 199 plugs in 720 TFLOPS × 0.30 = 216 TFLOPS effective, giving 27.63 days (378.9 GPUs for 28 days, rounded up to 384).</p>
+  </div>
+</section>
+
+<section id="since">
+  <h2><span class="sec">Since the book</span>Status as of December 2026</h2>
+  <p>Because Allal et al. published <i>The Smol Training Playbook</i> on October 30, 2025, we did not survey how later open releases train, so read its recipe (AdamW, WSD with a 10% cooldown, heavy overtraining) as what one team chose in 2025, not as a current standard. Two follow-on threads are worth tracking (both from memory, not checked): wider scaling studies of Muon and orthogonalised updates at multi-billion MoE scale (continuing the Kimi K2 and GLM-4.5 adoption cited on p. 80), and exact data-aware scaling laws replacing rounded 20<i>N</i> heuristics once synthetic and multi-epoch curricula dominate token budgets. Related background lives in our companions for Goodfellow et al. (Adam and weight decay) and Bishop’s deep learning volume (transformer optimisation).</p>
+</section>
+
+<section id="recap">
+  <h2><span class="sec">Recap</span>What Chapter 4 Establishes</h2>
+  <p>Every hyperparameter connects geometry to compute economics under clear assumptions. <b>AdamW</b> applies uniform decoupled weight decay (zero on embeddings) independent of gradient scale, whereas <b>Muon</b> runs five quintic Newton-Schulz iterations on 2D momentum matrices to approximate the polar factor <i>UV</i><sup>⊤</sup> (no Hessian involved; SmolLM3 stayed with AdamW after Muon diverged more often at 3B, possibly because of a parallelism bug). <b>WSD</b> matches Cosine at 45B tokens once cooled down over the final 10% to 20%, raises mean LR from 0.547 to 0.917, and lets one trunk feed multiple evaluation horizons, provided checkpoints are decayed before comparison. Short <b>LR sweeps</b> bracket stability boundaries (2 × 10<sup>−4</sup> for SmolLM3 3B) rather than proving asymptotic optimality. Under i.i.d. mini-batches without momentum, scaling batch size by <i>k</i> preserves Cov(Δ<i>w</i>) = <i>η</i><sup>2</sup><i>Σ</i>/<i>B</i> via <b><i>η</i> → √<i>k</i><i>η</i></b>, while real frontier runs warm up batch size as <i>B</i><sub>crit</sub> grows. Finally, <b><i>C</i> ≈ 6<i>ND</i></b> and lifecycle cost <b>6<i>ND</i> + 2<i>NI</i></b> explain why serving demand drives open models 183× to 450× past Chinchilla 20<i>N</i>, subject to critical model-size limits and KV-cache constraints.</p>
+</section>
+
+<section id="selfchecks">
+  <h2><span class="sec">Companion Self-Checks</span>Practice Problems (Playbook has 0 numbered exercises)</h2>
+  <p>Because the playbook contains no numbered exercises, these three original problems verify the exact linear algebra, schedule integrals, batch-variance rules, and lifecycle scaling equations from Chapter 4. Work each calculation by hand before opening its folded solution.</p>
+
+  <article class="ex" id="ex1">
+    <h3><span class="num">Self-Check 1</span><span>Muon polar-factor step vs decoupled AdamW weight decay</span><span class="where">Companion · Section 1</span></h3>
+    <p class="q">(a) Compare with <a href="#s-newton-schulz">Scene 3</a>. Consider the 2 × 2 momentum matrix <i>B</i> = [[6, −4], [8, 3]]. Compute <i>B</i><sup>⊤</sup><i>B</i>, find the exact singular values <i>σ</i><sub>1</sub>, <i>σ</i><sub>2</sub>, Frobenius norm ‖<i>B</i>‖<sub>F</sub>, and exact polar factor <i>UV</i><sup>⊤</sup>. Then normalize <i>X</i><sub>0</sub> = <i>B</i> / ‖<i>B</i>‖<sub>F</sub> and apply one iteration of Keller Jordan’s quintic polynomial <i>p</i>(<i>s</i>) = 3.4445<i>s</i> − 4.7750<i>s</i><sup>3</sup> + 2.0315<i>s</i><sup>5</sup> to both normalized singular values. What surprising change happens to their ordering? (b) For a scalar weight <i>θ</i> = 3.0 with opposite-sign gradient <i>g</i> = −0.02, learning rate <i>η</i> = 5 × 10<sup>−4</sup>, weight decay <i>λ</i> = 0.2, and <i>ε</i> = 10<sup>−8</sup> at step 1 (so <i>m̂</i> = <i>g</i>, <i>v̂</i> = <i>g</i><sup>2</sup>), compute the exact parameter change Δ<i>θ</i> under decoupled AdamW versus coupled L2 regularisation (<i>g̃</i> = <i>g</i> + <i>λθ</i>, corresponding to (1/2)<i>λθ</i><sup>2</sup>).</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>Part (a): Exact polar factor and one quintic iteration.</b> Start by forming the Gram matrix <i>B</i><sup>⊤</sup><i>B</i> to read off the right singular vectors and singular values directly. The columns of <i>B</i> are <b>b</b><sub>1</sub> = (6, 8)<sup>⊤</sup> and <b>b</b><sub>2</sub> = (−4, 3)<sup>⊤</sup>. Their squared lengths are 6<sup>2</sup> + 8<sup>2</sup> = 100 and (−4)<sup>2</sup> + 3<sup>2</sup> = 25, and their dot product is 6(−4) + 8(3) = −24 + 24 = 0. Thus <i>B</i><sup>⊤</sup><i>B</i> = diag(100, 25), meaning the columns are already orthogonal, <i>V</i> = <i>I</i><sub>2</sub>, and the singular values are <b><i>σ</i><sub>1</sub> = 10</b> and <b><i>σ</i><sub>2</sub> = 5</b>. Dividing each column by its singular value yields <i>U</i> = [[3/5, −4/5], [4/5, 3/5]] = [[0.6, −0.8], [0.8, 0.6]]. Because <i>V</i> = <i>I</i><sub>2</sub>, the exact polar factor is simply <b><i>UV</i><sup>⊤</sup> = [[0.6, −0.8], [0.8, 0.6]]</b>, a pure rotation matrix whose singular values are both 1.0000.</p>
+      <p>Next compute the Frobenius norm: ‖<i>B</i>‖<sub>F</sub> = √(<i>σ</i><sub>1</sub><sup>2</sup> + <i>σ</i><sub>2</sub><sup>2</sup>) = √(100 + 25) = √125 = 5√5 ≈ <b>11.1803</b>. Normalising <i>X</i><sub>0</sub> = <i>B</i> / ‖<i>B</i>‖<sub>F</sub> divides both singular values by 5√5, giving <i>s</i><sub>1,0</sub> = 10 / (5√5) = 2/√5 ≈ <b>0.8944</b> and <i>s</i><sub>2,0</sub> = 5 / (5√5) = 1/√5 ≈ <b>0.4472</b>. Notice both lie strictly inside [0, 1], guaranteeing the quintic iteration stays well behaved.</p>
+      <p>Now evaluate <i>p</i>(<i>s</i>) = 3.4445<i>s</i> − 4.7750<i>s</i><sup>3</sup> + 2.0315<i>s</i><sup>5</sup> at each normalized singular value (note <i>s</i><sup>2</sup> = 4/5 = 0.8 for <i>s</i><sub>1,0</sub> and <i>s</i><sup>2</sup> = 1/5 = 0.2 for <i>s</i><sub>2,0</sub>, making exact arithmetic straightforward):<br>
+      For <i>s</i><sub>1,0</sub> = 0.8944: <i>p</i>(<i>s</i><sub>1,0</sub>) = <i>s</i><sub>1,0</sub> · (3.4445 − 4.7750(0.8) + 2.0315(0.64)) = 0.89443 · (3.4445 − 3.8200 + 1.30016) = 0.89443 × 0.92466 ≈ <b>0.8270</b>.<br>
+      For <i>s</i><sub>2,0</sub> = 0.4472: <i>p</i>(<i>s</i><sub>2,0</sub>) = <i>s</i><sub>2,0</sub> · (3.4445 − 4.7750(0.2) + 2.0315(0.04)) = 0.44721 · (3.4445 − 0.9550 + 0.08126) = 0.44721 × 2.57076 ≈ <b>1.1497</b>.</p>
+      <p>The surprising result is that <b>the singular values flip order</b> after just one step: the originally larger singular value drops to 0.8270 while the originally smaller one overshoots to 1.1497, shifting the singular ratio from 2.00 down to 0.8270 / 1.1497 ≈ 0.719 (or 1.39× largest-to-smallest). That happens because Keller Jordan’s tuned quintic polynomial is non-monotone on [0, 1], with a steep slope of 3.4445 at the origin designed to rescue tiny directions aggressively in just five steps. Notice this matches the PyTorch matrix check in <code>checks/ch04_checks.py</code> (sorted singular values [1.1497, 0.8270]).</p>
+      <p><b>Part (b): Decoupled AdamW vs coupled L2 regularisation.</b> Under decoupled AdamW (as implemented in <code>adamw_step</code>), weight decay acts directly on <i>θ</i> before adding the normalised gradient step: decay contribution = −<i>ηλθ</i> = −(5 × 10<sup>−4</sup>)(0.2)(3.0) = −0.000300. At step 1, <i>m̂</i> = <i>g</i> = −0.02 and √<i>v̂</i> = |<i>g</i>| = 0.02, so the gradient term is −(5 × 10<sup>−4</sup>) × (−0.02) / (0.02 + 10<sup>−8</sup>) ≈ +0.000500. Summing yields <b>Δ<i>θ</i><sub>AdamW</sub> = +0.000200</b> (residual vs PyTorch: 1.68 × 10<sup>−16</sup>): the parameter moves upward to reduce the data loss while shrinking slightly via (1 − <i>ηλ</i>) = 0.9999.</p>
+      <p>Under coupled L2 regularisation, we first add the penalty gradient into the loss gradient: <i>g̃</i> = <i>g</i> + <i>λθ</i> = −0.02 + 0.2(3.0) = +0.58. Because <i>λθ</i> overwhelms |<i>g</i>|, the sign of the entire update flips. Adam then divides <i>g̃</i> by |<i>g̃</i>| + <i>ε</i> = 0.58 + 10<sup>−8</sup> ≈ 0.58, giving <b>Δ<i>θ</i><sub>coupled</sub> ≈ −0.000500</b> (opposite in sign to AdamW and identical in magnitude to a pure gradient step). Decoupling keeps weight shrinkage strictly geometric and independent of gradient scale, avoiding such sign reversals and explaining why modern LLM recipes pair AdamW with zero decay only on embeddings and norms (where shrinkage amplifies RMSNorm Jacobians).</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex2">
+    <h3><span class="num">Self-Check 2</span><span>WSD branch savings, average LR, and √<i>k</i> batch scaling</span><span class="where">Companion · Sections 2 and 4</span></h3>
+    <p class="q">(a) A research team needs fully decayed evaluation checkpoints at 200B, 350B, and 500B tokens using WSD with a 15% linear decay window. Using the branching model in <a href="#s-wsd-branches">Scene 5</a>, compute total tokens consumed under WSD branching versus three separate Cosine runs, and the percentage saved. Also compute the exact analytical mean <i>η</i> / <i>η</i><sub>peak</sub> over 20,000 steps (1,000 linear warmup) for Cosine (minimum ratio 0.10) versus WSD-15% (minimum ratio 0.00). (b) A baseline run uses batch size <i>B</i><sub>0</sub> = 512k tokens, peak LR <i>η</i><sub>0</sub> = 2.0 × 10<sup>−4</sup>, and per-sample gradient covariance trace tr(<i>Σ</i>) = 4.0. Under the i.i.d. fixed-weight SGD model (no momentum), scale batch size by <i>k</i> = 9 to <i>B</i><sub>1</sub> = 4.608M tokens and compute tr(Cov(Δ<i>w</i>)) under (i) constant LR, (ii) √<i>k</i> scaling, and (iii) linear <i>k</i> scaling.</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>Part (a): WSD branching compute and schedule integrals.</b> Under WSD with a 15% decay fraction (<i>d</i> = 0.15), the single shared stable trunk runs until 85% of the longest horizon (500B tokens): <i>T</i><sub>trunk</sub> = 0.85 × 500B = <b>425.0B tokens</b>. Each target horizon branches off at 85% of its own length (170.0B, 297.5B, and 425.0B) and runs a linear decay of length 0.15<i>H</i>: 30.0B for the 200B checkpoint, 52.5B for the 350B checkpoint, and 75.0B for the 500B checkpoint. Summing the three decay branches gives 30.0 + 52.5 + 75.0 = 157.5B tokens, so total WSD compute is 425.0 + 157.5 = <b>582.5B tokens</b>. (Note: checkpoints and optimiser states must be saved at 170.0B and 297.5B, adding minor storage overhead ignored here.)</p>
+      <p>Three independent Cosine runs must restart from step zero for each horizon: 200.0 + 350.0 + 500.0 = <b>1,050.0B tokens</b>. Subtracting gives 1,050.0 − 582.5 = 467.5B tokens saved, or 1 − 582.5 / 1,050.0 = <b>44.52% compute reduction</b>.</p>
+      <p>For the exact continuous-step mean <i>η</i> / <i>η</i><sub>peak</sub> over <i>T</i> = 20,000 steps with warmup fraction <i>w</i> = 1,000 / 20,000 = 0.05:<br>
+      For <b>Cosine</b> (floor <i>r</i> = 0.10): the warmup triangle has area 0.5<i>w</i> = 0.0250, and the half-period cosine from 1 to 0.10 has average height 0.5(1 + 0.10) = 0.55 across length 1 − <i>w</i> = 0.95. Total mean = 0.0250 + 0.95 × 0.55 = 0.0250 + 0.5225 = <b>0.5475</b>.<br>
+      For <b>WSD-15%</b> (floor 0): warmup area = 0.5(0.05) = 0.0250, stable plateau (from 1k to 17k, fraction 16/20 = 0.80) area = 0.8000, linear decay triangle (fraction 3/20 = 0.15) area = 0.5 × 0.15 = 0.0750. Total mean = 0.0250 + 0.8000 + 0.0750 = <b>0.9000</b>. WSD-15% keeps the average learning rate 64.4% higher than Cosine (ratio 1.644×).</p>
+      <p><b>Part (b): Update covariance under <i>k</i> = 9 batch scaling.</b> Under the i.i.d. fixed-weight SGD model without momentum, tr(Cov(Δ<i>w</i>)) = <i>η</i><sup>2</sup> · tr(<i>Σ</i>) / <i>B</i>. First establish the baseline at <i>B</i><sub>0</sub> = 512,000 and <i>η</i><sub>0</sub> = 2.0 × 10<sup>−4</sup>: <i>V</i><sub>0</sub> = (2.0 × 10<sup>−4</sup>)<sup>2</sup> × 4.0 / 512,000 = (4.0 × 10<sup>−8</sup> × 4.0) / 512,000 = <b>3.125 × 10<sup>−13</sup></b>. Now substitute <i>B</i><sub>1</sub> = 9<i>B</i><sub>0</sub> = 4,608,000:<br>
+      (i) <b>Constant LR</b> (<i>η</i> = 2.0 × 10<sup>−4</sup>): variance divides by <i>k</i> = 9, giving <i>V</i><sub>0</sub> / 9 ≈ <b>3.472 × 10<sup>−14</sup></b> (ratio 0.111×). Updates become over-damped relative to the step count.<br>
+      (ii) <b>Square-root LR scaling</b> (<i>η</i> = √9 · <i>η</i><sub>0</sub> = <b>6.0 × 10<sup>−4</sup></b>): numerator multiplies by (√9)<sup>2</sup> = 9, cancelling the 9× batch increase and giving <b>3.125 × 10<sup>−13</sup></b> (ratio exactly <b>1.000×</b>).<br>
+      (iii) <b>Linear LR scaling</b> (<i>η</i> = 9<i>η</i><sub>0</sub> = <b>1.8 × 10<sup>−3</sup></b>): numerator multiplies by 81 while denominator multiplies by 9, yielding 9<i>V</i><sub>0</sub> = <b>2.8125 × 10<sup>−12</sup></b> (ratio <b>9.000×</b>). Remember the key caveat from p. 90: AdamW’s adaptive denominator and momentum buffers change this relationship in practice, so test large-batch jumps with a short branch run before committing. Verified in <code>checks/ch04_checks.py</code>.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex3">
+    <h3><span class="num">Self-Check 3</span><span>Cluster sizing and the overtraining break-even inference demand</span><span class="where">Companion · Section 5</span></h3>
+    <p class="q">(a) Compare with <a href="#s-scaling-chinchilla">Scene 9</a>. A team plans a <b>2B-parameter</b> dense model trained on <b>8T tokens</b>. Compute total training FLOPs <i>C</i> = 6<i>ND</i>, its overtraining multiple relative to the Chinchilla 20<i>N</i> rule, and expected wall-clock days on <b>256 H100 GPUs</b> using both (i) H100’s 989 TFLOPS dense BF16 peak at 32% MFU and (ii) the 720 TFLOPS × 30% MFU convention from playbook p. 199. (b) Using Hoffmann et al. (2022) rounded Approach 3 coefficients <i>L</i>(<i>N</i>, <i>D</i>) = 1.69 + 406.4/<i>N</i><sup>0.34</sup> + 410.7/<i>D</i><sup>0.28</sup>, find the predicted loss <i>L</i>* of a <b>1B × 2T</b> overtrained model, solve for the equal-loss 20<i>N</i> model (<i>N</i><sub>2</sub>, 20<i>N</i><sub>2</sub>), compare training FLOPs, and compute the exact break-even lifetime inference tokens <i>I</i>* where 6<i>ND</i> + 2<i>NI</i>* balances for both models.</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>Part (a): Training compute and H100 wall-clock days.</b> Plugging <i>N</i> = 2 × 10<sup>9</sup> and <i>D</i> = 8 × 10<sup>12</sup> into <i>C</i> = 6<i>ND</i> gives <i>C</i> = 6 × 2 × 8 × 10<sup>21</sup> = <b>9.60 × 10<sup>22</sup> FLOPs</b>. The Chinchilla 20<i>N</i> token budget for a 2B model is 20 × 2B = 40B tokens, so <i>D</i>/<i>N</i> = 4,000 tokens/parameter, which is <b>200× Chinchilla 20<i>N</i></b>.</p>
+      <p>Convert FLOPs to wall-clock days using 86,400 seconds per day and 256 GPUs:<br>
+      (i) At <b>989 TFLOPS × 32% MFU</b>: effective per-GPU throughput is 989 × 10<sup>12</sup> × 0.32 = 3.1648 × 10<sup>14</sup> FLOP/s. Across 256 GPUs, cluster throughput is 8.1019 × 10<sup>16</sup> FLOP/s, or 7.000 × 10<sup>21</sup> FLOP/day. Dividing yields 9.60 × 10<sup>22</sup> / 7.000 × 10<sup>21</sup> = <b>13.71 days</b>.<br>
+      (ii) At <b>720 TFLOPS × 30% MFU</b> (matching playbook p. 199’s conservative convention): effective per-GPU throughput is 2.16 × 10<sup>14</sup> FLOP/s, giving 5.5296 × 10<sup>16</sup> FLOP/s across 256 GPUs (4.7776 × 10<sup>21</sup> FLOP/day). Dividing yields 9.60 × 10<sup>22</sup> / 4.7776 × 10<sup>21</sup> = <b>20.09 days</b>. That 6.38-day gap reminds you to verify assumed peak FLOPs and leave buffer for restarts and evaluations before booking cluster time.</p>
+      <p><b>Part (b): Equal-loss 20<i>N</i> model and break-even inference demand.</b> Evaluate the predicted loss of the 1B × 2T model: <i>N</i><sub>1</sub><sup>0.34</sup> = (10<sup>9</sup>)<sup>0.34</sup> = 10<sup>3.06</sup> ≈ 1,148.15, so 406.4 / <i>N</i><sub>1</sub><sup>0.34</sup> ≈ 0.35396. For tokens, (2 × 10<sup>12</sup>)<sup>0.28</sup> = 2<sup>0.28</sup> × 10<sup>3.36</sup> ≈ 1.21419 × 2,290.87 ≈ 2,781.56, so 410.7 / <i>D</i><sub>1</sub><sup>0.28</sup> ≈ 0.14765. Summing gives <i>L</i>* = 1.69 + 0.35396 + 0.14765 ≈ <b>2.1916</b>.</p>
+      <p>Now solve <i>L</i>(<i>N</i><sub>2</sub>, 20<i>N</i><sub>2</sub>) = 2.1916 for <i>N</i><sub>2</sub> via bisection (checking <i>N</i><sub>2</sub> = 6.634 × 10<sup>9</sup>, <i>D</i><sub>2</sub> = 1.327 × 10<sup>11</sup>): 406.4 / (6.634 × 10<sup>9</sup>)<sup>0.34</sup> ≈ 0.18601 and 410.7 / (1.327 × 10<sup>11</sup>)<sup>0.28</sup> ≈ 0.31560, summing with 1.69 to 2.19161. Thus the equal-loss 20<i>N</i> twin is <b>6.63B parameters × 132.7B tokens</b>.</p>
+      <p>Compare one-time training FLOPs: <i>C</i><sub>over</sub> = 6(10<sup>9</sup>)(2 × 10<sup>12</sup>) = <b>1.200 × 10<sup>22</sup> FLOPs</b>, whereas <i>C</i><sub>eq</sub> = 6(6.634 × 10<sup>9</sup>)(1.327 × 10<sup>11</sup>) ≈ <b>5.282 × 10<sup>21</sup> FLOPs</b>. Overtraining pays <b>2.27× more training FLOPs</b> upfront (an extra 6.718 × 10<sup>21</sup> FLOPs) to shrink deployment size by 6.63×.</p>
+      <p>Set lifecycle FLOPs equal: 6<i>N</i><sub>1</sub><i>D</i><sub>1</sub> + 2<i>N</i><sub>1</sub><i>I</i>* = 6<i>N</i><sub>2</sub><i>D</i><sub>2</sub> + 2<i>N</i><sub>2</sub><i>I</i>*. Solving for <i>I</i>* yields <i>I</i>* = 3(<i>N</i><sub>1</sub><i>D</i><sub>1</sub> − <i>N</i><sub>2</sub><i>D</i><sub>2</sub>) / (<i>N</i><sub>2</sub> − <i>N</i><sub>1</sub>) = (6.718 × 10<sup>21</sup>) / (2 × 5.634 × 10<sup>9</sup>) ≈ <b>5.96 × 10<sup>11</sup> ≈ 0.60T tokens</b>. After serving just 600 billion tokens total across all users, the 1B overtrained model breaks even on pure FLOPs (and saves even earlier in memory bandwidth and batch latency). Keep the caveat explicit: this assumes Hoffmann’s rounded Approach 3 curve holds uniformly across datasets and ignores the critical model-size floor noted on p. 94. Verified in <code>checks/ch04_checks.py</code>.</p>
+    </div></details>
+  </article>
+</section>
+
+<footer class="end">
+  <p>Companion page for Loubna Ben Allal et al., <i>The Smol Training Playbook: The Secrets to Building World-Class LLMs</i> (Hugging Face, Oct. 30, 2025), Chapter 4 “Optimisers, Learning Rate Schedules and Scaling Laws”, pp. 80–94 (PDF pp. 80–94). Source equations, plots, and claims verified directly on page images <code>p-080.png</code> through <code>p-094.png</code>. Deterministic checks: <code>checks/ch04_checks.py</code> (log: <code>data/ch04-checks-2026-12-21.txt</code>) and <code>code/ch04_examples.py</code> (log: <code>data/ch04-examples-2026-12-21.txt</code>), executed on Apple M3 Max arm64 CPU (no multi-GPU H100 or remote box runs).</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch04-data.js"></script>
+<script src="assets/ch04.js"></script>
+<script src="assets/ch04-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

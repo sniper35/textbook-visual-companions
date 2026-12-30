@@ -1,0 +1,583 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>Ch 4 · Context parallelism and Ring Attention · The Ultra-Scale Playbook</title>
+  <meta name="claude:viewport-fit-sides" content="cover">
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+  <link rel="stylesheet" href="../../engine/companion.css">
+  <style>
+    .widget .row label { min-width: 0; }
+    .widget .row label > span { white-space: nowrap; }
+    .widget .row input[type="range"] { width: auto; min-width: 88px; max-width: 150px; flex: 1; }
+    .seg button.on, .btn-row button.on { background: var(--blue); border-color: var(--blue); color: #04222b; font-weight: 600; }
+  </style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>Ultra-Scale</b> · Ch 4</a>
+  <nav aria-label="Sections">
+    <a href="#s1"><span>4.1</span>Context Parallelism</a>
+    <a href="#s2"><span>4.2</span>Ring Attention</a>
+    <a href="#s3"><span>4.3</span>Zig-Zag Causal Balance</a>
+    <a href="#s4"><span>4.4</span>AllGather vs Ring P2P</a>
+    <a href="#since">Since the book</a>
+    <a href="#recap">Recap</a>
+    <a href="#selfchecks">Self-checks</a>
+  </nav>
+</div></div>
+
+<main id="top">
+  <header class="hero">
+    <p class="eyebrow">Tazi et al. · The Ultra-Scale Playbook (Hugging Face, 2025) · Ch 4 · tiles 25–28</p>
+    <h1>Context parallelism and Ring Attention</h1>
+    <p class="lede">When sequence lengths grow to 128K and beyond, Tensor and Sequence Parallelism still overflow GPU memory because the full sequence lives inside every TP attention and MLP block. Context Parallelism (CP) shards the sequence dimension across the entire Transformer, using overlapped Ring Attention, online softmax rescaling, and Zig-Zag chunk pairing to eliminate causal straggler bubbles.</p>
+    <p class="thesis">
+      <span class="c-t"><i>s</i></span>
+      →
+      <span class="fr"><span><span class="c-t"><i>s</i></span></span><span><span class="c-pi">CP</span></span></span>
+      across every layer, with
+      (<span class="c-t"><i>s</i></span>/<span class="c-pi">CP</span>)<sub>crit</sub> =
+      <span class="fr"><span>2</span><span><i>g</i></span></span> ·
+      <span class="fr"><span><i>F</i><sub>peak</sub></span><span><i>BW</i></span></span>
+      <small>Sharding sequences across CP ranks divides all activations by 1/CP; Zig-Zag pairing balances every causal ring hop to 1.00× while GQA shrinks KV traffic by 1/<i>g</i>.</small>
+    </p>
+    <p>Colour key kept across every scene and widget: <span class="c-q">queries <i>Q</i>, parameters, and forward compute are blue</span>, <span class="c-h">circulating keys/values (<i>K</i>, <i>V</i>) and backward passes are orange</span>, <span class="c-u">optimizer states and circulating KV gradients (<i>dK</i>, <i>dV</i>) are purple</span>, <span class="c-t">activations and token sequences are teal</span>, <span class="c-r">ring P2P and collective communication are gold</span>, <span class="c-n">overlapped steps, Zig-Zag balance, and memory savings are green</span>, <span class="c-bad">80 GB HBM limits, straggler bubbles, and exposed stalls are red</span>, <span class="c-e">TP/SP and AllGather KV buffers are pink</span>, and <span class="c-pi">CP sequence chunks are maroon</span>.</p>
+    <ol class="roadmap">
+      <li><a href="#s1"><span class="n">4.1</span><span>The long-context activation wall and full-model Context Parallelism<small>Tiles 25–26 · Scenes 1–2</small></span></a></li>
+      <li><a href="#s2"><span class="n">4.2</span><span>Discovering Ring Attention: online softmax rescaling and backward gradient circulation<small>Tiles 26–27 · Scenes 3–5 · Listing 1</small></span></a></li>
+      <li><a href="#s3"><span class="n">4.3</span><span>Causal mask load imbalance and Zig-Zag 2×CP symmetric chunk pairing<small>Tiles 27–28 · Scenes 6–7 · Explore 1 · Listing 2</small></span></a></li>
+      <li><a href="#s4"><span class="n">4.4</span><span>AllGather KV vs Ring P2P: overlap roofline, GQA ratios, and temporary HBM<small>Tile 28 · Scenes 8–9 · Explore 2</small></span></a></li>
+      <li><a href="#selfchecks"><span class="n">SC</span><span>Three companion self-checks with folded worked answers<small>Playbook has no printed exercises</small></span></a></li>
+    </ol>
+  </header>
+
+  <section id="s1">
+    <h2><span class="sec">4.1 · tiles 25–26</span>The long-context activation wall and Context Parallelism</h2>
+    <p>Chapter 3 left us with two hard scaling ceilings for Tensor Parallelism (TP) and Sequence Parallelism (SP). First, scaling TP past a single 8-GPU node drops from NVLink to slower inter-node fabrics (solved by Pipeline Parallelism in Chapter 5). Second, scaling sequence length <i>s</i> to 64K, 128K, or 1M tokens blows past single-node HBM even when TP and SP are active, because SP only shards LayerNorm and Dropout while restoring the full sequence <i>s</i> inside every TP attention and MLP region.</p>
+    <p>Even full activation recomputation (which pays roughly 30% extra compute FLOPs) cannot save arbitrarily long sequences on its own: every layer still retains its boundary input tensor of size 2 · <i>s</i> · <i>b</i> · <i>h</i> bytes in BF16. For an 8B Transformer (<i>L</i> = 32 layers, <i>h</i> = 4,096, <i>n</i><sub>heads</sub> = 32, micro-batch <i>b</i> = 1) using the Korthikanti et al. (2022) activation budget from Chapter 1, FlashAttention eliminates the quadratic score term yet leaves 34 · <i>L</i> · <i>s</i> · <i>b</i> · <i>h</i> = 4.456 MB/token of linear activations (584.12 GB at <i>s</i> = 131,072), and full recomputation still leaves 2 · <i>L</i> · <i>s</i> · <i>b</i> · <i>h</i> = 34.36 GB of boundary inputs at 128K tokens. These figures are what is stored between forward and backward. While a layer is recomputed its own 34 · <i>s</i> · <i>b</i> · <i>h</i> bytes come back as well: 18.25 GB for one layer at 128K tokens, divided by <code>TP</code> × <code>CP</code> like the rest.</p>
+
+    <figure id="s-cp-wall" class="wide">
+      <figcaption><b>Scene 1</b>8B Transformer memory across 16K to 128K tokens: Context Parallelism cuts every activation tensor by 1/CP</figcaption>
+    </figure>
+
+    <div class="tablewrap mid">
+      <table class="data">
+        <thead>
+          <tr>
+            <th>Sequence length <i>s</i></th>
+            <th>No FA act (GB)</th>
+            <th>FlashAttn act (GB)</th>
+            <th>TP=2 CP=1 FA (GB)</th>
+            <th>TP=2 CP=4 FA (GB)</th>
+            <th>Full recomp (GB)</th>
+            <th>TP=2 CP=4 rec (GB)</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td>1,024 (1K)</td><td>9.93</td><td>4.56</td><td>2.28</td><td>0.57</td><td>0.27</td><td>0.03</td></tr>
+          <tr><td>4,096 (4K)</td><td>104.15</td><td>18.25</td><td>9.13</td><td>2.28</td><td>1.07</td><td>0.13</td></tr>
+          <tr><td>16,384 (16K)</td><td>1,447.40</td><td>73.01</td><td>36.51</td><td>9.13</td><td>4.29</td><td>0.54</td></tr>
+          <tr><td>65,536 (64K)</td><td>22,282.29</td><td>292.06</td><td>146.03</td><td>36.51</td><td>17.18</td><td>2.15</td></tr>
+          <tr><td>131,072 (128K)</td><td>88,545.05</td><td>584.12</td><td>292.06</td><td>73.01</td><td>34.36</td><td>4.29</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="src">Verified in <code>checks/ch04_checks.py</code> (Check 1, decimal GB = 10<sup>9</sup> B, <i>L</i> = 32, <i>h</i> = 4,096, <i>n</i><sub>heads</sub> = 32, <i>b</i> = 1). Pure TP=2 mixed-precision static states add 16Ψ/2 = 64.0 GB on top of activations unless combined with ZeRO/DP.</p>
+
+    <h3>How Context Parallelism shards the full Transformer block</h3>
+    <p>Context Parallelism extends sequence sharding across the entire model rather than stopping at LayerNorm boundaries. Every GPU in a CP group of size <code>CP</code> receives a slice of length <i>s</i>/<code>CP</code>, and every activation tensor retains that <i>s</i>/<code>CP</code> length from embedding lookup to output projection. When combined with Tensor Parallelism, layers are partitioned along two orthogonal dimensions simultaneously: hidden width by <code>TP</code> and sequence length by <code>CP</code>.</p>
+    <p>Most Transformer modules (RMSNorm, linear projections, SwiGLU MLP, and residual additions) act independently on every token, so splitting the sequence adds zero activation communication across CP ranks. Because every CP rank stores identical weights (within its TP shard) while processing different sequence tokens, backward synchronizes weight gradients across the CP group via an <code>AllReduce</code>, exactly like Data Parallelism. Only one module couples distinct token positions: self-attention.</p>
+
+    <figure id="s-cp-block" class="wide">
+      <figcaption><b>Scene 2</b>TP+SP re-gathers full sequence <i>s</i> inside TP regions; Context Parallelism keeps every layer at <i>s</i>/CP and communicates only in Attention</figcaption>
+    </figure>
+  </section>
+
+  <section id="s2">
+    <h2><span class="sec">4.2 · tiles 26–27</span>Discovering Ring Attention and online softmax</h2>
+    <p>In self-attention, every local query token in <i>Q</i><sub><i>r</i></sub> must attend to keys and values across the full sequence (or every preceding token under causal masking). Gathering all keys and values naively before computing attention re-materializes the full KV tensor in HBM. <strong>Ring Attention</strong> (Liu et al., 2023) avoids that bottleneck by organizing the <code>CP</code> GPUs in a logical ring: each rank keeps its local query shard <i>Q</i><sub><i>r</i></sub> stationary and circulates (<i>K</i><sub><i>j</i></sub>, <i>V</i><sub><i>j</i></sub>) chunks clockwise over <code>CP</code> − 1 asynchronous peer-to-peer hops.</p>
+    <p>At each of the <code>CP</code> ring steps, every GPU executes three overlapped operations (tile 26): (1) initiate a non-blocking send of its current (<i>K</i>, <i>V</i>) chunk to the next rank (skipped on the final step), (2) compute local attention between stationary <i>Q</i><sub><i>r</i></sub> and the resident (<i>K</i>, <i>V</i>) chunk while merging into running online-softmax statistics, and (3) wait for the incoming (<i>K</i>, <i>V</i>) chunk from the previous rank. Whenever local attention compute takes at least as long as one peer-to-peer chunk transfer, communication is hidden completely.</p>
+
+    <figure id="s-ring-fwd" class="wide">
+      <figcaption><b>Scene 3</b>Ring Attention forward pass across 4 GPUs with side-by-side pseudocode, live variable tracking, and overlapped KV circulation</figcaption>
+    </figure>
+
+    <h3>Why online softmax rescaling is mandatory across ring steps</h3>
+    <p>You cannot run an independent softmax on each (<i>Q</i><sub><i>r</i></sub>, <i>K</i><sub><i>j</i></sub>, <i>V</i><sub><i>j</i></sub>) block and sum or average the outputs, because every block has its own local maximum logit and partition denominator. Just like single-GPU FlashAttention (Chapter 7), Ring Attention maintains three running tensors per rank of size <i>O</i>(<i>s</i>/<code>CP</code>): an unnormalized output accumulator <code>acc</code>, a row-wise running maximum <i>m</i>, and a running exponential sum <i>l</i>. When block <i>j</i> arrives with local logits <i>S</i><sub>blk</sub> = <i>Q</i><sub><i>r</i></sub> <i>K</i><sub><i>j</i></sub><sup>T</sup> / √<i>d</i> and row maximum <i>m</i><sub>blk</sub>, rank <i>r</i> rescales its prior history onto the joint baseline <i>m</i><sub>new</sub>:</p>
+    <p class="eq"><i>m</i><sub>new</sub> = max(<i>m</i><sub>old</sub>, <i>m</i><sub>blk</sub>), &nbsp;&nbsp; <i>α</i> = exp(<i>m</i><sub>old</sub> − <i>m</i><sub>new</sub>)</p>
+    <p class="eq"><i>l</i><sub>new</sub> = <i>α</i> · <i>l</i><sub>old</sub> + ∑<sub><i>c</i></sub> exp(<i>S</i><sub>blk</sub>[:, <i>c</i>] − <i>m</i><sub>new</sub>)</p>
+    <p class="eq"><code>acc</code><sub>new</sub> = <i>α</i> · <code>acc</code><sub>old</sub> + exp(<i>S</i><sub>blk</sub> − <i>m</i><sub>new</sub>) · <i>V</i><sub><i>j</i></sub></p>
+    <p>After all <code>CP</code> ring steps complete, dividing <i>O</i><sub><i>r</i></sub> = <code>acc</code><sub><i>r</i></sub> / <i>l</i><sub><i>r</i></sub> recovers the exact global attention output, and saving the scalar log-sum-exp <code>LSE</code><sub><i>r</i></sub> = <i>m</i><sub><i>r</i></sub> + log(<i>l</i><sub><i>r</i></sub>) lets backward recompute exact probabilities tile by tile without ever materializing an <i>s</i> × <i>s</i> score matrix in HBM.</p>
+
+    <div class="note book">
+      <span class="tag">Source note · tile 26 (p-26.png)</span>
+      <p>In the three-step Ring Attention loop on tile 26, step 2 prints the shorthand <code>Softmax(Q K^T / √d) * V</code> locally on each ring step without writing the rescaling equations. As the playbook’s own callout box just above it notes, exact multi-step accumulation requires online softmax rescaling (<i>m</i><sub>new</sub>, <i>α</i>, <i>l</i><sub>new</sub>); averaging independent per-chunk softmax outputs fails whenever chunk logit scales differ (error 7.62 on our 4-key example below).</p>
+    </div>
+
+    <figure id="s-online-softmax" class="wide">
+      <figcaption><b>Scene 4</b>Worked 4-key online softmax walkthrough: rescaling by <i>α</i> = exp(<i>m</i><sub>old</sub> − <i>m</i><sub>new</sub>) matches global softmax to 0.00e+00</figcaption>
+    </figure>
+
+    <h3>Ring Attention backward pass: circulating (<i>K</i>, <i>V</i>, <i>dK</i>, <i>dV</i>)</h3>
+    <p>During backpropagation, each rank keeps (<i>Q</i><sub><i>r</i></sub>, <i>O</i><sub><i>r</i></sub>, <i>dO</i><sub><i>r</i></sub>, <code>LSE</code><sub><i>r</i></sub>) stationary and precomputes the FlashAttention row scalar <i>D</i><sub><i>r</i></sub> = ∑<sub><i>d</i></sub> (<i>dO</i><sub><i>r</i></sub> ⊙ <i>O</i><sub><i>r</i></sub>). At every ring step, rank <i>r</i> recomputes block probabilities <i>P</i><sub>blk</sub> = exp(<i>Q</i><sub><i>r</i></sub> <i>K</i><sub><i>j</i></sub><sup>T</sup> / √<i>d</i> − <code>LSE</code><sub><i>r</i></sub>), accumulates directly into local <i>dQ</i><sub><i>r</i></sub>, and adds into the circulating gradient buffers (<i>dK</i><sub><i>j</i></sub>, <i>dV</i><sub><i>j</i></sub>). Passing four tensors (<i>K</i><sub><i>j</i></sub>, <i>V</i><sub><i>j</i></sub>, <i>dK</i><sub><i>j</i></sub>, <i>dV</i><sub><i>j</i></sub>) around the ring doubles P2P bytes relative to forward, yet backward attention performs roughly 2.5× more FLOPs than forward, so communication stays overlapped.</p>
+
+    <figure id="s-ring-bwd" class="wide">
+      <figcaption><b>Scene 5</b>Ring Attention backward recomputes block probabilities from <code>LSE</code><sub><i>r</i></sub> and circulates (<i>K</i>, <i>V</i>, <i>dK</i>, <i>dV</i>) back to each home rank</figcaption>
+    </figure>
+
+    <h3>Implementation example: Ring Attention forward and backward in PyTorch</h3>
+    <p>The two runnable PyTorch regions below implement exact online softmax tile merging and full multi-rank Ring Attention forward and backward passes (including GQA head expansion and gradient reduction). Executed locally on Apple M3 Max arm64 CPU with PyTorch 2.15.0 across <code>CP</code> ∈ {2, 4, 8} (both MHA and GQA-4), every forward output and backward gradient (<i>dQ</i>, <i>dK</i>, <i>dV</i>) matches single-device <code>F.scaled_dot_product_attention</code> plus autograd within 4.44 × 10<sup>−15</sup> in FP64 and 1.31 × 10<sup>−6</sup> in FP32 (log: <code>data/ch04-examples-2026-12-20.txt</code>).</p>
+    <p class="listing-cap"><b>Listing 1a</b><code>books/ultra-scale-playbook/code/ch04_examples.py</code> (region <code>online_softmax_merge</code>)</p>
+    <pre class="listing" data-lang="py" data-src="code/ch04_examples.py#online_softmax_merge">def online_softmax_update(
+    acc_out: torch.Tensor,
+    m_prev: torch.Tensor,
+    l_prev: torch.Tensor,
+    q_blk: torch.Tensor,
+    k_blk: torch.Tensor,
+    v_blk: torch.Tensor,
+    scale: float,
+    attn_mask: torch.Tensor | None = None,
+) -&gt; Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Merge one (K, V) block into running online-softmax statistics (acc_out, m, l).
+
+    Shapes:
+      q_blk:     (B, H, Sq, D)
+      k_blk:     (B, H, Sk, D)   (expanded across GQA groups if needed)
+      v_blk:     (B, H, Sk, D)
+      acc_out:   (B, H, Sq, D)   unnormalized weighted sum of V so far
+      m_prev:    (B, H, Sq, 1)   running row-wise max logit
+      l_prev:    (B, H, Sq, 1)   running row-wise sum of exp(logit - m_prev)
+      attn_mask: optional boolean mask of shape (Sq, Sk), True where attention is allowed
+    """
+    # Compute local attention logits: (B, H, Sq, Sk)
+    scores = torch.matmul(q_blk, k_blk.transpose(-2, -1)) * scale
+    if attn_mask is not None:
+        scores = scores.masked_fill(~attn_mask, float("-inf"))
+
+    # Block row max, handling fully masked rows safely via -inf -&gt; 0 weight.
+    m_blk = scores.max(dim=-1, keepdim=True).values
+    m_new = torch.maximum(m_prev, m_blk)
+
+    # Guard (-inf) - (-inf) = NaN when a query row has seen only masked keys so far.
+    valid_prev = torch.isfinite(m_prev)
+    valid_blk = torch.isfinite(m_blk)
+
+    alpha = torch.where(
+        valid_prev,
+        torch.exp(torch.where(valid_prev, m_prev - m_new, torch.zeros_like(m_new))),
+        torch.zeros_like(m_new),
+    )
+    shifted = torch.where(
+        valid_blk,
+        scores - torch.where(valid_blk, m_new, torch.zeros_like(m_new)),
+        torch.full_like(scores, float("-inf")),
+    )
+    p_blk = torch.exp(shifted)  # exp(-inf) == 0.0 exactly
+
+    l_new = l_prev * alpha + p_blk.sum(dim=-1, keepdim=True)
+    acc_new = acc_out * alpha + torch.matmul(p_blk, v_blk)
+    return acc_new, m_new, l_new</pre>
+
+    <p class="listing-cap"><b>Listing 1b</b><code>books/ultra-scale-playbook/code/ch04_examples.py</code> (region <code>ring_attention_fwd_bwd</code>)</p>
+    <pre class="listing" data-lang="py" data-src="code/ch04_examples.py#ring_attention_fwd_bwd">def ring_attention_forward(
+    q_shards: List[torch.Tensor],
+    k_shards: List[torch.Tensor],
+    v_shards: List[torch.Tensor],
+    pos_shards: List[torch.Tensor],
+    causal: bool = True,
+) -&gt; Tuple[List[torch.Tensor], List[torch.Tensor], List[int]]:
+    """Run CP-rank Ring Attention forward with exact online-softmax LSE tracking.
+
+    Each rank r holds stationary q_shards[r] of shape (B, H, S_local, D) and
+    circulates (K, V, positions) clockwise across CP - 1 P2P ring steps.
+    Returns per-rank outputs O_r, log-sum-exp scalars L_r = m_r + log(l_r) needed
+    for backward, and exact valid query-key pair counts computed on each rank.
+    """
+    cp = len(q_shards)
+    b, h, s_loc, d = q_shards[0].shape
+    scale = 1.0 / math.sqrt(d)
+    dtype = q_shards[0].dtype
+
+    acc = [torch.zeros((b, h, s_loc, d), dtype=dtype) for _ in range(cp)]
+    m_run = [torch.full((b, h, s_loc, 1), float("-inf"), dtype=dtype) for _ in range(cp)]
+    l_run = [torch.zeros((b, h, s_loc, 1), dtype=dtype) for _ in range(cp)]
+    pair_counts = [0 for _ in range(cp)]
+
+    # Resident KV buffers currently held by each rank (rotated each step).
+    cur_k = [t.clone() for t in k_shards]
+    cur_v = [t.clone() for t in v_shards]
+    cur_pos = [p.clone() for p in pos_shards]
+
+    for step in range(cp):
+        # Stage async send to (r + 1) % cp while local compute runs on cur_k/cur_v.
+        next_k = [cur_k[(r - 1) % cp] for r in range(cp)] if step &lt; cp - 1 else None
+        next_v = [cur_v[(r - 1) % cp] for r in range(cp)] if step &lt; cp - 1 else None
+        next_pos = [cur_pos[(r - 1) % cp] for r in range(cp)] if step &lt; cp - 1 else None
+
+        for r in range(cp):
+            q_pos = pos_shards[r].unsqueeze(1)   # (S_local, 1)
+            k_pos = cur_pos[r].unsqueeze(0)      # (1, S_local)
+            if causal:
+                mask = k_pos &lt;= q_pos
+                valid_pairs = int(mask.sum().item())
+                if valid_pairs == 0:
+                    # Whole block is strictly above the causal diagonal: skip compute.
+                    continue
+                pair_counts[r] += valid_pairs
+            else:
+                mask = None
+                pair_counts[r] += s_loc * s_loc
+
+            k_exp, v_exp, _ = _expand_kv_for_gqa(cur_k[r], cur_v[r], h)
+            acc[r], m_run[r], l_run[r] = online_softmax_update(
+                acc[r], m_run[r], l_run[r], q_shards[r], k_exp, v_exp, scale, mask
+            )
+
+        if step &lt; cp - 1:
+            # Wait for P2P receive from (r - 1) % cp before next ring step.
+            cur_k, cur_v, cur_pos = next_k, next_v, next_pos
+
+    out_shards = [acc[r] / l_run[r] for r in range(cp)]
+    lse_shards = [m_run[r] + torch.log(l_run[r]) for r in range(cp)]
+    return out_shards, lse_shards, pair_counts
+
+
+def ring_attention_backward(
+    q_shards: List[torch.Tensor],
+    k_shards: List[torch.Tensor],
+    v_shards: List[torch.Tensor],
+    out_shards: List[torch.Tensor],
+    lse_shards: List[torch.Tensor],
+    do_shards: List[torch.Tensor],
+    pos_shards: List[torch.Tensor],
+    causal: bool = True,
+) -&gt; Tuple[List[torch.Tensor], List[torch.Tensor], List[torch.Tensor]]:
+    """Run CP-rank Ring Attention backward circulating (K, V, dK, dV) around the ring.
+
+    Each rank keeps (Q_r, O_r, dO_r, LSE_r) stationary and accumulates dQ_r locally,
+    while passing (K_j, V_j, dK_j, dV_j) clockwise so every KV shard returns home
+    with its exact summed gradient after CP ring steps.
+    """
+    cp = len(q_shards)
+    _, h, _, d = q_shards[0].shape
+    scale = 1.0 / math.sqrt(d)
+
+    # Row-wise scalar D_r = sum_d (dO_r * O_r) from FlashAttention backward identity.
+    delta_shards = [(do_shards[r] * out_shards[r]).sum(dim=-1, keepdim=True) for r in range(cp)]
+    dq_shards = [torch.zeros_like(q_shards[r]) for r in range(cp)]
+
+    cur_k = [t.clone() for t in k_shards]
+    cur_v = [t.clone() for t in v_shards]
+    cur_dk = [torch.zeros_like(t) for t in k_shards]
+    cur_dv = [torch.zeros_like(t) for t in v_shards]
+    cur_pos = [p.clone() for p in pos_shards]
+
+    for step in range(cp):
+        for r in range(cp):
+            q_pos = pos_shards[r].unsqueeze(1)
+            k_pos = cur_pos[r].unsqueeze(0)
+            if causal:
+                mask = k_pos &lt;= q_pos
+                if not bool(mask.any().item()):
+                    continue
+            else:
+                mask = None
+
+            k_exp, v_exp, g = _expand_kv_for_gqa(cur_k[r], cur_v[r], h)
+            scores = torch.matmul(q_shards[r], k_exp.transpose(-2, -1)) * scale
+            if mask is not None:
+                scores = scores.masked_fill(~mask, float("-inf"))
+            # Reconstruct exact attention probabilities from saved LSE_r.
+            p_blk = torch.exp(scores - lse_shards[r])
+
+            dv_exp = torch.matmul(p_blk.transpose(-2, -1), do_shards[r])
+            dp_blk = torch.matmul(do_shards[r], v_exp.transpose(-2, -1))
+            ds_blk = p_blk * (dp_blk - delta_shards[r]) * scale
+
+            dq_shards[r] = dq_shards[r] + torch.matmul(ds_blk, k_exp)
+            dk_exp = torch.matmul(ds_blk.transpose(-2, -1), q_shards[r])
+
+            dk_add, dv_add = _reduce_dkv_for_gqa(dk_exp, dv_exp, g)
+            cur_dk[r] = cur_dk[r] + dk_add
+            cur_dv[r] = cur_dv[r] + dv_add
+
+        # Rotate (K, V, dK, dV) one hop clockwise; after CP rotations each returns home.
+        cur_k = [cur_k[(r - 1) % cp] for r in range(cp)]
+        cur_v = [cur_v[(r - 1) % cp] for r in range(cp)]
+        cur_dk = [cur_dk[(r - 1) % cp] for r in range(cp)]
+        cur_dv = [cur_dv[(r - 1) % cp] for r in range(cp)]
+        cur_pos = [cur_pos[(r - 1) % cp] for r in range(cp)]
+
+    return dq_shards, cur_dk, cur_dv</pre>
+
+    <p>In production GPU clusters, the subtle engineering hazards are double-buffered CUDA stream synchronization and numeric stability under fully masked blocks: if a query row sees only masked keys on early ring steps, <i>m</i><sub>prev</sub> = −∞ and <i>m</i><sub>new</sub> = −∞ produce <code>(-inf) - (-inf) = NaN</code> unless guarded explicitly as shown above, and NCCL <code>batch_isend_irecv</code> calls must run on a dedicated communication stream without letting the allocator reuse buffers before the kernel completes.</p>
+  </section>
+
+  <section id="s3">
+    <h2><span class="sec">4.3 · tiles 27–28</span>Causal mask load imbalance and Zig-Zag Ring Attention</h2>
+    <p>Non-causal attention gives every GPU identical work on every ring hop, but autoregressive LLMs apply a lower-triangular causal mask where token <i>i</i> attends only to positions <i>j</i> ≤ <i>i</i>. Under naive contiguous sharding (GPU 0 holds tokens 1 to <i>s</i>/4, ..., GPU 3 holds the final quarter), the causal triangle falls lopsidedly across ranks. On the playbook’s 16-token, 4-GPU grid (tile 27), GPU 0 computes only 1 + 2 + 3 + 4 = 10 active cells, GPU 1 computes 26, GPU 2 computes 42, and GPU 3 computes 58 (total 136 cells).</p>
+    <p>Because Ring Attention advances synchronously at each hop, fast early GPUs finish their diagonal block on step 0 and then wait idle while later GPUs process full remote blocks. In the large-<i>s</i> limit for <code>CP</code> ranks, contiguous GPU <i>r</i> ∈ {0, ..., <code>CP</code> − 1} owns fraction (2<i>r</i> + 1) / <code>CP</code><sup>2</sup> of the causal triangle (1/16, 3/16, 5/16, and 7/16 at <code>CP</code> = 4), yielding two distinct imbalance measures depending on whether diagonal tiles exploit FlashAttention half-cost triangular skipping:</p>
+    <p class="eq">Exact causal FLOPs (diagonal skip): &nbsp; max / mean = <span class="fr"><span>2·CP − 1</span><span>CP</span></span>, &nbsp;&nbsp; max / min = 2·CP − 1</p>
+    <p class="eq">Whole-block count (no diagonal skip): &nbsp; max / mean = <span class="fr"><span>2·CP</span><span>CP + 1</span></span>, &nbsp;&nbsp; max / min = CP</p>
+    <p>At <code>CP</code> = 4, contiguous sharding suffers a 1.75× exact-FLOP bottleneck (7.0× max/min disparity, or 1.60× on whole-block counts); as <code>CP</code> grows, both bottlenecks climb toward 2.0×, wasting nearly half of the cluster’s attention compute in straggler bubbles.</p>
+
+    <figure id="s-causal-imbalance" class="wide">
+      <figcaption><b>Scene 6</b>Contiguous causal sharding leaves GPU 0 idle for 3 of 4 hops while straggler GPU 3 stretches synchronous ring wall time to 3.5 units</figcaption>
+    </figure>
+
+    <h3>Zig-Zag Ring Attention: exact 1.00× balance on every GPU and every hop</h3>
+    <p>To eliminate causal stragglers without fragmenting contiguous FlashAttention tiles, <strong>Zig-Zag Ring Attention</strong> splits the sequence into 2·<code>CP</code> equal chunks and folds them symmetrically onto the <code>CP</code> ranks: rank <i>r</i> receives early chunk <i>r</i> paired with late chunk 2·<code>CP</code> − 1 − <i>r</i>. For <code>CP</code> = 4 (8 chunks), the assignments are GPU 0: (0, 7), GPU 1: (1, 6), GPU 2: (2, 5), and GPU 3: (3, 4).</p>
+    <p>The algebra is exact for every finite sequence length <i>N</i> divisible by 2·<code>CP</code>. Pairing token <i>i</i> in early chunk <i>r</i> with mirror token <i>N</i> + 1 − <i>i</i> in late chunk 2·<code>CP</code> − 1 − <i>r</i> gives row-length sum <i>i</i> + (<i>N</i> + 1 − <i>i</i>) = <i>N</i> + 1 on every pair, so every GPU owns identical total causal work <i>N</i>(<i>N</i> + 1) / (2·<code>CP</code>) (exactly 34 cells on all 4 GPUs for <i>N</i> = 16). Even stronger, <em>every individual ring step</em> is perfectly balanced across all GPUs:</p>
+    <ul>
+      <li><strong>Step 0 (local <i>j</i> = <i>r</i>):</strong> every GPU computes two half-size causal diagonals (early-early and late-late) plus one full lower half-block (late-early), totaling 0.5 full-block-equivalents (exact 10 pairs on all 4 GPUs at <i>N</i> = 16).</li>
+      <li><strong>Remote step with <i>j</i> &lt; <i>r</i>:</strong> early chunk <i>j</i> precedes both of rank <i>r</i>’s chunks while late chunk 2·<code>CP</code> − 1 − <i>j</i> follows both, so both <i>Q</i><sub><i>r</i>,early</sub> and <i>Q</i><sub><i>r</i>,late</sub> attend non-causally to <i>K</i><sub><i>j</i>,early</sub> (exact 2 half-blocks = 0.5 full-block-equivalent, 8 pairs at <i>N</i> = 16).</li>
+      <li><strong>Remote step with <i>j</i> &gt; <i>r</i>:</strong> both of rank <i>j</i>’s chunks lie strictly between rank <i>r</i>’s early and late chunks, so <i>Q</i><sub><i>r</i>,late</sub> alone attends non-causally to both <i>K</i><sub><i>j</i>,early</sub> and <i>K</i><sub><i>j</i>,late</sub> (exact 2 half-blocks = 0.5 full-block-equivalent, 8 pairs at <i>N</i> = 16).</li>
+    </ul>
+
+    <div class="note book">
+      <span class="tag">Source note · tiles 27–28 (p-27.png, p-28.png) and tile 68 (p-68.png)</span>
+      <p>On tile 27, the playbook introduces “Zig-Zag attention [5]” and draws the symmetric 2·<code>CP</code> chunk-folding mask (GPU 1 owns tokens {1, 2} and {15, 16}, ..., GPU 4 owns {7, 8} and {9, 10}), while reference [5] on tile 68 points to Brandon et al. (2023), <em>Striped Attention: Faster Ring Attention for Causal Transformers</em>. Striped Attention uses cyclic modulo striding (<code>token % CP</code>), which leaves a small finite-<i>N</i> residual skew ([28, 32, 36, 40] at <i>N</i> = 16) and requires per-token strided causal masks, whereas symmetric 2·<code>CP</code> Zig-Zag folding (used in Llama 3, Dubey et al. 2024, §3.3.2, and in <code>ring-flash-attn</code>, the latter from memory, not checked) achieves exact 1.000× balance even at <i>N</i> = 16 and preserves contiguous half-chunks for standard FlashAttention kernels.</p>
+    </div>
+
+    <figure id="s-zigzag" class="wide">
+      <figcaption><b>Scene 7</b>Zig-Zag 2×CP chunk folding balances total causal pairs (34 per GPU) and every single ring hop (10 local, 8 remote), removing all straggler bubbles</figcaption>
+    </figure>
+
+    <div class="tablewrap mid">
+      <table class="data">
+        <thead>
+          <tr>
+            <th>CP degree</th>
+            <th>Contig exact max/mean</th>
+            <th>Contig exact max/min</th>
+            <th>Contig whole-block max/mean</th>
+            <th>Contig <i>N</i>=512 max/mean</th>
+            <th>Striped <i>N</i>=512 max/mean</th>
+            <th>Zig-Zag <i>N</i>=512 (total &amp; per-step)</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td>1</td><td>1.0000×</td><td>1.00×</td><td>1.0000×</td><td>1.0000×</td><td>1.0000×</td><td>1.0000×</td></tr>
+          <tr><td>2</td><td>1.5000×</td><td>3.00×</td><td>1.3333×</td><td>1.4990×</td><td>1.0019×</td><td>1.0000×</td></tr>
+          <tr><td>4</td><td>1.7500×</td><td>7.00×</td><td>1.6000×</td><td>1.7485×</td><td>1.0058×</td><td>1.0000×</td></tr>
+          <tr><td>8</td><td>1.8750×</td><td>15.00×</td><td>1.7778×</td><td>1.8733×</td><td>1.0136×</td><td>1.0000×</td></tr>
+          <tr><td>16</td><td>1.9375×</td><td>31.00×</td><td>1.8824×</td><td>1.9357×</td><td>1.0292×</td><td>1.0000×</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="src">Verified in <code>checks/ch04_checks.py</code> (Check 4). Across every tested CP ∈ {1, 2, 4, 8, 16}, Zig-Zag achieves exact 1.0000× load balance both in total causal pairs and on every individual synchronous ring hop.</p>
+
+    <figure id="w-mask-lab" class="widget wide">
+      <figcaption><b>Explore 1</b>Interactive Contiguous vs Zig-Zag vs Striped causal mask and ring-hop load-balance visualizer</figcaption>
+    </figure>
+
+    <div class="note box">
+      <span class="tag">Local measurement · Apple M3 Max arm64 CPU (PyTorch 2.15.0)</span>
+      <p>To measure real wall-time impact without a multi-GPU cluster, <code>checks/ch04_checks.py</code> (Check 6) emulates a 4-rank synchronous causal ring. It runs the four ranks one after another in one process, keeps the slowest rank of each step, and adds those four times; no data crosses a network (<i>b</i> = 2, <i>n</i><sub>heads</sub> = 8, <i>s</i> = 2,048, <i>d</i> = 64, FP32, 7 paired trials) on Apple M3 Max CPU using zero-copy half-chunk slicing for Zig-Zag and identical online-softmax kernels for both modes. The median of that sum drops from <strong>16.84 ms</strong> (IQR 0.47 ms) under contiguous sharding to <strong>12.48 ms</strong> (IQR 0.26 ms) under Zig-Zag, a paired median speedup of <strong>1.35×</strong> (IQR 0.05) with output parity &lt; 10<sup>−5</sup>. This CPU kernel does not skip the masked half of a diagonal block, so it computes 4 whole blocks under contiguous sharding and 2.25 under Zig-Zag, a ceiling of 1.78×. We did not isolate what costs the rest. Likely reasons are the fixed cost of more, smaller matrix products and the copies back into slices.</p>
+    </div>
+
+    <h3>Implementation example: Zig-Zag 2×CP scatter and gather in PyTorch</h3>
+    <p>The short helper pair below implements Zig-Zag partitioning and inverse gathering along the sequence dimension. Passing its outputs straight into <code>ring_attention_forward</code> and <code>ring_attention_backward</code> above verifies exact gradient parity for both MHA and GQA-4 (max FP64 error 2.66 × 10<sup>−15</sup>, max FP32 error 2.38 × 10<sup>−6</sup>) with exact 1.0000× per-rank pair balance.</p>
+    <p class="listing-cap"><b>Listing 2</b><code>books/ultra-scale-playbook/code/ch04_examples.py</code> (region <code>zigzag_ring_attention</code>)</p>
+    <pre class="listing" data-lang="py" data-src="code/ch04_examples.py#zigzag_ring_attention">def zigzag_scatter(x: torch.Tensor, cp: int) -&gt; Tuple[List[torch.Tensor], List[torch.Tensor]]:
+    """Split sequence dim (dim=2) into 2*CP chunks and pair (r, 2*CP - 1 - r) on rank r.
+
+    Input x has shape (B, H, S, D) with S divisible by 2 * CP.
+    Returns (shards, pos_shards) where each rank r owns two symmetric half-chunks.
+    """
+    seq = x.shape[2]
+    if seq % (2 * cp) != 0:
+        raise ValueError(f"Sequence length {seq} must be divisible by 2*CP ({2 * cp})")
+    chunks = list(torch.chunk(x, 2 * cp, dim=2))
+    pos_chunks = list(torch.chunk(torch.arange(seq, dtype=torch.long), 2 * cp))
+
+    shards = [torch.cat([chunks[r], chunks[2 * cp - 1 - r]], dim=2) for r in range(cp)]
+    pos_shards = [torch.cat([pos_chunks[r], pos_chunks[2 * cp - 1 - r]], dim=0) for r in range(cp)]
+    return shards, pos_shards
+
+
+def zigzag_gather(shards: List[torch.Tensor]) -&gt; torch.Tensor:
+    """Invert zigzag_scatter to restore natural sequence order (B, H, S, D)."""
+    cp = len(shards)
+    ordered: List[torch.Tensor | None] = [None] * (2 * cp)
+    for r, sh in enumerate(shards):
+        early, late = torch.chunk(sh, 2, dim=2)
+        ordered[r] = early
+        ordered[2 * cp - 1 - r] = late
+    return torch.cat(ordered, dim=2)  # type: ignore[arg-type]
+
+
+def contiguous_scatter(x: torch.Tensor, cp: int) -&gt; Tuple[List[torch.Tensor], List[torch.Tensor]]:
+    """Baseline contiguous sequence sharding across CP ranks."""
+    seq = x.shape[2]
+    if seq % cp != 0:
+        raise ValueError(f"Sequence length {seq} must be divisible by CP ({cp})")
+    shards = list(torch.chunk(x, cp, dim=2))
+    pos_shards = list(torch.chunk(torch.arange(seq, dtype=torch.long), cp))
+    return shards, pos_shards</pre>
+
+    <p>In real training code, rotary positional embeddings (RoPE) must follow each token’s true sequence index rather than its local shard index: either apply RoPE before scattering into Zig-Zag chunks, or pass the paired position index tensor <code>pos_shards[r]</code> into the RoPE kernel so early and late chunks receive their original frequencies.</p>
+  </section>
+
+  <section id="s4">
+    <h2><span class="sec">4.4 · tile 28</span>AllGather KV vs Ring P2P: overlap roofline and GQA trade-offs</h2>
+    <p>Once tokens are balanced with Zig-Zag sharding, tile 28 highlights two competing strategies for moving keys and values across the CP group: <strong>AllGather KV</strong> and <strong>Ring P2P</strong>.</p>
+    <p>Under <strong>AllGather KV</strong>, all ranks launch a single collective to assemble the complete unsharded (<i>K</i>, <i>V</i>) tensor in temporary HBM (similar to ZeRO-3 parameter gathering), overlapping the collective with local attention (or the previous layer’s projections) and freeing the buffer once attention finishes. That last step holds in inference, or in training when the layer is recomputed or gathers again in backward. Plain autograd keeps the gathered <i>K</i> and <i>V</i> of every layer until its backward runs, so 0.54 GB per layer becomes about 17 GB over the 32 layers of an 8B model. Under <strong>Ring P2P</strong>, GPUs exchange one (<i>s</i>/<code>CP</code>) chunk per step across <code>CP</code> − 1 neighbor hops, double-buffering only two chunks at a time (current compute chunk plus next incoming buffer). Ring P2P cuts temporary KV HBM by a factor of <code>CP</code>/2, while AllGather pays only one collective launch latency and calls a single standard FlashAttention kernel once KV arrives.</p>
+
+    <div class="note book">
+      <span class="tag">Source note · tile 28 (p-28.png)</span>
+      <p>Tile 28 titles the second strategy “All-to-All (Ring) Implementation”. In standard MPI/NCCL collective terminology (Appendix A0), an <code>AlltoAll</code> collective performs simultaneous personalized all-pairs exchange (used in MoE Expert Parallelism in Chapter 6 and Ulysses head-parallel attention), whereas Ring Attention executes <code>CP</code> − 1 nearest-neighbor point-to-point <code>isend</code>/<code>irecv</code> ring passes.</p>
+    </div>
+
+    <figure id="s-ag-vs-ring" class="wide">
+      <figcaption><b>Scene 8</b>AllGather KV vs Ring P2P timelines (tile 28) and the temporary KV HBM crossover between GQA-4 128K and MHA 1M</figcaption>
+    </figure>
+
+    <h3>Exact compute-to-communication overlap roofline</h3>
+    <p>Whether Ring Attention hides P2P communication completely depends on the ratio of one step’s KV transfer time to one step’s causal Zig-Zag attention compute time. On every remote Zig-Zag hop, each GPU computes exact 0.5 full-block-equivalents of attention (<i>Q K</i><sup>T</sup> and <i>P V</i> cost 4<i>h</i> FLOPs per valid query-key pair) while sending one BF16 chunk of <i>K</i> and <i>V</i> (2 tensors × 2 bytes = 4 bytes per element, with KV width <i>h</i><sub>kv</sub> = <i>h</i>/<i>g</i> where <i>g</i> = <i>n</i><sub>heads</sub> / <i>n</i><sub>kv_heads</sub> is the GQA ratio):</p>
+    <p class="eq"><i>T</i><sub>attn,step</sub> = <span class="fr"><span>2 · <i>b</i> · (<i>s</i>/CP)<sup>2</sup> · <i>h</i></span><span><i>F</i><sub>peak</sub></span></span></p>
+    <p class="eq"><i>T</i><sub>comm,step</sub> = <span class="fr"><span>4 · <i>b</i> · (<i>s</i>/CP) · (<i>h</i>/<i>g</i>)</span><span><i>BW</i></span></span></p>
+    <p>Setting <i>T</i><sub>comm,step</sub> ≤ <i>T</i><sub>attn,step</sub> cancels batch size <i>b</i>, hidden dimension <i>h</i>, and one power of <i>s</i>/<code>CP</code>, yielding a clean critical local context threshold per GPU:</p>
+    <p class="eq"><span class="fr"><span><i>s</i></span><span>CP</span></span> ≥ <span class="fr"><span>2</span><span><i>g</i></span></span> · <span class="fr"><span><i>F</i><sub>peak</sub></span><span><i>BW</i></span></span></p>
+    <p>Notice the two decisive levers. First, because attention compute scales quadratically in <i>s</i>/<code>CP</code> while KV communication scales linearly, longer sequences become <em>easier</em> to overlap. Second, Grouped-Query Attention shrinks KV traffic by 1/<i>g</i> without reducing query attention FLOPs, lowering the critical threshold by a full factor of <i>g</i>. Under an analytical H100 model (400 TFLOP/s achieved FlashAttention throughput, 300 GB/s intra-node NVLink P2P, 50 GB/s inter-node InfiniBand/EFA; modeled analytically rather than measured on an H100 cluster), the critical thresholds are 2,667 / 667 / 333 tokens per GPU on NVLink and 16,000 / 4,000 / 2,000 tokens per GPU on 50 GB/s InfiniBand for MHA (<i>g</i> = 1), GQA-4 (<i>g</i> = 4), and GQA-8 (<i>g</i> = 8).</p>
+
+    <figure id="s-overlap-roofline" class="wide">
+      <figcaption><b>Scene 9</b>Ring Attention overlap roofline: GQA multiplies overlap headroom by <i>g</i>, keeping 128K inter-node CP compute-bound while MHA stalls</figcaption>
+    </figure>
+
+    <div class="tablewrap mid">
+      <table class="data">
+        <thead>
+          <tr>
+            <th>Workload configuration (<i>b</i> = 1, BF16 KV)</th>
+            <th>Hidden <i>h</i></th>
+            <th>GQA <i>g</i></th>
+            <th>CP</th>
+            <th>AllGather KV (GB)</th>
+            <th>Ring 2-chunk KV (GB)</th>
+            <th>KV savings</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td>Llama-3 8B (128K, CP=8, GQA-4)</td><td>4,096</td><td>4</td><td>8</td><td>0.5369</td><td>0.1342</td><td>4.0×</td></tr>
+          <tr><td>Llama-3 70B (128K, CP=8, GQA-8)</td><td>8,192</td><td>8</td><td>8</td><td>0.5369</td><td>0.1342</td><td>4.0×</td></tr>
+          <tr><td>Llama-3 70B (1M, CP=16, GQA-8)</td><td>8,192</td><td>8</td><td>16</td><td>4.2950</td><td>0.5369</td><td>8.0×</td></tr>
+          <tr><td>70B MHA (1M, CP=16, MHA <i>g</i>=1)</td><td>8,192</td><td>1</td><td>16</td><td>34.3597</td><td>4.2950</td><td>8.0×</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="src">Verified in <code>checks/ch04_checks.py</code> (Check 5, decimal GB = 10<sup>9</sup> B). AllGather KV stores 4·<i>b</i>·<i>s</i>·(<i>h</i>/<i>g</i>) bytes per active layer; Ring double-buffering stores 4·<i>b</i>·(2<i>s</i>/CP)·(<i>h</i>/<i>g</i>) bytes.</p>
+
+    <figure id="w-overlap-lab" class="widget wide">
+      <figcaption><b>Explore 2</b>Interactive Ring Attention vs AllGather KV overlap roofline and temporary HBM memory lab</figcaption>
+    </figure>
+
+    <p>That single table explains real-world production choices. For GQA models at 128K context (such as Llama-3 8B GQA-4 or 70B GQA-8), an entire layer’s unsharded BF16 KV tensor occupies only 0.54 GB, so AllGather KV fits inside 80 GB HBM as long as it is not saved for every layer, needs one collective launch instead of <code>CP</code> − 1 sends, and handles arbitrary document masks cleanly. Once contexts push toward 1M tokens or models use wider KV heads (MHA), AllGather’s per-layer temporary KV swells to 34.36 GB and Ring P2P double-buffering becomes mandatory.</p>
+  </section>
+
+  <section id="since">
+    <h2><span class="sec">Since the book</span>Context Parallelism in current practice (as of 2026-12-21)</h2>
+    <p>The Ultra-Scale Playbook was published in February 2025. Several developments around and after the playbook shape how production long-context training stacks deploy Context Parallelism today (references below not opened during this pass are marked accordingly):</p>
+    <ul>
+      <li><strong>Llama 3.1 AllGather CP with GQA (Dubey et al., 2024, §3.3.2):</strong> Meta’s Llama 3 training for 128K contexts gathers all keys and values instead of passing them around a ring. The paper gives two reasons: an all-gather works more easily with different attention masks, such as document masks, and with GQA the keys and values are small enough that the exposed gather latency is minor. It also splits the sequence into 2·<code>CP</code> chunks and gives rank <i>r</i> chunks <i>r</i> and 2·<code>CP</code> − 1 − <i>r</i>, the pairing of Scene 7.</li>
+      <li><strong>DeepSpeed Ulysses and Unified Sequence Parallelism (Jacobs et al., 2023; Fang &amp; Zhao, 2024, from memory, not checked):</strong> DeepSpeed Ulysses uses an <code>AlltoAll</code> collective to transpose sequence sharding into head sharding (requiring zero KV ring steps but limiting the degree to the number of heads, or KV heads under GQA unless they are repeated). Unified Sequence Parallelism (USP) composes Ulysses inside an NVLink node with Ring Attention across slower inter-node links so neither head count nor inter-node latency becomes a bottleneck.</li>
+      <li><strong>Native PyTorch Context Parallelism and TorchTitan (PyTorch team, 2024–2025, from memory, not checked):</strong> PyTorch integrated composable Ring and AllGather Context Parallelism via <code>torch.distributed.tensor.experimental.context_parallel</code> inside TorchTitan, allowing CP to compose declaratively with FSDP2 and TP without rewriting model attention code.</li>
+      <li><strong>Variable-length packed documents under Zig-Zag CP (community <code>ring-flash-attn</code> and FlashAttention-3 workflows, 2024–2025, from memory, not checked):</strong> Pretraining batches often pack multiple variable-length documents into one 128K sequence using block-diagonal causal masks (<code>varlen</code> / <code>THD</code> format). Naive Zig-Zag over a packed sequence can re-introduce load skew across documents, so modern kernels apply per-document Zig-Zag sharding or dynamic document bin-packing across CP ranks.</li>
+    </ul>
+  </section>
+
+  <section id="recap">
+    <h2><span class="sec">Recap</span>Five facts to carry forward</h2>
+    <ul>
+      <li><strong>Full-model activation sharding:</strong> Context Parallelism splits sequences by 1/<code>CP</code> across every layer (including TP Attention and MLP regions), cutting both FlashAttention activations (584.12 GB → 73.01 GB at 8B 128K under TP=2 CP=4) and full-recomputation boundary activations (34.36 GB → 4.29 GB) linearly in 1/<code>CP</code>.</li>
+      <li><strong>Ring Attention + online softmax:</strong> Keeping <i>Q</i><sub><i>r</i></sub> stationary while circulating (<i>K</i><sub><i>j</i></sub>, <i>V</i><sub><i>j</i></sub>) over <code>CP</code> − 1 async P2P hops cuts temporary KV HBM by <code>CP</code>/2 and reproduces single-GPU attention forward and backward gradients to machine precision (≤ 4.44 × 10<sup>−15</sup> in FP64) via log-sum-exp rescaling.</li>
+      <li><strong>Contiguous causal stragglers:</strong> Sharding causal sequences contiguously assigns rank <i>r</i> fraction (2<i>r</i> + 1)/<code>CP</code><sup>2</sup> of the causal triangle, creating a (2·<code>CP</code> − 1)/<code>CP</code> straggler bottleneck (1.75× at <code>CP</code> = 4, approaching 2.0×) and a (2·<code>CP</code> − 1)× max/min disparity.</li>
+      <li><strong>Zig-Zag 2×CP pairing:</strong> Assigning symmetric chunk pairs (<i>r</i>, 2·<code>CP</code> − 1 − <i>r</i>) achieves exact 1.0000× total balance AND exact 1.0000× balance on every single ring hop while preserving contiguous half-chunks for FlashAttention (verified 1.35× median CPU wall-time speedup at <i>s</i> = 2,048 on Apple M3 Max).</li>
+      <li><strong>Overlap roofline &amp; AllGather crossover:</strong> Causal Zig-Zag Ring Attention hides communication whenever <i>s</i>/<code>CP</code> ≥ (2/<i>g</i>)·(<i>F</i><sub>peak</sub>/<i>BW</i>); use AllGather KV when GQA keeps the full KV tensor small (e.g., 0.54 GB per layer at 128K) and it is not saved for every layer and switch to Ring P2P when long contexts or MHA push full KV into multi-gigabyte territory (34.36 GB at 1M MHA).</li>
+    </ul>
+  </section>
+
+  <section id="selfchecks">
+    <h2><span class="sec">Companion self-checks</span>Practice problems (the playbook has no end-of-chapter exercises)</h2>
+    <p>The Ultra-Scale Playbook contains no printed end-of-chapter exercises. The three companion self-checks below test every core formula and architectural trade-off from tiles 25–28; work through each derivation by hand before opening the folded solution.</p>
+
+    <article class="ex" id="ex1">
+      <h3><span class="num">Self-check 1</span><span>Sizing Context Parallelism and recomputation for an 8B model at 64K and 128K</span><span class="where">Companion · tiles 25–26</span></h3>
+      <p class="q">An 8B Transformer (<i>L</i> = 32 layers, <i>h</i> = 4,096, Ψ = 8.0 × 10<sup>9</sup>, micro-batch <i>b</i> = 1) runs on 80 GB GPUs using Tensor Parallelism <code>TP</code> = 2 combined with ZeRO-1 optimizer sharding across <code>DP</code> = 4 data-parallel replicas (so BF16 weights and BF16 gradients each divide by <code>TP</code> = 2, while FP32 master weights plus Adam moments 12Ψ divide by <code>TP</code> × <code>DP</code> = 8). Using the FlashAttention activation formula (34 · <i>L</i> · <i>s</i> · <i>b</i> · <i>h</i> / (<code>TP</code> · <code>CP</code>) bytes) and full-recomputation boundary formula (2 · <i>L</i> · <i>s</i> · <i>b</i> · <i>h</i> / (<code>TP</code> · <code>CP</code>) bytes) from <a href="#s-cp-wall">Scene 1</a>, compute in decimal GB: (a) the fixed static memory per GPU, (b) total per-GPU memory at <i>s</i> = 65,536 (64K) for <code>CP</code> = 1 versus <code>CP</code> = 4 without recomputation, and (c) two distinct ways to fit <i>s</i> = 131,072 (128K) under 80 GB HBM (one by raising <code>CP</code> alone, and one by keeping <code>CP</code> = 4 with full activation recomputation).</p>
+      <details class="answer">
+        <summary>Show the worked answer</summary>
+        <div>
+          <p><strong>Setup and hypotheses.</strong> We use decimal GB (10<sup>9</sup> bytes), mixed-precision Adam states (2Ψ BF16 weights, 2Ψ BF16 gradients, 12Ψ FP32 master weights plus momentum and variance), FlashAttention removing the quadratic attention score term, and full-model TP+SP+CP sharding so both activation formulas divide by <code>TP</code> × <code>CP</code>. Ephemeral allocator overhead and temporary KV gather buffers are excluded from the baseline sum.</p>
+          <p><strong>Part (a): fixed static memory per GPU.</strong> With Ψ = 8.0 × 10<sup>9</sup>, <code>TP</code> = 2, and ZeRO-1 across <code>DP</code> = 4 (total static optimizer sharding factor <code>TP</code> × <code>DP</code> = 8):</p>
+          <p class="eq"><i>M</i><sub>static</sub> = <span class="fr"><span>2Ψ</span><span>2</span></span> + <span class="fr"><span>2Ψ</span><span>2</span></span> + <span class="fr"><span>12Ψ</span><span>8</span></span> = 8.0 + 8.0 + 12.0 = 28.00 GB / GPU</p>
+          <p>Crucially, Context Parallelism does not shard weights, gradients, or optimizer states, so <i>M</i><sub>static</sub> remains 28.00 GB regardless of <code>CP</code>.</p>
+          <p><strong>Part (b): 64K context (<i>s</i> = 65,536) without recomputation.</strong> First evaluate the unsharded BF16 FlashAttention activation footprint:</p>
+          <p class="eq"><i>M</i><sub>act,64K</sub> = 34 × 32 × 65,536 × 1 × 4,096 B = 292.058 GB</p>
+          <p>With <code>TP</code> = 2 and <code>CP</code> = 1, activations halve to 292.058 / 2 = 146.029 GB, giving total memory 28.00 + 146.029 = <strong>174.03 GB</strong> (severe OOM on 80 GB HBM). Adding <code>CP</code> = 4 divides activations by <code>TP</code> × <code>CP</code> = 8, dropping activations to 292.058 / 8 = 36.507 GB and total memory to 28.00 + 36.507 = <strong>64.51 GB</strong>, which fits comfortably under 80 GB with 15.49 GB of headroom.</p>
+          <p><strong>Part (c): fitting 128K context (<i>s</i> = 131,072).</strong> Doubling sequence length to 128K doubles activations to 584.116 GB unsharded, so <code>TP</code> = 2, <code>CP</code> = 4 without recomputation needs 28.00 + 584.116 / 8 = 28.00 + 73.014 = <strong>101.01 GB</strong> (OOM). Two clean fixes bring memory below 80 GB:</p>
+          <p><em>Option 1 (double CP to 8, zero recompute FLOPs):</em> dividing 584.116 GB by <code>TP</code> × <code>CP</code> = 16 gives 36.507 GB of activations and 28.00 + 36.507 = <strong>64.51 GB</strong> total, preserving full compute throughput at the cost of doubling the CP ring size.</p>
+          <p><em>Option 2 (keep CP = 4, enable full recomputation):</em> boundary activations drop by 17× to 2 × 32 × 131,072 × 4,096 / 8 = <strong>4.295 GB</strong>, yielding 28.00 + 4.295 = <strong>32.29 GB</strong> between forward and backward. The one layer being recomputed adds 34 × 131,072 × 4,096 / 8 = 2.28 GB, so the peak is near 34.6 GB, which still leaves about 45 GB for larger micro-batches, at the price of roughly 30% more FLOPs (verified in <code>checks/ch04_checks.py</code>, Check 7).</p>
+        </div>
+      </details>
+    </article>
+
+    <article class="ex" id="ex2">
+      <h3><span class="num">Self-check 2</span><span>Exact causal load imbalance for CP = 8: contiguous vs Zig-Zag proof</span><span class="where">Companion · tiles 27–28</span></h3>
+      <p class="q">Consider causal Ring Attention across <code>CP</code> = 8 GPUs using the mask geometry from <a href="#s-causal-imbalance">Scene 6</a>, <a href="#s-zigzag">Scene 7</a>, and <a href="#w-mask-lab">Explore 1</a>. (a) On a discrete <i>N</i> = 32 token grid (4 tokens per GPU), compute the exact active causal pair counts on all 8 GPUs under contiguous sharding versus Zig-Zag 2·<code>CP</code> = 16 chunk pairing, and find the exact per-step pair counts for Zig-Zag on local step 0 and every remote hop 1 through 7. (b) At realistic sequence length <i>s</i> = 65,536 (<i>m</i> = 8,192 tokens per GPU), compute exact contiguous pair counts for GPU 0, GPU 7, and the mean per GPU, then verify both the exact-FLOP bottleneck (2·<code>CP</code> − 1)/<code>CP</code> and the whole-block bottleneck 2·<code>CP</code>/(<code>CP</code> + 1). (c) Prove algebraically why Zig-Zag achieves exact 1.0000× total balance for every <i>N</i> divisible by 2·<code>CP</code>.</p>
+      <details class="answer">
+        <summary>Show the worked answer</summary>
+        <div>
+          <p><strong>Setup and hypotheses.</strong> Token positions are 1-indexed (1, ..., <i>N</i>) so token <i>i</i> has exactly <i>i</i> valid causal keys <i>j</i> ≤ <i>i</i>. Total causal query-key pairs across the full sequence equal <i>N</i>(<i>N</i> + 1)/2, giving ideal per-GPU load <i>N</i>(<i>N</i> + 1)/(2·<code>CP</code>).</p>
+          <p><strong>Part (a): exact discrete counts at <i>N</i> = 32, <code>CP</code> = 8.</strong> Total causal pairs equal 32 × 33 / 2 = 528, so the ideal mean is 528 / 8 = 66 pairs per GPU. Under contiguous sharding, GPU <i>r</i> ∈ {0, ..., 7} owns tokens 4<i>r</i> + 1 through 4<i>r</i> + 4, whose sum is 4(8<i>r</i> + 5)/2 = 16<i>r</i> + 10:</p>
+          <p class="eq">Contiguous per GPU: &nbsp; [10, 26, 42, 58, 74, 90, 106, 122] &nbsp; (max/mean = 122/66 = 1.848×, max/min = 12.2×)</p>
+          <p>Under Zig-Zag sharding with 16 chunks of size <i>c</i> = 2 tokens, GPU <i>r</i> owns early chunk {2<i>r</i> + 1, 2<i>r</i> + 2} and late chunk {31 − 2<i>r</i>, 32 − 2<i>r</i>}. Adding the four row lengths gives (2<i>r</i> + 1) + (2<i>r</i> + 2) + (31 − 2<i>r</i>) + (32 − 2<i>r</i>) = <strong>66 pairs on every GPU</strong> ([66, 66, 66, 66, 66, 66, 66, 66]). Step by step: on local step 0, every GPU computes two 2×2 causal diagonals (3 + 3 = 6 pairs) plus one full 2×2 late-early block (4 pairs) = <strong>10 pairs</strong> on all 8 GPUs; on each of the 7 remote hops, every GPU computes exact 2 full 2×2 non-causal half-blocks = <strong>8 pairs</strong> on all 8 GPUs (10 + 7 × 8 = 66).</p>
+          <p><strong>Part (b): realistic <i>s</i> = 65,536, <code>CP</code> = 8 (<i>m</i> = 8,192).</strong> Total causal pairs equal 65,536 × 65,537 / 2 = 2,147,516,416, with exact mean <i>P</i><sub>mean</sub> = 268,439,552 pairs/GPU. Using ∑<sub><i>i</i>=<i>rm</i>+1</sub><sup>(<i>r</i>+1)<i>m</i></sup> <i>i</i> = <i>m</i>((2<i>r</i> + 1)<i>m</i> + 1)/2:</p>
+          <p class="eq"><i>P</i><sub>0</sub> = 8,192 × 8,193 / 2 = 33,558,528, &nbsp;&nbsp; <i>P</i><sub>7</sub> = 8,192 × 122,881 / 2 = 503,320,576</p>
+          <p>Thus exact <i>P</i><sub>7</sub> / <i>P</i><sub>mean</sub> = <strong>1.87498×</strong> (matching the continuous limit (2·8 − 1)/8 = 15/8 = <strong>1.8750×</strong> to four digits) and exact <i>P</i><sub>7</sub> / <i>P</i><sub>0</sub> = <strong>14.9983×</strong> (limit 2·8 − 1 = 15.0×). If diagonal blocks are not half-skipped, GPU <i>r</i> touches <i>r</i> + 1 whole blocks (mean 4.5, max 8), giving whole-block ratio 2·8 / 9 = <strong>1.7778×</strong>.</p>
+          <p><strong>Part (c): algebraic proof of exact Zig-Zag balance.</strong> Let <i>c</i> = <i>N</i> / (2·<code>CP</code>). Rank <i>r</i> holds early indices <i>i</i><sub><i>k</i></sub> = <i>rc</i> + <i>k</i> and late indices <i>j</i><sub><i>k</i></sub> = <i>N</i> + 1 − (<i>rc</i> + <i>k</i>) for <i>k</i> = 1, ..., <i>c</i>. Each mirror pair sums to <i>i</i><sub><i>k</i></sub> + <i>j</i><sub><i>k</i></sub> = <i>N</i> + 1 independently of <i>r</i>, so summing over <i>k</i> = 1, ..., <i>c</i> yields exact <i>c</i>(<i>N</i> + 1) = <i>N</i>(<i>N</i> + 1)/(2·<code>CP</code>) on every rank (verified in <code>checks/ch04_checks.py</code>, Check 7).</p>
+        </div>
+      </details>
+    </article>
+
+    <article class="ex" id="ex3">
+      <h3><span class="num">Self-check 3</span><span>Choosing CP degree and Ring vs AllGather for 70B GQA-8 vs 70B MHA at 256K</span><span class="where">Companion · tile 28</span></h3>
+      <p class="q">You are scaling two 70B-class models (hidden width <i>h</i> = 8,192, micro-batch <i>b</i> = 1, BF16 KV) to sequence length <i>s</i> = 262,144 (256K) across inter-node links with effective bandwidth <i>BW</i> = 50 GB/s and achieved H100 FlashAttention compute throughput <i>F</i><sub>peak</sub> = 400 TFLOP/s: Model A uses GQA-8 (<i>g</i> = 8, <i>h</i><sub>kv</sub> = 1,024), while Model B uses standard MHA (<i>g</i> = 1, <i>h</i><sub>kv</sub> = 8,192). Using the overlap roofline and temporary KV equations from <a href="#s-overlap-roofline">Scene 9</a> and <a href="#w-overlap-lab">Explore 2</a>, compute (a) the critical local context (<i>s</i>/<code>CP</code>)<sub>crit</sub> for both models on 50 GB/s links, (b) for <code>CP</code> = 16 (<i>s</i>/<code>CP</code> = 16,384), the exact step compute time <i>T</i><sub>attn,step</sub>, step P2P transfer time <i>T</i><sub>comm,step</sub>, and overlap ratio <i>T</i><sub>comm</sub> / <i>T</i><sub>attn</sub> for both models, and (c) the temporary per-layer KV HBM under AllGather versus Ring P2P at <code>CP</code> = 16, stating which implementation is preferable for Model A versus Model B and why.</p>
+      <details class="answer">
+        <summary>Show the worked answer</summary>
+        <div>
+          <p><strong>Setup and hypotheses.</strong> We model causal Zig-Zag forward steps where each remote hop executes <i>F</i><sub>step</sub> = 2 · <i>b</i> · (<i>s</i>/<code>CP</code>)<sup>2</sup> · <i>h</i> FLOPs at <i>F</i><sub>peak</sub> = 400 × 10<sup>12</sup> FLOP/s and transmits <i>V</i><sub>step</sub> = 4 · <i>b</i> · (<i>s</i>/<code>CP</code>) · <i>h</i><sub>kv</sub> bytes of BF16 (<i>K</i>, <i>V</i>) at steady-state bandwidth <i>BW</i> = 50 × 10<sup>9</sup> B/s (ignoring fixed per-hop latency <i>α</i>). All memory figures use decimal GB (10<sup>9</sup> B).</p>
+          <p><strong>Part (a): critical local context (<i>s</i>/<code>CP</code>)<sub>crit</sub>.</strong> The compute-to-bandwidth ratio on 50 GB/s inter-node links is <i>F</i><sub>peak</sub> / <i>BW</i> = (400 × 10<sup>12</sup>) / (50 × 10<sup>9</sup>) = 8,000 FLOP/byte. Applying (<i>s</i>/<code>CP</code>)<sub>crit</sub> = (2/<i>g</i>)·(<i>F</i><sub>peak</sub>/<i>BW</i>):</p>
+          <p class="eq">Model A (GQA-8, <i>g</i> = 8): &nbsp; (<i>s</i>/CP)<sub>crit</sub> = <span class="fr"><span>2</span><span>8</span></span> × 8,000 = 2,000 tokens / GPU</p>
+          <p class="eq">Model B (MHA, <i>g</i> = 1): &nbsp; (<i>s</i>/CP)<sub>crit</sub> = <span class="fr"><span>2</span><span>1</span></span> × 8,000 = 16,000 tokens / GPU</p>
+          <p><strong>Part (b): step compute, transfer, and overlap at <code>CP</code> = 16 (<i>s</i>/<code>CP</code> = 16,384).</strong> Because attention FLOPs depend on query width <i>h</i> = 8,192 (not <i>h</i><sub>kv</sub>), both models share the exact same step compute time:</p>
+          <p class="eq"><i>T</i><sub>attn,step</sub> = <span class="fr"><span>2 × 16,384<sup>2</sup> × 8,192</span><span>400 × 10<sup>12</sup></span></span> = <span class="fr"><span>4.3980 TFLOP</span><span>400 TFLOP/s</span></span> = 10.995 ms</p>
+          <p>By contrast, P2P KV transfer scales directly with <i>h</i><sub>kv</sub>:</p>
+          <p class="eq">Model A (GQA-8, <i>h</i><sub>kv</sub> = 1,024): &nbsp; <i>T</i><sub>comm,step</sub> = <span class="fr"><span>4 × 16,384 × 1,024</span><span>50 × 10<sup>9</sup></span></span> = 1.342 ms &nbsp; (ratio = 0.1221×, hidden)</p>
+          <p class="eq">Model B (MHA, <i>h</i><sub>kv</sub> = 8,192): &nbsp; <i>T</i><sub>comm,step</sub> = <span class="fr"><span>4 × 16,384 × 8,192</span><span>50 × 10<sup>9</sup></span></span> = 10.737 ms &nbsp; (ratio = 0.9766×, barely hidden)</p>
+          <p>Both models satisfy <i>T</i><sub>comm</sub> ≤ <i>T</i><sub>attn</sub> at <code>CP</code> = 16, though Model A enjoys an 8.2× overlap margin whereas Model B sits right on the razor’s edge (0.977×; raising <code>CP</code> to 32 would stall Model B at 1.95× while keeping Model A hidden at 0.24×).</p>
+          <p><strong>Part (c): temporary KV HBM and architectural recommendation.</strong> At <i>s</i> = 262,144 and <code>CP</code> = 16 (savings factor <code>CP</code>/2 = 8×):</p>
+          <p class="eq">Model A (GQA-8): &nbsp; AllGather = 4 × 262,144 × 1,024 = 1.074 GB, &nbsp;&nbsp; Ring = 0.134 GB</p>
+          <p class="eq">Model B (MHA): &nbsp; AllGather = 4 × 262,144 × 8,192 = 8.590 GB, &nbsp;&nbsp; Ring = 1.074 GB</p>
+          <p>For <strong>Model A (GQA-8)</strong>, <strong>AllGather KV</strong> is preferable: 1.074 GB of temporary buffer is small inside 80 GB HBM, and a single collective replaces 15 separately launched P2P steps. This assumes the layer is recomputed or gathers again in backward: keeping 1.074 GB for each of 80 layers would take 86 GB. For <strong>Model B (MHA)</strong>, <strong>Ring P2P</strong> is preferable: saving 7.52 GB of per-layer temporary HBM (8.590 GB → 1.074 GB) prevents OOM during long-context training while still hiding 10.74 ms of transfer inside 11.00 ms of compute (verified in <code>checks/ch04_checks.py</code>, Check 7).</p>
+        </div>
+      </details>
+    </article>
+  </section>
+
+  <footer class="end">
+    <p>Source: Nouamane Tazi et al., <i>The Ultra-Scale Playbook: Training LLMs on GPU Clusters</i> (Hugging Face, Feb 2025), Chapter 4 (tiles 25–28). All activation memory formulas, online-softmax mergers, multi-rank Ring Attention forward/backward parity checks, Zig-Zag causal load-balance counts, overlap roofline crossovers, CPU micro-benchmarks, and self-checks are verified locally on Apple M3 Max arm64 CPU with PyTorch 2.15.0 in <code>code/ch04_examples.py</code> and <code>checks/ch04_checks.py</code> (logs: <code>data/ch04-examples-2026-12-20.txt</code> and <code>data/ch04-checks-2026-12-20.txt</code>). Analytical H100 compute/bandwidth overlap models (400 TFLOP/s, 300 GB/s NVLink, 50 GB/s IB) are evaluated mathematically rather than executed on an H100 cluster.</p>
+  </footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch04-data.js"></script>
+<script src="assets/ch04.js"></script>
+<script src="assets/ch04-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

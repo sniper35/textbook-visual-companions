@@ -1,0 +1,821 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>Ch 6 · Expert parallelism, 5D parallelism synthesis, and cluster benchmarking · The Ultra-Scale Playbook</title>
+  <meta name="claude:viewport-fit-sides" content="cover">
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+  <link rel="stylesheet" href="../../engine/companion.css">
+  <style>
+    .widget .row label { min-width: 0; }
+    .widget .row label > span { white-space: nowrap; }
+    .widget .row input[type="range"] { width: auto; min-width: 88px; max-width: 150px; flex: 1; }
+    .seg button.on, .btn-row button.on { background: var(--blue); border-color: var(--blue); color: #04222b; font-weight: 600; }
+  </style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>Ultra-Scale</b> · Ch 6</a>
+  <nav aria-label="Sections">
+    <a href="#s1"><span>6.1</span>Expert Parallelism</a>
+    <a href="#s2"><span>6.2</span>5D Synthesis</a>
+    <a href="#s3"><span>6.3</span>Finding Best Config</a>
+    <a href="#s4"><span>6.4</span>4,000+ Benchmarks</a>
+    <a href="#since">Since the book</a>
+    <a href="#recap">Recap</a>
+    <a href="#selfchecks">Self-checks</a>
+  </nav>
+</div></div>
+
+<main id="top">
+  <header class="hero">
+    <p class="eyebrow">Tazi et al. · The Ultra-Scale Playbook (Hugging Face, 2025) · Ch 6 · tiles 34–41</p>
+    <h1>Expert parallelism, 5D parallelism synthesis, and cluster benchmarking</h1>
+    <p class="lede">Mixture-of-Experts models unlock trillion-parameter capacity without dense FLOPs by routing each token to a sparse subset of independent experts, introducing the fifth axis: Expert Parallelism. Bringing all five parallelism dimensions together on real clusters requires matching each collective to hardware bandwidth, following a disciplined 3-step configuration recipe, and confronting what 4,000+ empirical H100 benchmarks reveal about strong scaling and hidden SM contention.</p>
+    <p class="thesis">
+      <i>N</i><sub>GPUs</sub> =
+      <span class="c-e">TP</span> ×
+      <span class="c-pi">PP</span> ×
+      <span class="c-pi">CP</span> ×
+      <span class="c-n">DP</span>
+      &nbsp; (with <span class="c-e">EP</span> | <span class="c-n">DP</span>),
+      &nbsp;&nbsp;
+      GBS = <span class="c-n">DP</span> × GAS × MBS × <span class="c-t"><i>s</i></span>
+      <small>No single parallelism method scales alone: keep critical-path TP inside 8-GPU NVLink nodes, move lower-bandwidth PP, DP/ZeRO, CP, and EP onto inter-node IB, and test candidate configs empirically because implementation quality and SM contention decide the winner.</small>
+    </p>
+    <p>Colour key kept across every scene and widget: <span class="c-q">parameters (Ψ), weights, and forward compute are blue</span>, <span class="c-h">gradients and backward compute are orange</span>, <span class="c-u">optimizer states (12Ψ) and ZeRO/FSDP shards are purple</span>, <span class="c-t">activations and token batches are teal</span>, <span class="c-r">collectives (All-to-All, AllReduce, AllGather, ReduceScatter) are gold</span>, <span class="c-n">overlapped steps, DP throughput, and memory fit are green</span>, <span class="c-bad">80 GB HBM limits, pipeline bubbles, and dropped tokens are red</span>, <span class="c-e">TP/SP shards and MoE experts are pink</span>, and <span class="c-pi">CP sequence chunks and PP stages are maroon</span>.</p>
+    <ol class="roadmap">
+      <li><a href="#s1"><span class="n">6.1</span><span>Expert Parallelism for Mixture-of-Experts: All-to-All dispatch/combine, EP+DP, and node-bounded routing<small>Tiles 34–35 · Scenes 1–3 · Explore 1 · Listings 1a–1b</small></span></a></li>
+      <li><a href="#s2"><span class="n">6.2</span><span>5D parallelism in a nutshell: ZeRO-3 vs PP, the unified MoE Transformer layer, and 8B memory trade-offs<small>Tiles 35–38 · Scenes 4–6</small></span></a></li>
+      <li><a href="#s3"><span class="n">6.3</span><span>Finding the best training configuration: the 3-step memory, GBS, and MFU search recipe<small>Tiles 38–40 · Scene 7 · Explore 2 · Listing 2</small></span></a></li>
+      <li><a href="#s4"><span class="n">6.4</span><span>Benchmarking 4,000+ configurations on 1 to 64 8×H100 nodes, operational lessons, and SM contention<small>Tiles 40–41 · Scenes 8–9</small></span></a></li>
+      <li><a href="#selfchecks"><span class="n">SC</span><span>Three companion self-checks with folded worked answers<small>Playbook has no printed exercises</small></span></a></li>
+    </ol>
+  </header>
+
+  <section id="s1">
+    <h2><span class="sec">6.1 · tiles 34–35</span>Expert Parallelism for Mixture-of-Experts layers</h2>
+    <p>Dense Transformers scale parameter count and per-token FLOPs in lockstep: doubling hidden width quadruples both memory and compute. <strong>Mixture-of-Experts (MoE)</strong> architectures (such as Switch Transformers, Mixtral, and DeepSeek-V3/R1) break that coupling by replacing each dense feed-forward network (FFN) with <i>E</i> parallel expert FFNs preceded by a lightweight router. For every token hidden state <i>x</i> ∈ ℝ<sup><i>h</i></sup>, the router computes logits <i>x W</i><sub>gate</sub><sup>T</sup> ∈ ℝ<sup><i>E</i></sup>, selects the top-<i>k</i> experts (typically <i>k</i> ∈ {1, 2, 8}), normalizes their weights with softmax, and sums only those <i>k</i> expert outputs.</p>
+    <p>Because the <i>E</i> expert FFNs are completely independent modules, distributing them across <code>EP</code> GPUs is straightforward: place <i>E</i>/<code>EP</code> intact experts on each GPU. Compared to Tensor Parallelism, <strong>Expert Parallelism (EP)</strong> is structurally lighter because individual expert matrix multiplications stay unsplit on a single GPU. Instead of splitting weights along hidden width <i>h</i>, GPUs exchange token hidden states via two symmetric <code>All-to-All</code> collectives: a <em>dispatch</em> step sends each token to the GPUs owning its top-<i>k</i> experts, and a <em>combine</em> step returns processed expert outputs to each token’s originating GPU.</p>
+
+    <figure id="s-moe-ep" class="wide">
+      <figcaption><b>Scene 1</b>Expert Parallelism across EP = 4 GPUs (E = 8 experts, top-2): All-to-All dispatch, intact local SwiGLU compute, All-to-All combine, and EP+DP batch sharding</figcaption>
+    </figure>
+
+    <h3>Why EP must be paired with Data Parallelism (EP + DP)</h3>
+    <p>Expert Parallelism touches only the MoE FFN layers. Unlike Context Parallelism, EP does not shard input sequences across non-MoE modules (embeddings, RMSNorm, and Self-Attention). If you ran pure EP without DP, all <code>EP</code> GPUs would execute identical Self-Attention forward and backward passes on identical tokens, wasting compute on every non-MoE block. Pairing EP with DP resolves this immediately: each GPU processes a unique local batch shard of size <i>b</i>/(<code>DP</code> · <code>EP</code>) through replicated Attention and LayerNorm blocks, exchanges tokens across the EP group during MoE dispatch and combine, and synchronizes non-expert gradients across the full DP group while synchronizing expert gradients only across replicas holding the same expert shard.</p>
+
+    <figure id="s-ep-dp-code" class="wide">
+      <figcaption><b>Scene 2</b>EP + DP All-to-All dispatch and combine walkthrough with side-by-side code, 4×4 token slot traffic matrix, and verified PyTorch gradient parity</figcaption>
+    </figure>
+
+    <h3>Implementation example: exact PyTorch EP + DP MoE with All-to-All</h3>
+    <p>The listing below implements an autograd-differentiable EP + DP SwiGLU MoE layer (<i>E</i> = 8 experts across <code>EP</code> = 4 ranks, top-<i>k</i> = 2 routing) with explicit per-rank packing, All-to-All dispatch, local expert execution, and weighted scatter-add combine. Executed locally on Apple M3 Max arm64 CPU with PyTorch 2.15.0 (<code>checks/ch06_checks.py</code>, Check 1, 16 tokens per rank, seed 2026), forward outputs and every backward gradient (<i>dX</i>, <i>dW</i><sub>gate</sub>, and all expert SwiGLU weights) match a single-device unsharded MoE to <strong>1.78 × 10<sup>−15</sup></strong> in FP64 (1.43 × 10<sup>−6</sup> in FP32) at <i>E</i> = 8, <code>EP</code> = 4 and <strong>3.11 × 10<sup>−15</sup></strong> in FP64 at <i>E</i> = 16, <code>EP</code> = 8 (logs: <code>data/ch06-examples-2026-12-20.txt</code>, <code>data/ch06-checks-2026-12-20.txt</code>).</p>
+    <p class="listing-cap"><b>Listing 1a</b><code>books/ultra-scale-playbook/code/ch06_examples.py</code> (region <code>moe_ep_alltoall</code>)</p>
+    <pre class="listing" data-lang="py" data-src="code/ch06_examples.py#moe_ep_alltoall">class SwiGLUExpert(nn.Module):
+    """Single SwiGLU feed-forward expert: down(silu(gate(x)) * up(x))."""
+
+    def __init__(self, d_model: int, d_ff: int, dtype: torch.dtype) -&gt; None:
+        super().__init__()
+        self.w_gate = nn.Linear(d_model, d_ff, bias=False, dtype=dtype)
+        self.w_up = nn.Linear(d_model, d_ff, bias=False, dtype=dtype)
+        self.w_down = nn.Linear(d_ff, d_model, bias=False, dtype=dtype)
+
+    def forward(self, x: torch.Tensor) -&gt; torch.Tensor:
+        return self.w_down(F.silu(self.w_gate(x)) * self.w_up(x))
+
+
+def ep_moe_forward(
+    x_shards: List[torch.Tensor],
+    w_gate: torch.Tensor,
+    rank_experts: List[List[SwiGLUExpert]],
+    top_k: int = 2,
+) -&gt; Tuple[List[torch.Tensor], Dict[str, object]]:
+    """Simulate EP+DP Mixture-of-Experts forward with explicit All-to-All dispatch/combine.
+
+    Shapes:
+      x_shards[r]:       (T_r, H) local token batch on rank r (DP+EP combined)
+      w_gate:            (E, H) replicated router weight matrix
+      rank_experts[r]:   list of E_local = E // EP SwiGLUExpert modules owned by rank r
+    Returns:
+      y_shards[r]:       (T_r, H) output hidden states per rank (autograd-differentiable)
+      stats:             exact token routing and cross-rank All-to-All counters
+    """
+    ep = len(x_shards)
+    e_local = len(rank_experts[0])
+    num_experts = ep * e_local
+
+    # Step 1: Each rank routes its local DP batch independently via top-k softmax.
+    dispatch_bufs: List[List[torch.Tensor]] = [[None] * ep for _ in range(ep)]  # type: ignore
+    dispatch_meta: List[List[Tuple[torch.Tensor, torch.Tensor, torch.Tensor]]] = [
+        [None] * ep for _ in range(ep)  # type: ignore
+    ]
+    total_assignments = 0
+    remote_assignments = 0
+
+    for src in range(ep):
+        x = x_shards[src]                                      # (T_src, H)
+        logits = F.linear(x, w_gate)                           # (T_src, E)
+        top_vals, top_idx = torch.topk(logits, top_k, dim=-1)  # (T_src, k)
+        gates = F.softmax(top_vals, dim=-1)                    # (T_src, k)
+
+        tok_ids = torch.arange(x.shape[0], device=x.device).unsqueeze(1).expand_as(top_idx)
+        flat_tok = tok_ids.reshape(-1)                         # (T_src * k,)
+        flat_exp = top_idx.reshape(-1)                         # (T_src * k,)
+        flat_gate = gates.reshape(-1)                          # (T_src * k,)
+        flat_dst = torch.div(flat_exp, e_local, rounding_mode="floor")
+
+        total_assignments += int(flat_tok.numel())
+        remote_assignments += int((flat_dst != src).sum().item())
+
+        # Pack outgoing payloads grouped by destination EP rank (All-to-All dispatch).
+        for dst in range(ep):
+            mask = flat_dst == dst
+            sel_tok = flat_tok[mask]
+            sel_local_exp = flat_exp[mask] - dst * e_local
+            sel_gate = flat_gate[mask]
+            dispatch_bufs[src][dst] = x.index_select(0, sel_tok)
+            dispatch_meta[src][dst] = (sel_tok, sel_local_exp, sel_gate)
+
+    # Step 2: All-to-All dispatch delivers rank src -&gt; dst payloads; dst runs local experts.
+    combine_bufs: List[List[torch.Tensor]] = [[None] * ep for _ in range(ep)]  # type: ignore
+    for dst in range(ep):
+        for src in range(ep):
+            recv_x = dispatch_bufs[src][dst]
+            _, sel_local_exp, _ = dispatch_meta[src][dst]
+            if recv_x.shape[0] == 0:
+                combine_bufs[dst][src] = recv_x
+                continue
+            out_chunk = torch.zeros_like(recv_x)
+            for le in range(e_local):
+                emask = sel_local_exp == le
+                if emask.any():
+                    out_chunk[emask] = rank_experts[dst][le](recv_x[emask])
+            combine_bufs[dst][src] = out_chunk
+
+    # Step 3: All-to-All combine returns expert outputs to originating ranks and weighted-sums.
+    y_shards: List[torch.Tensor] = []
+    for src in range(ep):
+        y = torch.zeros_like(x_shards[src])
+        for dst in range(ep):
+            ret_out = combine_bufs[dst][src]
+            if ret_out.shape[0] == 0:
+                continue
+            sel_tok, _, sel_gate = dispatch_meta[src][dst]
+            weighted = ret_out * sel_gate.unsqueeze(-1)
+            y = y.index_add(0, sel_tok, weighted)
+        y_shards.append(y)
+
+    dispatch_matrix = [
+        [int(dispatch_bufs[src][dst].shape[0]) for dst in range(ep)]
+        for src in range(ep)
+    ]
+    stats = {
+        "ep": ep,
+        "num_experts": num_experts,
+        "total_assignments": total_assignments,
+        "remote_assignments": remote_assignments,
+        "dispatch_matrix": dispatch_matrix,
+    }
+    return y_shards, stats</pre>
+    <p>The engineering difficulty in production EP kernels is not the mathematical equivalence above, which is exact, but dynamic load balance and variable-length collective sizing. Because every micro-batch produces different per-rank token counts <code>send_counts[src, dst]</code>, GPUs must first exchange tiny metadata counts (or pad to a fixed capacity factor) before launching NCCL <code>all_to_all_single</code>, and fuse token permutation into a single Triton or grouped-GEMM kernel so scattered expert slices do not stall HBM bandwidth.</p>
+
+    <h3>DeepSeek-V3 node-bounded routing, capacity factor, and token dropping</h3>
+    <p>When experts scale to hundreds across dozens of nodes, naive All-to-All dispatch saturates inter-node InfiniBand (IB). Consider a DeepSeek-V3-style layout with <i>E</i> = 256 routed experts spread across <i>N</i><sub>nodes</sub> = 32 nodes (8 experts per node) and top-<i>k</i> = 8 active experts per token (BF16 hidden size <i>h</i> = 7,168). Under unconstrained uniform routing, each of the 31 remote nodes is missed with probability C(248, 8) / C(256, 8) = 0.7729, so each token contacts on average:</p>
+    <p class="eq">𝔼[remote<sub>uncon</sub>] = 31 × (1 − <span class="fr"><span>C(248, 8)</span><span>C(256, 8)</span></span>) = 7.0397 nodes</p>
+    <p>Because dispatch and combine each send 2<i>h</i> BF16 bytes per distinct remote node (once deduplicated so a node receives one IB copy and fans out locally over 300 GB/s NVLink), unconstrained routing moves 2 × 7.04 × 7,168 × 2 = <strong>201.8 KB/token</strong> over slow 50 GB/s IB (worst case 8 nodes = 229.4 KB/token). DeepSeek-V3 solves this at the router level by enforcing a <strong>node-bounded routing constraint</strong>: each token first scores every node by its top expert logits, keeps only the top <i>M</i> = 4 nodes, and picks all <i>k</i> = 8 experts exclusively inside those <i>M</i> nodes. That caps worst-case IB fan-out by <i>k</i>/<i>M</i> = <strong>2.00×</strong> and reduces expected remote nodes to <i>M</i> · (31/32) = <strong>3.875</strong> (<strong>111.1 KB/token</strong>, a <strong>1.82×</strong> mean IB reduction verified by both combinatorics and 16,384-token Monte Carlo in Check 2).</p>
+
+    <div class="note book">
+      <span class="tag">Source note · tile 35 (p-35.png)</span>
+      <p>On tile 35, the playbook describes DeepSeek-V3’s router constraint as “ensuring that each token is sent to at most <i>M</i> nodes (in their case, 4) to keep the tokens on a single node and reduce communication overhead.” With <i>M</i> = 4, tokens are bounded to at most four nodes rather than a single node (only <i>M</i> = 1 restricts tokens to one node). Keeping each token within <i>M</i> = 4 nodes cuts worst-case inter-node IB transfers by 2.00× (from 8 nodes to 4) while allowing each receiving node to broadcast locally across its 8 GPUs over NVLink.</p>
+    </div>
+
+    <figure id="s-node-routing" class="wide">
+      <figcaption><b>Scene 3</b>DeepSeek-V3 node-bounded routing (M = 4 nodes cap across 32 nodes) cuts IB traffic 1.82× on average, while load skew triggers capacity-factor token dropping</figcaption>
+    </figure>
+
+    <div class="tablewrap mid">
+      <table class="data">
+        <thead>
+          <tr>
+            <th>Routing policy (<i>E</i>=256, 32n, <i>k</i>=8)</th>
+            <th>Mean rem. nodes</th>
+            <th>Max rem. nodes</th>
+            <th>IB bytes (KB/tok)</th>
+            <th>Max/mean load</th>
+            <th>Drop @ CF=1.25</th>
+            <th>Drop @ CF=2.00</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td>Unconstrained Uniform (<i>α</i>=0)</td><td>7.04</td><td>8</td><td>201.9</td><td>1.14×</td><td>0.00%</td><td>0.00%</td></tr>
+          <tr><td>DeepSeek-V3 <i>M</i>=4 Uniform (<i>α</i>=0)</td><td>3.88</td><td>4</td><td>111.1</td><td>1.15×</td><td>0.00%</td><td>0.00%</td></tr>
+          <tr><td>Tight <i>M</i>=2 Uniform (<i>α</i>=0)</td><td>1.94</td><td>2</td><td>55.6</td><td>1.17×</td><td>0.00%</td><td>0.00%</td></tr>
+          <tr><td>Single-node <i>M</i>=1 Uniform (<i>α</i>=0)</td><td>0.97</td><td>1</td><td>27.8</td><td>1.13×</td><td>0.00%</td><td>0.00%</td></tr>
+          <tr><td><i>M</i>=4 Moderate skew (<i>α</i>=0.35)</td><td>3.87</td><td>4</td><td>110.8</td><td>14.52×</td><td>44.19%</td><td>33.25%</td></tr>
+          <tr><td><i>M</i>=4 Severe skew (<i>α</i>=0.80)</td><td>3.42</td><td>4</td><td>97.9</td><td>28.05×</td><td>73.67%</td><td>64.85%</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="src">Verified in <code>code/ch06_examples.py</code> and <code>checks/ch06_checks.py</code> (Check 2, <i>h</i> = 7,168 BF16, dispatch + combine deduplicated per node, simulated with 8,192 random tokens on Apple M3 Max arm64 CPU). The skew rows subtract <i>α</i> · ln(rank) from random unit-normal router scores. Top-8 selection amplifies this small bias, so the load is far steeper than a Zipf law with exponent <i>α</i>, whose hottest expert would be only 4.6× the mean at <i>α</i> = 0.35.</p>
+
+    <p class="listing-cap"><b>Listing 1b</b><code>books/ultra-scale-playbook/code/ch06_examples.py</code> (region <code>node_bounded_routing</code>)</p>
+    <pre class="listing" data-lang="py" data-src="code/ch06_examples.py#node_bounded_routing">def simulate_node_bounded_routing(
+    num_tokens: int = 8192,
+    num_experts: int = 256,
+    num_nodes: int = 32,
+    top_k: int = 8,
+    max_nodes_per_token: int | None = 4,
+    zipf_alpha: float = 0.0,
+    capacity_factor: float = 1.25,
+    hidden_dim: int = 7168,
+    dtype_bytes: int = 2,
+    seed: int = 42,
+    return_loads: bool = False,
+) -&gt; Dict[str, float | List[float]]:
+    """DeepSeek-V3 style node-bounded routing and inter-node All-to-All byte accounting.
+
+    Places E / num_nodes experts on each node. When max_nodes_per_token = M is set,
+    each token first selects the top M nodes (by highest expert logit sum inside
+    each node) and then chooses its top_k experts exclusively within those M nodes.
+    """
+    if num_nodes &lt; 1 or num_experts % num_nodes != 0:
+        raise ValueError("num_experts must be a positive multiple of num_nodes")
+    e_per_node = num_experts // num_nodes
+    if top_k &lt; 1 or top_k &gt; num_experts:
+        raise ValueError("top_k must satisfy 1 &lt;= top_k &lt;= num_experts")
+    if max_nodes_per_token is not None:
+        if max_nodes_per_token &lt; 1:
+            raise ValueError("max_nodes_per_token must be &gt;= 1")
+        eff_m = min(max_nodes_per_token, num_nodes)
+        if eff_m * e_per_node &lt; top_k:
+            raise ValueError(
+                f"Infeasible node bound: M={eff_m} nodes * {e_per_node} experts/node &lt; top_k={top_k}"
+            )
+
+    rng = np.random.default_rng(seed)
+    src_nodes = rng.integers(0, num_nodes, size=num_tokens)
+
+    # Router logits: standard Gaussian + optional Zipf popularity bias across experts.
+    logits = rng.standard_normal((num_tokens, num_experts))
+    if zipf_alpha &gt; 0.0:
+        ranks = np.arange(1, num_experts + 1, dtype=np.float64)
+        bias = np.log(ranks ** (-zipf_alpha))
+        logits = logits + bias[None, :]
+
+    if max_nodes_per_token is not None and max_nodes_per_token &lt; num_nodes:
+        # Score each node by the sum of its top-min(2, e_per_node) expert logits.
+        grouped = logits.reshape(num_tokens, num_nodes, e_per_node)
+        if e_per_node &lt;= 2:
+            node_scores = grouped.sum(axis=2)
+        else:
+            node_scores = np.partition(grouped, -2, axis=2)[:, :, -2:].sum(axis=2)
+        keep_nodes = np.argpartition(node_scores, -max_nodes_per_token, axis=1)[
+            :, -max_nodes_per_token:
+        ]
+        node_mask = np.zeros((num_tokens, num_nodes), dtype=bool)
+        node_mask[np.arange(num_tokens)[:, None], keep_nodes] = True
+        expert_mask = np.repeat(node_mask, e_per_node, axis=1)
+        masked_logits = np.where(expert_mask, logits, -1e9)
+    else:
+        masked_logits = logits
+
+    if top_k == num_experts:
+        top_experts = np.broadcast_to(np.arange(num_experts), (num_tokens, num_experts))
+    else:
+        top_experts = np.argpartition(masked_logits, -top_k, axis=1)[:, -top_k:]
+    dst_nodes = top_experts // e_per_node
+
+    # Count distinct remote nodes contacted per token (inter-node deduplicated send).
+    remote_distinct = np.empty(num_tokens, dtype=np.int32)
+    remote_slots = 0
+    for i in range(num_tokens):
+        dn = dst_nodes[i]
+        rem = dn[dn != src_nodes[i]]
+        remote_slots += int(rem.size)
+        remote_distinct[i] = int(np.unique(rem).size)
+
+    # Per-expert load &amp; capacity-factor token dropping.
+    counts = np.bincount(top_experts.reshape(-1), minlength=num_experts)
+    ideal_load = (num_tokens * top_k) / num_experts
+    cap = math.ceil(capacity_factor * ideal_load)
+    dropped = int(np.maximum(0, counts - cap).sum())
+    drop_rate = dropped / (num_tokens * top_k)
+
+    # Inter-node All-to-All bytes (dispatch + combine = 2x) per token on IB fabric:
+    # Naive sends per remote slot; deduplicated sends once per distinct remote node.
+    bytes_per_tok_dedup = 2.0 * float(remote_distinct.mean()) * hidden_dim * dtype_bytes
+    bytes_per_tok_naive = 2.0 * (remote_slots / num_tokens) * hidden_dim * dtype_bytes
+
+    out: Dict[str, float | List[float]] = {
+        "mean_distinct_remote_nodes": float(remote_distinct.mean()),
+        "max_distinct_remote_nodes": float(remote_distinct.max()),
+        "mean_remote_slots": remote_slots / num_tokens,
+        "bytes_per_tok_dedup": bytes_per_tok_dedup,
+        "bytes_per_tok_naive": bytes_per_tok_naive,
+        "max_to_mean_load": float(counts.max() / ideal_load),
+        "capacity_limit": float(cap),
+        "drop_rate_pct": 100.0 * drop_rate,
+    }
+    if return_loads:
+        sorted_norm = np.sort(counts.astype(np.float64) / ideal_load)[::-1]
+        out["sorted_norm_loads"] = [round(float(v), 4) for v in sorted_norm]
+    return out</pre>
+    <p>The last two rows of the table expose the core operational hazard of MoE training: <strong>routing collapse</strong>. Under static buffer allocation, each expert allocates space for <code>capacity = ceil(CF · T · k / E)</code> tokens where <code>CF</code> is the <em>capacity factor</em> (commonly 1.25 to 2.0). If an unbalanced router sends a surge to a handful of hot experts, tokens exceeding capacity are dropped (passing through only the residual connection) while idle experts waste GPU FLOPs. Raising <code>CF</code> cushions moderate skew using extra HBM, whereas preventing severe collapse requires active load balancing (such as Switch’s auxiliary loss or DeepSeek-V3’s auxiliary-loss-free per-expert bias adjustment).</p>
+
+    <figure id="w-moe-ep-lab" class="widget wide">
+      <figcaption><b>Explore 1</b>MoE Expert Parallelism All-to-All and Node-Bounded Routing Load-Skew Explorer</figcaption>
+    </figure>
+  </section>
+
+  <section id="s2">
+    <h2><span class="sec">6.2 · tiles 35–38</span>5D parallelism in a nutshell</h2>
+    <p>With Expert Parallelism in place, we now have all five parallelism dimensions and all three ZeRO sharding stages on the table: <strong>DP</strong> (along batch, enhanced by ZeRO-1/2/3), <strong>TP</strong> (along hidden width), <strong>SP/CP</strong> (along sequence length), <strong>PP</strong> (along model depth), and <strong>EP</strong> (along MoE experts). The practical question is no longer how each axis works in isolation, but how they interact, which pairs compose cleanly, and which pairs fight over the same resource.</p>
+
+    <h3>Pipeline Parallelism vs. ZeRO-3: weights vs. activations along model depth</h3>
+    <p>Both Pipeline Parallelism and ZeRO-3 partition model weights along the depth axis and run full layer operations on every GPU (unlike TP and EP, which split sub-layer blocks). Yet their communication trade-offs point in opposite directions (tiles 35–36). ZeRO-3 stores a fraction 1/<code>DP</code> of every layer on each GPU and transfers <strong>weights</strong> (AllGather before forward and backward, ReduceScatter after backward = 3Ψ BF16 parameter elements, or 6Ψ bytes scaled by (<code>DP</code> − 1)/<code>DP</code>). Pipeline Parallelism stores complete contiguous layers on each stage and transfers only <strong>boundary activations</strong> via point-to-point send/recv (4 · <code>mbs</code> · <i>s</i> · <i>h</i> bytes per micro-batch for forward plus backward).</p>
+    <p>On an 80B GLU Transformer layer (<i>h</i> = 8,192, 16<i>h</i><sup>2</sup> = 1.074B parameters per layer), uncached ZeRO-3 moves 6 × 16<i>h</i><sup>2</sup> = <strong>6.442 GB/layer</strong> per micro-batch, whereas PP moves only 4 × 1 × 4,096 × 8,192 = <strong>0.134 GB</strong> per stage boundary at <i>s</i> = 4,096, <code>mbs</code> = 1: <strong>48.0× fewer bytes</strong> (Check 4). The two volumes cross only when tokens per micro-batch reach (<code>mbs</code> · <i>s</i>)<sub>cross</sub> = 24<i>h</i> = <strong>196,608 tokens</strong>. This sets one ZeRO-3 layer against one stage boundary. A stage of 10 layers crosses one boundary while ZeRO-3 moves 10 layers, so both the gap and the crossover grow 10×. In exchange for tiny communication volume, PP pays a pipeline bubble <i>b</i> = (<code>PP</code> − 1) / (<code>GAS</code> + <code>PP</code> − 1) that drops from 46.67% at <code>GAS</code> = 8 to 9.86% at <code>GAS</code> = 64 and 2.66% at <code>GAS</code> = 256 (for <code>PP</code> = 8). Consequently, ZeRO-3 prefers large <code>mbs</code> and <code>seq_len</code> to hide weight transfers, whereas PP prefers large <code>grad_acc</code> (<code>GAS</code>) to amortize bubbles.</p>
+
+    <div class="tablewrap">
+      <table class="data prose">
+        <thead>
+          <tr>
+            <th>Dimension</th>
+            <th>ZeRO-3 / FSDP</th>
+            <th>Pipeline Parallelism (PP)</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td>Each compute unit stores</td><td>Only a fraction (1/DP) of every layer</td><td>A full set of contiguous layers</td></tr>
+          <tr><td>Communication transfers</td><td>Model weights (AllGather + ReduceScatter)</td><td>Boundary activations (P2P send/recv)</td></tr>
+          <tr><td>Orchestration</td><td>Model-agnostic</td><td>Model-agnostic (balance first/last embeddings)</td></tr>
+          <tr><td>Implementation challenge</td><td>Model partitioning and overlapped prefetch</td><td>Efficient 1F1B / interleaved / Zero Bubble schedules</td></tr>
+          <tr><td>Scaling sweet spot</td><td>Large <code>mbs</code> and <code>seq_len</code> to hide weight comms</td><td>Large <code>grad_acc</code> (<code>GAS</code>) to hide pipeline bubble</td></tr>
+          <tr><td>Combining together</td><td colspan="2">Rarely combined directly (must pin ZeRO-3 weights across PP micro-batches); instead pair PP cleanly with ZeRO-1 or ZeRO-2 (as in DeepSeek-V3)</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="src">Faithful synthesis of the ZeRO-3 vs PP table on tiles 35–36 (<code>p-35.png</code>–<code>p-36.png</code>); volume ratios verified in <code>checks/ch06_checks.py</code> (Check 4).</p>
+
+    <figure id="s-zero3-vs-pp" class="wide">
+      <figcaption><b>Scene 4</b>ZeRO-3 weight prefetch vs Pipeline Parallelism boundary activations: 48.0× volume gap at 80B/4K, bubble decay with GAS, and production composition rules</figcaption>
+    </figure>
+
+    <h3>The complete 5D MoE Transformer layer</h3>
+    <p>Tensor Parallelism with Sequence Parallelism (TP + SP) relies on the distributive law of matrix multiplication, so it composes naturally with both PP and ZeRO. Because TP collectives sit directly on the critical path of every layer, TP stays inside high-bandwidth 8-GPU NVLink nodes while ZeRO or PP spans inter-node IB. Context Parallelism (CP) and Expert Parallelism (EP) add two further orthogonal activation and expert sharders: CP touches only Self-Attention (keeping every other module at sequence length <i>s</i>/<code>CP</code>), while EP touches only MoE FFN blocks (keeping Attention unchanged). Placing all five dimensions inside one MoE Transformer layer shows exactly how every tensor shape and collective fits together without collision.</p>
+
+    <div class="note book">
+      <span class="tag">Source note · tile 36 (p-36.png)</span>
+      <p>In the <code>TP &amp; SP</code> diagram on tile 36, the four blue communication diamonds beneath the Transformer layer are printed as <code>RS</code>, <code>RS</code>, <code>RS</code>, <code>AG</code>. The second diamond (exiting the first LayerNorm in the SP domain and entering the Feed Forward block in the TP domain) should be <code>AG</code> (AllGather), because sequence-sharded activations of length <i>s</i>/<code>TP</code> must be gathered to full length <i>s</i> before column-parallel linear projections. Scene 5 restores the exact alternating <code>RS</code> / <code>AG</code> transitions.</p>
+    </div>
+
+    <figure id="s-5d-layer" class="wide">
+      <figcaption><b>Scene 5</b>Unified 5D Parallelism MoE Transformer layer (TP + SP + CP + EP + PP + FSDP): tensor shapes and every activation (diamond) vs parameter (circle) collective</figcaption>
+    </figure>
+
+    <h3>Comparing memory savings across all six strategies on an 8B model</h3>
+    <p>Tile 38 contrasts six single-axis strategies side by side on an 8B model across sequence lengths 1,024, 4,096, and 16,384 under selective versus full activation recomputation. Using the consistent 16Ψ mixed-precision Adam budget from Chapters 1–2 (128.0 GB static states for an 8B dense model, <i>L</i> = 32, <i>h</i> = 4,096, <code>mbs</code> = 1, FlashAttention selective activations 34·<i>L</i>·<i>s</i>·<i>h</i> vs full-recompute boundary activations 2·<i>L</i>·<i>s</i>·<i>h</i>), Check 3 gives the regimes below. The bars of tile 38 use a smaller static budget (about 90 GB), but almost every configuration lands on the same side of the 80 GB line. The exception is ZeRO-3 at 16K tokens with selective recomputation: its bar ends just under the line, near 79 GB, where our count gives 89 GB. Full-recomputation totals leave out the one layer being recomputed, which adds 2.28 GB at 16K tokens:</p>
+    <ul>
+      <li><strong>No Parallelism and CP = 8:</strong> static states remain unsharded at 128.0 GB, causing OOM on 80 GB HBM at every sequence length even with full recomputation (CP shards activations alone, so it must pair with ZeRO, TP, or PP).</li>
+      <li><strong>DP = 8 (ZeRO-3) and PP = 8 (1F1B):</strong> both cut static memory 8× to 16.0 GB, fitting cleanly at <i>s</i> = 1K and 4K; at <i>s</i> = 16,384 under selective recomputation, unsharded activations (73.01 GB, with PP holding 8 in-flight micro-batches of 1/8 layers) push both to <strong>89.01 GB (OOM)</strong> until full recomputation cuts activations 17× to 4.29 GB (20.29 GB total).</li>
+      <li><strong>TP = 8 with SP:</strong> the only single strategy that shards <em>both</em> static states (16.0 GB) and activations (9.13 GB at 16K), staying at <strong>25.13 GB</strong> selective and <strong>16.54 GB</strong> full.</li>
+      <li><strong>EP = 8 (8B MoE, 75% expert params):</strong> shards only expert parameters (leaving 44.0 GB static for shared attention/embeddings plus 1/8 experts) and leaves activations unsharded, overflowing at 16K selective (117.01 GB) and fitting under full recomputation (48.29 GB).</li>
+    </ul>
+
+    <figure id="s-8b-memory-grid" class="wide">
+      <figcaption><b>Scene 6</b>8B model memory across all 6 parallelism strategies (s = 1K, 4K, 16K; Selective vs Full recomputation) against the 80 GB HBM ceiling</figcaption>
+    </figure>
+
+    <div class="tablewrap">
+      <table class="data prose">
+        <thead>
+          <tr>
+            <th>Method</th>
+            <th>Memory savings specifically on</th>
+            <th>Sharding dimension</th>
+            <th>Primary collective</th>
+            <th>Main disadvantage / bottleneck</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td>DP</td><td>Activations (reduces local micro-batch per GPU)</td><td>Batch</td><td>AllReduce (2Ψ elems = 4Ψ B)</td><td>Capped by maximum global batch size</td></tr>
+          <tr><td>PP</td><td>Model weights, grads, optimizer states</td><td>Model layers (depth)</td><td>P2P send/recv</td><td>Idle pipeline bubble and complex schedules</td></tr>
+          <tr><td>TP / SP</td><td>Model parameters and activations</td><td>Hidden / sequence dim</td><td>AllGather + ReduceScatter</td><td>Critical-path comms; needs intra-node NVLink</td></tr>
+          <tr><td>CP</td><td>Activations (full model)</td><td>Sequence length</td><td>Ring P2P or KV AllGather</td><td>Attention comm overhead; no weight sharding</td></tr>
+          <tr><td>EP</td><td>Expert parameters (MoE FFNs)</td><td>Expert dimension</td><td>All-to-All dispatch/combine</td><td>Requires MoE layers; routing skew and IB traffic</td></tr>
+          <tr><td>ZeRO-1</td><td>Optimizer states (12Ψ)</td><td>DP replicas</td><td>RS + AG (2Ψ elems = 4Ψ B)</td><td>Same 2Ψ-element (4Ψ B) comm volume as DP</td></tr>
+          <tr><td>ZeRO-2</td><td>Optimizer states + gradients (14Ψ)</td><td>DP replicas</td><td>RS + AG (2Ψ elems = 4Ψ B)</td><td>Same 2Ψ-element (4Ψ B) comm volume as DP</td></tr>
+          <tr><td>ZeRO-3</td><td>Optimizer states + grads + params (16Ψ)</td><td>DP replicas</td><td>AG + RS (3Ψ elems = 6Ψ B)</td><td>+50% parameter communication (3Ψ elems = 6Ψ B)</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="src">Summary of all 5 parallelism axes and 3 ZeRO stages (tile 38, <code>p-38.png</code>) with communication volumes aligned to Chapter 2.</p>
+
+    <div class="note book">
+      <span class="tag">Source note · tile 38 (p-38.png)</span>
+      <p>The summary table on tile 38 writes “Params communication overhead” in the Disadvantage column for ZeRO-1, ZeRO-2, and ZeRO-3 alike. As Chapter 2 (tiles 15–17) proved, ZeRO-1 and ZeRO-2 keep total communication equal to standard DP: 2Ψ BF16 parameter elements per rank (4Ψ bytes scaled by (<i>N</i><sub><i>d</i></sub> − 1)/<i>N</i><sub><i>d</i></sub>), replacing one 2Ψ-element AllReduce with one Ψ-element ReduceScatter plus one Ψ-element AllGather. Only ZeRO-3 adds extra parameter AllGather traffic (+Ψ elements = +2Ψ bytes, reaching 3Ψ elements = 6Ψ bytes scaled by (<i>N</i><sub><i>d</i></sub> − 1)/<i>N</i><sub><i>d</i></sub>).</p>
+    </div>
+  </section>
+
+  <section id="s3">
+    <h2><span class="sec">6.3 · tiles 38–40</span>Finding the best training configuration</h2>
+    <p>Knowing all five parallelism dimensions still leaves an engineering decision: given a target model, sequence length, global batch size, and GPU cluster, how do you select (<code>TP</code>, <code>PP</code>, <code>CP</code>, <code>DP</code>, <code>EP</code>, <code>ZeRO</code>, <code>MBS</code>, <code>GAS</code>) without burning days on blind trial and error? Tiles 39–40 lay out a disciplined <strong>3-step recipe</strong> that separates feasibility, optimization math, and hardware efficiency.</p>
+    <ol>
+      <li><strong>Step 1: Fit one training step in HBM memory.</strong> In the <em>GPU-rich</em> regime, models under 10B fit on 8 GPUs using single-axis TP or ZeRO-3 with full recomputation; models from 10B to 100B combine <code>TP = 8</code> with PP or ZeRO-3 (or pure ZeRO-3 below 512 GPUs); past 512 GPUs pure ZeRO-3 degrades under IB communication, and at 1,024+ GPUs the playbook recommends <code>TP = 8</code> plus PP plus <code>DP (ZeRO-2)</code>. Add CP across nodes for 128K+ sequences and EP across nodes for MoE architectures. In the <em>GPU-poor</em> regime, turn on full activation recomputation and increase <code>grad_acc</code> to trade FLOPs for memory.</li>
+      <li><strong>Step 2: Lock the target Global Batch Size (GBS).</strong> Every configuration must hit the exact optimization batch budget <code>GBS = DP × GAS × MBS × seq_len</code>. If Step 1 left your batch too small, scale up DP, GAS, or CP (for long sequences). If Step 1 left your batch too large, shrink DP and shift those GPUs into TP, PP, or CP.</li>
+      <li><strong>Step 3: Maximize throughput (MFU).</strong> Once memory fits and GBS is locked, push TP up toward node size (<code>TP ≤ 8</code> on NVLink) to shrink inter-node degrees, increase DP/ZeRO while communication stays hidden, transition to PP once DP/ZeRO-3 saturates IB, and sweep <code>MBS</code> to balance Tensor Core saturation against activation memory and pipeline bubbles.</li>
+    </ol>
+
+    <figure id="s-3step-recipe" class="wide">
+      <figcaption><b>Scene 7</b>The 3-step configuration recipe mapped onto an 8×H100 NVLink/IB hierarchy, and what our cost model says about TP = 8 against TP = 16 on 80B</figcaption>
+    </figure>
+
+    <h3>Implementation example: 5D memory fit, GBS constraint, and analytical MFU solver</h3>
+    <p>The Python solver below encodes all three steps directly: it enforces <code>TP × PP × CP × DP = N_gpus</code> and <code>DP × GAS × MBS × seq_len = GBS</code>, filters out every configuration exceeding 80 GB HBM, models 1F1B pipeline bubbles, TP collectives at the playbook's measured AllReduce bandwidth (436 GB/s on one node, 361.7 GB/s on two), 50 GB/s of IB per GPU for the other axes, and final-micro-batch DP overlap, and ranks valid tuples by modeled H100 MFU. Its efficiency and overlap factors (0.45, 0.70, 0.25 and the like) are our guesses, not measurements. On our Apple M3 Max CPU verification run (<code>checks/ch06_checks.py</code>, Check 5), it reproduces the 80B OOM wall at 1 to 2 nodes, finds a memory-fitting layout at 4 nodes (77.82 GB), and compares two layouts of 80B on 16 nodes. With <code>TP = 16, PP = 2</code> the TP collectives take 3,159 ms per step, with <code>TP = 8, PP = 4</code> 1,042 ms (<strong>3.0× less</strong>), and modeled MFU rises from 26.77% to 30.40%. Most of that factor is not the network: with <code>PP = 2</code> each GPU holds twice as many layers, the ring factor adds 1.07×, the bandwidth 1.21×, and the assumed launch latencies the rest. The playbook's measured loss when TP grew from 8 to 16 on a 3B model was larger, about 43% (Chapter 3).</p>
+    <p class="listing-cap"><b>Listing 2</b><code>books/ultra-scale-playbook/code/ch06_examples.py</code> (region <code>search_5d_config</code>)</p>
+    <pre class="listing" data-lang="py" data-src="code/ch06_examples.py#search_5d_config">@dataclass(frozen=True)
+class ModelSpec:
+    name: str
+    params_b: float     # total parameters in billions
+    active_b: float     # active parameters per token (equals params_b for dense)
+    layers: int
+    hidden: int
+    n_heads: int
+    n_kv_heads: int
+    num_experts: int = 1
+    top_k: int = 1
+    shared_frac: float = 1.0  # fraction of params outside MoE experts (1.0 for dense)
+
+
+def estimate_5d_config(
+    spec: ModelSpec,
+    n_nodes: int,
+    tp: int,
+    pp: int,
+    cp: int,
+    zero: int,
+    mbs: int,
+    seq_len: int = 4096,
+    gbs_tokens: int = 1_048_576,
+    recompute: str = "selective",
+    ep: int = 1,
+    gpus_per_node: int = 8,
+    hbm_gb: float = 80.0,
+) -&gt; Dict[str, float | bool | str]:
+    """Evaluate memory fit (decimal GB), exact GBS feasibility, and analytical H100 MFU.
+
+    Uses the playbook's mixed-precision Adam states (16*Psi bytes: 2*Psi BF16 params,
+    2*Psi BF16 grads, 12*Psi FP32 master+moments), Korthikanti activation formula,
+    1F1B pipeline bubble (PP-1)/GAS, the playbook's measured AllReduce bandwidth for TP,
+    and 50 GB/s of IB per GPU for the other axes. The efficiency factors are hand-set guesses.
+    For MoE models, non-expert (shared) parameters shard across full DP under ZeRO,
+    while routed expert parameters shard by EP and across DP // EP under ZeRO.
+    """
+    if seq_len &lt;= 0 or gbs_tokens &lt;= 0 or gbs_tokens % seq_len != 0:
+        raise ValueError("gbs_tokens must be a positive multiple of seq_len")
+    n_gpus = n_nodes * gpus_per_node
+    model_group = tp * pp * cp
+    if n_gpus % model_group != 0:
+        return {"valid": False, "reason": "N_gpus not divisible by TP*PP*CP"}
+    dp = n_gpus // model_group
+    if ep &gt; 1 and (spec.num_experts % ep != 0 or dp % ep != 0):
+        return {"valid": False, "reason": "EP must divide both num_experts and DP"}
+
+    gbs_seqs = gbs_tokens // seq_len
+    if gbs_seqs % (dp * mbs) != 0:
+        return {"valid": False, "reason": "GBS not divisible by DP*MBS*seq_len"}
+    gas = gbs_seqs // (dp * mbs)
+
+    # Static memory per GPU in decimal GB (10^9 B).
+    psi = spec.params_b * 1e9
+    if spec.num_experts &gt; 1:
+        shared_psi = psi * spec.shared_frac
+        expert_psi = psi * (1.0 - spec.shared_frac)
+        dp_exp = dp // ep
+    else:
+        shared_psi = psi
+        expert_psi = 0.0
+        dp_exp = dp
+
+    shared_base = shared_psi / (tp * pp)
+    expert_base = expert_psi / (tp * pp * ep)
+    base_sharded = shared_base + expert_base
+
+    p_gb = (
+        2.0 * shared_base / (dp if zero &gt;= 3 else 1)
+        + 2.0 * expert_base / (dp_exp if zero &gt;= 3 else 1)
+    ) / 1e9
+    g_gb = (
+        2.0 * shared_base / (dp if zero &gt;= 2 else 1)
+        + 2.0 * expert_base / (dp_exp if zero &gt;= 2 else 1)
+    ) / 1e9
+    o_gb = (
+        12.0 * shared_base / (dp if zero &gt;= 1 else 1)
+        + 12.0 * expert_base / (dp_exp if zero &gt;= 1 else 1)
+    ) / 1e9
+
+    # Activations per GPU (FlashAttention removes quadratic score term).
+    l_local = spec.layers / pp
+    if recompute == "full":
+        bytes_per_layer = 2.0 * seq_len * mbs * spec.hidden
+    else:
+        bytes_per_layer = 34.0 * seq_len * mbs * spec.hidden
+    # TP+SP shards activations by TP; CP shards by CP; 1F1B holds min(PP, GAS) micro-batches.
+    in_flight = min(pp, gas) if pp &gt; 1 else 1
+    act_gb = (l_local * bytes_per_layer * in_flight / (tp * cp)) / 1e9
+    total_gb = p_gb + g_gb + o_gb + act_gb
+    fits = total_gb &lt;= hbm_gb
+
+    # Analytical H100 step time (s) for 1 global batch of gbs_tokens.
+    # Peak BF16 H100 Tensor Core = 989 TFLOP/s; realistic dense GEMM ceiling ~47%.
+    peak_flops = 989e12
+    # Larger hidden width h and micro-batch mbs saturate Tensor Core wave quantization better.
+    h_eff = 0.45 + 0.04 * min(1.0, (spec.hidden - 2048.0) / 6144.0)
+    mbs_eff = 1.0 - 0.04 * (1.0 / math.sqrt(max(1, mbs)))
+    eff_gemm_flops = h_eff * mbs_eff * peak_flops
+    recomp_mult = 1.30 if recompute == "full" else 1.0
+    total_flops_step = 6.0 * (spec.active_b * 1e9) * gbs_tokens
+    t_compute_ideal = (total_flops_step * recomp_mult) / (n_gpus * eff_gemm_flops)
+    t_mb = t_compute_ideal / gas
+
+    # Pipeline bubble overhead: 1F1B bubble fraction = (PP - 1) / GAS.
+    bubble_ratio = (pp - 1) / gas if pp &gt; 1 else 0.0
+    t_bubble = t_compute_ideal * bubble_ratio
+
+    # TP: the playbook's median AllReduce bandwidth on 1 node and on 2 nodes (tiles 28-29).
+    # Other axes: one 50 GB/s IB card per GPU, or 300 GB/s NVLink inside a single node.
+    bw_tp = 436e9 if tp &lt;= gpus_per_node else 361.7e9
+    bw_ib = 50e9
+    bw_dp = 300e9 if (n_nodes == 1) else 50e9
+
+    # TP critical-path exposed comms: 4 collectives/layer (fwd+bwd), 2*(TP-1)/TP ring factor.
+    tp_bytes_mb = (
+        4.0 * l_local * (2.0 * (tp - 1) / tp) * mbs * (seq_len / cp) * spec.hidden * 2.0
+        if tp &gt; 1 else 0.0
+    )
+    t_tp_lat = (4.0 * l_local * gas * (15e-6 if tp &lt;= gpus_per_node else 65e-6)) if tp &gt; 1 else 0.0
+    t_tp = (tp_bytes_mb * gas / bw_tp) * 0.70 + t_tp_lat
+
+    # DP/ZeRO gradient sync overlaps ONLY with the final micro-batch backward (2/3 * t_mb).
+    # ZeRO-3 prefetches weights per layer (3*Psi volume; cached across GAS if keep_weights).
+    dp_ring = (dp - 1) / dp if dp &gt; 1 else 0.0
+    if zero == 3:
+        dp_bytes_step = 3.0 * (2.0 * base_sharded) * dp_ring * (1.0 + 0.15 * (gas - 1))
+        t_dp_raw = dp_bytes_step / bw_dp + (2.0 * l_local * 45e-6 if dp &gt; 1 else 0.0)
+        t_dp_exposed = max(0.0, t_dp_raw - 0.65 * t_compute_ideal) + 0.08 * t_dp_raw
+    else:
+        dp_bytes_step = 2.0 * (2.0 * base_sharded) * dp_ring
+        t_dp_raw = dp_bytes_step / bw_dp + (120e-6 * math.log2(max(2, dp)) if dp &gt; 1 else 0.0)
+        t_dp_exposed = max(0.0, t_dp_raw - (2.0 / 3.0) * t_mb) + 0.06 * t_dp_raw
+
+    # PP P2P activation transfer across stage boundaries (mostly overlapped in 1F1B steady state).
+    pp_bytes = (2.0 * mbs * (seq_len / cp) * spec.hidden * 2.0 * gas) if pp &gt; 1 else 0.0
+    t_pp_comm = (pp_bytes / bw_ib) * 0.25 + (2.0 * gas * 35e-6 if pp &gt; 1 else 0.0)
+
+    # CP Ring Attention P2P KV transfer (for CP &gt; 1).
+    kv_ratio = spec.n_kv_heads / spec.n_heads
+    cp_bytes = (
+        l_local * 3.0 * (cp - 1) * 4.0 * mbs * (seq_len / cp) * (spec.hidden * kv_ratio) * gas
+        if cp &gt; 1 else 0.0
+    )
+    t_cp_comm = max(0.0, (cp_bytes / bw_ib) - 0.25 * t_compute_ideal)
+
+    # Inter-node NCCL SM contention overhead (~4% when inter-node collectives are active).
+    inter_node = n_nodes &gt; 1 and (dp &gt; 1 or pp &gt; 1 or tp &gt; gpus_per_node or cp &gt; 1)
+    sm_contention = 1.04 if inter_node else 1.0
+
+    t_step = (t_compute_ideal * sm_contention) + t_bubble + t_tp + t_dp_exposed + t_pp_comm + t_cp_comm
+    mfu = (total_flops_step / (n_gpus * peak_flops * t_step)) * 100.0
+
+    return {
+        "valid": True,
+        "fits": fits,
+        "tp": tp,
+        "pp": pp,
+        "cp": cp,
+        "dp": dp,
+        "ep": ep,
+        "zero": zero,
+        "mbs": mbs,
+        "gas": gas,
+        "recompute": recompute,
+        "param_gb": round(p_gb, 3),
+        "grad_gb": round(g_gb, 3),
+        "opt_gb": round(o_gb, 3),
+        "act_gb": round(act_gb, 3),
+        "total_gb": round(total_gb, 3),
+        "bubble_pct": round(100.0 * bubble_ratio / (1.0 + bubble_ratio), 2),
+        "t_compute_ms": round(1e3 * t_compute_ideal * sm_contention, 2),
+        "t_bubble_ms": round(1e3 * t_bubble, 2),
+        "t_tp_ms": round(1e3 * t_tp, 2),
+        "t_dp_ms": round(1e3 * t_dp_exposed, 2),
+        "t_pp_ms": round(1e3 * t_pp_comm, 2),
+        "t_cp_ms": round(1e3 * t_cp_comm, 2),
+        "t_step_ms": round(1e3 * t_step, 2),
+        "mfu_pct": round(mfu, 2),
+    }
+
+
+def find_best_5d_config(
+    spec: ModelSpec,
+    n_nodes: int,
+    seq_len: int = 4096,
+    gbs_tokens: int = 1_048_576,
+    hbm_gb: float = 80.0,
+) -&gt; Dict[str, float | bool | str] | None:
+    """Search valid (TP, PP, CP, ZeRO, MBS, Recompute) tuples following the 3-step recipe."""
+    best: Dict[str, float | bool | str] | None = None
+    for tp in (1, 2, 4, 8, 16):
+        for pp in (1, 2, 4, 8, 16, 32):
+            for cp in (1, 2):
+                for zero in (0, 1, 2, 3):
+                    for mbs in (1, 2, 4, 8):
+                        for rec in ("selective", "full"):
+                            res = estimate_5d_config(
+                                spec, n_nodes, tp, pp, cp, zero, mbs,
+                                seq_len=seq_len, gbs_tokens=gbs_tokens,
+                                recompute=rec, hbm_gb=hbm_gb,
+                            )
+                            if not res.get("valid") or not res.get("fits"):
+                                continue
+                            if best is None or float(res["mfu_pct"]) &gt; float(best["mfu_pct"]):
+                                best = res
+    return best</pre>
+    <p>An analytical solver narrows thousands of tuples to a handful of top candidates in milliseconds, which is why real cluster sweeps start here. The ranking is only a guide, and the modeled MFU is neither a bound nor a forecast. Run on the playbook's own 26 winning layouts (Check 5), the model misses the measured MFU by 7.2 points on average and lies below it in 11 of the 26. It is furthest off where scaling is hard: 19.6% against a measured 5.25% for 1.34B on 64 nodes, and 39.8% against 14.76% for 80B on 4 nodes. Its memory total is too small in the same way: it adds parameters, gradients, optimizer states and saved activations, and nothing else that a real process allocates. With selective recomputation the measured memory of the 26 winners is 1.28 to 2.03 times that total (for 80B on 16 nodes, 61.18 GB against 32.8 GB), so a layout that the model puts just under 80 GB may still run out of memory. Use the interactive configurator below to explore how every 5D slider shifts HBM memory and step-time breakdown, and compare the modeled MFU with the playbook’s measured H100 winners.</p>
+
+    <figure id="w-5d-config-lab" class="widget wide">
+      <figcaption><b>Explore 2</b>Interactive 5D Parallelism Cluster Configurator and 3-Step Auto-Optimizer (1.34B to 80B and 8×7B MoE across 8 to 512 H100 GPUs)</figcaption>
+    </figure>
+  </section>
+
+  <section id="s4">
+    <h2><span class="sec">6.4 · tiles 40–41</span>Benchmarking 4,000+ configurations and lessons learned</h2>
+    <p>Theory is only half of the playbook. To test every formula on real silicon, the Hugging Face team ran several thousand <code>nanotron</code> distributed benchmarks across four model sizes (<strong>1.34B</strong>, <strong>3.57B</strong>, <strong>8.86B</strong>, and <strong>80.0B</strong> parameters) and seven cluster sizes (<strong>1 to 64 nodes of 8×H100 GPUs</strong>, spanning 8 to 512 GPUs) at fixed sequence length <i>s</i> = 4,096 and fixed global batch size <strong>GBS = 1M tokens</strong> (1,048,576 tokens = 256 sequences). All 26 empirical cells on tile 40 (<code>p-40.png</code>) were transcribed and checked in <code>checks/ch06_checks.py</code> (Check 6): every single winning cell satisfies exact <code>DP × TP × PP = 8 × nodes</code> and <code>DP × GAS × MBS = 256</code>. (These H100 timings are quoted directly from the playbook’s cluster measurements; our local verification runs on Apple M3 Max arm64 CPU.)</p>
+
+    <figure id="s-4000-heatmap" class="wide">
+      <figcaption><b>Scene 8</b>Verified empirical H100 heatmap from tile 40 (26 winning configs across 1.34B to 80B and 8 to 512 GPUs, s = 4K, GBS = 1M tokens)</figcaption>
+    </figure>
+
+    <div class="tablewrap mid">
+      <table class="data">
+        <thead>
+          <tr>
+            <th>Nodes (GPUs)</th>
+            <th>1.34B MFU / Mem (Config)</th>
+            <th>3.57B MFU / Mem (Config)</th>
+            <th>8.86B MFU / Mem (Config)</th>
+            <th>80.0B MFU / Mem (Config)</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td>1 (8)</td><td>44.32% · 41.8G (D4 T1 P2 G16 M4 Z1)</td><td><strong>46.68%</strong> · 56.9G (D4 T1 P2 G32 M2 Z1)</td><td>45.22% · 63.1G (D2 T1 P4 G128 M1 Z1)</td><td>OOM (&gt;80 GB)</td></tr>
+          <tr><td>2 (16)</td><td>41.59% · 19.5G (D8 T1 P2 G32 M1 Z1)</td><td>43.77% · 54.3G (D8 T1 P2 G16 M2 Z1)</td><td>43.94% · 58.3G (D4 T4 P1 G16 M4 Z1)</td><td>OOM (&gt;80 GB)</td></tr>
+          <tr><td>4 (32)</td><td>38.38% · 16.4G (D16 T1 P2 G16 M1 Z1)</td><td>40.39% · 53.3G (D16 T1 P2 G8 M2 Z1)</td><td>43.31% · 61.1G (D16 T1 P2 G16 M1 Z1)</td><td>14.76% · 66.0G (D1 T8 P4 G256 M1 Z0)</td></tr>
+          <tr><td>8 (64)</td><td>32.47% · 16.3G (D32 T1 P2 G8 M1 Z1)</td><td>35.53% · 36.7G (D32 T1 P2 G8 M1 Z1)</td><td>39.50% · 59.1G (D32 T1 P2 G8 M1 Z1)</td><td>30.65% · 63.1G (D1 T4 P16 G256 M1 Z0)</td></tr>
+          <tr><td>16 (128)</td><td>29.46% · 38.8G (D64 T2 P1 G1 M4 Z0)</td><td>34.59% · 66.2G (D32 T4 P1 G1 M8 Z0)</td><td>36.33% · 66.9G (D16 T8 P1 G2 M8 Z0)</td><td><strong>34.29%</strong> · 61.2G (D1 T4 P32 G256 M1 Z0)</td></tr>
+          <tr><td>32 (256)</td><td>23.20% · 19.6G (D64 T4 P1 G1 M4 Z0)</td><td>26.77% · 39.0G (D64 T4 P1 G1 M4 Z0)</td><td>32.71% · 63.4G (D32 T8 P1 G1 M8 Z0)</td><td>30.75% · 64.2G (D4 T4 P16 G64 M1 Z1)</td></tr>
+          <tr><td>64 (512)</td><td>5.25% · 8.4G (D128 T2 P2 G1 M2 Z1)</td><td>10.49% · 16.4G (D128 T4 P1 G1 M2 Z1)</td><td>18.69% · 57.8G (D128 T4 P1 G1 M2 Z0)</td><td>17.79% · 53.5G (D32 T16 P1 G4 M2 Z1)</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="src">All 26 cells transcribed directly from tile 40 (<code>p-40.png</code>) and algebraically verified in <code>checks/ch06_checks.py</code> (Check 6: D=DP, T=TP, P=PP, G=GAS, M=MBS, Z=ZeRO stage; <i>s</i> = 4,096, GBS = 1M tokens).</p>
+
+    <h3>Four empirical takeaways from the 4,000+ sweep</h3>
+    <ul>
+      <li><strong>Strong scaling collapses small models under fixed GBS:</strong> Peak MFU hits <strong>46.68%</strong> on a single 8×H100 node (3.57B), where NVLink handles all communication and <code>GAS = 32</code> keeps Tensor Cores saturated. Stretching 1.34B across 64 nodes (512 GPUs) at fixed 1M GBS slashes MFU by <strong>8.44×</strong> (44.32% down to <strong>5.25%</strong>, delivering only <strong>7.58×</strong> throughput speedup from 64× more GPUs) while per-GPU compute shrinks, the 128-way gradient AllReduce does not, and <code>PP = 2, GAS = 1</code> leaves half the compute time idle. Self-check 3 estimates that these two explain only about a third of the measured step. The playbook does not break down the rest.</li>
+      <li><strong>Large models trace a peaked memory-to-communication curve:</strong> 80.0B cannot fit on 1 or 2 nodes, barely squeezes onto 4 nodes at 65.97 GB with <strong>14.76%</strong> MFU (the playbook blames operation near the memory limit), then leaps super-linearly to <strong>30.65%</strong> at 8 nodes and peaks at <strong>34.29%</strong> on 16 nodes (128 GPUs: <code>DP = 1, TP = 4, PP = 32, GAS = 256, ZeRO-0</code>, a <strong>9.29×</strong> speedup from 4× more GPUs). At 64 nodes (512 GPUs) the best layout found was <code>DP = 32</code> with <code>TP = 16</code> across two nodes, at 17.79%. The batch cap does not force that choice: <code>DP = 16, TP = 8, PP = 4, GAS = 16</code> also meets both constraints with a 15.8% bubble. So “keep TP inside a node” is a good first guess, not a law.</li>
+      <li><strong>Implementation maturity decides TP vs. PP:</strong> Across all 26 winning cells, <strong>ZeRO-1 won 16</strong>, <strong>ZeRO-0 won 10</strong>, and <strong>ZeRO-2/ZeRO-3 won zero</strong>. The playbook does not comment on the ZeRO counts. On tile 40 the authors do explain TP against PP: initially TP beat PP in <code>nanotron</code>, then optimizing their PP code flipped PP ahead of TP (especially on 1 to 8 nodes), and improving TP communication overlap is expected to narrow the gap again. Benchmarks always measure a specific codebase, not pure theory.</li>
+      <li><strong>Cluster engineering is half the battle (tile 41):</strong> Launching thousands of multi-node jobs exposed real-world infrastructure failure modes: PyTorch workers failing to clean up, Slurm forceful kills triggering node failures, minutes-long runs stretching into hours, and silent NCCL hangs. Completing the sweep required tuning cluster restart times, reading low-level NCCL debug logs, profiling CUDA memory allocator behavior, and optimizing multi-node PP pipelines.</li>
+    </ul>
+
+    <h3>Hidden SM contention: why Chapters 1–6 hand the baton to Chapter 7</h3>
+    <p>Tile 41 closes the 5D parallelism arc with a crucial reality check. Every overlap bound derived across Chapters 2 through 6 assumed that asynchronous communication collectives overlap with compute kernels at zero compute penalty. On real NVIDIA GPUs, however, NCCL send/recv and AllReduce kernels execute on the <strong>exact same Streaming Multiprocessors (SMs)</strong> as matrix-multiply GEMMs. DeepSeek-V3, for example, reserves 20 of the 132 SMs of its H800 GPUs for all-to-all kernels (technical report, §3.2.2). Whenever an overlapped collective claims SMs this way, fewer remain for Tensor Core math, stretching overlapped backward blocks and depressing realized MFU even when the communication timeline appears fully hidden. Pushing past that ceiling requires descending into GPU SM scheduling, SRAM tiling, kernel fusion, and FlashAttention in Chapter 7.</p>
+
+    <figure id="s-sm-contention" class="wide">
+      <figcaption><b>Scene 9</b>Ideal free-overlap timeline vs real H100 SM contention: NCCL collectives share SMs with GEMMs, motivating GPU-level kernel optimization in Chapter 7</figcaption>
+    </figure>
+  </section>
+
+  <section id="since">
+    <h2><span class="sec">Since the book</span>Expert Parallelism and 5D stacks in current practice (as of 2026-12-21)</h2>
+    <p>The Ultra-Scale Playbook was published in February 2025. Several major MoE and composable 5D parallelism developments around and after publication shape frontier training stacks today (items not opened directly during this pass are marked accordingly):</p>
+    <ul>
+      <li><strong>DeepEP and asynchronous MoE All-to-All kernels (DeepSeek, Feb 2025 Open Source Week, from memory, not checked):</strong> DeepSeek open-sourced <code>DeepEP</code>, a specialized MoE communication library separating high-throughput NVLink/RDMA dispatch kernels for training and prefill from ultra-low-latency pure-RDMA kernels for decoding, plus SM-count controls to bound the exact NCCL SM contention highlighted on tile 41.</li>
+      <li><strong>Auxiliary-loss-free MoE load balancing (DeepSeek-V3, Wang et al., 2024, from memory, not checked):</strong> Rather than adding a gradient-interfering auxiliary load-balance loss or dropping tokens under tight capacity factors, DeepSeek-V3 adjusts per-expert routing bias terms dynamically after each step based on recent token overload, which keeps the expert loads close to balanced.</li>
+      <li><strong>PyTorch FSDP2, DTensor, and TorchTitan composable 4D/5D parallelism (PyTorch team, 2024–2025, from memory, not checked):</strong> Modern PyTorch stacks increasingly compose per-parameter FSDP2 (<code>fully_shard</code>), TP/SP, CP, PP, and EP over a single multi-dimensional <code>DeviceMesh</code>, making 3-step configuration sweeps declarative without hand-wiring custom process groups for each model.</li>
+      <li><strong>Symmetric memory and NVLink Sharp / NVLS collectives on Blackwell NVL72 (NVIDIA, 2025, from memory, not checked):</strong> Scaling high-bandwidth NVLink domains from 8 GPUs (Hopper HGX) to 72 GPUs (GB200 NVL72) shifts the hardware hierarchy boundary of Step 3 dramatically, letting both TP and fine-grained All-to-All EP span up to 72 GPUs without touching inter-node IB/Ethernet fabrics.</li>
+    </ul>
+  </section>
+
+  <section id="recap">
+    <h2><span class="sec">Recap</span>Five facts to carry forward</h2>
+    <ul>
+      <li><strong>Expert Parallelism (EP + DP):</strong> Placing intact MoE experts across GPUs eliminates intra-FFN matrix splits in favor of symmetric All-to-All dispatch and combine (verified in PyTorch to 1.78 × 10<sup>−15</sup> FP64 parity); pairing EP with DP avoids redundant Attention compute across ranks.</li>
+      <li><strong>Node-bounded routing and load balance:</strong> Capping each token to <i>M</i> = 4 nodes on a 32-node, 256-expert top-8 MoE cuts worst-case IB traffic 2.00× and mean IB traffic 1.82× (201.8 to 111.1 KB/token), while capacity-factor or bias balancing is essential to stop routing collapse.</li>
+      <li><strong>5D complementarity (ZeRO-3 vs. PP):</strong> ZeRO-3 communicates weights (6.442 GB/layer at <i>h</i> = 8,192) and prefers large <code>mbs</code>/<code>seq_len</code>; PP communicates boundary activations (0.134 GB at 4K/<code>mbs</code>=1, 48.0× smaller) and prefers large <code>GAS</code>. Pair PP cleanly with ZeRO-1/2 and start with TP inside 8-GPU NVLink nodes.</li>
+      <li><strong>The 3-step configuration recipe:</strong> (1) Fit one model instance inside 80 GB HBM, (2) lock exact <code>GBS = DP × GAS × MBS × seq_len</code>, and (3) maximize MFU by aligning each axis to fabric bandwidth and verifying empirically.</li>
+      <li><strong>Empirical reality from 4,000+ H100 runs:</strong> Peak MFU reaches 46.68% on 1 node, small models suffer 8.44× MFU collapse on 512 GPUs under fixed 1M GBS, 80B peaks at 34.29% on 16 nodes, ZeRO-0/1 swept all 26 <code>nanotron</code> cells, and NCCL SM contention motivates diving into GPU architecture in Chapter 7.</li>
+    </ul>
+  </section>
+
+  <section id="selfchecks">
+    <h2><span class="sec">Companion self-checks</span>Practice problems (the playbook has no end-of-chapter exercises)</h2>
+    <p>The Ultra-Scale Playbook has no printed end-of-chapter exercises. The three companion self-checks below exercise MoE All-to-All sizing, 5D memory and collective accounting, and empirical strong-scaling diagnosis from tiles 34–41; work through each derivation by hand before opening the folded solution.</p>
+
+    <article class="ex" id="ex1">
+      <h3><span class="num">Self-check 1</span><span>MoE All-to-All IB traffic, node-bounded routing, and capacity-factor dropping</span><span class="where">Companion · tiles 34–35</span></h3>
+      <p class="q">Consider a DeepSeek-V3-style MoE layer with <i>E</i> = 256 routed experts distributed across 32 nodes (8 GPUs/node = 256 GPUs, 1 expert per GPU, 8 experts per node), top-<i>k</i> = 8 active experts per token, hidden dimension <i>h</i> = 7,168 in BF16 (2 bytes/element), and <i>T</i> = 4,096 tokens per GPU per micro-batch. Refer to <a href="#s-node-routing">Scene 3</a> and <a href="#w-moe-ep-lab">Explore 1</a>. (a) Compute both the exact worst-case and the exact expected (uniform random) inter-node All-to-All bytes per token (dispatch plus combine, deduplicated once per remote node) under unconstrained top-8 routing versus DeepSeek-V3 node-bounded routing (<i>M</i> = 4 nodes max). (b) Assuming 50 GB/s steady-state inter-node IB egress bandwidth per GPU, compute the minimum per-layer inter-node transfer time for <i>T</i> = 4,096 tokens under unconstrained uniform routing versus <i>M</i> = 4 bounded routing. (c) Across all 256 GPUs (1,048,576 tokens total per micro-batch), compute the ideal mean token count per expert; if routing skew sends 3.0× the ideal mean onto the hottest expert, compute the exact fraction of tokens dropped on that hot expert at capacity factor <code>CF</code> = 1.25 versus <code>CF</code> = 2.00.</p>
+      <details class="answer">
+        <summary>Show the worked answer</summary>
+        <div>
+          <p><strong>Setup and hypotheses.</strong> We assume deduplicated per-node IB dispatch and combine (each token crosses IB at most once per distinct remote destination node and fans out locally inside that node over NVLink), BF16 precision (2 bytes/element), decimal units (1 KB = 10<sup>3</sup> B, 1 GB = 10<sup>9</sup> B), and steady-state 50 GB/s IB egress per GPU ignoring fixed message latency.</p>
+          <p><strong>Part (a): worst-case and expected inter-node bytes per token.</strong> One BF16 token hidden vector has size 2<i>h</i> = 2 × 7,168 = 14,336 bytes. Dispatch plus combine doubles this to 4<i>h</i> = 28,672 bytes (28.672 KB) per distinct remote node contacted.</p>
+          <p class="eq">Unconstrained (8 nodes): &nbsp; 8 × 28.672 = <strong>229.376 KB/tok</strong></p>
+          <p class="eq">Bounded (<i>M</i> = 4): &nbsp; 4 × 28.672 = <strong>114.688 KB/tok</strong></p>
+          <p>Capping each token to <i>M</i> = 4 nodes yields an exact <strong>2.00×</strong> worst-case reduction. Under unconstrained uniform selection of 8 out of 256 experts without replacement, any fixed remote node (holding 8 experts) is missed with probability <i>p</i><sub>miss</sub> = C(248, 8) / C(256, 8) = 0.77291. Summing indicator expectations over all 31 remote nodes gives:</p>
+          <p class="eq">𝔼[remote<sub>uncon</sub>] = 31 × (1 − 0.77291) = 7.0397 nodes</p>
+          <p class="eq">IB<sub>uncon</sub> = 7.0397 × 28.672 = <strong>201.84 KB/token</strong></p>
+          <p>Under <i>M</i> = 4 uniform node-bounded routing, each of the 4 chosen nodes is remote with probability 31/32, so expected distinct remote nodes equal 4 × (31/32) = <strong>3.8750 nodes</strong>, giving 3.8750 × 28.672 = <strong>111.104 KB/token</strong> (a <strong>1.817×</strong> mean IB bandwidth reduction).</p>
+          <p><strong>Part (b): per-layer IB transfer time for <i>T</i> = 4,096 tokens/GPU.</strong> Multiplying bytes per token by 4,096 tokens and dividing by 50 × 10<sup>9</sup> B/s:</p>
+          <p class="eq"><i>t</i><sub>uncon</sub> = <span class="fr"><span>4,096 × 201,843 B</span><span>50 × 10<sup>9</sup> B/s</span></span> = <strong>16.53 ms / layer</strong></p>
+          <p class="eq"><i>t</i><sub><i>M</i>=4</sub> = <span class="fr"><span>4,096 × 111,104 B</span><span>50 × 10<sup>9</sup> B/s</span></span> = <strong>9.10 ms / layer</strong></p>
+          <p>Node-bounded routing trims 7.43 ms of raw IB All-to-All time from every MoE layer (about 431 ms per forward pass over DeepSeek-V3's 58 MoE layers; its first 3 of 61 layers are dense). Whether the remaining 9.10 ms can be hidden depends on the compute time of a layer, which this exercise does not give.</p>
+          <p><strong>Part (c): capacity-factor dropping on a 3.0× hot expert.</strong> Across 256 GPUs, total token-expert assignments equal 256 × 4,096 × 8 = 8,388,608, giving an ideal load of 8,388,608 / 256 = <strong>32,768 tokens/expert</strong>. A 3.0× skewed expert receives 3.0 × 32,768 = <strong>98,304 tokens</strong>, while capacities equal 1.25 × 32,768 = 40,960 (at <code>CF</code> = 1.25) and 2.00 × 32,768 = 65,536 (at <code>CF</code> = 2.00):</p>
+          <p class="eq">CF = 1.25: &nbsp; drop = <span class="fr"><span>98,304 − 40,960</span><span>98,304</span></span> = <strong>58.33%</strong></p>
+          <p class="eq">CF = 2.00: &nbsp; drop = <span class="fr"><span>98,304 − 65,536</span><span>98,304</span></span> = <strong>33.33%</strong></p>
+          <p>Even buffers of twice the ideal load (<code>CF</code> = 2.00) still drop one third of all tokens reaching a 3.0× overloaded expert, showing why active router balancing (auxiliary loss or DeepSeek-V3’s dynamic bias updates) is indispensable in large-scale MoE training (verified in <code>checks/ch06_checks.py</code>, Check 7).</p>
+        </div>
+      </details>
+    </article>
+
+    <article class="ex" id="ex2">
+      <h3><span class="num">Self-check 2</span><span>5D memory accounting and placement: 70B dense vs. 8×7B MoE on 64×H100</span><span class="where">Companion · tiles 36–39</span></h3>
+      <p class="q">You are configuring an 8-node cluster of 8×H100 GPUs (<i>N</i><sub>GPUs</sub> = 64, 80 GB HBM per GPU, 300 GB/s intra-node NVLink, 50 GB/s inter-node IB) at <i>s</i> = 4,096, <code>mbs</code> = 1, and global batch size GBS = 256 sequences (1M tokens). Refer to <a href="#s-8b-memory-grid">Scene 6</a>, <a href="#s-3step-recipe">Scene 7</a>, and <a href="#w-5d-config-lab">Explore 2</a>. (a) For a 70B dense Transformer (Ψ = 70 × 10<sup>9</sup>, <i>L</i> = 80, <i>h</i> = 8,192, mixed-precision Adam 16Ψ bytes, FlashAttention selective activations 34·<i>L</i>·<i>s</i>·<i>h</i> vs full-recompute 2·<i>L</i>·<i>s</i>·<i>h</i>), compute exact static and activation memory in decimal GB for three 64-GPU layouts: (i) pure <code>DP = 64, ZeRO-3</code>, (ii) <code>TP = 8, PP = 8, DP = 1</code> (1F1B), and (iii) <code>TP = 8, PP = 4, DP = 2, ZeRO-1</code> (1F1B). State which fit under 80 GB with selective versus full recomputation. (b) Compare the 1F1B bubble overhead (<code>PP</code> − 1)/<code>GAS</code> and hardware placement of layouts (ii) and (iii). (c) For a Mixtral-style 8×7B MoE (46.7B total: 1.5B shared attention/embeddings plus 45.2B across <i>E</i> = 8 experts = 5.65B/expert), compute exact per-GPU static memory (16Ψ) under pure <code>EP = 8</code> (1 node, no ZeRO) versus <code>EP = 8</code> combined with <code>ZeRO-1</code> across all 64 GPUs (<code>DP</code><sub>shared</sub> = 64, <code>DP</code><sub>expert</sub> = 8).</p>
+      <details class="answer">
+        <summary>Show the worked answer</summary>
+        <div>
+          <p><strong>Setup and hypotheses.</strong> We use decimal GB (10<sup>9</sup> B), mixed-precision Adam states (2Ψ BF16 params + 2Ψ BF16 grads + 12Ψ FP32 master/moments = 16Ψ), TP+SP sharding activations by 1/<code>TP</code>, and 1F1B pipeline scheduling holding min(<code>PP</code>, <code>GAS</code>) micro-batches of <i>L</i>/<code>PP</code> layers on stage 0 (so <code>PP</code> cancels out of peak activation memory when <code>GAS</code> ≥ <code>PP</code>). Unsharded 70B activations per micro-batch equal 34 × 80 × 4,096 × 8,192 = <strong>91.27 GB</strong> (selective) and 2 × 80 × 4,096 × 8,192 = <strong>5.37 GB</strong> (full recompute).</p>
+          <p><strong>Part (a): 70B dense memory across three 64-GPU layouts.</strong></p>
+          <p class="eq">(i) DP = 64, ZeRO-3: &nbsp; static = <span class="fr"><span>16 × 70</span><span>64</span></span> = 17.50 GB</p>
+          <p class="eq">sel = 17.50 + 91.27 = <strong>108.77 GB (OOM)</strong></p>
+          <p class="eq">full = 17.50 + 5.37 = <strong>22.87 GB (FIT)</strong></p>
+          <p class="eq">(ii) TP = 8, PP = 8 (GAS = 256): &nbsp; static = 17.50 GB</p>
+          <p class="eq">act<sub>sel</sub> = <span class="fr"><span>91.27</span><span>8</span></span> = 11.41 GB, &nbsp; total = <strong>28.91 GB (FIT)</strong></p>
+          <p class="eq">(iii) TP = 8, PP = 4, DP = 2, ZeRO-1 (GAS = 128):</p>
+          <p class="eq">static = <span class="fr"><span>4 × 70</span><span>32</span></span> + <span class="fr"><span>12 × 70</span><span>64</span></span> = 21.875 GB</p>
+          <p class="eq">total<sub>sel</sub> = 21.875 + 11.41 = <strong>33.28 GB (FIT)</strong></p>
+          <p>Notice the sharp contrast: pure ZeRO-3 does not shard activations and OOMs at 108.77 GB unless you pay the 30% compute tax of full recomputation, whereas both <code>TP = 8</code> layouts fit comfortably under 34 GB <em>without</em> full recomputation because TP+SP shrinks activations 8×.</p>
+          <p><strong>Part (b): 1F1B bubble and hardware hierarchy.</strong> Both (ii) and (iii) map <code>TP = 8</code> cleanly inside each 8-GPU NVLink node (zero cross-node TP traffic). Layout (ii) has <code>GAS</code> = 256 and <code>PP</code> = 8, giving bubble overhead (8 − 1) / 256 = <strong>2.73%</strong> (2.66% of step time) and zero DP AllReduce. Layout (iii) halves pipeline depth to <code>PP</code> = 4 with <code>GAS</code> = 128, reducing the bubble overhead slightly to (4 − 1) / 128 = <strong>2.34%</strong> while introducing a lightweight 2-way DP gradient sync across two 4-node replicas.</p>
+          <p><strong>Part (c): Mixtral 8×7B MoE static memory (EP vs. EP + DP + ZeRO-1).</strong> Under pure <code>EP = 8</code> on 1 node (no ZeRO), each GPU stores all 1.5B shared parameters plus 1 of 8 experts (5.65B), totaling 7.15B parameters:</p>
+          <p class="eq">Pure EP = 8: &nbsp; 16 × (1.5 + 5.65) = <strong>114.40 GB (OOM)</strong></p>
+          <p>Scaling across all 8 nodes (64 GPUs) with <code>EP = 8</code> and <code>ZeRO-1</code> gives <code>DP</code><sub>shared</sub> = 64 replicas for shared optimizer states and <code>DP</code><sub>expert</sub> = 8 replicas for each expert’s optimizer states (BF16 params + grads stay 4 bytes/param):</p>
+          <p class="eq">Shared: &nbsp; 4 × 1.5 + <span class="fr"><span>12 × 1.5</span><span>64</span></span> = 6.281 GB</p>
+          <p class="eq">Expert: &nbsp; 4 × 5.65 + <span class="fr"><span>12 × 5.65</span><span>8</span></span> = 31.075 GB</p>
+          <p class="eq">Total static = 6.281 + 31.075 = <strong>37.36 GB (FIT)</strong></p>
+          <p>Combining EP with DP + ZeRO-1 slashes per-GPU static memory by 3.06× (114.40 GB down to 37.36 GB), leaving over 42 GB for activations while removing redundant Attention compute (verified in <code>checks/ch06_checks.py</code>, Check 7).</p>
+        </div>
+      </details>
+    </article>
+
+    <article class="ex" id="ex3">
+      <h3><span class="num">Self-check 3</span><span>Diagnosing strong-scaling collapse on the playbook’s 512-GPU H100 sweep</span><span class="where">Companion · tile 40</span></h3>
+      <p class="q">Use the playbook’s verified <code>nanotron</code> benchmark heatmap (<a href="#s-4000-heatmap">Scene 8</a> and the table in Section 6.4; <i>s</i> = 4,096, GBS = 1,048,576 tokens = 256 sequences, 8×H100 nodes, peak BF16 = 989 TFLOP/s, IB = 50 GB/s). (a) Verify both the GPU count identity <code>DP × TP × PP = 8 × nodes</code> and batch identity <code>DP × GAS × MBS = 256</code> for the two 64-node (512-GPU) winners: 1.34B (<code>DP = 128, TP = 2, PP = 2, GAS = 1, MBS = 2, ZeRO-1</code>, measured MFU = 5.25%) and 80.0B (<code>DP = 32, TP = 16, PP = 1, GAS = 4, MBS = 2, ZeRO-1</code>, measured MFU = 17.79%). (b) For 1.34B at 64 nodes, compute the exact 1F1B pipeline bubble idle fraction <i>b</i> = (<code>PP</code> − 1) / (<code>GAS</code> + <code>PP</code> − 1), the ideal 100%-peak compute time per step <i>T</i><sub>ideal</sub> = 6<i>N</i> · GBS / (512 · 989 × 10<sup>12</sup>), and the 128-way DP Ring AllReduce time <i>T</i><sub>AR</sub> = 2 · (2Ψ / (<code>TP</code> · <code>PP</code>)) · (127/128) / (50 GB/s), explaining why MFU collapses by 8.44× from 1 node. (c) For 80.0B at its 16-node peak (128 GPUs: <code>DP = 1, TP = 4, PP = 32, GAS = 256, MBS = 1</code>, 34.29% MFU), compute the 1F1B bubble fraction, and show how raising GBS from 1M to 4M tokens (1,024 sequences) at 64 nodes unlocks an intra-node NVLink config (<code>DP = 16, TP = 8, PP = 4, MBS = 2</code>) with a small bubble.</p>
+      <details class="answer">
+        <summary>Show the worked answer</summary>
+        <div>
+          <p><strong>Setup and hypotheses.</strong> We use standard 6<i>N</i> · GBS training FLOPs per step, H100 BF16 dense peak 989 TFLOP/s, decimal bandwidth 50 × 10<sup>9</sup> B/s for inter-node IB, and BF16 gradient shards of 2Ψ / (<code>TP</code> · <code>PP</code>) bytes per GPU.</p>
+          <p><strong>Part (a): exact GPU and GBS identity verification at 64 nodes (512 GPUs).</strong></p>
+          <p class="eq">1.34B GPUs: &nbsp; 128 × 2 × 2 = 512 GPUs</p>
+          <p class="eq">1.34B GBS: &nbsp; 128 × 1 × 2 = 256 seqs (1M tok)</p>
+          <p class="eq">80.0B GPUs: &nbsp; 32 × 16 × 1 = 512 GPUs</p>
+          <p class="eq">80.0B GBS: &nbsp; 32 × 4 × 2 = 256 seqs (1M tok)</p>
+          <p>Both winners obey both cluster constraints exactly, yet neither can avoid severe scaling penalties under the fixed 256-sequence cap.</p>
+          <p><strong>Part (b): diagnosing the 8.44× MFU collapse of 1.34B on 512 GPUs.</strong> First, with <code>PP</code> = 2 and only <code>GAS</code> = 1 micro-batch per step, the two pipeline stages execute strictly sequentially with zero steady-state overlap:</p>
+          <p class="eq"><i>b</i><sub>1.34B</sub> = <span class="fr"><span>2 − 1</span><span>1 + 2 − 1</span></span> = <span class="fr"><span>1</span><span>2</span></span> = <strong>50.0% idle time</strong></p>
+          <p>Second, compute the ideal compute floor and DP Ring AllReduce time per step:</p>
+          <p class="eq"><i>T</i><sub>ideal</sub> = <span class="fr"><span>6 × 1.34 × 10<sup>9</sup> × 1,048,576</span><span>512 × 989 × 10<sup>12</sup></span></span> = <strong>16.65 ms</strong></p>
+          <p class="eq"><i>V</i><sub>AR</sub> = 2 × <span class="fr"><span>2 × 1.34 GB</span><span>2 × 2</span></span> × <span class="fr"><span>127</span><span>128</span></span> = 1.330 GB</p>
+          <p class="eq"><i>T</i><sub>AR</sub> = <span class="fr"><span>1.330 × 10<sup>9</sup> B</span><span>50 × 10<sup>9</sup> B/s</span></span> = <strong>26.59 ms</strong></p>
+          <p>The DP AllReduce alone (26.59 ms) exceeds the <em>entire</em> 100%-peak step compute window (16.65 ms) by 1.60×. How much of the collapse does this explain? The measured step lasts 16.65 / 0.0525 = 317 ms. Compute at the one-node efficiency of 44.32% takes 37.6 ms, the 50% bubble doubles that to 75.1 ms, and the AllReduce adds 26.6 ms. (At the 32.9 GB/s measured for AllReduce on 64 nodes it would add 40 ms.) That makes 102 to 115 ms, about a third of the step. The other two thirds are real but unexplained by these numbers: launch latencies, SM contention and stragglers are candidates, and the playbook does not separate them. The net result is a fall from 44.32% (1 node) to 5.25% (64 nodes), an <strong>8.44×</strong> decline that leaves only 7.58× wall-clock speedup from 64× the GPUs.</p>
+          <p><strong>Part (c): 80.0B peak bubble and the Step 2 GBS fix at 64 nodes.</strong> At its 16-node peak (<code>PP</code> = 32, <code>GAS</code> = 256), 1F1B overhead is (32 − 1) / 256 = <strong>12.11%</strong>, meaning an idle fraction of 31 / (256 + 31) = <strong>10.80%</strong> while keeping <code>TP = 4</code> completely inside NVLink and <code>DP = 1</code> (zero DP sync). At 64 nodes under fixed 1M GBS, a deep pipeline gets expensive: <code>DP = 4, TP = 4, PP = 32</code> leaves <code>GAS = 64</code> and an idle fraction of 31/95 = 32.6%. The best layout in the sweep used cross-node <code>TP = 16</code> instead (17.79% MFU). Raising GBS to <strong>4M tokens</strong> (1,024 sequences) per Step 2 lets <code>DP = 16, TP = 8, PP = 4, MBS = 2</code> satisfy 16 × 8 × 4 = 512 GPUs and <code>GAS</code> = 1,024 / (16 × 2) = <strong>32</strong>, keeping <code>TP = 8</code> strictly inside 300 GB/s NVLink while holding the 1F1B idle fraction to (4 − 1) / (32 + 3) = <strong>8.57%</strong> (verified in <code>checks/ch06_checks.py</code>, Check 7).</p>
+        </div>
+      </details>
+    </article>
+  </section>
+
+  <footer class="end">
+    <p>Source: Nouamane Tazi et al., <i>The Ultra-Scale Playbook: Training LLMs on GPU Clusters</i> (Hugging Face, Feb 2025), Chapter 6 (tiles 34–41). All PyTorch Expert Parallelism forward and backward parity checks, node-bounded routing combinatorics and Monte Carlo simulations, 8B 6-strategy memory grids, ZeRO-3 vs PP volume crossovers, 5D solver invariants, tile-40 heatmap algebra, and self-checks are executed locally on Apple M3 Max arm64 CPU with PyTorch 2.15.0 in <code>code/ch06_examples.py</code> and <code>checks/ch06_checks.py</code> (logs: <code>data/ch06-examples-2026-12-20.txt</code> and <code>data/ch06-checks-2026-12-20.txt</code>). Empirical 8 to 512 H100 cluster MFU measurements are quoted directly from the playbook’s tile-40 <code>nanotron</code> sweep, while analytical H100 step timings are modeled mathematically rather than run on an H100 cluster.</p>
+  </footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch06-data.js"></script>
+<script src="assets/ch06.js"></script>
+<script src="assets/ch06-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

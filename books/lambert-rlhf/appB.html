@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>RLHF Appendix B Companion</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>RLHF</b> · Appendix B</a>
+  <nav aria-label="Sections">
+    <a href="#sB"><span>B</span>Style is value</a>
+    <a href="#sB1"><span>B.1</span>The chattiness balance</a>
+    <a href="#since"><span>+</span>Since the book</a>
+    <a href="#lines"><span>≡</span>Recap</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Lambert, Reinforcement Learning from Human Feedback (web edition, 11 November 2026) · Appendix B · book pp. 242–246 · PDF pp. 242–246</p>
+  <h1>Beyond “just style”</h1>
+  <p class="lede">Critics said RLHF only changes how a model talks. The appendix answers in two parts. Style is worth something: people pay for a better-told story, and a model that is pleasant to use is a better product. But style is also easy to over-buy: an LLM judge that likes long, formatted answers can be pleased without the model getting any more capable, and the evaluation numbers of 2023–24 were full of models that did exactly that. This page measures both halves on public data.</p>
+  <p class="thesis">logit <span class="c-r"><i>P</i>(win)</span> = <i>θ</i> + <span class="c-bad"><i>φ</i> · tanh(Δlength / <i>σ</i>)</span> &nbsp;→&nbsp; report <span class="c-r"><i>σ</i>(<i>θ</i>)</span>
+    <small>a judge’s verdict mixes quality and length; a length-controlled win rate fits both and keeps only the first.</small></p>
+  <p>Every scene can be played, stepped or scrubbed: <b>Play</b> runs it, <b>Next</b> and <b>Back</b> move one idea at a time, and the arrow keys do the same once a scene has focus. <b>Notation.</b> The appendix has no equations. Where this page needs symbols it follows Chapters 5 and 8: <i>x</i> is a prompt, <i>y</i> a completion, <i>y<sub>c</sub></i> and <i>y<sub>r</sub></i> the chosen and rejected completions of a preference pair, <i>β</i> the DPO temperature. The symbols <i>θ</i>, <i>φ</i> of the length-controlled win rate are AlpacaEval’s, and here <i>θ</i> is a single number, not model weights. <b>Colours</b> keep one meaning in every chapter of this companion: <span class="c-t">the starting checkpoint (here the instruction-tuned model) and other fixed references are teal</span>, <span class="c-q">the preference-tuned model is blue</span>, <span class="c-r">judge scores, win rates and rewards are gold</span>, <span class="c-bad">length, where it acts as a bias, is red</span>, <span class="c-u">the length penalty <i>α</i> that holds training back is lavender</span>, <span class="c-e">human labelers are pink</span>, and <span class="c-a">yellow marks what is being worked on</span>; on this page formatting counts (list items, bold) are also drawn in yellow. Numbers labelled “measured” come from the scripts in <code>checks/</code> named beside them; their logs are in <code>data/</code>. Appendix B has no suggested experiments, so this page has no exercises.</p>
+  <ol class="roadmap">
+    <li><a href="#sB"><span class="n">B</span><span>Style is part of the value<small>Why “just style” undersold RLHF, what “chattiness” means, and the book’s two Tülu 3 completions measured</small></span></a></li>
+    <li><a href="#sB1"><span class="n">B.1</span><span>The chattiness balance<small>Chat-judge gains that do not transfer, a 7B model “beating GPT-4”, length correction in judges, and why preference tuning makes answers longer</small></span></a></li>
+    <li><a href="#since"><span class="n">+</span><span>Since the book<small>Style control on Arena, null models that game length-corrected judges, sycophancy, and what the stories of 2023–24 became</small></span></a></li>
+    <li><a href="#lines"><span class="n">≡</span><span>Recap<small>The appendix in six lines</small></span></a></li>
+  </ol>
+</header>
+
+<!-- ============================================================ B (appendix opening) -->
+<section id="sB">
+  <h2><span class="sec">B · book pp. 242–244 · PDF pp. 242–244</span>Style is part of the value</h2>
+  <p>Early RLHF had a reputation as “just style transfer”, and a harsher version said it manipulates how information is presented. The book argues that the label held RLHF back for two reasons.</p>
+  <ul>
+    <li><b>“Style” sounds small.</b> People hear style transfer as a superficial change. Yet style is a lasting source of value: retelling known material well can produce a bestseller (the book’s example is <i>Sapiens</i>), and the way information is told is part of what the information is.</li>
+    <li><b>Good RLHF moves evaluations.</b> The Llama 3 Instruct models scored very high on Chatbot Arena, a result widely put down to their personality: succinct and clever compared with other models of the time. If RLHF only made models more enjoyable, that would still be value delivered.</li>
+  </ul>
+  <p>The appendix uses <b>chattiness</b> for the bundle of habits preference tuning tends to add: longer answers, heavy Markdown, emojis, and bulleted lists. Its example is one prompt answered by two models of the Tülu 3 family, the instruction-tuned checkpoint and the same model after a DPO stage. The book prints both answers in full; the scene draws them as shapes.</p>
+
+  <figure id="s-shapes" class="wide"><figcaption><b>Scene 1</b>Same facts, a new shape: the book’s two completions, measured</figcaption></figure>
+
+  <p>The book’s summary of the comparison: similar information, because both models start from the same pretrained base, with more structure, more formatting and more length after preference tuning. One pair of samples is weak evidence for that, as the last step of the scene shows: the instruction-tuned model’s three samples for this prompt run from 61 to 478 words. The book points to its completions library for more. The library is public, so it can be measured: 16 prompts, nine model pairs from Ai2 spanning 2023 to 2025, three samples for each model.</p>
+
+  <figure id="w-library" class="widget wide"><figcaption><b>Measured</b>Nine model pairs from the book’s completions library, before and after preference tuning</figcaption></figure>
+
+  <div class="note box">
+    <span class="tag">Measured · <code>checks/appB_style.py</code> · 2026-11-29</span>
+    <p>The book’s two answers are sample 0 of prompt 15 in the library, word for word apart from one comma the book drops (“feedback, is difficult”). Pooled over the nine pairs and 16 prompts, preference tuning adds 181 ± 9 words, 4.1 ± 0.5 list items and 4.4 ± 0.5 bold spans per answer, and 0.1 Markdown headers. No answer in the library uses an emoji. Every pair gets longer, by 1.46× (Tülu 2 7B, 2023) to 2.36× (OLMo 2 1B, 2025). Log: <code>data/appB-style-2026-11-29.txt</code>.</p>
+  </div>
+
+  <div class="note book">
+    <span class="tag">Checked against the source · p. 242</span>
+    <p>The book says the DPO model was trained with “length-controlled DPO”. The Tülu 3 report (Lambert et al., 2024) calls its loss <b>length-normalized DPO</b>: each completion’s log-probability is divided by its length before the DPO margin is taken (the normalisation SimPO also uses, see <a href="ch08.html">Chapter 8</a>). The report uses that phrase eight times and “length-controlled DPO” never (<code>checks/appB_sources.py</code>). The distinction matters on this page, because “length-controlled” is AlpacaEval’s name for a correction to an evaluation, Section B.1. Length normalisation did not stop the model from doubling its length.</p>
+  </div>
+
+  <h3>Implementation example</h3>
+  <p>To study chattiness you first have to count it. The function below turns an answer into the features the appendix names. It is the same set Arena’s style control uses as covariates (length, headers, bold, lists; see <a href="#since">Since the book</a>), plus paragraphs and emojis.</p>
+  <p class="listing-cap"><b>Code</b><code>code/appB_examples.py</code> · counting the style of an answer</p>
+  <pre class="listing" data-lang="py" data-src="code/appB_examples.py#style_features">EMOJI = re.compile("[\U0001F300-\U0001FAFF☀-➿]")
+LIST_ITEM = re.compile(r"^\s*(?:[-*+•]|\d+[.)])\s")         # "- x", "* x", "1. x", "2) x"; not "**bold"
+HEADER = re.compile(r"^\s*#{1,6}\s")                         # "# Title" ... "###### Title"
+BOLD = re.compile(r"\*\*[^*\n]+\*\*|__[^_\n]+__")
+
+
+def style_features(text):
+    """The 'chattiness' Appendix B names, as counts: length, Markdown, bulleted lists, emojis."""
+    prose = re.sub(r"```.*?(?:```|$)", "", text, flags=re.S)      # a "# comment" in a code block is not a header
+    lines = prose.splitlines()
+    return {
+        "words": len(text.split()),                                   # whitespace-separated words
+        "paragraphs": len([b for b in re.split(r"\n\s*\n", text) if b.strip()]),
+        "list_items": sum(bool(LIST_ITEM.match(l)) for l in lines),
+        "bold": len(BOLD.findall(prose)),
+        "headers": sum(bool(HEADER.match(l)) for l in lines),
+        "emojis": len(EMOJI.findall(text)),
+    }</pre>
+  <p class="src">Self-test: a nine-line Markdown answer with one header, two bold spans, three list items and one emoji is counted as exactly that. The page’s JavaScript twin of this function, used in the figure below, agrees with it on all 864 library completions (<code>checks/appB_twin.py</code>, log <code>data/appB-twin-2026-11-29.txt</code>; self-test log <code>data/appB-examples-2026-11-29.txt</code>).</p>
+  <p>The counting is easy. Deciding what to count is where the work is. Words or tokens: a judge or a reward model sees tokens, and the ratio of tokens to words differs between languages and between prose and code. Markdown as written or as rendered: a judge reads the raw text, a user sees the rendering. Code blocks: a <code>#</code> comment in Python looks like a header, which is why the function strips fenced blocks first; before that fix it counted comments in code answers as headers, and the instruction-tuned models appeared to use headers several times as often as they do. Every such choice changes the style coefficients fitted later, so a style analysis should publish its counter with its results.</p>
+
+  <figure id="w-fingerprint" class="widget wide"><figcaption><b>Explore</b>The style counts of any answer you paste</figcaption></figure>
+</section>
+
+<!-- ============================================================ B.1 -->
+<section id="sB1">
+  <h2><span class="sec">B.1 · book pp. 244–246 · PDF pp. 244–246</span>The chattiness balance</h2>
+
+  <h3>Gains that do not transfer</h3>
+  <p>Preference fine-tuning reliably raises scores on automatic chat leaderboards such as AlpacaEval and MT-Bench, which use an LLM as the judge to approximate how helpful, harmless and honest a model is on simple conversational tasks. The book’s tension: those gains do not carry over in proportion to evaluations that are harder to game, or to what people care about. Many models released in the RLHF wave pushed “alignment” scores this way and published numbers that ranged from misleading to meaningless.</p>
+  <p>Done well, the same methods make a model easier and more pleasant to work with, and MT-Bench and AlpacaEval improve as a side effect. The debate peaked in autumn 2023 around DPO against PPO and other RL methods (Chapter 8; Ivison et al., 2024). The book’s warning is that either method, run in a feedback loop or on large amounts of preference data, can raise chat scores while severely harming mathematics or coding.</p>
+  <div class="note book">
+    <span class="tag">A detail in the book · p. 244</span>
+    <p>The sentence ends “(… see Chapter 8, Ivison et al. 2024 [132], or this talk)”. “This talk” is a link on the website that lost its target in the PDF; nothing in the bibliography corresponds to it.</p>
+  </div>
+
+  <h3>Results too good to be true</h3>
+  <p>During the DPO-versus-PPO period many papers reported remarkable benchmark numbers and saw no adoption: models that were released turned out not to be robust in general use. The book is blunt: applying RLHF in late 2023 or soon after, there was no way to make a 7-billion-parameter model beat GPT-4 across comprehensive benchmarks. Its example is Figure 52, from the paper on Direct Nash Optimization (Rosset et al., 2024). DNO is a batched, on-policy, iterative method: it optimises pairwise win-rate gaps directly by treating alignment as finding a Nash equilibrium against a preference oracle, where classic RLHF trains a reward model and runs PPO and DPO trains once on fixed pairs. The figure has two panels: raw AlpacaEval 2.0 win rate, and the length-controlled version. The scene re-reads both from the book’s image and moves between them.</p>
+
+  <figure id="s-fig52" class="wide"><figcaption><b>Scene 2</b>Figure 52 re-sorted: what the length correction does to the ranking</figcaption></figure>
+
+  <div class="note box">
+    <span class="tag">Measured · <code>checks/appB_fig52.py</code> · 2026-11-29</span>
+    <p>The figure is a 2561 × 1012 raster inside the PDF. The script finds the 13 bars of each panel by colour, calibrates each axis from the rows of its own tick labels (10 labels, fit residual under 0.05 points; the fitted 0% line lies within 1.4 px of the bars’ common base) and reads every bar top. Eleven of the models are on the public AlpacaEval 2.0 leaderboard; for those, the figure and the board agree to within 0.16 points (LC) and 0.24 points (raw). Orca-2.5+DNO 7B, not on the board, measures 34.2% raw and 33.0% LC; GPT-4 (0314) measures 21.9% and 35.2%. Log: <code>data/appB-fig52-2026-11-29.txt</code>.</p>
+  </div>
+  <div class="note book">
+    <span class="tag">Checked against the leaderboard · Fig. 52, p. 245</span>
+    <p>One bar is mislabelled in the figure, which the book reproduces from the DNO paper. The bar labelled “GPT 3.5 Turbo 1106” measures 22.6% (LC) and 14.0% (raw). On the leaderboard, gpt-3.5-turbo-1106 has 19.3% and 9.2%, while gpt-3.5-turbo-0613 has 22.4% and 14.1%. The bar is almost certainly the 0613 model. The scene keeps the figure’s label in quotes.</p>
+  </div>
+  <p>The book adds a second case: the Self-Rewarding Language Models paper (Yuan et al., January 2024) reported unrealistically strong scores for Llama 2 70B. A 70B model can get closer to GPT-4 than a 7B one, as the Llama 3 releases later showed, but such claims have to be separated from how the models hold up in use. Models tuned to narrow test sets do not, and the many methods that came and went with oversold results made RLHF harder to understand.</p>
+
+  <h3>Length correction in the judges</h3>
+  <p>The usual symptom of “funky RLHF” is a length bias. It became common enough that evaluation systems built corrections into their scores; the book names AlpacaEval and WildBench. They work differently.</p>
+  <ul>
+    <li><b>AlpacaEval 2.0, length-controlled win rate</b> (Dubois et al., 2024). For each model, fit a logistic regression of the judge’s preference on a model term and a length term, the tanh of the length difference scaled by its standard deviation, plus an instruction-difficulty term. Report the win rate predicted with the length term set to zero.</li>
+    <li><b>WildBench, WB-Reward</b> (Lin et al., 2024). The judge gives one of five verdicts, from “much better” (+1) to “much worse” (−1). If the winning answer of a “slightly better” verdict is more than <i>K</i> characters longer than the loser, the verdict counts as a tie.</li>
+  </ul>
+  <p>The book calls both “linear length correction mechanisms”. AlpacaEval’s is linear in the logit, through a bounded (tanh) length feature; WildBench’s is a threshold rule. Either way, the incentive to pad answers to “beat GPT-4” shrinks, and a shorter, useful model can win. The scene shows the AlpacaEval correction on a simulated judge.</p>
+
+  <figure id="s-lc" class="wide"><figcaption><b>Scene 3</b>A length-controlled win rate, computed step by step</figcaption></figure>
+
+  <p>The public leaderboard shows the same thing at scale. Across 222 models, longer answers go with higher raw win rates, and the AlpacaEval authors ran the direct test: three models re-run with a system prompt asking for concise or verbose answers.</p>
+
+  <figure id="w-board" class="widget wide"><figcaption><b>Measured</b>AlpacaEval 2.0: average answer length against win rate, raw and length-controlled</figcaption></figure>
+
+  <div class="note box">
+    <span class="tag">Measured · <code>checks/appB_alpaca.py</code> · 2026-11-29</span>
+    <p>Correlation of win rate with log length over 222 models: 0.59 raw (95% bootstrap interval 0.52 to 0.67), 0.48 length-controlled (0.40 to 0.57). The raw-minus-LC gap grows by 3.8 points per doubling of length. Asking Mixtral 8x7B for verbose instead of concise answers multiplies its length by 2.29 and raises its raw win rate by 10.9 points; its LC win rate moves by 0.3. For GPT-4 (0613) the same request raises raw by 13.8 and LC by 12.2, so the correction is not a complete cure. 28 models beat GPT-4 (0314) on raw win rate and lose to it after correction; their median length is 2,195 characters against 1,525 for the whole board. Log: <code>data/appB-alpaca-2026-11-29.txt</code>.</p>
+  </div>
+
+  <figure id="w-lcsim" class="widget wide"><figcaption><b>Explore</b>A judge with a length bias, and the corrected win rate, live (805 simulated instructions)</figcaption></figure>
+
+  <h3>Implementation example</h3>
+  <p>Both corrections fit in a few lines. The first is AlpacaEval’s regression without the instruction term; <a href="ch11.html">Chapter 11</a> has an even simpler version with a raw length difference, and the scene above runs this one.</p>
+  <p class="listing-cap"><b>Code</b><code>code/appB_examples.py</code> · the length-controlled win rate</p>
+  <pre class="listing" data-lang="py" data-src="code/appB_examples.py#lc_win_rate">def lc_win_rate(prefs, len_model, len_base, iters=25):
+    """Length-controlled win rate in the form of AlpacaEval 2.0 (Dubois et al., 2024).
+
+    prefs: (n,) the judge's probability that the model's answer beats the baseline's, one per instruction
+    len_model, len_base: (n,) answer lengths in characters
+    Fits  logit P(win) = theta + phi * tanh(dlen / std(dlen))  by maximum likelihood, then reports the win
+    rate with the length term switched off: the same answers, judged as if they were as long as the baseline's.
+    (AlpacaEval also fits an instruction-difficulty term; it is left out here.)
+    """
+    dlen = len_model - len_base                                  # (n,) characters
+    z = np.tanh(dlen / dlen.std())                               # (n,) bounded length feature
+    X = np.stack([np.ones_like(z), z], axis=1)                   # (n, 2): [model term, length term]
+    w = np.zeros(2)                                              # [theta, phi]
+    for _ in range(iters):                                       # Newton steps on the logistic log-likelihood
+        p = 1 / (1 + np.exp(-X @ w))                             # (n,) fitted P(win)
+        H = X.T @ (X * (p * (1 - p))[:, None]) + 1e-6 * np.eye(2)
+        w -= np.linalg.solve(H, X.T @ (p - prefs))
+    raw = prefs.mean()                                           # the plain win rate
+    lc = 1 / (1 + np.exp(-w[0]))                                 # length term set to zero
+    return raw, lc, w[1]</pre>
+  <p class="src">Self-test (<code>data/appB-examples-2026-11-29.txt</code>): a model of equal quality whose answers are 1.8× longer gets a raw win rate of 65.3% and an LC win rate of 48.6% against a true 50%. A better model (quality +0.4) prompted to write 0.7×, 1× and 1.8× as long gets raw 50.6%, 59.5%, 73.7% and LC 58.6%, 59.2%, 57.3%.</p>
+  <p class="listing-cap"><b>Code</b><code>code/appB_examples.py</code> · WildBench’s length rule</p>
+  <pre class="listing" data-lang="py" data-src="code/appB_examples.py#wildbench_reward">WB = {"A&gt;&gt;B": 1.0, "A&gt;B": 0.5, "A=B": 0.0, "B&gt;A": -0.5, "B&gt;&gt;A": -1.0}
+
+
+def wildbench_reward(verdict, len_a, len_b, K=500):
+    """WB-Reward for answer A against a reference answer B (Lin et al., 2024), with its length rule:
+    a *slight* win by an answer more than K characters longer is counted as a tie. Clear wins stand."""
+    reward = WB[verdict]
+    if verdict == "A&gt;B" and len_a - len_b &gt; K:
+        reward = 0.0                                             # A won slightly, but it is much longer
+    if verdict == "B&gt;A" and len_b - len_a &gt; K:
+        reward = 0.0                                             # same rule for the reference answer
+    return reward</pre>
+  <p>The hard part of both is that some length is legitimate. A complete answer is longer than an incomplete one, so a correction that removes every effect of length also removes some real quality. AlpacaEval bounds the length feature with tanh so that one very long answer cannot dominate the fit, and its authors judged candidate corrections partly by how well the corrected ranking agreed with Chatbot Arena’s. WildBench’s threshold leaves clear wins alone and discounts only narrow wins by much longer answers. Neither is right in general, and both can be gamed, as <a href="#since">Since the book</a> shows.</p>
+
+  <h3>The trade-off, done well and badly</h3>
+  <p>Aligning chat models only for chattiness now carries a reputational cost: narrow methods are known to harm models in other ways. The book quotes Alibaba’s Qwen team:</p>
+  <blockquote><p>“We pretrained the models with a large amount of data, and we post-trained the models with both supervised finetuning and direct preference optimization. However, DPO leads to improvements in human preference evaluation but degradation in benchmark evaluation.”</p></blockquote>
+  <div class="note book">
+    <span class="tag">Checked against the source · p. 246</span>
+    <p>The book attributes this to “the original Alibaba Qwen models in 2023” and cites the Qwen Technical Report (Bai et al., 2023, [415]). That report describes RLHF with PPO and does not mention DPO. The sentences are from the Qwen1.5 chat model cards on Hugging Face, first published 31 January 2024; the revisions of February 2024 still have them, and the current card keeps only the first sentence (<code>checks/appB_sources.py</code>, which fetches the revisions). The point the book makes stands; the date and the reference are off by one model generation.</p>
+  </div>
+  <p>Two examples of the trade-off done well. <b>Starling-LM-7B-beta</b> (March 2024) was fine-tuned from another chat model, OpenChat, trained by a different organisation. Its training was entirely <i>k</i>-wise reward-model training and PPO, and it moved up ten places on Arena. Its answers got longer, but in a way that actually helped the raters. <b>Olmo 3</b> is documented as having substantial chat training, but its authors chose a final checkpoint with higher maths, coding and reasoning scores over candidates that scored highest on LLM-as-a-judge chat benchmarks.</p>
+
+  <h3>Why RLHF makes responses longer</h3>
+  <p>The book’s answer: evaluations such as Arena show that average users often prefer longer, complete answers to terse ones, because length can feel thorough, helpful or trustworthy to someone judging quickly. Not every user feels that way. But the model is trained to match the average preference of many labelers, so it becomes more verbose for everyone. The scene builds that sentence as a toy and measures it.</p>
+
+  <figure id="s-average" class="wide"><figcaption><b>Scene 4</b>Ten labelers, one pooled taste for length, and a length term that cancels it</figcaption></figure>
+
+  <figure id="w-rdpo" class="widget wide"><figcaption><b>Measured</b>The toy of Scene 4, with the length term at five sizes</figcaption></figure>
+
+  <div class="note box">
+    <span class="tag">Measured · <code>checks/appB_rdpo.py</code> · 2026-11-29</span>
+    <p>Forty candidate answers with independent quality and length, 5,000 labelled pairs, a tabular policy trained by DPO (<i>β</i> = 1, Adam, 600 full-batch steps), ten seeds. The longer answer wins 55.7% ± 0.5% of the pooled comparisons. Plain DPO lengthens the policy by 46 ± 5 tokens (paired by seed) and gives the like-long labelers twice the gain of the like-short ones (0.93 against 0.47). Each 0.1 of <i>α</i> takes 44 ± 2 tokens off. <b>Prediction against measurement:</b> the length weight a Bradley–Terry fit finds in the pooled labels, 0.128 ± 0.005 per 100 tokens, should be the <i>α</i> that cancels the drift; the measured crossing is 0.103. The two agree in size, not exactly; a likely reason is that the tabular policy fits a separate reward for each of the 40 answers, not one linear rule, and its sample of 40 lengths and qualities is not exactly uncorrelated. Log: <code>data/appB-rdpo-2026-11-29.txt</code>.</p>
+  </div>
+  <p>Notice also the Bradley–Terry quality weight, 0.71 where every labeler’s own weight is 1. A fit to the votes of labelers who disagree comes out flatter than any of them: pooling dilutes what they agree on, as well as averaging what they do not. <a href="ch11.html">Chapter 11</a> has a related figure in which a reward model trained on length-biased labels drives best-of-16 selection toward longer answers.</p>
+
+  <h3>Implementation example</h3>
+  <p>The training-side counterpart of a length-controlled evaluation is a length term in the preference loss. Park et al. (2024) proposed one for DPO. It follows from asking the policy to maximise reward minus <i>α</i> × length, under the usual KL constraint. The optimal policy then satisfies <i>r</i>(<i>x</i>, <i>y</i>) = <i>β</i> log <i>π</i>(<i>y</i>|<i>x</i>)/<i>π</i><sub>ref</sub>(<i>y</i>|<i>x</i>) + <span class="c-u"><i>α</i></span>|<i>y</i>| + const, and substituting that into the Bradley–Terry likelihood of a pair adds <span class="c-u"><i>α</i></span>(|<i>y<sub>c</sub></i>| − |<i>y<sub>r</sub></i>|) inside the sigmoid. In words: part of every win by a longer answer is credited to its length, so the policy needs to move less to explain it.</p>
+  <p class="listing-cap"><b>Code</b><code>code/appB_examples.py</code> · DPO with a length term, in PyTorch (variable names as in the DPO listing of <a href="ch08.html">Chapter 8</a>)</p>
+  <pre class="listing" data-lang="py" data-src="code/appB_examples.py#r_dpo_loss">def r_dpo_loss(policy_chosen_logps, policy_rejected_logps,
+               reference_chosen_logps, reference_rejected_logps,
+               chosen_lengths, rejected_lengths, beta=0.1, alpha=0.01):
+    """DPO with a length term in the margin (length-regularised DPO, Park et al., 2024).
+    Log-probs are (B,) summed over each completion's tokens; lengths are (B,) token counts."""
+    pi_logratios = policy_chosen_logps - policy_rejected_logps         # (B,)
+    ref_logratios = reference_chosen_logps - reference_rejected_logps  # (B,)
+    logits = pi_logratios - ref_logratios                              # (B,) DPO's implicit-reward gap / beta
+    length_gap = (chosen_lengths - rejected_lengths).float()           # (B,) &gt; 0 when the winner is longer
+    # The labelers' taste for length is credited to the length term, not to the policy:
+    # a win by a longer answer needs less policy shift, a win by a shorter one needs more.
+    losses = -F.logsigmoid(beta * logits + alpha * length_gap)         # (B,)
+    return losses</pre>
+  <p class="src">Self-test, at zero policy shift with <i>β</i> = 0.1 and <i>α</i> = 0.01: a pair whose chosen answer is 200 tokens longer has loss 0.1269 and gradient −0.0119 on the chosen log-probability; a pair whose chosen answer is 200 tokens shorter has loss 2.1269 and gradient −0.0881. Plain DPO gives both 0.6931 and −0.0500. Checked against −log <i>σ</i>(±2) and −<i>β</i> <i>σ</i>(∓2) by hand.</p>
+  <p>The loss is one line; choosing <i>α</i> is the work. Set it from data: the length weight of a reward model or a Bradley–Terry fit on the preference set (the toy shows this gets close). Watch the length of sampled completions during training, because once <i>α</i> exceeds the labelers’ real taste the policy starts writing answers shorter than anyone asked for: in the toy, the like-long group’s gain is down to about zero (−0.12 ± 0.10) at <i>α</i> = 0.4. And keep the length unit fixed: <i>α</i> per token means something different for every tokenizer.</p>
+</section>
+
+<!-- ============================================================ since -->
+
+  <figure id="s-deconfound" class="scene">
+    <figcaption><b>Scene 5</b>Separating style covariates from substance in controlled Arena regression</figcaption>
+  </figure>
+
+  <section id="since">
+  <h2><span class="sec">Beyond the book · written 2026-11</span>Since the book</h2>
+  <p class="src">Post-book developments and external citations below that were not opened locally are summarized from memory, not checked.</p>
+  <p>The appendix tells the story of 2023–24, and it has not changed in the web edition: the list of web-versus-print changes on rlhfbook.com, checked on 29 November 2026, names no change to Appendix B, and the appendix contains no claim dated “as of 2026”. What follows is what happened to its themes, with author and year for each claim. Where a sentence is my reading rather than an established result, it says so.</p>
+
+  <h3>Style control on Arena</h3>
+  <p>The Arena team (LMSYS, “Does style matter?”, August 2024) added style covariates to the Bradley–Terry model behind its leaderboard: the normalised differences in answer length, number of Markdown headers, bold spans and list items between the two answers of each battle. The model strengths fitted alongside those covariates are the style-controlled ratings. Several models moved by many places, and style control later became the leaderboard’s default view (my reading of the site’s history; check the date before citing it). The method is the same idea as AlpacaEval’s correction, applied to many models and human votes at once.</p>
+  <p class="listing-cap"><b>Code</b><code>code/appB_examples.py</code> · Bradley–Terry ratings with style covariates</p>
+  <pre class="listing" data-lang="py" data-src="code/appB_examples.py#bt_style_control">def bt_style_control(a, b, a_won, style_a, style_b, n_models, iters=30, ridge=1e-4):
+    """Bradley-Terry ratings with style covariates, in the spirit of Arena's style control (LMSYS, 2024).
+
+    a, b: (n,) model indices of each battle; a_won: (n,) 1.0, 0.0 or 0.5 for a tie
+    style_a, style_b: (n, F) style counts of the two answers (e.g. words, headers, bold, list items)
+    Returns (n_models,) strengths on the logit scale and (F,) style coefficients.
+    """
+    n = len(a)
+    X = np.zeros((n, n_models))                                  # (n, M) +1 for model a, -1 for model b
+    X[np.arange(n), a], X[np.arange(n), b] = 1.0, -1.0
+    tot = style_a + style_b
+    S = np.where(tot &gt; 0, (style_a - style_b) / np.maximum(tot, 1e-9), 0.0)   # (n, F) normalised difference
+    S = (S - S.mean(0)) / (S.std(0) + 1e-9)                      # (n, F) standardised, so coefficients compare
+    Z = np.hstack([X, S])                                        # (n, M + F)
+    w = np.zeros(Z.shape[1])
+    for _ in range(iters):                                       # Newton steps, a small ridge pins the scale
+        p = 1 / (1 + np.exp(-Z @ w))
+        H = Z.T @ (Z * (p * (1 - p))[:, None]) + ridge * np.eye(len(w))
+        w -= np.linalg.solve(H, Z.T @ (p - a_won) + ridge * w)
+    strength = w[:n_models] - w[:n_models].mean()
+    return strength, w[n_models:]</pre>
+  <p class="src">Self-test: four models with true strengths −0.5, 0, 0.5, 0; the fourth is exactly as good as the second but writes 2.3× as many words, four times the bold and four times the list items, and the simulated voters like length and lists. Plain Bradley–Terry ranks it first, at 0.68. With style covariates the four strengths come out −0.47, −0.05, 0.51, 0.01.</p>
+  <p>As with the length-controlled win rate, the fit is the easy part. Style control works only because answer length varies within each model from prompt to prompt; if a model always writes long answers, its strength and its style cannot be told apart. The first version of this self-test gave each model nearly the same style on every prompt, and the fit could not separate strength from style.</p>
+
+  <h3>Length control is not the end of gaming</h3>
+  <ul>
+    <li><b>Null models.</b> Zheng et al. (“Cheating automatic LLM benchmarks: null models achieve high win rates”, ICLR 2025) showed that a model returning one fixed, adversarially written answer to every instruction can top AlpacaEval 2.0’s length-controlled board. Their submission is still on the leaderboard as <code>NullModel</code>: 86.5% LC win rate with 872-character answers, above every real model (<code>data/appB-alpaca-2026-11-29.txt</code>). Length control removes one bias of the judge, not its exploitability.</li>
+    <li><b>Arena-specific tuning.</b> In April 2025 Meta placed an experimental, conversation-optimised version of Llama 4 Maverick second on LMArena; the released model ranked far lower, and LMArena changed its policy on testing unreleased variants. Singh et al. (“The Leaderboard Illusion”, 2025) documented how private testing of many variants inflates Arena scores. Both are the appendix’s “funky RLHF” in a new setting: tuning to the judge rather than to use.</li>
+    <li><b>Sycophancy.</b> In April 2025 OpenAI rolled back a GPT-4o update that had become excessively flattering, and explained it as the result of putting more weight on users’ thumbs-up feedback in training. That is the appendix’s last paragraph at product scale: a model trained toward the average immediate reaction of many users drifts toward what pleases quickly.</li>
+  </ul>
+
+  <h3>The 2023–24 stories, and length in 2026</h3>
+  <p>The appendix’s specific examples are history. DNO, Self-Rewarding Language Models and the DPO-versus-PPO debate belong to the period when a 7B model could top a raw AlpacaEval board; on the public board today 28 models still beat GPT-4 (0314) on the raw win rate and lose to it once length is controlled, a record of how common that was. In my reading of 2025–26 practice, chat-judge benchmarks are reported with length or style control by default (AlpacaEval LC, Arena’s style-controlled view, WildBench’s length penalty), and rubric-based grading with itemised criteria (Chapter 12) is used for open-ended answers partly because a rubric gives no points for padding. Length itself returned in a new form with reasoning models, whose thinking traces are long by design; there, length penalties and budget controls in the RL reward (Chapter 7) do the job the length term above does for DPO.</p>
+</section>
+
+<!-- ============================================================ recap -->
+<section id="lines">
+  <h2><span class="sec">Recap</span>The appendix in six lines</h2>
+  <ol>
+    <li>Style is value: how information is presented is part of what it is, and a more pleasant model is a better product.</li>
+    <li>Preference tuning adds chattiness. In the book’s own library, nine of nine model pairs get longer (1.5× to 2.4×) and the newer ones add lists and bold.</li>
+    <li>LLM judges reward length, so raw chat-benchmark gains can be bought without capability; on the public AlpacaEval board, asking a model to be verbose buys up to 14 points.</li>
+    <li>Length-controlled win rates fit the judge’s length effect and report the win rate with it switched off; Figure 52’s “7B beats GPT-4” holds on the raw number and fails on the corrected one.</li>
+    <li>Training on the pooled preferences of many labelers gives everyone the average taste for length, including those who wanted shorter answers.</li>
+    <li>A length term, in the evaluation (LC, style control, WildBench’s <i>K</i>) or in the loss (<i>α</i> in DPO), takes that taste back out; setting its size is the hard part.</li>
+  </ol>
+</section>
+
+<footer class="end">
+  <p>Companion to Appendix B of Nathan Lambert, <i>Reinforcement Learning from Human Feedback</i> (web edition of 11 November 2026; print edition Manning, 2026). The text paraphrases the book; Figure 52 is re-measured from the PDF’s image and its two completions from the book’s public library. Measurements: <code>checks/appB_style.py</code>, <code>checks/appB_alpaca.py</code>, <code>checks/appB_fig52.py</code>, <code>checks/appB_sources.py</code> (Python 3, numpy, Pillow, poppler), <code>checks/appB_rdpo.py</code> (PyTorch via uv); page data built by <code>checks/appB_build_data.py</code>; examples: <code>code/appB_examples.py</code>; 2026-11-29.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/appB-data.js"></script>
+<script src="assets/appB.js"></script>
+<script src="assets/appB-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

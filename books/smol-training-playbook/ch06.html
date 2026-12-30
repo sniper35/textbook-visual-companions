@@ -1,0 +1,667 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Ch 6 · Post-Training Compass, Evaluations and SFT Foundations · Smol Playbook</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+  .c-base { color: #58C4DD; }
+  .c-cand { color: #5CD0B3; }
+  .c-lr   { color: #F0AC5F; }
+  .c-loss { color: #FF862F; }
+  .c-spk  { color: #FC6255; }
+  .c-ok   { color: #83C167; }
+  .c-data { color: #9A72AC; }
+  .c-pref { color: #FF729F; }
+  .c-hi   { color: #F4D345; }
+  .c-mem  { color: #C55F73; }
+  .widget .btn-row { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+  .widget .btn-row button { font: 500 12.5px var(--sans); padding: 5px 10px; border-radius: 6px; border: 1px solid var(--line); background: #0b0d12; color: var(--muted); cursor: pointer; }
+  .widget .btn-row button.on, .widget .btn-row button[aria-pressed="true"] { background: #58C4DD; border-color: #58C4DD; color: #06181f; font-weight: 600; }
+  .widget label { min-width: 190px; }
+  .widget input[type="range"] { width: auto; min-width: 0; flex: 1; }
+  .widget .ctrl-grid { display: grid; gap: 10px 18px; }
+  .tablewrap.mid { max-width: var(--wide-w); margin-inline: auto; margin-block: 18px; }
+  .stage canvas { min-width: 0; }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>Smol Playbook</b> · Ch 6</a>
+  <nav aria-label="Sections">
+    <a href="#s1">Compass</a>
+    <a href="#s2">Evals</a>
+    <a href="#s3">Frameworks</a>
+    <a href="#s4">Baselines</a>
+    <a href="#s5">Templates</a>
+    <a href="#since">Since</a>
+    <a href="#selfchecks">Checks</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Allal et al. · The Smol Training Playbook (Hugging Face, Oct. 2025) · Ch 6 · pp. 113–129 (PDF pp. 113–129)</p>
+  <h1>Post-Training Compass, Evaluations and SFT Foundations</h1>
+  <p class="lede">A strong base checkpoint predicts text well, yet people deploy assistants that follow instructions, switch reasoning depth on demand, call tools, and keep personas steady across turns. Turning raw pretraining into a reliable hybrid reasoner starts with disciplined evaluations, decontamination, framework reuse, token-balanced SFT baselines, and ruthless chat-template testing.</p>
+  <p class="thesis">Evals and templates decide post-training before the first big RL run<small>SmolLM3 targets a hybrid /think and /no_think model alongside Qwen3 1.7B and 4B, starting from a 96,555-example (76.1M-token) SFT baseline and catching a silent system-prompt drop only through vibe testing.</small></p>
+  <p>Colour key: <span class="c-base">base model / /no_think / naive pass@k</span>, <span class="c-cand">hybrid / /think / unbiased pass@k</span>, <span class="c-lr">eval metrics / n-gram threshold</span>, <span class="c-loss">Instruct bars / variance</span>, <span class="c-spk">template bugs / leaks / false positives</span>, <span class="c-ok">passing checks / supervised mask = 1</span>, <span class="c-data">datasets / system metadata</span>, <span class="c-pref">user turns / alignment</span>, <span class="c-hi">Pareto frontier / active highlight</span>, and <span class="c-mem">context-window overhead</span>.</p>
+  <ol class="roadmap">
+    <li><a href="#s1"><span class="n">1</span><span>Beyond base models: hybrid reasoning and the post-training compass (pp. 113–115)</span></a></li>
+    <li><a href="#s2"><span class="n">2</span><span>Evaluations, avg@k variance, unbiased pass@k, and decontamination (pp. 115–119)</span></a></li>
+    <li><a href="#s3"><span class="n">3</span><span>Post-training frameworks and why pipelines start with SFT (pp. 119–122)</span></a></li>
+    <li><a href="#s4"><span class="n">4</span><span>Simple baselines: pairing modes and balancing by tokens, not examples (pp. 123, 125–126)</span></a></li>
+    <li><a href="#s5"><span class="n">5</span><span>Hybrid chat templates, history stripping, and vibe-testing bugs (pp. 123–129)</span></a></li>
+    <li><a href="#selfchecks"><span class="n">6</span><span>Three quantitative companion self-checks (worked answers folded)</span></a></li>
+  </ol>
+</header>
+
+<section id="s1">
+  <h2><span class="sec">1 · pp. 113–115 (PDF pp. 113–115)</span>Beyond Base Models and the Post-Training Compass</h2>
+  <p>With pretraining finished, a base checkpoint predicts next tokens accurately across 12 standard LLM benchmarks, placing SmolLM3 3B Base squarely on the parameter-efficiency Pareto frontier between Qwen3 1.7B Base and Qwen3 4B Base (p. 113). Yet next-token prediction alone does not produce an assistant that handles ambiguous instructions, plans step-by-step, writes clean code, or invokes tools. Post-training bridges that gap through supervised fine-tuning (SFT), preference optimisation (PO), reinforcement learning (RL), and model merging (p. 114).</p>
+  <p>Following Qwen3, SmolLM3 builds a <b>hybrid reasoning model</b> supporting two explicit modes inside one set of weights: <code>/think</code> requests extended chain-of-thought reasoning inside <code>&lt;think&gt;...&lt;/think&gt;</code> tags, while <code>/no_think</code> requests a concise, direct answer. Users choose depth or latency right in the system message without swapping deployments (p. 114). Every Python script, Jinja2 renderer, and numerical check on this page runs locally on an Apple M3 Max arm64 CPU via <code>.venv/bin/python</code> (Python 3.13.9, Jinja2 3.1.6, NumPy 2.5.5); SmolLM3’s SFT baby baselines ran on one 8×H100 node (no remote server or multi-GPU runs are reproduced here).</p>
+
+  <figure id="s-pareto-base" class="wide">
+    <figcaption><b>Scene 1</b>Base-model win rate across 12 benchmarks versus parameter count, digitized from the p. 113 PNG scatter.</figcaption>
+  </figure>
+
+  <p>Before touching GPUs, the playbook reuses its three-question compass from pretraining (pp. 114–115):</p>
+  <ul>
+    <li><b>Why post-train?</b> Research, production distillation, or strategic open-source gaps all count, yet check first whether an existing open checkpoint already solves the task, whether you hold high-quality domain data, and whether you can measure improvement objectively.</li>
+    <li><b>What should it achieve?</b> For SmolLM3, the target is a hybrid reasoner that holds reasoning quality outside English while supporting tool calling and long-context workflows.</li>
+    <li><b>How will you get there?</b> Through layered evaluations, SFT foundations, preference optimisation, RL refinement, and careful data curation.</li>
+  </ul>
+  <p>Crucially, the meaning of a “small ablation” flips when leaving pretraining (p. 115). Pretraining shrinks the model size to run cheap proxy sweeps. Post-training behaviour depends so heavily on the base checkpoint that teams almost never ablate on a smaller proxy model; instead, they keep the target 3B model and shrink the dataset size and algorithm complexity.</p>
+
+  <figure id="s-compass" class="wide">
+    <figcaption><b>Scene 2</b>Post-training compass, SFT fan-out architecture (p. 114), and the shift from shrinking models to shrinking data and algorithms.</figcaption>
+  </figure>
+
+  <div class="note book">
+    <span class="tag">Note · Source check (p. 113)</span>
+    <p>The caption beneath the base-model win-rate scatter on p. 113 contains a duplicated word: “The win rate of of base models evaluation on:”. Its axis is labelled “Win Rate (%)”, yet the six plotted scores run from 2.1 to 4.9 and average 3.49, almost exactly the mean rank of six models (3.5). So read them as rank-like points (higher is better), not as percentages; the book does not define the score. All six coordinates plotted in Scene 1 are approximate pixel-calibrated readings from <code>p-113.png</code> rather than raw CSV exports (Qwen3 1.7B Base at 1.70B, 2.12; SmolLM3 3B Base at 3.00B, 4.00; Qwen2.5 3B at 3.10B, 3.12; Llama3.2 3B at 3.20B, 2.30; Qwen3 4B Base at 4.00B, 4.91; Gemma3 4B Base at 4.30B, 4.49).</p>
+  </div>
+</section>
+
+<section id="s2">
+  <h2><span class="sec">2 · pp. 115–119 (PDF pp. 115–119)</span>Post-Training Evaluations, Sampling Variance and Decontamination</h2>
+  <p>Because the playbook’s target is a practical assistant rather than abstract benchmark trivia, it organizes evaluations into five layers (pp. 116–117): (1) <b>capability evals</b> (GPQA Diamond, SimpleQA, AIME25, MATH-500, LiveCodeBench, SWE-bench Verified, Global MMLU, MGSM), (2) <b>integrated task evals</b> (NIAH, RULER, HELMET, MRCR, GraphWalks, IFEval, IFBench, Multi-IF, MultiChallenge, AlpacaEval, ArenaHard, MixEval, BFCL, TAU-Bench), (3) <b>overfitting-prevention evals</b> (GSMPlus), (4) <b>internal evals</b> (a Multi-IF variant for multi-turn reasoning), and (5) <b>vibe evaluations and arenas</b> (human spot-checking and LMArena, treated as low-signal because crowds often reward sycophancy and flowery prose). Notice the honest confession on p. 118: SmolLM3 rushed into training before all evals were ready, leaving RULER unimplemented until days before release.</p>
+
+  <div class="tablewrap">
+    <table class="data prose">
+      <thead>
+        <tr>
+          <th>Benchmark</th>
+          <th>Category</th>
+          <th>Prompts (val)</th>
+          <th>Metric</th>
+          <th>p = 0.5 SE(avg@1)</th>
+          <th>p = 0.5 SE(avg@k)</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td>AIME25</td><td>Competitive math</td><td>30</td><td>avg@64</td><td>9.13 pp</td><td>1.14 pp</td></tr>
+        <tr><td>LiveCodeBench (v4 / v5)</td><td>Competitive code</td><td>100 (268 full)</td><td>avg@16</td><td>5.00 pp</td><td>1.25 pp</td></tr>
+        <tr><td>GPQA Diamond</td><td>Graduate reasoning</td><td>198</td><td>avg@8</td><td>3.55 pp</td><td>1.26 pp</td></tr>
+        <tr><td>IFEval</td><td>Instruction following</td><td>541</td><td>accuracy</td><td>2.15 pp</td><td>2.15 pp</td></tr>
+        <tr><td>MixEval Hard</td><td>Alignment</td><td>1,000</td><td>accuracy</td><td>1.58 pp</td><td>1.58 pp</td></tr>
+        <tr><td>BFCL v3</td><td>Tool use</td><td>4,441</td><td>mixed</td><td>0.75 pp</td><td>0.75 pp</td></tr>
+        <tr><td>Global MMLU (lite)</td><td>Multilingual Q&amp;A</td><td>6,400 (590,000 full)</td><td>accuracy</td><td>0.63 pp</td><td>0.63 pp</td></tr>
+        <tr><td>GSMPlus (mini)</td><td>Robustness</td><td>2,400 (10,000 full)</td><td>accuracy</td><td>1.02 pp</td><td>1.02 pp</td></tr>
+        <tr><td>RULER</td><td>Long context</td><td>6,500</td><td>accuracy</td><td>0.62 pp</td><td>0.62 pp</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <p>Why do the playbook rules insist on <code>avg@k</code> whenever prompt count <i>N</i> falls below roughly 2,000 (p. 119)? Suppose benchmark prompt <i>i</i> has true solve probability <i>p</i><sub><i>i</i></sub> and we draw <i>k</i> independent responses per prompt. Decomposing the variance of the empirical mean <code>avg@k</code> separates two distinct sources of uncertainty:</p>
+
+  <p class="eq">Var(avg@<i>k</i>) = Var(<i>p</i><sub><i>i</i></sub>)/<i>N</i> + <i>E</i>[<i>p</i><sub><i>i</i></sub>(1 − <i>p</i><sub><i>i</i></sub>)]/(<i>Nk</i>)</p>
+  <p class="eq">SE<sub>within</sub> = √[ <i>p</i>(1 − <i>p</i>) / (<i>N</i> · <i>k</i>) ]</p>
+
+  <p>The second term (conditional sampling noise given those fixed <i>N</i> problems) shrinks by √<i>k</i>: going from <i>k</i> = 1 to <i>k</i> = 64 on AIME25 (<i>N</i> = 30, worst-case <i>p</i> = 0.5) drops SE<sub>within</sub> eightfold from 9.13 pp to 1.14 pp (conditional 95% interval from ±17.90 pp to ±2.24 pp). The first term (between-problem variance across the fixed prompt set) does <i>not</i> shrink with <i>k</i>. Adding extra rollouts reduces decoding variance and stabilizes ablations on the same 30 problems, yet cannot erase difficulty luck across a small benchmark. Pair that discipline with four more rules from pp. 118–119: accelerate iteration with representative subsets such as <i>tinyBenchmarks</i> (Polo et al., 2024), strip <code>&lt;think&gt;...&lt;/think&gt;</code> before scoring constraint-sensitive evals like IFEval, pin open-weight LLM judges so provider deprecations or prompt drift do not inject judge bias, and replicate published reference scores before trusting a new harness. One rule guards all the others: treat every benchmark used during ablations as validation data, and keep separate held-out benchmarks for the final report (p. 119).</p>
+
+  <figure id="s-eval-variance" class="wide">
+    <figcaption><b>Scene 3</b>Conditional within-problem standard error at <i>p</i> = 0.5 for SmolLM3’s validation suite (p. 118), showing both √<i>k</i> shrinkage and the fixed-<i>N</i> floor.</figcaption>
+  </figure>
+
+  <h3>Unbiased pass@k vs the naive plug-in estimator</h3>
+  <p>When evaluations report “at least one correct solution in <i>k</i> attempts” (<code>pass@k</code>), plugging empirical solve rate <i>p̂</i> = <i>c</i>/<i>n</i> into 1 − (1 − <i>p̂</i>)<sup><i>k</i></sup> suffers from downward finite-sample bias because it samples <i>with</i> replacement and can redraw the same failed attempt repeatedly. Chen et al. (2021) gave the exact unbiased estimator for sampling <i>k</i> distinct attempts without replacement from <i>n</i> draws containing <i>c</i> correct solutions:</p>
+
+  <p class="eq">pass@<i>k</i> = <i>E</i>[ 1 − C(<i>n</i> − <i>c</i>, <i>k</i>) / C(<i>n</i>, <i>k</i>) ]</p>
+  <p class="eq">pass@<i>k</i><sub>naive</sub> = 1 − (1 − <i>c</i> / <i>n</i>)<sup><i>k</i></sup></p>
+
+  <p>At <i>k</i> = 1 both estimators equal <i>c</i>/<i>n</i>. For <i>n</i> = 16, <i>c</i> = 2, the gap opens quickly and peaks at <i>k</i> = 12 (unbiased 0.9500 versus naive 0.7986, a +0.1514 gap). At <i>k</i> = 16, drawing every sample guarantees seeing both solves (1.0000), while the naive formula stalls at 0.8819. That gap is between two estimates from one sample, not the bias itself. For a problem with true solve rate 0.125, <i>n</i> = 16 and <i>k</i> = 12, the true pass@12 is 0.799; the unbiased estimator averages exactly that, and the naive one averages 0.680. Unbiased does not mean precise: with <i>k</i> this close to <i>n</i> its standard deviation is 0.31, so draw many more samples than <i>k</i>. To avoid factorial overflow when <i>n</i> is large, compute the failure probability as the sequential product ∏<sub><i>i</i>=0</sub><sup><i>k</i>−1</sup> (<i>n</i> − <i>c</i> − <i>i</i>)/(<i>n</i> − <i>i</i>), returning 0 when <i>c</i> = 0 and 1 whenever <i>n</i> − <i>c</i> &lt; <i>k</i>.</p>
+
+  <figure id="s-passk-estimator" class="wide">
+    <figcaption><b>Scene 4</b>Exact unbiased pass@<i>k</i> versus biased naive plug-in for <i>n</i> = 16, <i>c</i> = 2, checked against 60,000 hypergeometric Monte Carlo draws (max |<i>z</i>| = 1.05).</figcaption>
+  </figure>
+
+  <h3>N-gram decontamination and semantic blind spots</h3>
+  <p>Public benchmarks leak quickly into training corpora, especially when synthetic generators paraphrase popular math and coding suites (p. 117, citing Open-R1 decontamination scripts). A standard lexical filter normalizes case and punctuation, extracts contiguous word <i>n</i>-grams from each benchmark prompt <i>B</i> and training document <i>T</i>, and flags documents whose containment |<i>B</i> ∩ <i>T</i>| / |<i>B</i>| meets threshold <i>τ</i>. Guarding empty <i>n</i>-gram sets prevents short prompts (fewer than <i>n</i> words) from dividing by zero or passing silently.</p>
+
+  <p class="eq">containment(<i>B</i>, <i>T</i>) = |<i>G</i><sub><i>n</i></sub>(<i>B</i>) ∩ <i>G</i><sub><i>n</i></sub>(<i>T</i>)| / |<i>G</i><sub><i>n</i></sub>(<i>B</i>)|</p>
+  <p class="eq">Jaccard(<i>B</i>, <i>T</i>) = |<i>G</i><sub><i>n</i></sub>(<i>B</i>) ∩ <i>G</i><sub><i>n</i></sub>(<i>T</i>)| / |<i>G</i><sub><i>n</i></sub>(<i>B</i>) ∪ <i>G</i><sub><i>n</i></sub>(<i>T</i>)|</p>
+
+  <p>Because no public Open-R1 contaminated dump is bundled offline, <code>checks/ch06_checks.py</code> tests this detector on a disclosed <b>40-document synthetic stand-in</b> (10 exact wrapper-padded leaks, 10 lightly edited leaks with two synonym swaps, 10 semantic paraphrases preserving the task in new phrasing, and 10 clean negatives sharing common math or coding openers). At <i>τ</i> = 0.05, <i>n</i> = 3 catches every leak yet triggers <b>5/10 clean false positives</b>; raising <i>n</i> to 8 at <i>τ</i> = 0.10 cuts clean false positives to 0/10 while catching 10/10 exact leaks and 2/10 edited leaks (<i>n</i> = 5 at <i>τ</i> = 0.10 catches 10/10 edited with 0/10 clean false positives). Yet semantic paraphrases score <b>0/10 across every <i>n</i> ≥ 5</b>, proving lexical decontamination must be paired with embedding/LLM checks and fresh post-cutoff benchmarks such as AIME25 (p. 119).</p>
+
+  <figure id="s-decontam-roc" class="wide">
+    <figcaption><b>Scene 5</b>Five-stage n-gram decontamination pipeline and measured edited-leak recall versus threshold <i>τ</i> on the 40-document synthetic stand-in corpus.</figcaption>
+  </figure>
+
+  <figure id="w-decontam-eval" class="widget wide"></figure>
+
+  <h3>Implementation example</h3>
+  <p class="listing-cap"><code>books/smol-training-playbook/code/ch06_examples.py</code> · Exact unbiased pass@k, avg@k SE decomposition, and guarded n-gram decontamination</p>
+  <pre class="listing" data-lang="py" data-src="code/ch06_examples.py#eval_decontam">def pass_at_k_unbiased(n: int, c: int, k: int) -&gt; float:
+    """Exact unbiased pass@k estimator: 1 - C(n - c, k) / C(n, k) (Chen et al., 2021).
+
+    Computes the product in float64 to avoid integer overflow for large n while staying
+    exact at all boundary cases (c == 0, n - c &lt; k, k == 1, k == n).
+    """
+    if n &lt;= 0 or k &lt;= 0 or k &gt; n:
+        raise ValueError(f"Expected 1 &lt;= k &lt;= n, got n={n}, k={k}")
+    if c &lt; 0 or c &gt; n:
+        raise ValueError(f"Expected 0 &lt;= c &lt;= n, got n={n}, c={c}")
+    if c == 0:
+        return 0.0
+    if n - c &lt; k:
+        return 1.0
+    # Product_{i=0}^{k-1} (n - c - i) / (n - i) = C(n - c, k) / C(n, k).
+    fail_prob = 1.0
+    for i in range(k):
+        fail_prob *= (n - c - i) / (n - i)
+    return 1.0 - fail_prob
+
+
+def pass_at_k_naive(n: int, c: int, k: int) -&gt; float:
+    """Biased plug-in estimator 1 - (1 - c/n)^k (samples with replacement)."""
+    if n &lt;= 0 or k &lt;= 0 or k &gt; n or c &lt; 0 or c &gt; n:
+        raise ValueError(f"Invalid arguments: n={n}, c={c}, k={k}")
+    p_hat = c / n
+    return 1.0 - (1.0 - p_hat) ** k
+
+
+def avg_at_k_se(prompt_probs: Sequence[float], k: int) -&gt; dict[str, float]:
+    """Decompose avg@k standard error into within-problem and between-problem parts.
+
+    Given true solve probabilities p_1, ..., p_N on N benchmark prompts sampled k times
+    each (independent Bernoulli trials per prompt), returns exact conditional sampling SE,
+    finite-population-free between-problem SE, and total SE.
+    """
+    n_prompts = len(prompt_probs)
+    if n_prompts == 0 or k &lt;= 0:
+        raise ValueError("Require non-empty prompt_probs and k &gt;= 1")
+    mean_p = sum(prompt_probs) / n_prompts
+    mean_pq = sum(p * (1.0 - p) for p in prompt_probs) / n_prompts
+    var_within = mean_pq / (n_prompts * k)
+    # Sample variance across prompts when N &gt; 1 (captures prompt difficulty spread).
+    if n_prompts &gt; 1:
+        var_p = sum((p - mean_p) ** 2 for p in prompt_probs) / (n_prompts - 1)
+    else:
+        var_p = 0.0
+    var_between = var_p / n_prompts
+    return {
+        "mean_p": mean_p,
+        "se_within": math.sqrt(var_within),
+        "se_between": math.sqrt(var_between),
+        "se_total": math.sqrt(var_within + var_between),
+        "se_iid_bound": math.sqrt(mean_p * (1.0 - mean_p) / (n_prompts * k)),
+    }
+
+
+_PUNCT_RE = re.compile(r"[^\w\s]+", flags=re.UNICODE)
+_SPACE_RE = re.compile(r"\s+")
+
+
+def normalize_tokens(text: str, normalize: bool = True) -&gt; list[str]:
+    """Split text into word tokens with optional lowercasing and punctuation removal."""
+    if not text:
+        return []
+    if normalize:
+        text = _PUNCT_RE.sub(" ", text.lower())
+    text = _SPACE_RE.sub(" ", text).strip()
+    return text.split(" ") if text else []
+
+
+def ngram_set(tokens: Sequence[str], n: int) -&gt; set[tuple[str, ...]]:
+    """Build the set of contiguous word n-grams; guards short inputs safely."""
+    if n &lt;= 0:
+        raise ValueError(f"n-gram size must be positive, got {n}")
+    if len(tokens) &lt; n:
+        return set()
+    return {tuple(tokens[i : i + n]) for i in range(len(tokens) - n + 1)}
+
+
+def ngram_overlap(
+    bench_text: str,
+    train_text: str,
+    n: int = 8,
+    normalize: bool = True,
+) -&gt; dict[str, float | int]:
+    """Compute n-gram containment (fraction of benchmark n-grams found in train) and Jaccard."""
+    b_toks = normalize_tokens(bench_text, normalize=normalize)
+    t_toks = normalize_tokens(train_text, normalize=normalize)
+    b_ng = ngram_set(b_toks, n)
+    t_ng = ngram_set(t_toks, n)
+    if not b_ng:
+        # Short prompt guard: never divide by zero or flag empty n-gram sets as clean silently.
+        return {
+            "bench_ngrams": 0,
+            "train_ngrams": len(t_ng),
+            "shared": 0,
+            "containment": 0.0,
+            "jaccard": 0.0,
+            "too_short": 1,
+        }
+    shared = len(b_ng &amp; t_ng)
+    union = len(b_ng | t_ng)
+    return {
+        "bench_ngrams": len(b_ng),
+        "train_ngrams": len(t_ng),
+        "shared": shared,
+        "containment": shared / len(b_ng),
+        "jaccard": shared / union if union else 0.0,
+        "too_short": 0,
+    }
+
+
+def decontaminate_corpus(
+    bench_prompts: Sequence[str],
+    train_docs: Sequence[str],
+    n: int = 8,
+    threshold: float = 0.50,
+    normalize: bool = True,
+) -&gt; list[dict[str, float | int | bool]]:
+    """Flag training documents whose max n-gram containment against any benchmark hits threshold."""
+    results: list[dict[str, float | int | bool]] = []
+    for doc_idx, doc in enumerate(train_docs):
+        best_score = 0.0
+        best_bench = -1
+        best_shared = 0
+        for b_idx, prompt in enumerate(bench_prompts):
+            ov = ngram_overlap(prompt, doc, n=n, normalize=normalize)
+            score = float(ov["containment"])
+            if score &gt; best_score or best_bench == -1:
+                best_score = score
+                best_bench = b_idx
+                best_shared = int(ov["shared"])
+        results.append(
+            {
+                "doc_idx": doc_idx,
+                "best_bench": best_bench,
+                "max_containment": best_score,
+                "shared_ngrams": best_shared,
+                "flagged": best_score &gt;= threshold,
+            }
+        )
+    return results</pre>
+  <p>Measured self-test output (<code>data/ch06-examples-2026-12-21.txt</code>): <code>pass@8 (n=16, c=2): unbiased=0.7667 vs naive=0.6564 (gap=+0.1103)</code>; <code>AIME25 N=30, p=0.5: avg@1 SE=0.0913, avg@64 SE=0.0114</code>; <code>8-gram containment: leak=1.00, clean=0.00, short_guard=1</code>. In production, the real engineering bottleneck is scaling lookup across millions of documents using inverted n-gram hash indices (or MinHash LSH / bloom filters) plus deduplicating benchmark paraphrases that evade exact substring windows.</p>
+
+  <div class="note book">
+    <span class="tag">Note · Source check (pp. 116–117)</span>
+    <p>In the Chromium PDF export, all five evaluation category headings on pp. 116–117 render with the numeral “1.” (<code>1. Capability evals</code>, <code>1. Integrated task evals</code>, <code>1. Overfitting-prevention evals</code>, <code>1. Internal evals</code>, <code>1. Vibe evaluations and arenas</code>) instead of incrementing 1 through 5.</p>
+  </div>
+</section>
+
+<section id="s3">
+  <h2><span class="sec">3 · pp. 119–122 (PDF pp. 119–122)</span>Post-Training Frameworks and Why Pipelines Start with SFT</h2>
+  <p>Rather than rewriting distributed trainers and RL normalizers from scratch, the playbook recommends adopting and forking an established framework (pp. 119–120). Tiny bugs in PPO or GRPO advantage scaling, KL penalties, or distributed loss reduction burn days of GPU time (citing Huang et al., 2024). Hugging Face maintains <code>TRL</code> and runs SmolLM3 experiments on an internal fork to test new features fast before upstreaming them. The table below transcribes all 11 frameworks and 7 capability columns verified directly on <code>p-119.png</code> (alongside serving/eval tooling such as <code>vLLM</code>, <code>SGLang</code>, and <code>Lighteval</code>).</p>
+
+  <div class="tablewrap mid">
+    <table class="data">
+      <thead>
+        <tr>
+          <th>Framework</th>
+          <th>SFT</th>
+          <th>PO</th>
+          <th>RL</th>
+          <th>Multi-modal</th>
+          <th>FullFT</th>
+          <th>LoRA</th>
+          <th>Distributed</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td>TRL</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td></tr>
+        <tr><td>Axolotl</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td></tr>
+        <tr><td>OpenInstruct</td><td>✓</td><td>✓</td><td>✓</td><td>×</td><td>✓</td><td>✓</td><td>✓</td></tr>
+        <tr><td>Unsloth</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td></tr>
+        <tr><td>vERL</td><td>✓</td><td>×</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td></tr>
+        <tr><td>Prime RL</td><td>✓</td><td>×</td><td>✓</td><td>×</td><td>✓</td><td>✓</td><td>✓</td></tr>
+        <tr><td>PipelineRL</td><td>×</td><td>×</td><td>✓</td><td>×</td><td>✓</td><td>✓</td><td>✓</td></tr>
+        <tr><td>ART</td><td>×</td><td>×</td><td>✓</td><td>×</td><td>×</td><td>✓</td><td>×</td></tr>
+        <tr><td>TorchForge</td><td>✓</td><td>×</td><td>✓</td><td>×</td><td>✓</td><td>×</td><td>✓</td></tr>
+        <tr><td>NemoRL</td><td>✓</td><td>✓</td><td>✓</td><td>×</td><td>✓</td><td>×</td><td>✓</td></tr>
+        <tr><td>OpenRLHF</td><td>✓</td><td>✓</td><td>✓</td><td>×</td><td>✓</td><td>✓</td><td>✓</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <p>Even with renewed excitement around RL following DeepSeek-R1, almost every effective post-training pipeline still opens with SFT (pp. 120–121). SFT is cheap relative to online RL rollouts, stable without fragile reward shaping, and establishes a strong baseline that makes later methods like DPO or RLHF far more effective. The main exception the book discusses is the frontier DeepSeek-R1-Zero regime (p. 121), where no stronger teacher exists to distill from and human traces are too noisy for long chain-of-thought discovery.</p>
+  <p>Choosing a base model balances three practical dimensions (pp. 121–122): <b>size</b> matching deployment latency (larger checkpoints generally generalize better with fewer samples), <b>architecture</b> (dense models remain simpler and often outperform MoEs during small-scale fine-tuning even though MoEs shine at large-scale serving), and <b>post-training track record</b> (community-proven checkpoints such as Qwen3, spanning 0.6B to 235B parameters, simplify scaling ablations).</p>
+
+  <figure id="s-frameworks-sft" class="wide">
+    <figcaption><b>Scene 6</b>Capability heatmap of the 11 frameworks from p. 119 beside the SFT, PO, and RL cost-stability ladder and the R1-Zero bypass arrow (p. 121).</figcaption>
+  </figure>
+
+  <div class="note book">
+    <span class="tag">Note · Source check (p. 119)</span>
+    <p>The paragraph introducing the framework table on p. 119 prints “Each frameworks brings its own set of supported algorithms”. All 11 framework checkmarks and crosses in the table above match <code>p-119.png</code> row by row.</p>
+  </div>
+</section>
+
+<section id="s4">
+  <h2><span class="sec">4 · pp. 123, 125–126 (PDF pp. 123, 125–126)</span>Simple SFT Baselines and Balancing by Tokens</h2>
+  <p>A good SFT baseline trains quickly, probes core skills, and stays easy to extend. Academic leaderboard datasets can backfire: in SmolLM1, fine-tuning on WebInstruct made the model reply with equations to “How are you?” (p. 123), prompting Hugging Face to build <i>Everyday Conversations</i>. For SmolLM3’s hybrid reasoning baseline, the team paired <code>/no_think</code> and <code>/think</code> variants across 96,555 examples totaling 76.1M tokens so the checkpoint learns when to switch reasoning modes.</p>
+
+  <div class="tablewrap mid">
+    <table class="data">
+      <thead>
+        <tr>
+          <th>Dataset</th>
+          <th>Mode</th>
+          <th>Examples</th>
+          <th>% Examples</th>
+          <th>Tokens (M)</th>
+          <th>% Tokens</th>
+          <th>Avg tok/ex</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td>Everyday Conversations</td><td>/no_think</td><td>2,260</td><td>2.3%</td><td>0.6</td><td>0.8%</td><td>260.2</td></tr>
+        <tr><td>SystemChats 30k</td><td>/no_think</td><td>33,997</td><td>35.2%</td><td>21.5</td><td>28.2%</td><td>631.9</td></tr>
+        <tr><td>Tulu 3 SFT Personas IF</td><td>/no_think</td><td>29,970</td><td>31.0%</td><td>13.3</td><td>17.5%</td><td>444.5</td></tr>
+        <tr><td>Everyday Conv. (Qwen3-32B)</td><td>/think</td><td>2,057</td><td>2.1%</td><td>3.1</td><td>4.1%</td><td>1,522.4</td></tr>
+        <tr><td>SystemChats (Qwen3-32B, 30k)</td><td>/think</td><td>27,436</td><td>28.4%</td><td>29.4</td><td>38.6%</td><td>1,070.8</td></tr>
+        <tr><td>s1k-1.1</td><td>/think</td><td>835</td><td>0.9%</td><td>8.2</td><td>10.8%</td><td>8,859.3</td></tr>
+        <tr><td><b>Total (p. 123 printed / true weighted)</b></td><td>all</td><td><b>96,555</b></td><td><b>100.0%</b></td><td><b>76.1</b></td><td><b>100.0%</b></td><td><b>2,131.5 / 788.2</b></td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <p>The headline engineering lesson jumps straight out of that table: <b>balance mixtures by tokens, not examples</b> (p. 123). The 835 long-reasoning examples in <code>s1k-1.1</code> make up only 0.9% of rows yet absorb 10.8% of total tokens (a 12.0× jump). Likewise, <code>/no_think</code> accounts for 68.6% of examples (66,227 rows) yet only 46.5% of tokens, flipping to a 53.5% majority for <code>/think</code>.</p>
+
+  <figure id="s-mix-balance" class="wide">
+    <figcaption><b>Scene 7</b>Twin stacked bars contrasting example share against token share across SmolLM3’s six baseline datasets (p. 123), exposing both the 12× s1k-1.1 swing and the unweighted-mean table slip.</figcaption>
+  </figure>
+
+  <p>To validate the chat template and baseline hyperparameters quickly, the team ran “baby baselines” on SmolLM3-3B-Base using FullFT, learning rate 10<sup>−5</sup>, effective batch size 128, 1 epoch, and no packing (sequence cap 8,192 for Instruct and 32,768 for Thinking and Hybrid), taking 30 to 90 minutes per run on one 8×H100 node (p. 125). In the frozen <code>/no_think</code> snapshot printed on p. 126, Hybrid slightly beats or ties Instruct on four benchmarks (LiveCodeBench v4 +3.9 pp, IFEval +1.6 pp, GPQA-D +1.6 pp, AIME25 +0.0 pp) while dipping −5.8 pp on Global MMLU Lite (45.2% to 39.4%), in a single run per mixture. The book reads this as a “split brain”: the data for one mode has little effect on the other, except that hybrid data helped LiveCodeBench v4 and IFEval. Compare those gaps with the sampling errors in Section 2. IFEval’s +1.6 pp and GPQA’s +1.6 pp are at most about one standard error of a difference between two runs, so they show little. The −5.8 pp on Global MMLU Lite (6,400 prompts, SE at most 0.63 pp) is more than six such standard errors, and p. 126 does not comment on it.</p>
+
+  <figure id="s-baby-baseline" class="wide">
+    <figcaption><b>Scene 8</b>Digitized <code>/no_think</code> bars from p. 126 comparing Instruct-only and Hybrid SFT baselines (the green Thinking tab is hidden in the frozen PDF export).</figcaption>
+  </figure>
+
+  <div class="note book">
+    <span class="tag">Note · Source check (pp. 123, 125–126)</span>
+    <p>Four verified export and arithmetic issues appear here. (1) On p. 123, the Total row prints <b>2,131.5</b> average tokens/example, which equals the <i>unweighted</i> mean of the six dataset averages (<code>(260.2 + 631.9 + 444.5 + 1,522.4 + 1,070.8 + 8,859.3) / 6 = 2,131.52</code>), <b>2.70× higher</b> than the true token-weighted average <code>76.1M / 96,555 = 788.2</code> (or 779.9 from row counts × row averages). (2) In row <code>s1k-1.1</code>, <code>835 × 8,859.3 = 7.398M</code> tokens versus printed <code>8.2M</code> (+961.1 tokens/example; possibly caused by filtering or truncation before computing one column, not resolved by the text). Page 123 also clips header “Avg. # toke” and spells “steerabilty”. (3) Page 125 writes “DeepSpeed ZeRO-3 to shared the model weights” (should be “shard”) and clips the embedded Chat Template Playground. (4) Page 126 freezes the interactive dropdown at <code>/no_think</code>, omitting the green <code>Thinking</code> bars.</p>
+  </div>
+</section>
+
+<section id="s5">
+  <h2><span class="sec">5 · pp. 123–129 (PDF pp. 123–129)</span>Hybrid Chat Templates, History Stripping and Vibe-Testing Bugs</h2>
+  <p>A chat template defines the wire contract between training, evaluation, and inference parsers such as vLLM and SGLang (pp. 123–124). Before adopting or writing one, check four requirements: customizable system role, structured tool calls, explicit reasoning blocks (<code>&lt;think&gt;...&lt;/think&gt;</code>), and native parser compatibility.</p>
+
+  <div class="tablewrap mid">
+    <table class="data prose">
+      <thead>
+        <tr>
+          <th>Chat template</th>
+          <th>System custom</th>
+          <th>Tools</th>
+          <th>Reasoning</th>
+          <th>Inference compat</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td>ChatML</td><td>✓</td><td>✓</td><td>×</td><td>✓</td></tr>
+        <tr><td>Qwen3</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td></tr>
+        <tr><td>DeepSeek-R1</td><td>×</td><td>×</td><td>✓</td><td>✓</td></tr>
+        <tr><td>Llama 3</td><td>✓</td><td>✓</td><td>×</td><td>✓</td></tr>
+        <tr><td>Gemma 3</td><td>✓</td><td>×</td><td>×</td><td>×</td></tr>
+        <tr><td>Command A Reasoning</td><td>✓</td><td>✓</td><td>✓</td><td>×</td></tr>
+        <tr><td>GPT-OSS</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <p>Only Qwen3 and GPT-OSS satisfy all four columns, yet Qwen3 carried a design quirk SmolLM3 wanted to change (p. 124): Qwen3 <i>strips reasoning content from every turn except the final assistant turn</i>. Stripping prior <code>&lt;think&gt;</code> blocks makes strong sense at inference time because a <i>T</i>-turn dialogue with <i>r</i> reasoning tokens per turn reclaims exactly (<i>T</i> − 1)<i>r</i> context tokens. During training, however, SmolLM3 chose to <b>retain</b> all prior reasoning tokens across every turn “in order to condition the model appropriately” (p. 124). One concrete reason: if earlier turns are stripped but still supervised, every turn before the last teaches the model to answer without thinking although the system prompt says <code>/think</code>. Retention has its own cost. If the server then strips old reasoning, the model meets histories at inference that it never saw in training. The book reports no ablation of the two choices, so test the pairing you plan to serve. Its custom template also adds a structured, overridable system prompt plus native support for code agents that execute arbitrary Python code rather than JSON-only tool calls (p. 124). Underneath those tokens sits the assistant-only loss mask (implemented in TRL via Jinja <code>{% generation %}</code> blocks), assigning mask 0 to system, metadata, and user spans and mask 1 to assistant thinking, answers, and <code>&lt;|im_end|&gt;</code>.</p>
+
+  <figure id="s-multiturn-strip" class="wide">
+    <figcaption><b>Scene 9</b>Three-turn reasoning dialogue contrasting Qwen3 inference stripping against SmolLM3 training retention and the assistant-only loss mask (p. 124).</figcaption>
+  </figure>
+
+  <h3>Vibe-testing SmolLM3’s silent bug and general template lint checks</h3>
+  <p>Aggregate benchmark scores on the baby baseline looked fine, yet interactive vibe-testing immediately failed when asking the model to adopt a persona such as a pirate or vampire (pp. 126–128). Inspecting the JSON dataset revealed that preprocessing had set <code>"custom_instructions": None</code> on every training sample. Instead of inserting the persona under <code>### Custom Instructions</code>, the Jinja template silently fell back to <code>You are a helpful AI assistant named SmolLM, trained by Hugging Face.</code> SystemChats taught the model to speak like a vampire without ever seeing the vampire system prompt, causing erratic character switches mid-conversation. Fixing the bug moved aggregate evals by zero points (p. 129), confirming that vibe-testing catches defects invisible to leaderboards.</p>
+  <p>Beyond SmolLM3’s real <code>custom_instructions: None</code> incident, automated template CI should guard five general SFT hygiene bugs before any large run: (1) empty <code>&lt;think&gt;&lt;/think&gt;</code> inside <code>/think</code> mode (or non-empty reasoning inside <code>/no_think</code>), (2) duplicate BOS tokens when tokenizer prepend collides with template text, (3) missing EOS (<code>&lt;|im_end|&gt;</code>) causing endless generation, (4) trailing whitespace after role headers that splits BPE merges between training and inference, and (5) unclosed <code>&lt;think&gt;</code> tags leaking thoughts into scored answers.</p>
+
+  <figure id="s-template-bugs" class="wide">
+    <figcaption><b>Scene 10</b>Inspector stepping through SmolLM3’s intended clean render, its real <code>custom_instructions: None</code> bug (pp. 127–128), and three general SFT hygiene checks.</figcaption>
+  </figure>
+
+  <figure id="w-chat-template" class="widget wide"></figure>
+
+  <h3>Implementation example</h3>
+  <p class="listing-cap"><code>books/smol-training-playbook/code/ch06_examples.py</code> · Real Jinja2 hybrid chat-template renderer, loss-mask spans, and 6-bug linter</p>
+  <pre class="listing" data-lang="py" data-src="code/ch06_examples.py#chat_template">SMOL_HYBRID_TEMPLATE = """&lt;|im_start|&gt;system
+### Metadata
+Knowledge Cutoff Date: June 2025
+Today Date: 28 October 2025
+Reasoning Mode: {% if enable_thinking %}/think{% else %}/no_think{% endif %}
+
+### Custom Instructions
+{% if custom_instructions is not none and custom_instructions | trim != "" %}{{ custom_instructions | trim }}{% else %}You are a helpful AI assistant named SmolLM, trained by Hugging Face.{% endif %}&lt;|im_end|&gt;
+{%- for msg in messages %}
+{%- set is_last = loop.last %}
+{%- set is_asst = msg["role"] == "assistant" %}
+{%- set keep_think = (not strip_prior_thinking) or is_last %}
+&lt;|im_start|&gt;{{ msg["role"] }}
+{% if is_asst -%}
+{% if msg.get("thinking") and keep_think -%}&lt;think&gt;
+{{ msg["thinking"] }}
+&lt;/think&gt;
+{% elif not enable_thinking or (msg.get("thinking") is not none and not msg.get("thinking")) -%}&lt;think&gt;
+&lt;/think&gt;
+{% endif -%}
+{% endif -%}{{ msg["content"] }}&lt;|im_end|&gt;
+{%- endfor %}"""
+
+
+_JINJA_ENV = Environment(trim_blocks=False, lstrip_blocks=False, keep_trailing_newline=False)
+_COMPILED_TEMPLATE = _JINJA_ENV.from_string(SMOL_HYBRID_TEMPLATE)
+
+DEFAULT_SYSTEM = "You are a helpful AI assistant named SmolLM, trained by Hugging Face."
+
+
+@dataclass
+class Span:
+    role: str
+    text: str
+    loss_mask: int
+
+
+def render_hybrid_chat(
+    messages: Sequence[dict[str, str | None]],
+    *,
+    enable_thinking: bool = True,
+    custom_instructions: str | None = None,
+    strip_prior_thinking: bool = False,
+    bos_token: str = "",
+) -&gt; tuple[str, list[Span]]:
+    """Render a SmolLM3-style hybrid chat conversation and emit assistant-only loss-mask spans."""
+    rendered = bos_token + _COMPILED_TEMPLATE.render(
+        messages=messages,
+        enable_thinking=enable_thinking,
+        custom_instructions=custom_instructions,
+        strip_prior_thinking=strip_prior_thinking,
+    )
+    # Build aligned spans for exact loss-mask accounting (assistant body only = 1, wrappers = 0).
+    mode_tag = "/think" if enable_thinking else "/no_think"
+    inst = (custom_instructions or "").strip() or DEFAULT_SYSTEM
+    spans: list[Span] = []
+    if bos_token:
+        spans.append(Span("bos", bos_token, 0))
+    sys_block = (
+        f"&lt;|im_start|&gt;system\n### Metadata\nKnowledge Cutoff Date: June 2025\n"
+        f"Today Date: 28 October 2025\nReasoning Mode: {mode_tag}\n\n"
+        f"### Custom Instructions\n{inst}&lt;|im_end|&gt;"
+    )
+    spans.append(Span("system", sys_block, 0))
+    for i, msg in enumerate(messages):
+        role = str(msg["role"])
+        is_last = i == len(messages) - 1
+        spans.append(Span("tag", f"\n&lt;|im_start|&gt;{role}\n", 0))
+        if role == "assistant":
+            think = msg.get("thinking")
+            keep = (not strip_prior_thinking) or is_last
+            if think and keep:
+                spans.append(Span("think", f"&lt;think&gt;\n{think}\n&lt;/think&gt;\n", 1))
+            elif (not enable_thinking) or (think is not None and think == ""):
+                spans.append(Span("empty_think", "&lt;think&gt;\n&lt;/think&gt;\n", 1))
+            spans.append(Span("assistant", str(msg["content"]), 1))
+            spans.append(Span("eos", "&lt;|im_end|&gt;", 1))
+        else:
+            spans.append(Span(role, str(msg["content"]), 0))
+            spans.append(Span("tag", "&lt;|im_end|&gt;", 0))
+    rebuilt = "".join(sp.text for sp in spans)
+    assert rebuilt == rendered, "Span reconstruction diverged from Jinja2 output"
+    return rendered, spans
+
+
+def lint_rendered_chat(
+    rendered: str,
+    *,
+    enable_thinking: bool,
+    expected_custom_instructions: str | None = None,
+    bos_token: str = "&lt;|begin_of_text|&gt;",
+    eos_token: str = "&lt;|im_end|&gt;",
+    expected_assistant_turns: int = 1,
+) -&gt; list[str]:
+    """Check a rendered chat string for common SFT template and formatting defects."""
+    issues: list[str] = []
+    # 1. Silent custom_instructions drop or missing system header (SmolLM3 bug, pp. 127-128).
+    if expected_custom_instructions and expected_custom_instructions.strip():
+        if (
+            "&lt;|im_start|&gt;system" not in rendered
+            or expected_custom_instructions.strip() not in rendered
+        ):
+            issues.append("custom_instructions_dropped")
+    # 2. Duplicate BOS tokens (tokenizer prepend colliding with template BOS).
+    if bos_token and rendered.startswith(bos_token + bos_token):
+        issues.append("duplicate_bos")
+    # 3. Missing EOS terminator on final assistant turn.
+    if eos_token and not rendered.rstrip("\n").endswith(eos_token):
+        issues.append("missing_eos")
+    # 4. Trailing whitespace right after role header or before line break.
+    if re.search(r"&lt;\|im_start\|&gt;(system|user|assistant)[ \t]+\n", rendered):
+        issues.append("trailing_role_whitespace")
+    if re.search(r"&lt;\|im_end\|&gt;[ \t]+\n", rendered):
+        issues.append("trailing_eos_whitespace")
+    # 5. Unbalanced think tags.
+    opens = rendered.count("&lt;think&gt;")
+    closes = rendered.count("&lt;/think&gt;")
+    if opens != closes:
+        issues.append("unclosed_think_tag")
+    # 6. Mode-tag vs think-block content mismatch.
+    blocks = re.findall(r"&lt;think&gt;(.*?)&lt;/think&gt;", rendered, flags=re.DOTALL)
+    if enable_thinking:
+        if any(b.strip() == "" for b in blocks):
+            issues.append("empty_think_in_think_mode")
+        if expected_assistant_turns &gt; 0 and len(blocks) == 0:
+            issues.append("missing_think_in_think_mode")
+    else:
+        if any(b.strip() != "" for b in blocks):
+            issues.append("nonempty_think_in_no_think_mode")
+    return issues</pre>
+  <p>Measured self-test output (<code>data/ch06-examples-2026-12-21.txt</code>): <code>Template lint: clean=0 issues, custom_instructions=None-&gt;['custom_instructions_dropped'], masked_share=21.6% chars</code>. Note that character spans approximate token boundaries; production pipelines always verify mask alignment directly on tokenizer IDs (<code>add_special_tokens=False</code>) with exact special-token IDs checked against vLLM and SGLang parsers. From here, the second half of p. 129 introduces multi-turn mode-switching failures (<code>ThinkFollow</code>) and the <code>IFThink</code> dataset, picked up directly in Chapter 7.</p>
+
+  <div class="note book">
+    <span class="tag">Note · Source check (pp. 124, 127–128)</span>
+    <p>In the chat-template matrix on <code>p-124.png</code>, the PDF export clips off the right-hand “Notes” column (so only the four boolean columns are transcribed above). In the code printouts on pp. 127–128, the first snippet renders Markdown header <code>### Custom Instructions</code> while the second renders <code>#### Custom Instructions</code> (and <code>#### Metadata</code>), a minor snippet-formatting inconsistency between the two captures.</p>
+  </div>
+</section>
+
+<section id="since">
+  <h2><span class="sec">Since the book</span>Status as of December 2026</h2>
+  <p>Published October 30, 2025, this chapter describes one team’s workflow; we did not survey how later open pipelines differ. Two evolving areas worth checking independently (both from memory, not checked) are tighter native reasoning-effort controls inside OpenAI/Harmony-style templates and automated semantic-contamination screens replacing pure lexical n-gram filters when synthetic reasoning traces dominate SFT mixtures. For foundational context on RL and policy-gradient evaluation beyond SFT, see our companion to Sutton and Barto.</p>
+</section>
+
+<section id="recap">
+  <h2><span class="sec">Recap</span>What Chapter 6 Establishes</h2>
+  <p>Before running expensive alignment or RL stages, five foundations hold together under clear hypotheses. First, a <b>post-training compass</b> (Why, What, How) narrows target behaviors and flips ablation strategy from smaller proxy models to smaller datasets and simpler algorithms on the target base checkpoint. Second, <b>layered evaluations</b> with <code>avg@k</code> shrink conditional within-problem variance by √<i>k</i> without shrinking fixed-<i>N</i> between-problem variance, while unbiased <code>pass@k = 1 − C(n−c,k)/C(n,k)</code> avoids the downward bias of sampling with replacement. Third, <b>lexical n-gram decontamination</b> trades false positives at small <i>n</i> against missed edits at large <i>n</i> and misses semantic paraphrases altogether (0/10 at <i>n</i> ≥ 5 on our synthetic 40-doc stand-in). Fourth, <b>reusing frameworks</b> (only TRL, Axolotl, and Unsloth cover all seven columns on p. 119) and <b>starting with SFT</b> yields stable baselines, balanced by <i>tokens</i> rather than examples (and watch the p. 123 total-row arithmetic slip). Fifth, <b>chat templates</b> need a deliberate history policy (SmolLM3 trains with all reasoning kept; check what happens if serving strips it), assistant-only loss masks, and automated lint plus vibe-testing to catch silent defects like SmolLM3’s <code>custom_instructions: None</code> drop. All quantitative scripts executed locally on Apple M3 Max arm64 CPU; SmolLM3’s baseline runs used 8×H100 GPUs.</p>
+</section>
+
+<section id="selfchecks">
+  <h2><span class="sec">Companion Self-Checks</span>Practice Problems (Playbook has 0 numbered exercises)</h2>
+  <p>Because the playbook contains no numbered exercises, these three original problems exercise the exact statistical estimators, mixture weighting, lexical decontamination math, and multi-turn template budgets from Chapter 6. Work every calculation by hand before opening its folded solution.</p>
+
+  <article class="ex" id="ex1">
+    <h3><span class="num">Self-Check 1</span><span>Unbiased pass@k bias gap and avg@k variance decomposition</span><span class="where">Companion · Section 2</span></h3>
+    <p class="q">(a) Compare with <a href="#s-passk-estimator">Scene 4</a>. On a hard math problem, you draw <i>n</i> = 12 independent responses and observe <i>c</i> = 3 correct solutions. Compute the exact unbiased estimator <code>pass@k = 1 − C(n − c, k) / C(n, k)</code> and the naive plug-in <code>1 − (1 − c/n)<sup>k</sup></code> at <i>k</i> = 1, 4, 8, and 12, along with the signed gap (unbiased minus naive). Explain the sign of the gap using sampling without replacement. (b) Next consider a miniature benchmark of <i>N</i> = 25 problems whose average solve probability is <i>p̄</i> = 0.40 under two worlds: (i) homogeneous (every problem has <i>p</i><sub><i>i</i></sub> = 0.40) and (ii) bimodal (12 problems at <i>p</i><sub><i>i</i></sub> = 0.10, 12 at <i>p</i><sub><i>i</i></sub> = 0.70, and 1 at <i>p</i><sub><i>i</i></sub> = 0.40). Using the unbiased sample variance formula for between-problem variance, compute SE<sub>within</sub>, SE<sub>between</sub>, and SE<sub>total</sub> at <i>k</i> = 1, 16, and 64. How much does raising <i>k</i> from 16 to 64 improve SE<sub>total</sub> in the bimodal world?</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>Part (a): Exact unbiased pass@k versus naive plug-in (<i>n</i> = 12, <i>c</i> = 3).</b> Here there are <i>n</i> − <i>c</i> = 9 failing responses inside the pool of 12. Evaluate the exact sequential product for the failure probability <i>P</i>(0 solves in <i>k</i> draws without replacement) = ∏<sub><i>i</i>=0</sub><sup><i>k</i>−1</sup> (9 − <i>i</i>) / (12 − <i>i</i>), and compare against (1 − 3/12)<sup><i>k</i></sup> = (0.75)<sup><i>k</i></sup>:</p>
+      <p>At <b><i>k</i> = 1</b>: unbiased failure probability is 9/12 = 0.750000, so unbiased pass@1 = <b>0.250000</b>. Naive gives 1 − 0.75<sup>1</sup> = <b>0.250000</b>. Gap = <b>0.000000</b> (both always agree at <i>k</i> = 1).</p>
+      <p>At <b><i>k</i> = 4</b>: failure probability is (9/12)(8/11)(7/10)(6/9) = 3,024 / 11,880 = 14/55 ≈ 0.254545, so unbiased pass@4 = 41/55 ≈ <b>0.745455</b>. Naive gives 1 − 0.75<sup>4</sup> = 1 − 81/256 = 175/256 ≈ <b>0.683594</b>. Gap = <b>+0.061861</b>.</p>
+      <p>At <b><i>k</i> = 8</b>: note C(9, 8) = 9 and C(12, 8) = C(12, 4) = 495, so failure probability is 9/495 = 1/55 ≈ 0.018182, giving unbiased pass@8 = 54/55 ≈ <b>0.981818</b>. Naive gives 1 − 0.75<sup>8</sup> = 1 − 0.100113 = <b>0.899887</b>. Gap = <b>+0.081931</b>.</p>
+      <p>At <b><i>k</i> = 12</b>: because <i>n</i> − <i>c</i> = 9 &lt; 12, drawing all 12 responses guarantees encountering all 3 solves, so unbiased pass@12 = <b>1.000000</b>. Naive gives 1 − 0.75<sup>12</sup> = 1 − 0.031676 = <b>0.968324</b>. Gap = <b>+0.031676</b>.</p>
+      <p>The gap is strictly positive for every <i>k</i> ≥ 2 because sampling without replacement lowers the remaining fraction of failures after every miss: after one miss, the conditional chance of another miss drops from 9/12 (0.75) to 8/11 (0.727). The naive plug-in keeps the failure rate frozen at 0.75, systematically underestimating pass@<i>k</i>.</p>
+      <p><b>Part (b): Homogeneous versus bimodal variance decomposition (<i>N</i> = 25, <i>p̄</i> = 0.40).</b> First compute the homogeneous world where every problem has <i>p</i><sub><i>i</i></sub> = 0.40. Then <i>p</i><sub><i>i</i></sub>(1 − <i>p</i><sub><i>i</i></sub>) = 0.24 and between-problem variance is exactly 0. Thus SE<sub>between</sub> = 0 and SE<sub>total</sub> = SE<sub>within</sub> = √(0.24 / (25<i>k</i>)):<br>
+      At <i>k</i> = 1: √0.0096 ≈ <b>9.798 pp</b>. At <i>k</i> = 16: 9.798 / 4 = <b>2.449 pp</b>. At <i>k</i> = 64: 9.798 / 8 = <b>1.225 pp</b>.</p>
+      <p>Now compute the bimodal world (12 problems at 0.10, 12 at 0.70, 1 at 0.40). Its mean is (1.2 + 8.4 + 0.4) / 25 = 10.0 / 25 = 0.40. For the within-problem term, note 0.10(0.90) = 0.09 and 0.70(0.30) = 0.21, whose average is 0.15. Checking: [12(0.09) + 12(0.21) + 1(0.24)] / 25 = (1.08 + 2.52 + 0.24) / 25 = 3.84 / 25 = <b>0.1536</b>. Hence SE<sub>within</sub> = √(0.1536 / (25<i>k</i>)): <b>7.838 pp</b> (<i>k</i>=1), <b>1.960 pp</b> (<i>k</i>=16), and <b>0.980 pp</b> (<i>k</i>=64).</p>
+      <p>For the between-problem sample variance (dividing by <i>N</i> − 1 = 24): squared deviations are (±0.30)<sup>2</sup> = 0.09 on 24 problems and 0 on 1 problem, so Var(<i>p</i><sub><i>i</i></sub>) = (24 × 0.09) / 24 = 0.0900. Dividing by <i>N</i> = 25 yields Var<sub>between</sub> = 0.09 / 25 = 0.0036, so <b>SE<sub>between</sub> = 6.000 pp</b> regardless of <i>k</i>.</p>
+      <p>Combining terms gives SE<sub>total</sub> = √(SE<sub>within</sub><sup>2</sup> + SE<sub>between</sub><sup>2</sup>): <b>9.871 pp</b> at <i>k</i> = 1, <b>6.312 pp</b> at <i>k</i> = 16, and <b>6.079 pp</b> at <i>k</i> = 64. Raising <i>k</i> fourfold from 16 to 64 slashes conditional sampling noise in half, yet trims SE<sub>total</sub> by only <b>0.233 pp</b> (3.7%) because fixed-<i>N</i> problem heterogeneity dominates once <i>k</i> is moderate. All numbers verified in <code>checks/ch06_checks.py</code>.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex2">
+    <h3><span class="num">Self-Check 2</span><span>Token-weighted mixture balance and 5-gram edit breakdown</span><span class="where">Companion · Sections 2 and 4</span></h3>
+    <p class="q">(a) Compare with <a href="#s-mix-balance">Scene 7</a>. A synthetic hybrid SFT mixture has four datasets: <b>D1 Chat</b> (1,200 examples, 300 avg tok/ex), <b>D2 Instruct</b> (20,000 examples, 500 avg tok/ex), <b>D3 Reason-S</b> (15,000 examples, 800 avg tok/ex), and <b>D4 Reason-L</b> (500 examples, 7,200 avg tok/ex). Compute exact total examples, total tokens (M), each dataset’s percentage of examples and percentage of tokens, the erroneous unweighted mean of the four row averages, the true token-weighted average tokens/example, and the inflation factor. (b) Consider a 12-word benchmark prompt <code>w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12</code> and a training document formed by swapping exactly two interior words, at 1-indexed positions 5 and 9 (<code>x5</code> and <code>x9</code>). Compute the exact number of 5-grams in each string, how many 5-grams survive unchanged, exact containment, and exact Jaccard similarity.</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>Part (a): Example share versus token share and the unweighted-mean trap.</b> Multiply each dataset’s example count by its average tokens per example to get true token mass:<br>
+      <b>D1 Chat:</b> 1,200 × 300 = <b>0.36M tokens</b>.<br>
+      <b>D2 Instruct:</b> 20,000 × 500 = <b>10.00M tokens</b>.<br>
+      <b>D3 Reason-S:</b> 15,000 × 800 = <b>12.00M tokens</b>.<br>
+      <b>D4 Reason-L:</b> 500 × 7,200 = <b>3.60M tokens</b>.</p>
+      <p>Summing gives total examples = 1,200 + 20,000 + 15,000 + 500 = <b>36,700 examples</b>, and total tokens = 0.36 + 10.00 + 12.00 + 3.60 = <b>25.96M tokens</b>. Dividing each row by these totals reveals the sharp reweighting caused by D4’s long chains:<br>
+      <b>D1 Chat:</b> 3.27% of examples, 1.39% of tokens.<br>
+      <b>D2 Instruct:</b> 54.50% of examples, 38.52% of tokens.<br>
+      <b>D3 Reason-S:</b> 40.87% of examples, 46.22% of tokens.<br>
+      <b>D4 Reason-L:</b> <b>1.36% of examples</b>, <b>13.87% of tokens</b> (a 10.18× expansion in gradient share).</p>
+      <p>If someone repeats the p. 123 Total-row slip and averages the four row means equally, they get (300 + 500 + 800 + 7,200) / 4 = 8,800 / 4 = <b>2,200.00 tokens/example</b>. The true token-weighted mean is 25,960,000 / 36,700 ≈ <b>707.36 tokens/example</b>. Taking the ratio yields 2,200.00 / 707.36 ≈ <b>3.110× inflation</b>, even larger than SmolLM3’s 2.70× table discrepancy because the tiny 500-row D4 set gets 25% weight in an unweighted average instead of its true 1.36% row weight.</p>
+      <p><b>Part (b): Two interior edits obliterating every 5-gram.</b> A 12-word prompt contains exactly 12 − 5 + 1 = <b>8 contiguous 5-grams</b>, indexed by their starting word positions 1 through 8: [1..5], [2..6], [3..7], [4..8], [5..9], [6..10], [7..11], and [8..12]. Because all words are distinct, the edited 12-word document likewise contains exactly <b>8 unique 5-grams</b>.</p>
+      <p>Check which 5-grams touch position 5 (replaced by <code>x5</code>): starts 1, 2, 3, 4, and 5 all cover word 5 (five broken windows). Now check which remaining windows touch position 9 (replaced by <code>x9</code>): starts 5, 6, 7, and 8 all cover word 9 (start 5 was already broken; starts 6, 7, and 8 are the last three intact windows). Together, editing just positions 5 and 9 leaves <b>0 of 8 surviving 5-grams</b>.</p>
+      <p>Therefore exact containment is 0 / 8 = <b>0.0000</b>, and the union holds 8 + 8 − 0 = 16 distinct 5-grams, giving exact Jaccard similarity 0 / 16 = <b>0.0000</b>. That extreme sensitivity illustrates why a strict 5-gram detector can completely miss a lightly edited copy of a short prompt where two words are changed four positions apart (spaced within window width <i>n</i> = 5). Verified in <code>checks/ch06_checks.py</code>.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex3">
+    <h3><span class="num">Self-Check 3</span><span>Multi-turn &lt;think&gt; history budget and assistant-only loss-mask fraction</span><span class="where">Companion · Section 5</span></h3>
+    <p class="q">Compare with <a href="#s-multiturn-strip">Scene 9</a> and <a href="#w-chat-template">Widget 2</a>. A <i>T</i> = 5 turn hybrid reasoning dialogue has <i>s</i> = 160 system/metadata tokens (masked, loss = 0). Each turn contains <i>h</i><sub><i>u</i></sub> = 12 masked user wrapper tokens, <i>u</i> = 120 masked user content tokens, <i>h</i><sub><i>a</i></sub> = 10 masked assistant start-tag tokens, <i>r</i> = 900 thinking tokens (including the <code>&lt;think&gt;</code> and <code>&lt;/think&gt;</code> delimiters), <i>a</i> = 200 final answer tokens, and <i>e</i><sub><i>a</i></sub> = 2 supervised assistant end/EOS tokens (<code>&lt;|im_end|&gt;\n</code>). (a) Compute exact total sequence length, exact supervised (loss = 1) token count, and supervised percentage under SmolLM3 training retention (all 5 <code>&lt;think&gt;</code> blocks kept). (b) Compute the same three quantities when earlier turns strip <code>&lt;think&gt;</code> (only turn 5 keeps reasoning), plus exact tokens saved and percentage of context saved. (c) Briefly explain two concrete failure modes: stripping prior <code>&lt;think&gt;</code> during training of a <code>/think</code>-only curriculum, and dropping <i>e</i><sub><i>a</i></sub> from the final assistant turn.</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>Part (a): Full retention (SmolLM3 training policy).</b> Start by computing the length of one complete turn when reasoning is retained: masked tokens per turn = <i>h</i><sub><i>u</i></sub> + <i>u</i> + <i>h</i><sub><i>a</i></sub> = 12 + 120 + 10 = <b>142 tokens</b>. Supervised tokens per turn = <i>r</i> + <i>a</i> + <i>e</i><sub><i>a</i></sub> = 900 + 200 + 2 = <b>1,102 tokens</b>. Total tokens per turn = 142 + 1,102 = <b>1,244 tokens</b>.</p>
+      <p>Across <i>T</i> = 5 turns plus the initial system block <i>s</i> = 160 tokens, total sequence length is 160 + 5 × 1,244 = 160 + 6,220 = <b>6,380 tokens</b>. Total supervised tokens (loss mask = 1) equal 5 × 1,102 = <b>5,510 tokens</b>. Dividing gives the supervised fraction: 5,510 / 6,380 ≈ <b>86.36%</b>. Almost seven out of every eight tokens in the packed batch carry gradient signal, and thinking tokens alone represent 4,500 / 5,510 ≈ 81.7% of all supervised updates.</p>
+      <p><b>Part (b): Stripping prior &lt;think&gt; blocks (Qwen3 inference policy).</b> Stripping removes the <i>r</i> = 900 thinking tokens from turns 1 through 4 (that is, <i>T</i> − 1 = 4 turns), keeping reasoning solely on turn 5. Therefore exact tokens saved equal (<i>T</i> − 1) · <i>r</i> = 4 × 900 = <b>3,600 tokens</b>. Subtracting from the retained length gives stripped total length = 6,380 − 3,600 = <b>2,780 tokens</b>. Checking directly: 160 + 5 × (142 + 202) + 900 = 160 + 1,720 + 900 = 2,780 tokens. Percentage of context saved is 3,600 / 6,380 ≈ <b>56.43%</b>.</p>
+      <p>Under stripping, turns 1 through 4 supervise only the answer and EOS (202 tokens each) while turn 5 supervises thinking, answer, and EOS (1,102 tokens), giving supervised tokens = 4 × 202 + 1,102 = 808 + 1,102 = <b>1,910 tokens</b>. Supervised fraction drops to 1,910 / 2,780 ≈ <b>68.71%</b>. Note that in live inference this 56.43% context reduction dramatically lowers KV-cache footprint and prefill latency on long multi-turn agent sessions.</p>
+      <p><b>Part (c): Two failure modes.</b> First, stripping prior <code>&lt;think&gt;</code> during training supervises the wrong behavior: turns 1 through 4 now reward an answer with no reasoning before it, although the system header says <code>/think</code>. That is 4 of the 5 supervised turns (and if empty <code>&lt;think&gt;&lt;/think&gt;</code> stubs remain under a <code>/think</code> system header, it actively encourages skipping thoughts in later turns). Keeping every trace has a cost too: if the server strips old reasoning, the model meets histories it never saw in training. Second, dropping the final <i>e</i><sub><i>a</i></sub> (<code>&lt;|im_end|&gt;</code>) removes the explicit stop-token target from loss = 1, so the model receives zero probability boost for stopping cleanly after the answer and tends to ramble into hallucinated follow-up user turns until hitting max tokens. Verified in <code>checks/ch06_checks.py</code>.</p>
+    </div></details>
+  </article>
+</section>
+
+<footer class="end">
+  <p>Companion page for Loubna Ben Allal et al., <i>The Smol Training Playbook: The Secrets to Building World-Class LLMs</i> (Hugging Face, Oct. 30, 2025), Chapter 6 “Post-Training Compass, Evaluations and SFT Foundations”, pp. 113–129 (PDF pp. 113–129). Source tables, code printouts, and chart coordinates verified directly on page images <code>p-113.png</code> through <code>p-129.png</code>. Deterministic checks: <code>checks/ch06_checks.py</code> (log: <code>data/ch06-checks-2026-12-21.txt</code>) and <code>code/ch06_examples.py</code> (log: <code>data/ch06-examples-2026-12-21.txt</code>), executed offline on Apple M3 Max arm64 CPU (no multi-GPU H100 or remote server runs).</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch06-data.js"></script>
+<script src="assets/ch06.js"></script>
+<script src="assets/ch06-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

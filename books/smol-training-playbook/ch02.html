@@ -1,0 +1,710 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Ch 2 · Dense Architecture: Attention, Position and Stability · Smol Playbook</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+  .c-base { color: #58C4DD; }
+  .c-cand { color: #5CD0B3; }
+  .c-lr   { color: #F0AC5F; }
+  .c-loss { color: #FF862F; }
+  .c-spk  { color: #FC6255; }
+  .c-ok   { color: #83C167; }
+  .c-data { color: #9A72AC; }
+  .c-pref { color: #FF729F; }
+  .c-hi   { color: #F4D345; }
+  .c-mem  { color: #C55F73; }
+  .widget .btn-row { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+  .widget .btn-row button { font: 500 12.5px var(--sans); padding: 5px 10px; border-radius: 6px; border: 1px solid var(--line); background: #0b0d12; color: var(--muted); cursor: pointer; }
+  .widget .btn-row button.on, .widget .btn-row button[aria-pressed="true"] { background: #58C4DD; border-color: #58C4DD; color: #06181f; font-weight: 600; }
+  .widget label { min-width: 190px; }
+  .widget input[type="range"] { width: auto; min-width: 0; flex: 1; }
+  .widget .ctrl-grid { display: grid; gap: 10px 18px; }
+  .tablewrap.mid { max-width: var(--wide-w); margin-inline: auto; margin-block: 18px; }
+  .stage canvas { min-width: 0; }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>Smol Playbook</b> · Ch 2</a>
+  <nav aria-label="Sections">
+    <a href="#s1">Landscape</a>
+    <a href="#s2">Attention</a>
+    <a href="#s3">Doc Mask</a>
+    <a href="#s4">Embeddings</a>
+    <a href="#s5">Position</a>
+    <a href="#s6">Stability</a>
+    <a href="#since">Since</a>
+    <a href="#selfchecks">Checks</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Allal et al. · The Smol Training Playbook (Hugging Face, Oct. 2025) · Ch 2 · pp. 21–54 (PDF pp. 21–54)</p>
+  <h1>Dense Architecture: Attention, Position and Stability</h1>
+  <p class="lede">Every modern frontier LLM retains the 2017 decoder block and competes on four targeted refinements: shrinking the KV-cache during inference, isolating packed documents, allocating parameters between embeddings and depth, and keeping position and logits well behaved at long context.</p>
+  <p class="thesis">GQA cuts KV-cache 4× to 8×; RNoPE frees every fourth layer<small>SmolLM3 uses 16Q/4KV GQA (4× cut; 8× at the 1B ablation’s 32Q/4KV ratio), intra-document masking, tied embeddings, hybrid RNoPE, and zero embedding weight decay.</small></p>
+  <p>Colour key: <span class="c-base">baseline dense / MHA / RoPE</span>, <span class="c-cand">candidate GQA / NoPE / tied / doc-mask</span>, <span class="c-lr">RoPE frequencies / ABF / YaRN</span>, <span class="c-loss">loss / SwiGLU / head trade-offs</span>, <span class="c-spk">spikes / leakage / regressions</span>, <span class="c-ok">valid attention / sweet spot / absorption</span>, <span class="c-data">embeddings / packing / context</span>, <span class="c-pref">attention sinks / relative phase</span>, <span class="c-hi">active highlight</span>, and <span class="c-mem">KV-cache / optimizer memory</span>.</p>
+  <ol class="roadmap">
+    <li><a href="#s1"><span class="n">1</span><span>Design compass and the 2025 dense landscape (pp. 21–22)</span></a></li>
+    <li><a href="#s2"><span class="n">2</span><span>Attention variants: MHA, MQA, GQA, and MLA (pp. 23–29)</span></a></li>
+    <li><a href="#s3"><span class="n">3</span><span>Intra-document masking for packed sequences (pp. 29–35)</span></a></li>
+    <li><a href="#s4"><span class="n">4</span><span>Tied versus untied embeddings at 1B to 70B (pp. 35–41)</span></a></li>
+    <li><a href="#s5"><span class="n">5</span><span>RoPE, ABF, YaRN, NoPE, RNoPE, and attention sinks (pp. 41–49)</span></a></li>
+    <li><a href="#s6"><span class="n">6</span><span>Stability: Z-loss, embedding weight decay, and QK-norm (pp. 49–54)</span></a></li>
+    <li><a href="#selfchecks"><span class="n">7</span><span>Three quantitative companion self-checks (worked answers folded)</span></a></li>
+  </ol>
+</header>
+
+<section id="s1">
+  <h2><span class="sec">1 · pp. 21–22 (PDF pp. 21–22)</span>Designing the Model Architecture</h2>
+  <p>Before changing a single layer, the playbook closes Chapter 1 with one rule of engagement: be paranoid (p. 21). Validate the evaluation suite, test every dependency bump, change one variable per ablation, and train long enough to beat benchmark noise. Only then do architecture choices follow the training compass: SmolLM3 targets on-device phones, strong multilingual coverage, solid math and code, and reliable long context inside a roughly three-month timeline. That pointed toward a 3B dense transformer rather than a sparse Mixture of Experts or hybrid SSM.</p>
+  <p>Because SmolLM2 (1.7B) struggled when extending context length late in pretraining, SmolLM3 built long-context choices into the architecture from step zero (p. 22). Across recent public models summarized on p. 22, the core decoder block stays identical while attention, context limits, and positional schemes diversify.</p>
+
+  <div class="tablewrap mid">
+    <table class="data prose">
+      <thead>
+        <tr>
+          <th>Model</th>
+          <th>Type</th>
+          <th>Parameters</th>
+          <th>Tokens</th>
+          <th>Attention</th>
+          <th>Final Context</th>
+          <th>Pos (PDF margin)</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td>DeepSeek LLM 7B</td><td>Dense</td><td>7B</td><td>2T</td><td>GQA</td><td>4K</td><td>RoPE (clipped)</td></tr>
+        <tr><td>DeepSeek LLM 67B</td><td>Dense</td><td>67B</td><td>2T</td><td>GQA</td><td>4K</td><td>RoPE (clipped)</td></tr>
+        <tr><td>DeepSeek V2</td><td>MoE</td><td>236B (21B active)</td><td>8.1T</td><td>MLA</td><td>128K</td><td>Partial (clipped)</td></tr>
+        <tr><td>DeepSeek V3</td><td>MoE</td><td>671B (37B active)</td><td>14.8T</td><td>MLA</td><td>129K</td><td>Partial (clipped)</td></tr>
+        <tr><td>MiniMax-01</td><td>MoE + Hybrid</td><td>456B (45.9B active)</td><td>11.4T</td><td>Linear + GQA</td><td>4M</td><td>Partial (clipped)</td></tr>
+        <tr><td>Kimi K2</td><td>MoE</td><td>1T (32B active)</td><td>15.5T</td><td>MLA</td><td>128K</td><td>Partial (clipped)</td></tr>
+        <tr><td>OLMo 2 7B</td><td>Dense</td><td>7B</td><td>5T</td><td>MHA</td><td>4K</td><td>RoPE (clipped)</td></tr>
+        <tr><td>SmolLM3</td><td>Dense</td><td>3B</td><td>11T</td><td>GQA</td><td>128K</td><td>NoPE/RNoPE (clipped)</td></tr>
+      </tbody>
+    </table>
+    <p class="src">Source: p. 22 table. The rightmost column header is clipped to “Pos” in the Chromium PDF print, showing only prefixes (“RoF”, “Par”, “NoF”); chapter text on pp. 45–47 confirms RoPE, Partial RoPE, and RNoPE/NoPE.</p>
+  </div>
+
+  <figure id="s-landscape" class="wide">
+    <figcaption><b>Scene 1</b>One dense decoder block repeated <i>L</i> times, paired with the exact Llama 3.2 1B parameter shares (1.2358B tied, 16 layers).</figcaption>
+  </figure>
+
+  <p>Every ablation in pp. 23–54 runs on a 1B baseline derived from Llama 3.2 1B (p. 15, p. 23, p. 38): 16 layers, hidden width <i>d</i> = 2,048, intermediate SwiGLU width <i>d</i><sub>ff</sub> = 8,192, 32 query heads, vocabulary <i>V</i> = 128,256, and tied embeddings, trained on 45B tokens from FineWeb-Edu, FineMath, and Python-Edu. Note on hardware scope: SmolLM3’s ablations and 11T-token run executed on NVIDIA H100 GPUs (384 GPUs for the main run); every local script, micro-experiment, and residual reported on this page runs on an Apple M3 Max arm64 CPU via <code>.venv/bin/python</code> (Python 3.13.9, PyTorch 2.15.0, NumPy 2.5.5).</p>
+
+  <div class="note book">
+    <span class="tag">Note · Source check (pp. 22, 41)</span>
+    <p>Both p. 22 and p. 41 cite the 2017 Transformer paper as “Vaswani et al., 2023” (matching its arXiv v7 revision date rather than the 2017 publication). Page 41 also describes its absolute positional encodings as “essentially learned lookup tables”; Vaswani et al. (2017) actually used fixed sinusoidal encodings, while BERT and GPT-2 used learned positional tables. The p. 22 table also lists DeepSeek LLM 7B as GQA; public <code>config.json</code> files derived from that checkpoint show 32 attention heads and 32 KV heads, which is plain MHA (checked Dec. 2026 on two derivative checkpoints).</p>
+  </div>
+</section>
+
+<section id="s2">
+  <h2><span class="sec">2 · pp. 23–29 (PDF pp. 23–29)</span>Attention Mechanisms and the KV-Cache</h2>
+  <p>Feed-forward layers dominate FLOPs during pretraining, whereas attention dominates memory during autoregressive inference (p. 23). Rather than recomputing keys and values for every past token, inference stores them in the KV-cache. Total cache memory grows linearly with batch size <i>B</i>, sequence length <i>S</i>, layer count <i>L</i> = <i>n</i><sub>layers</sub>, and bytes per element <i>n</i><sub>bytes</sub>:</p>
+
+  <p class="eq"><i>s</i><sub>KV</sub> = 2 · <i>n</i><sub>bytes</sub> · <i>B</i> · <i>S</i> · <i>L</i> · <i>n</i><sub>kv</sub> · <i>d</i><sub>head</sub> <span class="no">(1)</span></p>
+  <p class="eq"><i>c</i><sub>MHA</sub> = 2 · <i>n</i><sub>q</sub> · <i>n</i><sub>layers</sub> · <i>d</i><sub>head</sub></p>
+  <p class="eq"><i>c</i><sub>GQA</sub> = 2 · <i>g</i> · <i>n</i><sub>layers</sub> · <i>d</i><sub>head</sub> &nbsp; (<i>g</i> KV heads)</p>
+  <p class="eq"><i>c</i><sub>MQA</sub> = 2 · 1 · <i>n</i><sub>layers</sub> · <i>d</i><sub>head</sub></p>
+  <p class="eq"><i>c</i><sub>MLA</sub> = 4.5 · <i>n</i><sub>layers</sub> · <i>d</i><sub>head</sub> &nbsp; (DeepSeek-V2)</p>
+
+  <p>Plugging in Llama 3 dimensions with hypothetical Multi-Head Attention (<i>n</i><sub>kv</sub> = <i>n</i><sub>q</sub>) at <i>B</i> = 1, <i>S</i> = 8,192, and BF16 (2 bytes) reproduces p. 23 Eq. (1): 4.00 GiB (4.295 GB decimal) for 8B (32 layers, 32 heads, <i>d</i><sub>head</sub> = 128) and 20.00 GiB (21.475 GB decimal) for 70B (80 layers, 64 heads, <i>d</i><sub>head</sub> = 128). Actual Llama 3 8B and 70B ship with GQA-8 (<i>g</i> = 8), so their real BF16 caches at 8,192 tokens are 1.00 GiB and 2.50 GiB (4× and 8× smaller). Multi-Latent Attention (MLA) compresses keys and values jointly into a single latent <i>c</i><sub>i</sub> = <i>x</i><sub>i</sub><i>W</i><sub>c</sub> of size 4<i>d</i><sub>head</sub> plus a decoupled 0.5<i>d</i><sub>head</sub> RoPE key, storing 4.5<i>d</i><sub>head</sub> floats per layer per token (equivalent to 2.25 KV groups).</p>
+
+  <figure id="s-attn-kv" class="wide">
+    <figcaption><b>Scene 2</b>Head-sharing geometry for eight query heads alongside exact Llama 3 8B BF16 KV-cache footprints at <i>S</i> = 8,192.</figcaption>
+  </figure>
+
+  <figure id="w-kv-cache" class="widget wide">
+    <figcaption><b>Explore · KV-cache memory calculator</b>Compare MHA, GQA, MLA, and MQA across model scale, context length, batch size, and precision (exact parity with <code>code/ch02_examples.py</code>).</figcaption>
+    <div class="ctrl-grid">
+      <div class="row">
+        <span>Model</span>
+        <div class="btn-row">
+          <button type="button" data-kv-preset="llama32_1b">Llama 3.2 1B</button>
+          <button type="button" data-kv-preset="smollm3_3b">SmolLM3-3B scale</button>
+          <button type="button" data-kv-preset="llama31_8b" aria-pressed="true" class="on">Llama 3.1 8B</button>
+          <button type="button" data-kv-preset="llama31_70b">Llama 3.1 70B</button>
+          <button type="button" data-kv-preset="deepseek_v2_dim">DeepSeek-V2 scale</button>
+        </div>
+      </div>
+      <div class="row">
+        <span>Precision</span>
+        <div class="btn-row">
+          <button type="button" data-kv-prec="2" aria-pressed="true" class="on">BF16 / FP16 (2 B)</button>
+          <button type="button" data-kv-prec="1">FP8 (1 B)</button>
+          <button type="button" data-kv-prec="0.5">INT4 (0.5 B)</button>
+        </div>
+        <span>GQA KV heads <i>g</i></span>
+        <div class="btn-row">
+          <button type="button" data-kv-gqa="1">1</button>
+          <button type="button" data-kv-gqa="2">2</button>
+          <button type="button" data-kv-gqa="4">4</button>
+          <button type="button" data-kv-gqa="8" aria-pressed="true" class="on">8</button>
+          <button type="button" data-kv-gqa="16">16</button>
+        </div>
+      </div>
+      <div class="row">
+        <label for="kv-seq-slider"><span>Context <i>S</i></span><input id="kv-seq-slider" type="range" min="0" max="7" step="1" value="3"><output id="kv-seq-out">8k</output></label>
+        <label for="kv-batch-slider"><span>Batch <i>B</i></span><input id="kv-batch-slider" type="range" min="0" max="6" step="1" value="0"><output id="kv-batch-out">1</output></label>
+      </div>
+    </div>
+    <div class="split">
+      <div class="scroll" id="kv-svg-wrap"></div>
+      <div class="readout" id="kv-readout"></div>
+    </div>
+  </figure>
+
+  <h3>Parameter compensation in the p. 26 GQA ablation</h3>
+  <p>Shrinking <i>n</i><sub>kv</sub> also removes rows from <i>W</i><sub>k</sub> and <i>W</i><sub>v</sub>. Leaving 16 layers fixed inflates MHA from 1.24B to 1.34B (+100M parameters), so the playbook drops layers for high-KV runs before comparing training loss and downstream scores over 45B tokens.</p>
+
+  <div class="tablewrap mid">
+    <table class="data">
+      <thead>
+        <tr>
+          <th>Attention Type</th>
+          <th>Q / KV Heads</th>
+          <th>Layers</th>
+          <th>Book (B)</th>
+          <th>Computed (B)</th>
+          <th>Diff (M)</th>
+          <th>BF16 KV (KiB/tok)</th>
+          <th>Note</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td>MQA</td><td>32 / 1</td><td>16</td><td>1.21</td><td>1.2065</td><td>−3.5</td><td>4.0</td><td>Lags on loss and evals</td></tr>
+        <tr><td>GQA (ratio 16)</td><td>32 / 2</td><td>16</td><td>1.21</td><td>1.2106</td><td>+0.6</td><td>8.0</td><td>Lags on loss and evals</td></tr>
+        <tr><td>GQA (ratio 8)</td><td>32 / 4</td><td>16</td><td>1.22</td><td>1.2190</td><td>−1.0</td><td>16.0</td><td>Table baseline (SmolLM3 uses 4)</td></tr>
+        <tr><td>GQA (ratio 4)</td><td>32 / 8</td><td>16</td><td>1.24</td><td>1.2358</td><td>−4.2</td><td>32.0</td><td>Matches p. 15 and p. 38 config</td></tr>
+        <tr><td>GQA (ratio 2, 15L)</td><td>32 / 16</td><td>15</td><td>1.22</td><td>1.2065</td><td>−13.5</td><td>60.0</td><td>Reduced layers</td></tr>
+        <tr><td>MHA (14L)</td><td>32 / 32</td><td>14</td><td>1.20</td><td>1.2023</td><td>+2.3</td><td>112.0</td><td>Reduced layers</td></tr>
+        <tr><td>GQA (ratio 2, 16L)</td><td>32 / 16</td><td>16</td><td>1.27</td><td>1.2694</td><td>−0.6</td><td>64.0</td><td>Too large, not ablated</td></tr>
+        <tr><td>MHA (16L)</td><td>32 / 32</td><td>16</td><td>1.34</td><td>1.3365</td><td>−3.5</td><td>128.0</td><td>Too large, not ablated</td></tr>
+      </tbody>
+    </table>
+    <p class="src">Source: playbook p. 26 table paired with exact counts from <code>checks/ch02_checks.py</code> (<i>d</i> = 2,048, <i>d</i><sub>ff</sub> = 8,192, <i>V</i> = 128,256, tied SwiGLU). Log: <code>data/ch02-checks-2026-12-21.txt</code>.</p>
+  </div>
+
+  <div class="note book">
+    <span class="tag">Note · Source check (p. 26)</span>
+    <p>The prose on p. 26 writes “32 heads and 8 KV heads which corresponds to GQA with ratio 32/8=4”, agreeing with the p. 15 config (<code>num_key_value_heads: 8</code>) and the p. 38 pie card (32/8, 1.24B). Yet the p. 26 table marks <code>GQA (ratio 8): 32 Q, 4 KV, 1.22B</code> as “Our baseline”, and the legends on pp. 27–28 read “GQA 8 groups (baseline)”. Two lines below, the prose uses “groups” for the ratio (“MQA and GQA with 16 groups (leaving only 1 and 2 KV heads respectively)”), so its “2, 4, and 8 groups” mean 16, 8 and 4 KV heads, whereas in the p. 26 cache formula <i>g</i> counts KV heads. In addition, p. 26 writes “for the rest we keep the default 16 layers”, even though the table reduces <code>GQA (ratio 2)</code> to 15 layers (which recomputes to 1.2065B rather than the printed 1.22B).</p>
+  </div>
+
+  <figure id="s-gqa-ablation" class="wide">
+    <figcaption><b>Scene 3</b>Exact parameter count versus per-token BF16 KV-cache for all eight p. 26 configurations, annotated with the qualitative pp. 27–28 ranking.</figcaption>
+  </figure>
+
+  <h3>Implementation example: KV-cache sizing and minimal GQA module</h3>
+  <p class="listing-cap">From <code>code/ch02_examples.py</code> (region <code>kv_cache</code>)</p>
+  <pre class="listing" data-lang="py" data-src="code/ch02_examples.py#kv_cache">def kv_cache_params_per_token(kind: str, n_layers: int, d_head: int,
+                              n_q_heads: int, n_kv_heads: int | None = None,
+                              mla_factor: float = 4.5) -&gt; float:
+    """Per-token KV-cache parameter count (keys plus values, or latent) across all layers."""
+    if n_layers &lt;= 0 or d_head &lt;= 0 or n_q_heads &lt;= 0:
+        raise ValueError("n_layers, d_head, and n_q_heads must be positive.")
+    if kind == "mha":
+        return 2.0 * n_q_heads * n_layers * d_head
+    if kind == "mqa":
+        return 2.0 * 1.0 * n_layers * d_head
+    if kind == "gqa":
+        g = n_kv_heads if n_kv_heads is not None else 4
+        if g &lt;= 0 or g &gt; n_q_heads or n_q_heads % g != 0:
+            raise ValueError("n_kv_heads must be in [1, n_q_heads] and divide n_q_heads.")
+        return 2.0 * g * n_layers * d_head
+    if kind == "mla":
+        if mla_factor &lt;= 0:
+            raise ValueError("mla_factor must be positive.")
+        # DeepSeek-V2: d_c = 4 * d_head latent + d_rope = 0.5 * d_head decoupled key.
+        return mla_factor * n_layers * d_head
+    raise ValueError(f"Unknown attention kind: {kind}")
+
+
+def kv_cache_gib(kind: str, batch: int, seq_len: int, bytes_per_elem: float,
+                 n_layers: int, d_head: int, n_q_heads: int,
+                 n_kv_heads: int | None = None, mla_factor: float = 4.5) -&gt; float:
+    """Total KV-cache memory in binary GiB (2**30 bytes)."""
+    if batch &lt;= 0 or seq_len &lt;= 0 or bytes_per_elem &lt;= 0:
+        raise ValueError("batch, seq_len, and bytes_per_elem must be positive.")
+    per_tok = kv_cache_params_per_token(
+        kind, n_layers, d_head, n_q_heads, n_kv_heads=n_kv_heads, mla_factor=mla_factor
+    )
+    return batch * seq_len * bytes_per_elem * per_tok / (1024 ** 3)
+
+
+class GroupedQueryAttention(nn.Module):
+    """Minimal GQA projection block illustrating KV-head parameter and cache reduction."""
+
+    def __init__(self, d_model: int, n_q_heads: int, n_kv_heads: int):
+        super().__init__()
+        if d_model &lt;= 0 or n_q_heads &lt;= 0 or n_kv_heads &lt;= 0:
+            raise ValueError("d_model, n_q_heads, and n_kv_heads must be positive.")
+        if n_kv_heads &gt; n_q_heads or d_model % n_q_heads != 0 or n_q_heads % n_kv_heads != 0:
+            raise ValueError("Incompatible head counts for d_model.")
+        self.n_q = n_q_heads
+        self.n_kv = n_kv_heads
+        self.group = n_q_heads // n_kv_heads
+        self.d_head = d_model // n_q_heads
+        self.wq = nn.Linear(d_model, n_q_heads * self.d_head, bias=False)
+        self.wk = nn.Linear(d_model, n_kv_heads * self.d_head, bias=False)
+        self.wv = nn.Linear(d_model, n_kv_heads * self.d_head, bias=False)
+        self.wo = nn.Linear(n_q_heads * self.d_head, d_model, bias=False)
+
+    def forward(self, x: torch.Tensor) -&gt; tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        # x: [B, S, d_model] -&gt; returns (out, k_cache, v_cache) with cache [B, n_kv, S, d_head]
+        bsz, seq, _ = x.shape
+        q = self.wq(x).view(bsz, seq, self.n_q, self.d_head).transpose(1, 2)
+        k_cache = self.wk(x).view(bsz, seq, self.n_kv, self.d_head).transpose(1, 2)
+        v_cache = self.wv(x).view(bsz, seq, self.n_kv, self.d_head).transpose(1, 2)
+        # Expand only during matmul; only k_cache and v_cache stay stored in memory.
+        k = k_cache.repeat_interleave(self.group, dim=1)
+        v = v_cache.repeat_interleave(self.group, dim=1)
+        scores = (q @ k.transpose(-2, -1)) / math.sqrt(self.d_head)
+        mask = torch.triu(torch.ones(seq, seq, device=x.device, dtype=torch.bool), 1)
+        scores = scores.masked_fill(mask, float("-inf"))
+        out = (F.softmax(scores, dim=-1) @ v).transpose(1, 2).contiguous()
+        return self.wo(out.view(bsz, seq, self.n_q * self.d_head)), k_cache, v_cache</pre>
+  <p>In production inference servers, <code>repeat_interleave</code> would materialize full K and V tensors in HBM if called naively; Flash Attention and paged-attention kernels instead broadcast each cached KV head directly inside SRAM while keeping only <code>[B, n_kv, S, d_head]</code> allocated. Verified output from <code>data/ch02-examples-2026-12-21.txt</code>: <code>Llama3-8B MHA=4.00 GiB, GQA8=1.00 GiB, Llama3-70B MHA=20.00 GiB, module cache=(2, 2, 12, 32)</code>.</p>
+</section>
+
+<section id="s3">
+  <h2><span class="sec">3 · pp. 29–35 (PDF pp. 29–35)</span>Intra-Document Masking</h2>
+  <p>Pretraining uses fixed-length sequences (such as 4k tokens), yet p. 30 reports that more than 80% of documents in FineWeb-Edu, DCLM, FineMath, and Python-Edu are shorter than 2,000 tokens (PDF-based corpora such as FinePDFs average about 2× longer). Rather than waste compute on padding, dataloaders pack concatenated documents separated by <code>&lt;EOS&gt;</code> tokens into one sequence. Under standard causal masking, every later document attends across <code>&lt;EOS&gt;</code> boundaries into unrelated text.</p>
+  <p>Intra-document masking (Zhao et al., 2024; SkyLadder, Zhu et al., 2025; Llama 3; ProLong) restricts attention to previous tokens sharing the same document ID:</p>
+
+  <p class="eq"><i>M</i><sub><i>i</i>,<i>j</i></sub> = (<i>j</i> ≤ <i>i</i>) ∧ (doc<sub><i>i</i></sub> = doc<sub><i>j</i></sub>)</p>
+
+  <p>On the p. 31 example of three packed snippets with lengths [5, 4, 6] (total length 15), standard causal masking enables 15 × 16 / 2 = 120 pairs. Only 15 + 10 + 21 = 46 pairs stay inside the same document; the remaining 74 pairs (61.7%: 0 from Recipe, 20 from Code, 54 from Climate) cross document boundaries. In our synthetic 4k packing model (2,000 random packs from a log-normal length pool calibrated to median 648 tokens and 88.1% under 2k, modeling p. 30 qualitatively), each sequence averages 5.18 documents and 64.04% ± 0.45% SE of causal pairs leak across documents.</p>
+
+  <figure id="s-doc-mask" class="wide">
+    <figcaption><b>Scene 4</b>Exact 15×15 mask for p. 31’s packed sequence [Recipe 5, Code 4, Climate 6], PyTorch Doc-0 perturbation check, and synthetic 4k packing estimate.</figcaption>
+  </figure>
+
+  <p>In the playbook’s 4k short-context 1B ablation (pp. 33–34), enabling <code>_use_doc_masking: true</code> matches the causal baseline closely (a small bump on PIQA and WinoGrande, flat loss). The large payoff arrives during 4k to 64k long-context extension, where unmasked cross-document attention wastes quadratic work and injects noise over tens of thousands of tokens. SmolLM3 enabled intra-document masking throughout training.</p>
+
+  <h3>Implementation example: block-diagonal mask and leakage test</h3>
+  <p class="listing-cap">From <code>code/ch02_examples.py</code> (region <code>doc_mask</code>)</p>
+  <pre class="listing" data-lang="py" data-src="code/ch02_examples.py#doc_mask">def build_intra_doc_mask(doc_ids: torch.Tensor) -&gt; torch.Tensor:
+    """Boolean mask [S, S] where True means query i may attend to key j (same doc, j &lt;= i).
+
+    Assumes doc_ids assigns a unique ID per contiguous document in the packed sequence.
+    """
+    seq = doc_ids.shape[0]
+    causal = torch.tril(torch.ones(seq, seq, dtype=torch.bool, device=doc_ids.device))
+    same_doc = doc_ids[:, None] == doc_ids[None, :]
+    return causal &amp; same_doc
+
+
+def masked_attention_output(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor,
+                            allow_mask: torch.Tensor) -&gt; torch.Tensor:
+    """Single-head scaled dot-product attention with boolean allow mask [S, S]."""
+    d_head = q.shape[-1]
+    scores = (q @ k.transpose(-2, -1)) / math.sqrt(d_head)
+    scores = scores.masked_fill(~allow_mask, float("-inf"))
+    weights = F.softmax(scores, dim=-1)
+    return weights @ v
+
+
+def doc_leakage_experiment(doc_lengths: list[int], d_head: int = 32,
+                           seed: int = 7) -&gt; dict[str, float]:
+    """Compare naive causal masking vs intra-document masking under Doc 0 perturbation."""
+    if len(doc_lengths) &lt; 2 or any(ln &lt;= 0 for ln in doc_lengths):
+        raise ValueError("Provide at least two positive document lengths.")
+    torch.manual_seed(seed)
+    doc_ids = torch.cat([
+        torch.full((ln,), idx, dtype=torch.long) for idx, ln in enumerate(doc_lengths)
+    ])
+    seq = doc_ids.shape[0]
+    causal = torch.tril(torch.ones(seq, seq, dtype=torch.bool))
+    intra = build_intra_doc_mask(doc_ids)
+
+    q = torch.randn(seq, d_head, dtype=torch.float64)
+    k = torch.randn(seq, d_head, dtype=torch.float64)
+    v = torch.randn(seq, d_head, dtype=torch.float64)
+    q_alt, k_alt, v_alt = q.clone(), k.clone(), v.clone()
+    d0 = doc_lengths[0]
+    k_alt[:d0] += 3.0 * torch.randn(d0, d_head, dtype=torch.float64)
+    v_alt[:d0] += 3.0 * torch.randn(d0, d_head, dtype=torch.float64)
+
+    out_c0 = masked_attention_output(q, k, v, causal)
+    out_c1 = masked_attention_output(q_alt, k_alt, v_alt, causal)
+    out_i0 = masked_attention_output(q, k, v, intra)
+    out_i1 = masked_attention_output(q_alt, k_alt, v_alt, intra)
+
+    cross_pairs = int((causal &amp; ~intra).sum().item())
+    total_causal = int(causal.sum().item())
+    later = doc_ids &gt; 0
+    return {
+        "total_causal": float(total_causal),
+        "intra_pairs": float(intra.sum().item()),
+        "cross_pairs": float(cross_pairs),
+        "cross_frac": cross_pairs / total_causal,
+        "causal_later_diff": float((out_c1[later] - out_c0[later]).abs().max().item()),
+        "intra_later_diff": float((out_i1[later] - out_i0[later]).abs().max().item()),
+    }</pre>
+  <p>Real training stacks never allocate a dense <i>S</i> × <i>S</i> boolean mask at <i>S</i> = 64k (4.3 billion entries per head). Instead, kernels like Flash Attention accept a compact cumulative length vector <code>cu_seqlens</code> and skip masked blocks inside the tiled kernel. In <code>float64</code> on our CPU test (<code>data/ch02-examples-2026-12-21.txt</code>), perturbing Document 0 shifts Document 1 and 2 outputs by 5.979 under naive causal masking and 0.00e+00 under intra-document masking.</p>
+</section>
+
+<section id="s4">
+  <h2><span class="sec">4 · pp. 35–41 (PDF pp. 35–41)</span>Embedding Sharing: Tied vs Untied</h2>
+  <p>A decoder transformer carries two large vocabulary matrices: input lookup embeddings <i>E</i><sub>in</sub> ∈ ℝ<sup><i>V</i> × <i>d</i></sup> and the output language-model head <i>W</i><sub>out</sub> ∈ ℝ<sup><i>d</i> × <i>V</i></sup>. When kept separate, they consume 2<i>Vd</i> parameters. Tying sets <i>W</i><sub>out</sub> = <i>E</i><sub>in</sub><sup>⊤</sup>, immediately freeing <i>Vd</i> parameters: for <i>V</i> = 128,256 and <i>d</i> = 2,048, that single matrix holds 262.67M parameters (equivalent to roughly four decoder layers at 1B scale).</p>
+
+  <figure id="s-tied-emb" class="wide">
+    <figcaption><b>Scene 5</b>Parameter-budget trade-off at 1B scale (16L tied vs 12L untied vs 16L untied) and how embedding share shrinks from 1B to 70B.</figcaption>
+  </figure>
+
+  <div class="tablewrap mid">
+    <table class="data">
+      <thead>
+        <tr>
+          <th>Configuration</th>
+          <th>Layers</th>
+          <th>Q / KV</th>
+          <th>Embeddings</th>
+          <th>Computed (B)</th>
+          <th>Embed Share (%)</th>
+          <th>Attn (%)</th>
+          <th>FFN (%)</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td>Llama 3.2 1B (p. 38)</td><td>16</td><td>32 / 8</td><td>Tied</td><td>1.2358</td><td>21.3</td><td>13.6</td><td>65.2</td></tr>
+        <tr><td>12L untied (iso-param)</td><td>12</td><td>32 / 8</td><td>Untied</td><td>1.2552</td><td>41.9</td><td>10.0</td><td>48.1</td></tr>
+        <tr><td>16L untied</td><td>16</td><td>32 / 8</td><td>Untied</td><td>1.4985</td><td>35.1</td><td>11.2</td><td>53.7</td></tr>
+        <tr><td>16L tied (32/4 variant)</td><td>16</td><td>32 / 4</td><td>Tied</td><td>1.2190</td><td>21.5</td><td>12.4</td><td>66.1</td></tr>
+        <tr><td>SmolLM3-3B scale*</td><td>36</td><td>16 / 4</td><td>Tied</td><td>3.0751</td><td>8.5</td><td>12.3</td><td>79.2</td></tr>
+        <tr><td>Llama 3.1 8B</td><td>32</td><td>32 / 8</td><td>Untied</td><td>8.0303</td><td>13.1</td><td>16.7</td><td>70.2</td></tr>
+        <tr><td>Llama 3.1 70B</td><td>80</td><td>64 / 8</td><td>Untied</td><td>70.5537</td><td>3.0</td><td>17.1</td><td>79.9</td></tr>
+      </tbody>
+    </table>
+    <p class="src">Source: exact counts from <code>checks/ch02_checks.py</code> (SwiGLU FFN = 3<i>d</i><i>d</i><sub>ff</sub>, RMSNorms included). *SmolLM3-3B uses public release widths (36L, <i>d</i> = 2,048, <i>d</i><sub>ff</sub> = 11,008, 16Q/4KV, <i>V</i> = 128,256; not printed on pp. 21–54).</p>
+  </div>
+
+  <p>Tying also shrinks per-replica training state (weights, gradients and optimizer moments): saving 262.67M parameters cuts 3.91 GiB in FP32 AdamW (16 bytes/param: 4 B weight, 4 B gradient, 4 B <i>m</i>, 4 B <i>v</i>) or 4.40 GiB in mixed precision with FP32 gradient accumulation (18 bytes/param: 2 B BF16 weight, 4 B FP32 gradient, 4 B master, 4 B <i>m</i>, and 4 B <i>v</i>). On pp. 39–40, the 16L tied model matches the 16L untied model on loss and benchmarks except WinoGrande, while beating the parameter-matched 12L untied model decisively. SmolLM3 keeps tied embeddings; large models like Llama 3.1 8B (13.1%) and 70B (3.0%) untie them because embeddings take a minor slice of capacity.</p>
+
+  <div class="note book">
+    <span class="tag">Note · Source check (pp. 37, 39)</span>
+    <p>Page 37 writes “Llama3.2 8B” when referring to Llama 3.1 8B (correctly labeled on p. 38; Llama 3.2 text models are 1B and 3B). On p. 39, the text compares “1.2B tied” against “1.46B untied” (~18% fewer parameters). Under the p. 15 / p. 38 32/8 dimensions, tied 16L is 1.2358B and untied 16L is 1.4985B (a 17.5% cut); under 32/4, they are 1.2190B and 1.4817B. In every case, untying adds exactly 262.67M parameters.</p>
+  </div>
+</section>
+
+<section id="s5">
+  <h2><span class="sec">5 · pp. 41–49 (PDF pp. 41–49)</span>Positional Encodings, Long Context and Attention Scope</h2>
+  <p>Self-attention without position treats “Adam beats Muon” identically to “Muon beats Adam” (p. 41). Early models used absolute positional encodings (APE), then ALiBi (Press et al., 2022) added linear distance penalties to attention logits. Modern LLMs largely converge on Rotary Position Embedding (RoPE, Su et al., 2023), which pairs adjacent coordinates (<i>x</i><sub>2<i>k</i></sub>, <i>x</i><sub>2<i>k</i>+1</sub>) for <i>k</i> = 0, …, <i>d</i><sub>head</sub>/2 − 1 and rotates each 2D pair by an angle linear in position <i>p</i>:</p>
+
+  <p class="eq"><i>ω</i><sub><i>k</i></sub> = base<sup>−<i>k</i> / (<i>d</i><sub>head</sub>/2)</sup>, &nbsp; <i>θ</i><sub><i>p</i>,<i>k</i></sub> = <i>p</i> · <i>ω</i><sub><i>k</i></sub></p>
+  <p class="eq"><i>λ</i><sub><i>k</i></sub> = 2<i>π</i> / <i>ω</i><sub><i>k</i></sub></p>
+  <p class="eq">⟨<i>R</i>(<i>mω</i>)<b>x</b>, <i>R</i>(<i>nω</i>)<b>y</b>⟩ = Σ<sub><i>k</i></sub> [<i>A</i><sub><i>k</i></sub> cos Δ<i>θ</i><sub><i>k</i></sub> + <i>B</i><sub><i>k</i></sub> sin Δ<i>θ</i><sub><i>k</i></sub>]</p>
+  <p class="eq"><i>A</i><sub><i>k</i></sub> = <i>x</i><sub>2<i>k</i></sub><i>y</i><sub>2<i>k</i></sub> + <i>x</i><sub>2<i>k</i>+1</sub><i>y</i><sub>2<i>k</i>+1</sub></p>
+  <p class="eq"><i>B</i><sub><i>k</i></sub> = <i>x</i><sub>2<i>k</i></sub><i>y</i><sub>2<i>k</i>+1</sub> − <i>x</i><sub>2<i>k</i>+1</sub><i>y</i><sub>2<i>k</i></sub></p>
+
+  <p>Here Δ<i>θ</i><sub><i>k</i></sub> = (<i>m</i> − <i>n</i>)<i>ω</i><sub><i>k</i></sub> depends strictly on relative offset <i>m</i> − <i>n</i>, because <i>R</i>(<i>mω</i><sub><i>k</i></sub>)<sup>⊤</sup><i>R</i>(<i>nω</i><sub><i>k</i></sub>) = <i>R</i>((<i>n</i> − <i>m</i>)<i>ω</i><sub><i>k</i></sub>). That shift invariance is exact up to floating-point rounding (residual 5.33e-15 when shifting both positions by +100 in <code>checks/ch02_checks.py</code>).</p>
+
+  <div class="note book">
+    <span class="tag">Note · Source check (pp. 42–43)</span>
+    <p>Two RoPE slips appear on pp. 42–43. First, the docstring on p. 42 states “Small <i>k</i> → slow oscillations” and “Large <i>k</i> → fast oscillations”. With <i>ω</i><sub><i>k</i></sub> = base<sup>−<i>k</i>/(<i>d</i>/2)</sup>, the opposite is true: at <i>d</i><sub>head</sub> = 64 and base = 10,000, <i>k</i> = 0 rotates fastest (<i>ω</i><sub>0</sub> = 1.0 rad/tok, <i>λ</i><sub>0</sub> = 6.28 tokens) and <i>k</i> = 31 rotates slowest (<i>ω</i><sub>31</sub> = 1.33×10<sup>−4</sup> rad/tok, <i>λ</i><sub>31</sub> = 47,117 tokens). Page 43’s widget caption gets this right. Second, p. 43’s dot-product formula writes the shorthand <i>x</i><sub><i>k</i></sub> · <i>y</i><sub><i>k</i></sub> instead of the paired 2D dot product <i>A</i><sub><i>k</i></sub> = <i>x</i><sub>2<i>k</i></sub><i>y</i><sub>2<i>k</i></sub> + <i>x</i><sub>2<i>k</i>+1</sub><i>y</i><sub>2<i>k</i>+1</sub> and omits the sine cross-term <i>B</i><sub><i>k</i></sub> sin((<i>m</i> − <i>n</i>)<i>ω</i><sub><i>k</i></sub>). Dropping the sine term forces symmetry in <i>m</i> − <i>n</i>: in our seeded check, ⟨<i>R</i>(5)<b>x</b>, <i>R</i>(2)<b>y</b>⟩ = −1.1695 and ⟨<i>R</i>(2)<b>x</b>, <i>R</i>(5)<b>y</b>⟩ = +1.7451, while the cosine-only term returns +0.2878 for both directions.</p>
+  </div>
+
+  <figure id="s-rope-circle" class="wide">
+    <figcaption><b>Scene 6</b>Unit-circle rotation for “fox” (<i>p</i> = 3), shift invariance under +100 offset, exponential wavelength spectrum, and the missing sine cross-term.</figcaption>
+  </figure>
+
+  <h3>Long-context scaling: ABF, YaRN, NoPE, and RNoPE</h3>
+  <p>Models pretrained at 2k to 4k tokens with base = 10,000 or 50,000 suffer decaying long-range attention scores when pushed past training length (p. 44). RoPE ABF (Adjusted Base Frequency, Xiong et al., 2023b) raises base uniformly (for example, Qwen3 scales 10k to 1M during 4k to 32k extension). YaRN (Peng et al., 2023) treats dimension pairs unevenly using a ramp on the number of full cycles completed inside the original window <i>L</i><sub>0</sub>: high-frequency pairs (≥ <i>β</i><sub>high</sub> = 32 turns) extrapolate unchanged, low-frequency pairs (≤ <i>β</i><sub>low</sub> = 1 turn) scale linearly by 1/<i>s</i>, and middle pairs blend smoothly. At <i>d</i><sub>head</sub> = 128, base = 10k, extending 4k to 32k splits 64 pairs into 21 extrapolated, 25 ramped, and 18 linearly interpolated pairs.</p>
+  <p>NoPE (Kazemnejad et al., 2023) drops explicit position embeddings altogether, relying on causal masking to induce implicit position. Pure NoPE extrapolates well but can lag on short-context knowledge tasks; RNoPE (B. Yang et al., 2025) compromises by removing RoPE only on every fourth layer. In the p. 45–46 1B ablations, RNoPE (called “NoPE” in the playbook’s convention) plus intra-document masking matches the RoPE baseline on loss and all six short-context benchmarks. Those runs contain no long-context test. The evidence for the long-context benefit is B. Yang et al. (2025) and the later 3B ablation, where the playbook reports that NoPE “improved long context handling without sacrificing short context performance” (p. 79, no numbers printed). Llama 4 and Command A also use the scheme (p. 45).</p>
+
+  <figure id="w-rope-rnope" class="widget wide">
+    <figcaption><b>Explore · RoPE, ABF, YaRN and RNoPE spectrum</b>Inspect how base frequency, YaRN ramps, and head dimension reshape wavelengths relative to target context <i>L</i>, alongside a 36-layer RNoPE stack.</figcaption>
+    <div class="ctrl-grid">
+      <div class="row">
+        <span>Method</span>
+        <div class="btn-row">
+          <button type="button" data-rp-method="rope">Standard RoPE (10k)</button>
+          <button type="button" data-rp-method="abf">ABF (raise base)</button>
+          <button type="button" data-rp-method="yarn" aria-pressed="true" class="on">YaRN ramp</button>
+        </div>
+        <span><i>d</i><sub>head</sub></span>
+        <div class="btn-row">
+          <button type="button" data-rp-dim="64">64</button>
+          <button type="button" data-rp-dim="128" aria-pressed="true" class="on">128</button>
+        </div>
+      </div>
+      <div class="row">
+        <span>Target <i>L</i></span>
+        <div class="btn-row">
+          <button type="button" data-rp-ctx="4096">4k</button>
+          <button type="button" data-rp-ctx="32768" aria-pressed="true" class="on">32k</button>
+          <button type="button" data-rp-ctx="65536">64k</button>
+          <button type="button" data-rp-ctx="131072">128k</button>
+        </div>
+        <label for="rp-base-slider"><span>Base <i>b</i></span><input id="rp-base-slider" type="range" min="0" max="4" step="1" value="0"><output id="rp-base-out">10k</output></label>
+      </div>
+      <div class="row">
+        <span>RNoPE pattern</span>
+        <div class="btn-row">
+          <button type="button" data-rp-rnope="all_rope">All RoPE</button>
+          <button type="button" data-rp-rnope="every4" aria-pressed="true" class="on">Every 4th NoPE (SmolLM3)</button>
+          <button type="button" data-rp-rnope="every2">Every 2nd NoPE</button>
+          <button type="button" data-rp-rnope="all_nope">All NoPE</button>
+        </div>
+      </div>
+    </div>
+    <div class="split">
+      <div class="scroll" id="rp-svg-wrap"></div>
+      <div class="readout" id="rp-readout"></div>
+    </div>
+  </figure>
+
+  <h3>Partial RoPE and MLA query absorption</h3>
+  <p>Whereas RNoPE mixes RoPE and NoPE across layers, Partial RoPE mixes them inside every head: <i>d</i><sub><i>k</i></sub> = <i>d</i><sub>nope</sub> + <i>d</i><sub>rope</sub> (GPT-J, GLM-4.5, MiniMax-01, and every MLA model). MLA stays fast during decoding only if the up-projection matrix <i>E</i> absorbs into <i>W</i><sub><i>q</i></sub> so queries score directly against the cached latent <i>c</i><sub><i>i</i></sub>. Full-dimensional RoPE inserts a relative rotation matrix <i>R</i><sub><i>t</i>−<i>i</i></sub> between <i>W</i><sub><i>q</i></sub> and <i>E</i><sup>⊤</sup>, blocking offline fusion.</p>
+
+  <div class="note book">
+    <span class="tag">Note · Source check (p. 47)</span>
+    <p>Page 47 defines row-vector projections <i>q</i><sub><i>t</i></sub> = <i>x</i><sub><i>t</i></sub><i>W</i><sub><i>q</i></sub> and <i>k</i><sub><i>i</i></sub> = <i>c</i><sub><i>i</i></sub><i>E</i>, then writes <i>s</i><sub><i>t</i>,<i>i</i></sub> = (<i>x</i><sub><i>t</i></sub><i>W</i><sub><i>q</i></sub>)<sup>⊤</sup>(<i>c</i><sub><i>i</i></sub><i>E</i>) with <i>U</i> = <i>W</i><sub><i>q</i></sub><i>E</i>. Dimensionally, for row vectors <i>x</i><sub><i>t</i></sub> ∈ ℝ<sup>1×<i>d</i></sup>, <i>c</i><sub><i>i</i></sub> ∈ ℝ<sup>1×<i>d</i><sub><i>c</i></sub></sup>, <i>W</i><sub><i>q</i></sub> ∈ ℝ<sup><i>d</i>×<i>d</i><sub><i>k</i></sub></sup>, and <i>E</i> ∈ ℝ<sup><i>d</i><sub><i>c</i></sub>×<i>d</i><sub><i>k</i></sub></sup>, the dot product is <i>q</i><sub><i>t</i></sub><i>k</i><sub><i>i</i></sub><sup>⊤</sup> = <i>x</i><sub><i>t</i></sub>(<i>W</i><sub><i>q</i></sub><i>E</i><sup>⊤</sup>)<i>c</i><sub><i>i</i></sub><sup>⊤</sup>, giving <i>U</i> = <i>W</i><sub><i>q</i></sub><i>E</i><sup>⊤</sup> ∈ ℝ<sup><i>d</i>×<i>d</i><sub><i>c</i></sub></sup> (or <i>W</i><sub><i>q</i></sub><sup>⊤</sup><i>E</i> if column vectors are used throughout).</p>
+  </div>
+
+  <figure id="s-mla-absorb" class="wide">
+    <figcaption><b>Scene 7</b>MLA matrix absorption works to 3.14e-16 on the unrotated slice, breaks under full RoPE, and recovers via Partial RoPE.</figcaption>
+  </figure>
+
+  <h3>Limiting attention scope and attention sinks</h3>
+  <p>A complementary lever restricts which past tokens remain visible rather than changing positional frequencies (pp. 47–49). For a 16-token inference sequence on a model pretrained at window <i>W</i> = 8, Scene 8 compares all five scope patterns side by side. Attention sinks (Xiao et al., 2024) explain why retaining the first few tokens alongside a sliding window stabilizes softmax mass without fine-tuning. StreamingLLM numbers positions by slot in the rolling cache, not by place in the original text, so the kept sinks never sit more than <i>W</i> − 1 positions from the query. (Without that renumbering, 15 sink links in Scene 8 would span 8 or more positions.) By contrast, newer models such as <code>gpt-oss</code> replace explicit sink tokens with learned per-head attention bias logits (p. 49).</p>
+
+  <figure id="s-attn-scope" class="wide">
+    <figcaption><b>Scene 8</b>Five 16×16 attention-scope masks (<i>W</i> = 8) comparing active-pair density and out-of-distribution relative offsets (<i>i</i> − <i>j</i> ≥ 8).</figcaption>
+  </figure>
+
+  <h3>Implementation example: RoPE exact dot product, YaRN and MLA absorption</h3>
+  <p class="listing-cap">From <code>code/ch02_examples.py</code> (region <code>rope_mla</code>)</p>
+  <pre class="listing" data-lang="py" data-src="code/ch02_examples.py#rope_mla">def rope_inv_freqs(d_head: int, base: float = 10000.0) -&gt; np.ndarray:
+    """Inverse angular frequencies omega_k = base**(-k / (d_head / 2)), k = 0..d_head/2-1."""
+    half = d_head // 2
+    k = np.arange(half, dtype=np.float64)
+    return base ** (-k / half)
+
+
+def apply_rope(x: np.ndarray, pos: int, base: float = 10000.0) -&gt; np.ndarray:
+    """Rotate adjacent coordinate pairs (x[2k], x[2k+1]) by angle pos * omega_k."""
+    d_head = x.shape[-1]
+    omega = rope_inv_freqs(d_head, base)
+    theta = pos * omega
+    c, s = np.cos(theta), np.sin(theta)
+    out = np.empty_like(x, dtype=np.float64)
+    x0, x1 = x[..., 0::2], x[..., 1::2]
+    out[..., 0::2] = x0 * c - x1 * s
+    out[..., 1::2] = x0 * s + x1 * c
+    return out
+
+
+def rope_pair_dot_exact(x: np.ndarray, y: np.ndarray, m: int, n: int,
+                        base: float = 10000.0) -&gt; tuple[float, float]:
+    """Compare full inner product (with sine cross-term) vs cosine-only truncation."""
+    omega = rope_inv_freqs(x.shape[-1], base)
+    dtheta = (m - n) * omega
+    x0, x1 = x[0::2], x[1::2]
+    y0, y1 = y[0::2], y[1::2]
+    cos_part = float(np.sum((x0 * y0 + x1 * y1) * np.cos(dtheta)))
+    # Sign follows &lt;R(m w) x, R(n w) y&gt; = &lt;x, R((n - m) w) y&gt;.
+    sin_part = float(np.sum((x0 * y1 - x1 * y0) * np.sin(dtheta)))
+    return cos_part + sin_part, cos_part
+
+
+def yarn_effective_freqs(d_head: int, base: float, scale: float,
+                         orig_ctx: int, beta_low: float = 1.0,
+                         beta_high: float = 32.0) -&gt; np.ndarray:
+    """YaRN ramp blending linear interpolation (low freq) and extrapolation (high freq)."""
+    omega = rope_inv_freqs(d_head, base)
+    wavelength = 2.0 * math.pi / omega
+    rotations = orig_ctx / wavelength  # number of full turns inside orig_ctx
+    gamma = np.clip((rotations - beta_low) / (beta_high - beta_low), 0.0, 1.0)
+    # gamma = 1 (high freq) keeps omega; gamma = 0 (low freq) divides by scale.
+    return gamma * omega + (1.0 - gamma) * (omega / scale)
+
+
+def mla_absorption_residual(seed: int = 11, d_model: int = 64, d_c: int = 16,
+                            d_nope: int = 24, d_rope: int = 8) -&gt; dict[str, float]:
+    """Verify exact MLA query absorption on the NoPE slice vs failure under full RoPE."""
+    rng = np.random.default_rng(seed)
+    x_t = rng.normal(size=(d_model,))
+    x_i = rng.normal(size=(d_model,))
+    w_c = rng.normal(size=(d_model, d_c)) / math.sqrt(d_model)
+    w_q_nope = rng.normal(size=(d_model, d_nope)) / math.sqrt(d_model)
+    e_nope = rng.normal(size=(d_c, d_nope)) / math.sqrt(d_c)
+    w_q_rope = rng.normal(size=(d_model, d_rope)) / math.sqrt(d_model)
+    w_k_rope = rng.normal(size=(d_model, d_rope)) / math.sqrt(d_model)
+
+    c_i = x_i @ w_c
+    # Row-vector form: q_t = x_t W_q, k_i = c_i E, so q_t . k_i = x_t (W_q E^T) c_i^T.
+    s_full_nope = float((x_t @ w_q_nope) @ (c_i @ e_nope))
+    u_abs = w_q_nope @ e_nope.T  # shape [d_model, d_c]
+    s_abs_nope = float((x_t @ u_abs) @ c_i)
+
+    t_pos, i_pos = 19, 4
+    q_r = apply_rope(x_t @ w_q_rope, t_pos, base=10000.0)
+    k_r = apply_rope(x_i @ w_k_rope, i_pos, base=10000.0)
+    s_rope = float(q_r @ k_r)
+    s_rope_naive = float((x_t @ w_q_rope) @ (x_i @ w_k_rope))
+
+    scale = 1.0 / math.sqrt(d_nope + d_rope)
+    return {
+        "nope_score": s_full_nope * scale,
+        "abs_diff": abs(s_full_nope - s_abs_nope) * scale,
+        "rope_vs_unrotated": abs(s_rope - s_rope_naive) * scale,
+        "partial_total": (s_full_nope + s_rope) * scale,
+    }</pre>
+  <p>In optimized kernels, RoPE runs in-place on fused QKV outputs using precomputed cosine/sine tables in FP32 to preserve phase accuracy at large positions before casting back to BF16. Verified output from <code>data/ch02-examples-2026-12-21.txt</code>: <code>exact_vs_direct=2.22e-15, shift_err=5.33e-15, missing_sin=1.457, mla_abs_err=3.14e-16</code>.</p>
+</section>
+
+<section id="s6">
+  <h2><span class="sec">6 · pp. 49–54 (PDF pp. 49–54)</span>Improving Stability and Other Core Components</h2>
+  <p>Architecture choices also damp the loss spikes that plague large-scale BF16 pretraining (pp. 49–54). Three lightweight stabilizers dominate recent recipes (OLMo 2, Qwen3, PaLM): Z-loss, removing weight decay from embeddings, and QK-norm.</p>
+  <p><b>Z-loss</b> (Chowdhery et al., 2022, p. 50) penalizes the log softmax partition function <i>Z</i> = Σ<sub><i>v</i></sub> <i>e</i><sup><i>z</i><sub><i>v</i></sub></sup>:</p>
+
+  <p class="eq"><i>L</i><sub>z-loss</sub> = <i>λ</i> · log<sup>2</sup>(<i>Z</i>)</p>
+  <p class="eq">∂<i>L</i><sub>z-loss</sub> / ∂<i>z</i><sub><i>v</i></sub> = 2<i>λ</i> · (log <i>Z</i>) · <i>p</i><sub><i>v</i></sub></p>
+
+  <p>Softmax probabilities <i>p</i><sub><i>v</i></sub> are invariant to shifting every logit by a constant <i>c</i>, whereas log <i>Z</i> shifts by <i>c</i> and pushes BF16 exponentials closer to overflow or precision loss. In our check, adding +25 leaves softmax identical (0.00e+00) while inflating <i>L</i><sub>z-loss</sub> from 0.001769 to 0.085298. In the p. 50–51 1B ablation, Z-loss leaves loss and accuracy unchanged; SmolLM3 omitted it only because their unoptimized implementation added training overhead before launch (pp. 51–52).</p>
+  <p><b>Removing embedding weight decay</b> (OLMo 2, 2025; Takase et al., 2025, p. 52) stops AdamW from shrinking input embedding norms ‖<b>x</b>‖. For unit gain (<i>γ</i> = 1) and negligible <i>ε</i> (<i>ε</i> ≪ mean(<i>x</i><sup>2</sup>)), RMSNorm divides by root-mean-square magnitude so its Jacobian spectral norm scales strictly as 1/‖<b>x</b>‖: halving ‖<b>x</b>‖ doubles early-layer gradient magnitude. When ‖<b>x</b>‖ drops near √<i>ε</i>, the stabilizer saturates that scaling (for example, at <i>s</i> = 10<sup>−6</sup> with <i>ε</i> = 10<sup>−12</sup> in <code>checks/ch02_checks.py</code>, <i>s</i>·‖<i>J</i>(<i>s</i><b>x</b>)‖/‖<i>J</i>(<b>x</b>)‖ drops to 0.8836 and ‖<i>J</i>(0.5<i>s</i><b>x</b>)‖/‖<i>J</i>(<i>s</i><b>x</b>)‖ falls to 1.5535). SmolLM3 adopted zero weight decay on embeddings together with RNoPE and intra-document masking (pp. 52–53).</p>
+  <p><b>QK-norm</b> (Dehghani et al., 2023, p. 54) normalizes queries and keys before dot products to cap attention logits in very large models. However, B. Yang et al. (2025) found it can hurt long-context needle retrieval by discarding magnitude cues and flattening attention margins, so SmolLM3 skipped QK-norm at 3B scale. Finally, p. 54 notes three baseline conventions: truncated normal initialization (std = 0.02 or 0.006, or μP as in Command A), SwiGLU activations (3<i>d</i><i>d</i><sub>ff</sub> parameters, alongside GeGLU in Gemma 2 and ReLU<sup>2</sup> in NVIDIA Nemotron), and depth versus width (Petty et al., 2024; MobileLLM’s deep-and-thin advantage for sub-billion models versus wider models’ parallelism at inference).</p>
+
+  <figure id="s-stability" class="wide">
+    <figcaption><b>Scene 9</b>Toy CPU softmax-head |log <i>Z</i>| drift across four Z-loss weights (left) and exact 1/<i>s</i> RMSNorm Jacobian scaling with AdamW embedding WD measurement (right).</figcaption>
+  </figure>
+
+  <div class="note box">
+    <span class="tag">Measured locally · Toy CPU vs H100 ablations</span>
+    <p>In our seeded 80-step SGD head on Apple M3 Max CPU (identical starting bias = 6.0, initial |log <i>Z</i>| = 12.14), <i>λ</i> = 0 drifts to 27.560 (CE 0.0001), <i>λ</i> = 10<sup>−4</sup> reaches 26.388 (CE 0.0002), <i>λ</i> = 10<sup>−3</sup> drops to 17.711 (CE 0.0060), and <i>λ</i> = 10<sup>−2</sup> pins |log <i>Z</i>| at 10.193 at the cost of slower CE convergence (0.1790). In our 120-step AdamW embedding test, weight decay 0.1 holds mean ‖<b>e</b>‖ at 3.173 versus 5.345 without decay, raising final embedding gradient norm from 0.012 to 0.021. These toy experiments isolate the algebraic mechanisms; they do not replicate 1B-scale 45B-token H100 runs.</p>
+  </div>
+
+  <h3>Implementation example: Z-loss gradient and RMSNorm Jacobian</h3>
+  <p class="listing-cap">From <code>code/ch02_examples.py</code> (region <code>stability</code>)</p>
+  <pre class="listing" data-lang="py" data-src="code/ch02_examples.py#stability">def z_loss_and_grad(logits: torch.Tensor, lam: float = 1e-4) -&gt; tuple[torch.Tensor, torch.Tensor]:
+    """Compute L_z = lam * (log Z)^2 and its exact analytic gradient 2 * lam * (log Z) * p."""
+    log_z = torch.logsumexp(logits, dim=-1, keepdim=True)
+    loss = lam * (log_z.squeeze(-1) ** 2)
+    probs = torch.softmax(logits, dim=-1)
+    grad_analytic = 2.0 * lam * log_z * probs
+    return loss, grad_analytic
+
+
+def rmsnorm_jacobian_norm(x: torch.Tensor, eps: float = 1e-12) -&gt; float:
+    """Exact spectral norm of the RMSNorm Jacobian J(x) = d(RMSNorm(x))/dx (gamma = 1)."""
+    n = x.shape[0]
+    x_d = x.to(torch.float64)
+    rms = torch.sqrt(torch.mean(x_d * x_d) + eps)
+    # J = (1/rms) * (I - (x x^T) / (n * rms^2))
+    jac = (torch.eye(n, dtype=torch.float64) - torch.outer(x_d, x_d) / (n * rms * rms)) / rms
+    return float(torch.linalg.matrix_norm(jac, ord=2).item())
+
+
+def z_loss_toy_drift(steps: int = 80, vocab: int = 64, d_model: int = 32,
+                     lam: float = 0.0, lr: float = 0.35, init_shift: float = 6.0,
+                     seed: int = 19) -&gt; list[float]:
+    """Train a tiny softmax head from identical shifted logits to compare |log Z| under Z-loss."""
+    torch.manual_seed(seed)
+    w = nn.Parameter(torch.randn(d_model, vocab) * 0.4)
+    b = nn.Parameter(torch.full((vocab,), init_shift))
+    x = torch.randn(32, d_model)
+    targets = torch.randint(0, vocab, (32,))
+    opt = torch.optim.SGD([w, b], lr=lr, momentum=0.9)
+    hist: list[float] = []
+    for _ in range(steps):
+        opt.zero_grad()
+        logits = x @ w + b
+        ce = F.cross_entropy(logits, targets)
+        log_z = torch.logsumexp(logits, dim=-1)
+        loss = ce + lam * (log_z ** 2).mean()
+        loss.backward()
+        opt.step()
+        with torch.no_grad():
+            hist.append(float(torch.logsumexp(x @ w + b, dim=-1).abs().mean().item()))
+    return hist</pre>
+  <p>Production trainers fuse Z-loss directly inside the cross-entropy kernel so logits never materialize twice in HBM; without kernel fusion, the extra reduction pass is a likely source of the overhead that made SmolLM3 drop Z-loss (p. 52 says only that the implementation was not optimized in time). Verified output from <code>data/ch02-examples-2026-12-21.txt</code>: <code>z_loss_grad_err=1.73e-18, rmsnorm_J(0.5x)/J(x)=2.000000</code>.</p>
+</section>
+
+<section id="since">
+  <h2><span class="sec">Beyond the book · reviewed 2026-12-21</span>Since the Book</h2>
+  <p><i>The Smol Training Playbook</i> was published on October 30, 2025, so its dense-architecture survey and SmolLM3 recipe already reflect late-2025 production practice. Because no post-October-2025 model reports were opened for this companion page, we do not cite newer architectural releases here; follow-on adoption of MLA, RNoPE, learned sink biases, and fused Z-loss beyond the playbook’s bibliography remains unverified (from memory, not checked). For foundational Transformer and Adam derivations, see Bishop, <i>Deep Learning</i> and Goodfellow et al.</p>
+</section>
+
+<section id="recap">
+  <h2><span class="sec">Recap</span>What Chapter 2 Establishes</h2>
+  <p>Every dense component balances memory, capacity, long-context generalization, and numerical stability under explicit hypotheses. <b>GQA</b> cuts KV-cache by <i>n</i><sub>q</sub>/<i>g</i> (4× in SmolLM3’s 16Q/4KV layout and Llama 3 8B, 8× in Llama 3 70B and the 1B 32Q/4KV ablation) without harming quality when parameter counts are held comparable; MQA and 2-KV GQA drop below MHA on the 1B ablation, while MLA compresses cache further to 4.5<i>d</i><sub>head</sub> per layer provided Partial RoPE preserves absorption. <b>Intra-document masking</b> removes all cross-document attention pairs on packed sequences (neutral at 4k short context, essential when scaling to 64k). <b>Tied embeddings</b> save <i>Vd</i> parameters and 3.9 to 4.4 GiB of AdamW state at 1B scale, where depth outperforms untying at equal parameter count; the share shrinks sharply at 8B and 70B. <b>RoPE</b> provides exact relative shift invariance (requiring the sine cross-term for direction, with <i>k</i> = 0 cycling fastest), while <b>ABF, YaRN, RNoPE, chunking, SWA, DCA, and attention sinks</b> extend context length with distinct reach-versus-memory trade-offs. <b>Z-loss</b> anchors log <i>Z</i> without altering softmax probabilities (at some training overhead unless the implementation is optimized), <b>zero embedding weight decay</b> prevents 1/‖<b>x</b>‖ RMSNorm gradient amplification (for <i>γ</i> = 1, <i>ε</i> ≪ mean(<i>x</i><sup>2</sup>)), and <b>QK-norm</b> trades stability at massive scale against possible long-context retrieval flattening.</p>
+</section>
+
+<section id="selfchecks">
+  <h2><span class="sec">Companion Self-Checks</span>Practice Problems (Playbook has 0 numbered exercises)</h2>
+  <p>Because the playbook contains no numbered exercise sets, these three original problems test the exact formulas and caveats derived above. Try each calculation by hand before opening its worked answer.</p>
+
+  <article class="ex" id="ex1">
+    <h3><span class="num">Self-Check 1</span><span>KV-cache budget for a 32-layer edge assistant</span><span class="where">Companion · Section 2</span></h3>
+    <p class="q">Consider a hypothetical 32-layer transformer with <i>n</i><sub>q</sub> = 32 query heads, <i>d</i><sub>head</sub> = 128, running at batch size <i>B</i> = 2 and context length <i>S</i> = 32,768 in BF16 (2 bytes per element). Compare with the head-sharing diagram in <a href="#s-attn-kv">Scene 2</a>, then compute the exact KV-cache memory in binary GiB (2<sup>30</sup> bytes) for (a) MHA, (b) GQA with <i>g</i> = 4 KV heads, (c) MLA with DeepSeek-V2’s 4.5<i>d</i><sub>head</sub> factor, and (d) MQA. Which options fit inside an 8.0 GiB KV-cache memory cap? Finally, find the maximum context length <i>S</i><sub>max</sub> supported by GQA (<i>g</i> = 4) inside that same 8.0 GiB cap if you drop to <i>B</i> = 1 and quantize the cache to FP8 (1 byte per element).</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>Setup.</b> Every KV-cache calculation counts total cached scalars per token across all <i>n</i><sub>layers</sub> = 32 layers, then multiplies by <i>B</i> · <i>S</i> · <i>n</i><sub>bytes</sub> and divides by 2<sup>30</sup> = 1,073,741,824 bytes per binary GiB. Recall the four per-token parameter formulas: MHA stores 2<i>n</i><sub>q</sub><i>n</i><sub>layers</sub><i>d</i><sub>head</sub>, GQA stores 2<i>g</i><i>n</i><sub>layers</sub><i>d</i><sub>head</sub>, MQA stores 2 · 1 · <i>n</i><sub>layers</sub><i>d</i><sub>head</sub>, and MLA stores 4.5<i>n</i><sub>layers</sub><i>d</i><sub>head</sub> (assuming the head dimension matches <i>d</i><sub>head</sub> and no extra overhead such as page-table metadata or RoPE buffer duplication is counted).</p>
+      <p><b>Step 1: Shared product.</b> Factor out the common multiplier <i>M</i> = <i>B</i> · <i>S</i> · <i>n</i><sub>bytes</sub> · <i>n</i><sub>layers</sub> · <i>d</i><sub>head</sub> / 2<sup>30</sup>. Using powers of two makes this exact by hand: <i>B</i> = 2<sup>1</sup>, <i>S</i> = 2<sup>15</sup>, <i>n</i><sub>bytes</sub> = 2<sup>1</sup>, <i>n</i><sub>layers</sub> = 2<sup>5</sup>, and <i>d</i><sub>head</sub> = 2<sup>7</sup>. Summing the exponents gives 1 + 15 + 1 + 5 + 7 = 29, so <i>M</i> = 2<sup>29</sup> / 2<sup>30</sup> = 0.5 GiB per cached factor unit.</p>
+      <p><b>Step 2: All four caches.</b> Multiply <i>M</i> = 0.5 GiB by each mechanism’s coefficient:<br>
+      (a) <b>MHA</b> (2 · 32 = 64): 64 × 0.5 = <b>32.00 GiB</b>.<br>
+      (b) <b>GQA-4</b> (2 · 4 = 8): 8 × 0.5 = <b>4.00 GiB</b> (an 8× reduction vs MHA).<br>
+      (c) <b>MLA</b> (4.5): 4.5 × 0.5 = <b>2.25 GiB</b> (equivalent to GQA with 2.25 KV heads, a 14.2× reduction vs MHA).<br>
+      (d) <b>MQA</b> (2 · 1 = 2): 2 × 0.5 = <b>1.00 GiB</b> (a 32× reduction vs MHA).</p>
+      <p><b>Step 3: Fit check against 8.0 GiB.</b> GQA-4 (4.00 GiB), MLA (2.25 GiB), and MQA (1.00 GiB) fit comfortably inside the 8.0 GiB KV-cache cap; MHA (32.00 GiB) overflows by 4×. Remember that in deployment this cap must cover only the cache, leaving separate headroom for weights, workspace buffers, and activations.</p>
+      <p><b>Step 4: Maximum context length <i>S</i><sub>max</sub>.</b> For GQA-4 at <i>B</i> = 1 and FP8 (<i>n</i><sub>bytes</sub> = 1), one token uses 2 · 4 · 32 · 128 · 1 = 32,768 = 2<sup>15</sup> bytes (32 KiB). Dividing the 8.0 GiB cap (8 × 2<sup>30</sup> = 2<sup>33</sup> bytes) by 2<sup>15</sup> bytes/token yields <i>S</i><sub>max</sub> = 2<sup>18</sup> = <b>262,144 tokens</b> (256 Ki tokens). Cutting batch size from 2 to 1 and halving precision from BF16 to FP8 multiplies usable context length by 4×, turning 4.00 GiB at 32k into 8.00 GiB at 256k. Cross-check in <code>checks/ch02_checks.py</code>: MHA = 32.00, GQA-4 = 4.00, MLA = 2.25, MQA = 1.00 GiB, <i>S</i><sub>max</sub> = 262,144.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex2">
+    <h3><span class="num">Self-Check 2</span><span>Packed-sequence leakage, RoPE wavelengths and directionality</span><span class="where">Companion · Sections 3 and 5</span></h3>
+    <p class="q">(a) Following the block-diagonal mask in <a href="#s-doc-mask">Scene 4</a>, a 16-token packed sequence holds four documents with lengths [3, 5, 2, 6]. Compute the exact number of causal attention pairs, intra-document pairs, and cross-document pairs (with percentage). (b) Using the wavelength spectrum in <a href="#s-rope-circle">Scene 6</a> for RoPE with <i>d</i><sub>head</sub> = 64 and base <i>b</i> = 50,000, compute the wavelength <i>λ</i><sub><i>k</i></sub> = 2<i>π</i> / <i>ω</i><sub><i>k</i></sub> for pairs <i>k</i> = 0, <i>k</i> = 16, and <i>k</i> = 31, and find the ABF base <i>b</i>′ that stretches <i>λ</i><sub>31</sub> to exactly 1,000,000 tokens. (c) For a single 2D pair <b>x</b> = (1, 0), <b>y</b> = (0, 1) at <i>k</i> = 0 (<i>ω</i><sub>0</sub> = 1 rad/tok), compute the exact rotated inner product ⟨<i>R</i>(<i>m</i>)<b>x</b>, <i>R</i>(<i>n</i>)<b>y</b>⟩ at <i>m</i> − <i>n</i> = +1 and <i>m</i> − <i>n</i> = −1, and compare against the cosine-only formula printed on p. 43.</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>Part (a): Cross-document leakage.</b> A lower-triangular causal matrix of size <i>S</i> = 16 contains <i>S</i>(<i>S</i> + 1)/2 = 16 × 17 / 2 = <b>136</b> active pairs. Under intra-document masking, each document of length <i>L</i><sub><i>d</i></sub> keeps only its own lower-triangular block of size <i>L</i><sub><i>d</i></sub>(<i>L</i><sub><i>d</i></sub> + 1)/2: Doc 0 (length 3) keeps 6 pairs, Doc 1 (length 5) keeps 15, Doc 2 (length 2) keeps 3, and Doc 3 (length 6) keeps 21. Summing gives 6 + 15 + 3 + 21 = <b>45 intra-document pairs</b>. The remaining 136 − 45 = <b>91 pairs (66.91%)</b> cross document boundaries (0 + 15 + 16 + 60, checking row by row: 5 × 3 = 15, 2 × 8 = 16, 6 × 10 = 60). Intra-document masking eliminates all 91 leaks.</p>
+      <p><b>Part (b): RoPE wavelengths and ABF base.</b> Here <i>d</i><sub>head</sub>/2 = 32, so <i>ω</i><sub><i>k</i></sub> = 50,000<sup>−<i>k</i>/32</sup> and <i>λ</i><sub><i>k</i></sub> = 2<i>π</i> · 50,000<sup><i>k</i>/32</sup>:<br>
+      At <i>k</i> = 0: <i>ω</i><sub>0</sub> = 1.0, so <i>λ</i><sub>0</sub> = 2<i>π</i> ≈ <b>6.28 tokens</b> (fastest oscillation, regardless of base).<br>
+      At <i>k</i> = 16: <i>k</i>/32 = 1/2, so 50,000<sup>1/2</sup> ≈ 223.6068 and <i>λ</i><sub>16</sub> = 2<i>π</i> × 223.6068 ≈ <b>1,405.0 tokens</b>.<br>
+      At <i>k</i> = 31: 50,000<sup>31/32</sup> ≈ 35,655.6 and <i>λ</i><sub>31</sub> ≈ <b>224,030.5 tokens</b> (slowest oscillation).<br>
+      To force <i>λ</i><sub>31</sub> = 1,000,000 tokens under ABF, solve 2<i>π</i> · (<i>b</i>′)<sup>31/32</sup> = 10<sup>6</sup>, giving (<i>b</i>′)<sup>31/32</sup> = 10<sup>6</sup> / (2<i>π</i>) ≈ 159,154.94, and raise to the 32/31 power: <i>b</i>′ ≈ <b>234,218</b> (roughly a 4.7× boost over 50,000, leaving <i>k</i> = 0 unchanged while stretching every pair with <i>k</i> &gt; 0). Note the caveat: ABF alone still requires brief continued training or evaluation because it stretches the pairs unevenly: <i>λ</i><sub><i>k</i></sub> grows by (<i>b</i>′/<i>b</i>)<sup><i>k</i>/32</sup>, so pair 16 stretches 2.2× and pair 31 stretches 4.5×, and the model never trained on those phases.</p>
+      <p><b>Part (c): Exact inner product with sine cross-term.</b> Apply the 2D rotation matrix directly: <i>R</i>(1)(1, 0) = (cos 1, sin 1) and <i>R</i>(0)(0, 1) = (0, 1). Their dot product at <i>m</i> − <i>n</i> = +1 is <b>+sin(1) ≈ +0.8415</b>. Reversing positions to <i>m</i> = 0, <i>n</i> = 1 gives <i>R</i>(0)(1, 0) · <i>R</i>(1)(0, 1) = (1, 0) · (−sin 1, cos 1) = <b>−sin(1) ≈ −0.8415</b>. The complete formula reproduces both because <i>A</i><sub>0</sub> = 1·0 + 0·1 = 0 and <i>B</i><sub>0</sub> = 1·1 − 0·0 = +1, yielding 0·cos(Δ<i>θ</i>) + 1·sin(Δ<i>θ</i>). By contrast, p. 43’s cosine-only expression evaluates to <b>0.0000</b> for both directions, erasing the entire attention signal here and failing to distinguish “before” from “after”. Verified in <code>checks/ch02_checks.py</code>.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex3">
+    <h3><span class="num">Self-Check 3</span><span>Z-loss gradient, logit shift invariance and embedding tying savings</span><span class="where">Companion · Sections 4 and 6</span></h3>
+    <p class="q">(a) Compare with the Z-loss curves in <a href="#s-stability">Scene 9</a>: for a four-token logit vector <b>z</b> = (10, 8, 8, 6) and Z-loss weight <i>λ</i> = 10<sup>−4</sup>, compute the partition function <i>Z</i>, log <i>Z</i>, <i>L</i><sub>z-loss</sub>, softmax probabilities <i>p</i><sub><i>v</i></sub>, and the exact gradient vector ∂<i>L</i><sub>z-loss</sub>/∂<i>z</i><sub><i>v</i></sub>. Verify that shifting every logit by <i>c</i> = −log <i>Z</i> leaves <i>p</i><sub><i>v</i></sub> unchanged while driving <i>L</i><sub>z-loss</sub> to zero. (b) As in <a href="#s-tied-emb">Scene 5</a>, a model uses vocabulary <i>V</i> = 151,936 and hidden size <i>d</i> = 2,560. Compute the parameter savings (in millions) and AdamW memory savings (in binary GiB) from tying input and output embeddings under FP32 (16 B/param) and mixed precision with FP32 gradient accumulation (18 B/param), and explain how halving ‖<b>e</b>‖ affects the RMSNorm Jacobian norm.</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>Part (a): Z-loss evaluation and exact gradient.</b> Compute each exponential cleanly by factoring out <i>e</i><sup>6</sup> (or evaluating directly with <i>e</i><sup>10</sup> ≈ 22,026.47, <i>e</i><sup>8</sup> ≈ 2,980.96, <i>e</i><sup>6</sup> ≈ 403.43):<br>
+      <i>Z</i> = <i>e</i><sup>10</sup> + 2<i>e</i><sup>8</sup> + <i>e</i><sup>6</sup> ≈ 22,026.47 + 5,961.92 + 403.43 = <b>28,391.81</b>.<br>
+      Using the log-sum-exp identity, log <i>Z</i> = 10 + log(1 + 2<i>e</i><sup>−2</sup> + <i>e</i><sup>−4</sup>) ≈ 10 + log(1 + 0.27067 + 0.01832) = 10 + log(1.28899) ≈ <b>10.25386</b>.<br>
+      Therefore <i>L</i><sub>z-loss</sub> = 10<sup>−4</sup> × (10.25386)<sup>2</sup> ≈ <b>0.010514</b>.<br>
+      Dividing each exponential by <i>Z</i> gives the softmax distribution <b>p</b> ≈ <b>(0.77580, 0.10499, 0.10499, 0.01421)</b> (summing to 1.00000 up to rounding).<br>
+      Now differentiate <i>L</i><sub>z-loss</sub> = <i>λ</i>(log <i>Z</i>)<sup>2</sup> using the chain rule and ∂(log <i>Z</i>)/∂<i>z</i><sub><i>v</i></sub> = <i>e</i><sup><i>z</i><sub><i>v</i></sub></sup> / <i>Z</i> = <i>p</i><sub><i>v</i></sub>:<br>
+      ∂<i>L</i><sub>z-loss</sub>/∂<i>z</i><sub><i>v</i></sub> = 2<i>λ</i>(log <i>Z</i>)<i>p</i><sub><i>v</i></sub> = 2 × 10<sup>−4</sup> × 10.25386 × <i>p</i><sub><i>v</i></sub> ≈ 0.00205077 · <i>p</i><sub><i>v</i></sub>.<br>
+      Multiplying through yields <b>g</b> ≈ <b>(0.0015910, 0.0002153, 0.0002153, 0.0000291)</b>. Notice that every gradient component is positive when log <i>Z</i> &gt; 0, pulling logits downward proportionally to probability mass and preventing upward drift without biasing class rankings directly. Adding <i>c</i> = −log <i>Z</i> = −10.25386 multiplies numerator and denominator of <i>e</i><sup><i>z</i><sub><i>v</i></sub>+<i>c</i></sup> / Σ<sub><i>u</i></sub> <i>e</i><sup><i>z</i><sub><i>u</i></sub>+<i>c</i></sup> by <i>e</i><sup><i>c</i></sup>, leaving <b>p</b> strictly unchanged while shifting the new partition function to <i>Z</i>′ = <i>e</i><sup><i>c</i></sup><i>Z</i> = 1, so log <i>Z</i>′ = 0 and <i>L</i><sub>z-loss</sub> = 0.</p>
+      <p><b>Part (b): Weight tying and RMSNorm gradient amplification.</b> Eliminating one embedding matrix removes <i>V</i> × <i>d</i> = 151,936 × 2,560 = 388,956,160 parameters, or <b>388.96M parameters</b>. Converting to binary GiB (2<sup>30</sup> = 1,073,741,824 bytes):<br>
+      FP32 AdamW (16 B/param: 4 B weight + 4 B grad + 4 B <i>m</i> + 4 B <i>v</i>): 388,956,160 × 16 / 2<sup>30</sup> ≈ <b>5.796 GiB</b>.<br>
+      Mixed precision with FP32 gradient accumulation (18 B/param: 2 B BF16 weight + 4 B FP32 grad + 4 B FP32 master + 4 B <i>m</i> + 4 B <i>v</i>): 388,956,160 × 18 / 2<sup>30</sup> ≈ <b>6.520 GiB</b>.<br>
+      Finally, for RMSNorm(<b>e</b>) = <b>e</b> / rms(<b>e</b>) (unit gain <i>γ</i> = 1 and negligible <i>ε</i> ≪ mean(<i>e</i><sup>2</sup>)), scaling <b>e</b> by <i>s</i> scales rms(<i>s</i><b>e</b>) = <i>s</i> · rms(<b>e</b>), so the output is unchanged while its Jacobian <i>J</i>(<i>s</i><b>e</b>) = (1/<i>s</i>)<i>J</i>(<b>e</b>) scales inversely with <i>s</i>. Halving ‖<b>e</b>‖ (<i>s</i> = 0.5) therefore <b>doubles</b> the Jacobian spectral norm, amplifying gradients flowing back into the embedding table by 2× and motivating OLMo 2 and SmolLM3 to set embedding weight decay to zero (p. 52). Verified in <code>checks/ch02_checks.py</code>.</p>
+    </div></details>
+  </article>
+</section>
+
+<footer class="end">
+  <p>Companion page for Loubna Ben Allal et al., <i>The Smol Training Playbook: The Secrets to Building World-Class LLMs</i> (Hugging Face, Oct. 30, 2025), Chapter 2 “Dense Architecture: Attention, Position and Stability”, pp. 21–54 (PDF pp. 21–54). Source formulas and tables verified directly on page images <code>p-021.png</code> through <code>p-054.png</code>. Deterministic checks: <code>checks/ch02_checks.py</code> (log: <code>data/ch02-checks-2026-12-21.txt</code>) and <code>code/ch02_examples.py</code> (log: <code>data/ch02-examples-2026-12-21.txt</code>), executed on Apple M3 Max arm64 CPU (no multi-GPU H100 or remote box runs).</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch02-data.js"></script>
+<script src="assets/ch02.js"></script>
+<script src="assets/ch02-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

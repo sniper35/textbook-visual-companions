@@ -1,0 +1,46 @@
+Chapter 3 verification suite (Austin et al., book pp. 25-40, PDF pp. 26-41)
+Environment: Python 3.13.9, NumPy 2.5.5, JAX 0.12.1
+Hardware note: 8 virtual XLA CPU devices on Apple M3 Max arm64 (no physical TPU ICI)
+============================================================================
+
+[1] TPU Hardware ICI & HBM Ridges (book p. 19 table):
+    TPU v3   (2D)  W_1way=1.0e+11  W_bidi=2.0e+11  C/W_bidi=  700.0  lat_thresh= 100 kB
+    TPU v4p  (3D)  W_1way=4.5e+10  W_bidi=9.0e+10  C/W_bidi= 3055.6  lat_thresh=  45 kB
+    TPU v5e  (2D)  W_1way=4.5e+10  W_bidi=9.0e+10  C/W_bidi= 2188.9  lat_thresh=  45 kB
+    TPU v5p  (3D)  W_1way=9.0e+10  W_bidi=1.8e+11  C/W_bidi= 2550.0  lat_thresh=  90 kB
+    TPU v6e  (2D)  W_1way=9.0e+10  W_bidi=1.8e+11  C/W_bidi= 5111.1  lat_thresh=  90 kB
+
+[2] Discrete Ring Simulator vs Closed-Form Identities (D = 2..32):
+    D= 2: AG_uni=0.50000  AG_bidi=0.25000  A2A_uni=0.25000  A2A_bidi=0.12500  AG/A2A(uni)=2.00  AG/A2A(bidi)=2.000
+    D= 4: AG_uni=0.75000  AG_bidi=0.37500  A2A_uni=0.37500  A2A_bidi=0.12500  AG/A2A(uni)=2.00  AG/A2A(bidi)=3.000
+    D= 8: AG_uni=0.87500  AG_bidi=0.43750  A2A_uni=0.43750  A2A_bidi=0.12500  AG/A2A(uni)=2.00  AG/A2A(bidi)=3.500
+    D=16: AG_uni=0.93750  AG_bidi=0.46875  A2A_uni=0.46875  A2A_bidi=0.12500  AG/A2A(uni)=2.00  AG/A2A(bidi)=3.750
+    D=32: AG_uni=0.96875  AG_bidi=0.48438  A2A_uni=0.48438  A2A_bidi=0.12500  AG/A2A(uni)=2.00  AG/A2A(bidi)=3.875
+
+[3] Pop Quizzes 1 & 2:
+    PQ1: local=[8, 2048] (16384 B = 16 KiB), total=524288 B (512 KiB)
+    PQ2(a): V=33554432 B, bidi_ring=372.83 us (book rounded 377.8 us), no-wrap 4-chip=559.24 us (book 560 us, measured 680 us -> 82.2% eff)
+    PQ2(b): shard=32768 B, bw/hop=0.728 us < 1 us -> latency-bound at 3.0 us
+
+[4] Case 4 Diagonal-Only Counterexample (X=4):
+    diag_max_err=1.78e-15, missing_blocks=75.0%, missing_Frob=85.7%
+
+[5] Exercises 3.1 through 3.10 Verification:
+    Ex 3.1: ratio = 16
+    Ex 3.2: (1) 23.30 us (exact ring 17.48 us) | (2) 46.60 us | (3) TRUE sharded 11.65 us (exact 8.74 us) vs Ch 12 slip 186.41 us (16x high)
+    Ex 3.3: V=256 B, hop_bw=0.711 ns << 1 us -> 2.0 us
+    Ex 3.4: v5p D_crit=5100; RegA (B=4096,D=8192) T1=2982.6 us < T2=4790.9 us; RegB (B=512,D=4096) T1=186.4 us < T2_true=745.7 us (Ch 12 slip=149.7 us)
+    Ex 3.5: v5p 4x4x4 train(B=1024) Case1 T_math=18.71 us (0 ICI); decode(B=16) Case1 HBM=12.01 us vs 64-way wt split total=8.00 us
+    Ex 3.6: v5e 4x4 Main J_crit=17511.1 (no-wrap 26266.7); Part1 I/|X|_crit=2188.9 (I_crit=8755.6, no-wrap 13133.3); Part2 ICI=0
+    Ex 3.7: v5e 2x2 mem=274.73 MB < 300 MB; T_math=174.41 us, T_HBM=341.76 us, T_ICI_phys(AR)=34.95 us (RS 17.48 us), naive_wrap(AR)=23.30 us (RS 11.65 us), 2D_ICI=116.51 us (3.33x phys / 5.00x wrap)
+    Ex 3.8: 8-vCPU medians AG=1390.0 us, RS=1661.8 us, AR=2699.3 us, A2A=463.3 us; VJP_err=0.00e+00
+    Ex 3.9: outer-product rel_err=2.12e-16, comm ratio M/K=2.00
+    Ex 3.10: bidi AG/A2A at D=4: 3.000, D=8: 3.500, D=16: 3.750 -> 4.000
+    Ex 3.5 (B=16): Case 1 with F split 64 ways: HBM=3.10 us, ICI=0 (contracting split 8.00 us, 16-way split 12.01 us)
+    AllToAll on torus (4,): max directed-link load = 0.125000 V = D/(8N) V, T = 0.250000 V/W_bidi
+    AllToAll on torus (4, 4): max directed-link load = 0.031250 V = D/(8N) V, T = 0.062500 V/W_bidi
+    AllToAll on torus (8, 8): max directed-link load = 0.015625 V = D/(8N) V, T = 0.031250 V/W_bidi
+    AllToAll on torus (4, 4, 4): max directed-link load = 0.007812 V = D/(8N) V, T = 0.015625 V/W_bidi
+
+All Chapter 3 checks passed with 0 errors.
+Wrote books/how-to-scale-your-model/data/ch03-checks.json and books/how-to-scale-your-model/assets/ch03-data.js

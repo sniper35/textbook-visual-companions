@@ -1,0 +1,29 @@
+Environment: PyTorch 2.15.0 on CPU (Apple M3 Max arm64)
+[DP+Bucket+no_sync] N_d=4, grad_acc=4, mbs=2, gbs=32, buckets=2, steps=5: max_param_diff=8.20e-08, no_sync_comm_saving=4.0x
+
+[ZeRO verification] Psi=16384 params, N_d=4, steps=5:
+  Stage 0 (DP)  : mem= 262144 B (theory  262144 B), comm/step=  49152.0 B (2.00 Psi elems), max_diff=0.00e+00
+  Stage 1 (ZeRO-1): mem= 114688 B (theory  114688 B), comm/step=  49152.0 B (2.00 Psi elems), max_diff=0.00e+00
+  Stage 2 (ZeRO-2): mem=  90112 B (theory   90112 B), comm/step=  49152.0 B (2.00 Psi elems), max_diff=0.00e+00
+  Stage 3 (ZeRO-3): mem=  65536 B (theory   65536 B), comm/step=  73728.0 B (3.00 Psi elems), max_diff=0.00e+00, ephemeral_1layer=8192 B
+  Stage 3 (retain L_last): all_gathers/step=7 (2L-1=7), comm=2.75 Psi elems, max_diff=0.00e+00
+
+[ZeRO verification] Psi=16384 params, N_d=8, steps=5:
+  Stage 0 (DP)  : mem= 262144 B (theory  262144 B), comm/step=  57344.0 B (2.00 Psi elems), max_diff=0.00e+00
+  Stage 1 (ZeRO-1): mem=  90112 B (theory   90112 B), comm/step=  57344.0 B (2.00 Psi elems), max_diff=0.00e+00
+  Stage 2 (ZeRO-2): mem=  61440 B (theory   61440 B), comm/step=  57344.0 B (2.00 Psi elems), max_diff=0.00e+00
+  Stage 3 (ZeRO-3): mem=  32768 B (theory   32768 B), comm/step=  86016.0 B (3.00 Psi elems), max_diff=0.00e+00, ephemeral_1layer=8192 B
+  Stage 3 (retain L_last): all_gathers/step=7 (2L-1=7), comm=2.75 Psi elems, max_diff=0.00e+00
+
+[ZeRO-3 prefetch schedule, L=3] AllGathers=5 (2L-1), ReduceScatters=3 (L):
+  wait               || AllGather(L0)
+  Forward(L0)        || AllGather(L1)
+  Forward(L1)        || AllGather(L2)
+  Forward(L2)        || retain L_last
+  Backward(L2)       || AllGather(L1)
+  Backward(L1)       || AllGather(L0) + ReduceScatter(L2)
+  Backward(L0)       || ReduceScatter(L1)
+  wait               || ReduceScatter(L0)
+  Optimizer(1/N_d)   || none (all shards ready)
+
+All ch02_examples self-tests passed.

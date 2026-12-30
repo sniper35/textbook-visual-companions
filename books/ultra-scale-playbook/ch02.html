@@ -1,0 +1,559 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>Ch 2 · Data parallelism and ZeRO (Stages 1–3 / FSDP) · The Ultra-Scale Playbook</title>
+  <meta name="claude:viewport-fit-sides" content="cover">
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+  <link rel="stylesheet" href="../../engine/companion.css">
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>Ultra-Scale</b> · Ch 2</a>
+  <nav aria-label="Sections">
+    <a href="#s1"><span>2.1</span>Data Parallelism</a>
+    <a href="#s2"><span>2.2</span>ZeRO &amp; Stage 1</a>
+    <a href="#s3"><span>2.3</span>ZeRO-2</a>
+    <a href="#s4"><span>2.4</span>ZeRO-3 / FSDP</a>
+    <a href="#since">Since the book</a>
+    <a href="#recap">Recap</a>
+    <a href="#selfchecks">Self-checks</a>
+  </nav>
+</div></div>
+
+<main id="top">
+  <header class="hero">
+    <p class="eyebrow">Tazi et al. · The Ultra-Scale Playbook (Hugging Face, 2025) · Ch 2 · tiles 11–18</p>
+    <h1>Data parallelism and ZeRO (Stages 1–3 / FSDP)</h1>
+    <p class="lede">Moving from one GPU to a cluster begins with our first parallelism axis: replicating the model across <i>N</i><sub>d</sub> ranks to process distinct micro-batches in parallel, overlapping gradient synchronization with backpropagation, and then eliminating redundant optimizer, gradient, and parameter storage through ZeRO Stages 1 to 3 (FSDP).</p>
+    <p class="thesis">
+      <span class="c-q">2Ψ</span> + <span class="c-h">2Ψ</span> + <span class="c-u">12Ψ</span>
+      →
+      <span class="fr"><span><span class="c-q">2Ψ</span> + <span class="c-h">2Ψ</span> + <span class="c-u">12Ψ</span></span><span><i>N</i><sub>d</sub></span></span>
+      <small>Sharding static states across <i>N</i><sub>d</sub> data-parallel ranks cuts memory from 16Ψ to 16Ψ/<i>N</i><sub>d</sub> while moving from 2Ψ to 3Ψ collective volume.</small>
+    </p>
+    <p>Colour key kept across every scene and widget: <span class="c-q">parameters and forward pass are blue</span>, <span class="c-h">gradients and backward pass are orange</span>, <span class="c-u">optimizer states are purple</span>, <span class="c-t">activations and micro-batches are teal</span>, <span class="c-r">collectives are gold</span>, <span class="c-n">overlapped compute and memory savings are green</span>, <span class="c-bad">HBM limits and exposed stalls are red</span>, and <span class="c-e">Tensor Parallelism preview is pink</span>.</p>
+    <ol class="roadmap">
+      <li><a href="#s1"><span class="n">2.1</span><span>Data Parallelism: naive sync, backward overlap, bucketing, <code>no_sync()</code>, and GBS<small>Tiles 11–14 · Scenes 1–4 · Explore 1</small></span></a></li>
+      <li><a href="#s2"><span class="n">2.2</span><span>ZeRO memory revisited and Stage 1 (optimizer-state partitioning)<small>Tiles 15–16 · Scenes 5–6 · Explore 2</small></span></a></li>
+      <li><a href="#s3"><span class="n">2.3</span><span>ZeRO-2: on-the-fly gradient partitioning at zero extra volume<small>Tiles 16–17 · Scene 7</small></span></a></li>
+      <li><a href="#s4"><span class="n">2.4</span><span>ZeRO-3 / FSDP: parameter sharding, prefetching, and the activation wall<small>Tiles 17–18 · Scenes 8–9 · Explore 3</small></span></a></li>
+      <li><a href="#selfchecks"><span class="n">SC</span><span>Three companion self-checks with folded worked answers<small>Playbook has no printed exercises</small></span></a></li>
+    </ol>
+  </header>
+
+  <section id="s1">
+    <h2><span class="sec">2.1 · tiles 11–14</span>Data Parallelism: replication, overlap, bucketing, and global batch size</h2>
+    <p>Data Parallelism (DP) is the parallel counterpart to single-GPU gradient accumulation. Instead of stepping sequentially through micro-batches on one device, we place a full replica of the model on each of <i>N</i><sub>d</sub> GPUs (also written <code>dp</code>) and feed each replica a different micro-batch simultaneously. Because the inputs differ across replicas, every GPU computes a different local gradient tensor. To keep every model copy identical after the optimizer update, all ranks average their gradients before stepping via an <code>AllReduce</code> collective.</p>
+
+    <figure id="s-naive-dp" class="wide">
+      <figcaption><b>Scene 1</b>Naive Data Parallelism stalls GPU compute during a blocking full-model AllReduce</figcaption>
+    </figure>
+
+    <p>A naive implementation waits for the entire backward pass to finish, launches one blocking <code>AllReduce</code> across all parameters, and then runs the optimizer. That schedule leaves the network link idle during backpropagation and leaves every GPU compute core idle during communication. The playbook removes this stall through three concrete optimizations.</p>
+
+    <h3>Optimizations 1 and 2: backward hook overlap and gradient bucketing</h3>
+    <p>Backpropagation traverses layers in reverse order: the final layer finishes its weight gradients while earlier layers are still computing. By registering a PyTorch post-accumulate gradient hook (<code>p.register_post_accumulate_grad_hook</code>) on every trainable parameter, each rank launches an asynchronous <code>AllReduce</code> on completed layers while backpropagation continues toward layer 0.</p>
+    <p>Launching one collective per parameter tensor still leaves performance on the table. Every collective pays a fixed launch and ring-setup latency <i>α</i>, and small tensors fail to saturate interconnect bandwidth. Grouping reverse-ordered parameters into contiguous flat gradient buckets amortizes <i>α</i> across many tensors and avoids non-contiguous memory copies. Under an alpha-beta model for an 8B Transformer across <i>N</i><sub>d</sub> = 64 ranks (backward compute 327.7 ms at 400 TFLOP/s, effective ring bandwidth 120 GB/s, base latency <i>α</i> = 0.5 ms), a single full-model bucket exposes 263.0 ms of stall, 320 individual per-parameter hooks pay 160 ms of launch latency and expose 95.8 ms of stall, while an interior optimum of 64 buckets of 250 MB shrinks exposed stall to 4.6 ms (98.4% hidden).</p>
+
+    <figure id="s-overlap" class="wide">
+      <figcaption><b>Scene 2</b>Reverse-order backward hooks and contiguous gradient buckets find an interior stall optimum</figcaption>
+    </figure>
+
+    <h3>Implementation example: bucketed DP with post-accumulate hooks and <code>no_sync()</code></h3>
+    <p>The runnable PyTorch class below builds reverse-ordered contiguous gradient buckets, attaches <code>register_post_accumulate_grad_hook</code> to every trainable parameter, and provides a <code>no_sync()</code> context manager to suppress communication on intermediate gradient-accumulation micro-steps.</p>
+    <p class="listing-cap"><b>Listing 1</b><code>books/ultra-scale-playbook/code/ch02_examples.py</code> (region <code>dp_bucket_hook</code>)</p>
+    <pre class="listing" data-lang="py" data-src="code/ch02_examples.py#dp_bucket_hook">class BucketedDPReplica:
+    """One DP rank with contiguous gradient buckets and no_sync() control.
+
+    Attaches register_post_accumulate_grad_hook to every trainable parameter in
+    reverse traversal order, packs completed gradients into contiguous buckets
+    of at most bucket_cap_elems elements, and signals the coordinator when a
+    bucket is ready for asynchronous AllReduce.
+    """
+
+    def __init__(self, module: nn.Module, bucket_cap_elems: int) -&gt; None:
+        self.module = module
+        self.require_backward_grad_sync = True
+        self.ready_buckets: List[int] = []
+
+        # Partition parameters in reverse order (last layer finishes backward first).
+        params = [p for p in module.parameters() if p.requires_grad]
+        self.buckets: List[List[nn.Parameter]] = []
+        cur: List[nn.Parameter] = []
+        cur_elems = 0
+        for p in reversed(params):
+            if cur and cur_elems + p.numel() &gt; bucket_cap_elems:
+                self.buckets.append(cur)
+                cur, cur_elems = [], 0
+            cur.append(p)
+            cur_elems += p.numel()
+        if cur:
+            self.buckets.append(cur)
+
+        self._buffers = [
+            torch.zeros(sum(p.numel() for p in b), dtype=b[0].dtype)
+            for b in self.buckets
+        ]
+        self._pending = [len(b) for b in self.buckets]
+        self._handles = []
+
+        # Attach one post-accumulate hook per parameter.
+        for b_idx, bucket in enumerate(self.buckets):
+            offset = 0
+            for p in bucket:
+                size = p.numel()
+                self._handles.append(
+                    p.register_post_accumulate_grad_hook(
+                        self._make_hook(b_idx, offset, size)
+                    )
+                )
+                offset += size
+
+    def _make_hook(self, b_idx: int, offset: int, size: int):
+        def _hook(param: torch.Tensor) -&gt; None:
+            if not self.require_backward_grad_sync:
+                return
+            self._buffers[b_idx][offset : offset + size].copy_(param.grad.view(-1))
+            self._pending[b_idx] -= 1
+            if self._pending[b_idx] == 0:
+                self.ready_buckets.append(b_idx)
+        return _hook
+
+    @contextlib.contextmanager
+    def no_sync(self):
+        """Disable bucket AllReduce hooks on intermediate accumulation micro-steps."""
+        prev = self.require_backward_grad_sync
+        self.require_backward_grad_sync = False
+        try:
+            yield
+        finally:
+            self.require_backward_grad_sync = prev
+
+    def scatter_bucket_back(self, b_idx: int) -&gt; None:
+        """Copy the reduced contiguous bucket buffer back into parameter grads."""
+        offset = 0
+        for p in self.buckets[b_idx]:
+            size = p.numel()
+            p.grad.copy_(self._buffers[b_idx][offset : offset + size].view_as(p))
+            offset += size
+        self._pending[b_idx] = len(self.buckets[b_idx])</pre>
+
+    <p>The real engineering friction in production DistributedDataParallel is buffer lifetime and autograd ordering: pre-allocating contiguous gradient buckets accelerates collective throughput by eliminating copies, yet those buffers add to peak HBM usage, and dynamic control flow or unused parameters require careful bucket-readiness tracking so a rank never deadlocks waiting for a parameter whose hook never fires.</p>
+
+    <h3>Optimization 3: gradient accumulation interplay and global batch size</h3>
+    <p>When gradient accumulation combines with Data Parallelism, triggering an <code>AllReduce</code> after every micro-step wastes bandwidth. Because summation is linear, accumulating gradients locally across the first <code>grad_acc</code> − 1 micro-steps with synchronization disabled and running a single overlapped <code>AllReduce</code> on the final micro-step yields the exact same averaged gradient while cutting collective traffic by a factor of <code>grad_acc</code>.</p>
+
+    <div class="note book">
+      <span class="tag">Source note · tile 13 (p-13.png)</span>
+      <p>The playbook describes PyTorch’s <code>model.no_sync()</code> as a “decorator”. In PyTorch <code>DistributedDataParallel</code>, <code>model.no_sync()</code> is a context manager invoked with <code>with model.no_sync():</code> around the forward and backward calls on intermediate accumulation micro-steps.</p>
+    </div>
+
+    <p>Combining micro-batch size per GPU (<code>mbs</code>), gradient accumulation steps (<code>grad_acc</code>), and DP degree (<code>dp</code>) yields the 1D parallel global batch size equation (in samples, and multiplied by sequence length <code>seq</code> for tokens <code>gbst</code>):</p>
+    <p class="eq"><i>bs</i> = <i>gbs</i> = <i>mbs</i> × <i>grad_acc</i> × <i>dp</i></p>
+    <p class="eq"><i>gbst</i> = <i>gbs</i> × <i>seq</i></p>
+
+    <p>The playbook’s four-step 1D DP recipe fixes target tokens <code>gbst</code> and sequence length <code>seq</code> first (typically 2k to 8k tokens during main pretraining, as long web documents are rare), finds the largest single-GPU <code>mbs</code> before out-of-memory (OOM), and solves <code>grad_acc</code> = <code>gbs</code> / (<code>mbs</code> × <code>dp</code>). For <code>gbst</code> = 4M tokens (4,194,304) at <code>seq</code> = 4,096, we get <code>gbs</code> = 1,024 samples; with <code>mbs</code> = 2, 128 GPUs need <code>grad_acc</code> = 4, whereas 512 GPUs run the exact same optimization trajectory with <code>grad_acc</code> = 1. If <code>grad_acc</code> falls below 1 (a GPU-rich regime), you either reduce <code>mbs</code>, increase <code>gbst</code>, or leave excess GPUs idle.</p>
+
+    <figure id="s-nosync-gbs" class="wide">
+      <figcaption><b>Scene 3</b>Suppressing intermediate syncs with <code>no_sync()</code> and trading <code>grad_acc</code> for <code>dp</code></figcaption>
+    </figure>
+
+    <div class="note box">
+      <span class="tag">Local verification · Apple M3 Max arm64 CPU</span>
+      <p>Running <code>code/ch02_examples.py</code> with PyTorch 2.15.0 on CPU across <i>N</i><sub>d</sub> = 4 simulated ranks, <code>grad_acc</code> = 4, <code>mbs</code> = 2 (<code>gbs</code> = 32), and 2 reverse-ordered buckets for 5 AdamW steps matches a single-device full-batch AdamW reference to a maximum absolute parameter difference of <code>8.20e-8</code> while cutting communicated bytes by exactly <code>4.0×</code> (log: <code>data/ch02-examples-2026-12-20.txt</code>).</p>
+    </div>
+
+    <figure id="w-gbs" class="widget wide">
+      <figcaption><b>Explore 1</b>1D Data Parallelism batch planner and playbook H100 throughput scaling</figcaption>
+    </figure>
+
+    <h3>Scaling benchmarks and the two walls of vanilla DP</h3>
+    <p>Even with full bucketed overlap, vanilla DP hits two hard walls at scale. First, in the playbook’s multi-node H100 scaling benchmark (quoted directly from tile 14; cluster hardware timings are not re-run locally on Apple M3 Max), per-GPU throughput starts at about 40k tokens/s/GPU at <code>DP</code> = 8 and suffers sequential drops of −6.3% at 16, −6.0% at 32, −12.0% at 64, −15.0% at 128, and a steep −40.6% cliff at <code>DP</code> = 256 (about 15.7k tokens/s/GPU; the percentages are printed on the chart, the 40k starting height is read off its axis; 39.1% per-GPU efficiency, giving 12.52× aggregate throughput across 32× GPUs). Around 512+ GPUs, ring propagation latency scales linearly with <i>N</i><sub>d</sub> and breaks overlap entirely. Second, per-GPU memory stays completely flat at 36.65 GB across every DP degree from 8 to 256: vanilla DP never reduces memory per GPU, so models whose static state exceeds 80 GB HBM cannot even start at <code>mbs</code> = 1.</p>
+
+    <figure id="s-dp-wall" class="wide">
+      <figcaption><b>Scene 4</b>The two walls of vanilla DP: falling per-GPU throughput and constant per-GPU HBM</figcaption>
+    </figure>
+
+    <div class="note book">
+      <span class="tag">Source notes · tiles 14 and 18 (p-14.png, p-18.png)</span>
+      <p>Two unit and accounting details on tiles 14 and 18 are worth keeping straight. First, the tile 14 margin tip states that 70B BF16 parameters take “140GB (=133GiB)”. Using exact binary gibibytes (2<sup>30</sup> B), 70 × 10<sup>9</sup> × 2 B = 140.0 GB = 130.39 GiB (even Llama-3’s 70.6B count is 131.50 GiB). Second, tile 15 defines Adam mixed-precision optimizer memory with <i>k</i> = 12 (4Ψ FP32 master weights plus 4Ψ momentum plus 4Ψ variance, giving 16Ψ = 128.0 GB or 119.21 GiB static for 8B), whereas the 8B stacked bar plots on tiles 14 and 18 show roughly 60 GiB of optimizer states (8Ψ, omitting the 4Ψ FP32 master copy, giving ~90 GiB static). Every table and widget on this page uses decimal GB (10<sup>9</sup> B) and the tile 15 formula with <i>k</i> = 12 unless labeled GiB.</p>
+    </div>
+  </section>
+
+  <section id="s2">
+    <h2><span class="sec">2.2 · tiles 15–16</span>ZeRO memory revisited and Stage 1 (optimizer-state partitioning)</h2>
+    <p>DeepSpeed ZeRO (Zero Redundancy Optimizer, Rajbhandari et al., 2020) eliminates the duplicated static states held by every DP replica while preserving mathematically identical forward, backward, and optimizer updates. Following the ZeRO paper and tile 15, denote parameter count by Ψ. In mixed-precision training with Adam (without FP32 gradient accumulation), each model replica stores 2Ψ bytes of BF16/FP16 parameters, 2Ψ bytes of BF16/FP16 gradients, and <i>k</i>Ψ = 12Ψ bytes of FP32 optimizer states (4Ψ FP32 master weights, 4Ψ first moment, and 4Ψ second moment), totaling 16Ψ bytes. Enabling FP32 gradient accumulation adds another 4Ψ bytes to the gradient term (20Ψ total), which Stages 2 and 3 shard alongside BF16 gradients.</p>
+    <p>One tensor category cannot be sharded by ZeRO: activations. Because each DP rank processes a different micro-batch, its intermediate activations are unique rather than redundant copies.</p>
+
+    <div class="tablewrap">
+      <table class="data">
+        <thead>
+          <tr>
+            <th>Strategy</th>
+            <th>Static memory / GPU (<i>k</i> = 12)</th>
+            <th>With FP32 grad acc</th>
+            <th>Asymptotic saving</th>
+            <th>8B at <i>N</i><sub>d</sub> = 8</th>
+            <th>Ring comm / rank / step</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Baseline DP</td>
+            <td>2Ψ + 2Ψ + 12Ψ = 16Ψ</td>
+            <td>20Ψ</td>
+            <td>1.0×</td>
+            <td>128.0 GB</td>
+            <td>2Ψ · (<i>N</i><sub>d</sub>−1)/<i>N</i><sub>d</sub> elems (AR)</td>
+          </tr>
+          <tr>
+            <td>ZeRO-1</td>
+            <td>4Ψ + 12Ψ / <i>N</i><sub>d</sub></td>
+            <td>8Ψ + 12Ψ / <i>N</i><sub>d</sub></td>
+            <td>up to 4.0×</td>
+            <td>44.0 GB</td>
+            <td>2Ψ · (<i>N</i><sub>d</sub>−1)/<i>N</i><sub>d</sub> elems (RS + AG)</td>
+          </tr>
+          <tr>
+            <td>ZeRO-2</td>
+            <td>2Ψ + 14Ψ / <i>N</i><sub>d</sub></td>
+            <td>2Ψ + 18Ψ / <i>N</i><sub>d</sub></td>
+            <td>up to 8.0×</td>
+            <td>30.0 GB</td>
+            <td>2Ψ · (<i>N</i><sub>d</sub>−1)/<i>N</i><sub>d</sub> elems (RS + AG)</td>
+          </tr>
+          <tr>
+            <td>ZeRO-3 / FSDP</td>
+            <td>16Ψ / <i>N</i><sub>d</sub> (+1–2 layer buf)</td>
+            <td>20Ψ / <i>N</i><sub>d</sub> (+buf)</td>
+            <td><i>N</i><sub>d</sub>× (linear)</td>
+            <td>16.0 GB</td>
+            <td>3Ψ · (<i>N</i><sub>d</sub>−1)/<i>N</i><sub>d</sub> elems (2×AG + RS)</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="src">Verified in <code>checks/ch02_checks.py</code> (Check 4, log <code>data/ch02-checks-2026-12-20.txt</code>). Multiply element counts by 2 bytes/element for BF16 decimal GB.</p>
+
+    <figure id="s-zero-mem" class="wide">
+      <figcaption><b>Scene 5</b>Progressive static-state sharding across DP, ZeRO-1, ZeRO-2, and ZeRO-3 at <i>N</i><sub>d</sub> = 8</figcaption>
+    </figure>
+
+    <figure id="w-zero-mem" class="widget wide">
+      <figcaption><b>Explore 2</b>Interactive DP vs ZeRO-1/2/3 memory and finite-ring communication comparator</figcaption>
+    </figure>
+
+    <h3>ZeRO-1: partitioning optimizer states</h3>
+    <p>In vanilla DP, all <i>N</i><sub>d</sub> ranks gather identical averaged gradients and then execute the exact same AdamW update redundantly. ZeRO-1 splits the 12Ψ optimizer states into <i>N</i><sub>d</sub> disjoint shards so each GPU updates only 1/<i>N</i><sub>d</sub> of the FP32 master weights, cutting static memory to 4Ψ + 12Ψ/<i>N</i><sub>d</sub> (up to 4× reduction as <i>N</i><sub>d</sub> grows).</p>
+    <p>Crucially, this costs zero extra communication volume. On a logical ring of <i>N</i><sub>d</sub> GPUs, an <code>AllReduce</code> of Ψ elements is literally a <code>ReduceScatter</code> of Ψ · (<i>N</i><sub>d</sub>−1)/<i>N</i><sub>d</sub> elements followed by an <code>AllGather</code> of Ψ · (<i>N</i><sub>d</sub>−1)/<i>N</i><sub>d</sub> elements, totaling 2Ψ · (<i>N</i><sub>d</sub>−1)/<i>N</i><sub>d</sub> elements. ZeRO-1 simply splits those two halves around the optimizer step: during backward, ranks run a <code>ReduceScatter</code> (half the traffic of <code>AllReduce</code>, so 2× faster on a ring) so each GPU receives its 1/<i>N</i><sub>d</sub> reduced gradient shard, updates its 1/<i>N</i><sub>d</sub> FP32 weights, converts that shard to BF16, and runs an <code>AllGather</code> over BF16 parameters so every rank holds the full updated model for the next forward pass.</p>
+
+    <figure id="s-zero1" class="wide">
+      <figcaption><b>Scene 6</b>ZeRO-1 splits ring AllReduce into backward ReduceScatter and post-optimizer AllGather</figcaption>
+    </figure>
+
+    <p>As the playbook notes on tile 16, overlapping ZeRO-1’s post-optimizer parameter <code>AllGather</code> with either the optimizer step or the next forward pass requires careful bucketing hooks; in practice teams either step directly up to ZeRO-2 or wrap the model with PyTorch FSDP.</p>
+
+    <h3>Implementation example: sharded mixed-precision AdamW state for Stages 0 to 3</h3>
+    <p>The snippet below defines the per-rank tensor container and sharded AdamW step used across our local verification of DP, ZeRO-1, ZeRO-2, and ZeRO-3.</p>
+    <p class="listing-cap"><b>Listing 2</b><code>books/ultra-scale-playbook/code/ch02_examples.py</code> (region <code>zero_stages</code>)</p>
+    <pre class="listing" data-lang="py" data-src="code/ch02_examples.py#zero_stages">@dataclass
+class ZeRORankState:
+    """Exact per-rank tensor state for mixed-precision AdamW under DP or ZeRO 1/2/3."""
+    stage: int                      # 0 = DP, 1 = ZeRO-1, 2 = ZeRO-2, 3 = ZeRO-3
+    rank: int
+    world_size: int
+    bf16_param: torch.Tensor        # Full (stages 0,1,2) or 1/N_d shard (stage 3)
+    bf16_grad: torch.Tensor         # Full (stages 0,1) or 1/N_d shard (stages 2,3)
+    fp32_master: torch.Tensor       # Full (stage 0) or 1/N_d shard (stages 1,2,3)
+    fp32_m: torch.Tensor            # Adam 1st moment (same sharding as fp32_master)
+    fp32_v: torch.Tensor            # Adam 2nd moment (same sharding as fp32_master)
+    step_count: int = 0
+
+    def persistent_bytes(self) -&gt; Dict[str, int]:
+        """Measure actual PyTorch tensor byte storage held by this rank."""
+        return {
+            "params": tensor_bytes([self.bf16_param]),
+            "grads": tensor_bytes([self.bf16_grad]),
+            "opt": tensor_bytes([self.fp32_master, self.fp32_m, self.fp32_v]),
+        }
+
+
+def adamw_update_shard(
+    state: ZeRORankState,
+    lr: float = 1e-3,
+    betas: Tuple[float, float] = (0.9, 0.999),
+    eps: float = 1e-8,
+    weight_decay: float = 0.01,
+) -&gt; torch.Tensor:
+    """Update this rank's owned FP32 master shard and return its BF16 parameter slice."""
+    state.step_count += 1
+    t = state.step_count
+    beta1, beta2 = betas
+    shard_len = state.fp32_master.numel()
+    if state.stage == 0:
+        g = state.bf16_grad.float()
+    elif state.stage == 1:
+        # ZeRO-1 holds full BF16 grads locally, but updates only its 1/N_d shard.
+        start = state.rank * shard_len
+        g = state.bf16_grad[start : start + shard_len].float()
+    else:
+        # ZeRO-2 and ZeRO-3 hold only the 1/N_d reduced BF16 gradient shard.
+        g = state.bf16_grad.float()
+
+    w = state.fp32_master
+    w.mul_(1.0 - lr * weight_decay)
+    state.fp32_m.mul_(beta1).add_(g, alpha=1.0 - beta1)
+    state.fp32_v.mul_(beta2).addcmul_(g, g, value=1.0 - beta2)
+    m_hat = state.fp32_m / (1.0 - beta1 ** t)
+    v_hat = state.fp32_v / (1.0 - beta2 ** t)
+    w.addcdiv_(m_hat, v_hat.sqrt().add_(eps), value=-lr)
+
+    updated_bf16_shard = w.to(torch.bfloat16)
+    if state.stage == 3:
+        state.bf16_param.copy_(updated_bf16_shard)
+    return updated_bf16_shard</pre>
+
+    <p>In production frameworks like DeepSpeed and FSDP, the subtle engineering complexity lies in flattening heterogeneous parameter shapes into aligned contiguous shards (with padding when a layer’s element count does not divide <i>N</i><sub>d</sub> cleanly) and guaranteeing that gradient clipping computes the global L2 norm across shards via a tiny scalar <code>AllReduce</code> before stepping.</p>
+  </section>
+
+  <section id="s3">
+    <h2><span class="sec">2.3 · tiles 16–17</span>ZeRO-2: adding gradient partitioning at zero extra communication</h2>
+    <p>Look closely at ZeRO-1 after the backward <code>ReduceScatter</code>: every GPU still allocates a full 2Ψ gradient buffer even though its local optimizer shard consumes only 1/<i>N</i><sub>d</sub> of those gradients. ZeRO-2 removes that remaining waste by releasing the (<i>N</i><sub>d</sub>−1)/<i>N</i><sub>d</sub> non-owned gradients on the fly as soon as each bucket’s <code>ReduceScatter</code> finishes.</p>
+    <p>Static memory drops to 2Ψ + (2Ψ + 12Ψ)/<i>N</i><sub>d</sub> = 2Ψ + 14Ψ/<i>N</i><sub>d</sub>, approaching an 8× reduction over vanilla DP as <i>N</i><sub>d</sub> grows. When FP32 gradient accumulation (+4Ψ) is active, each rank only keeps a 1/<i>N</i><sub>d</sub> FP32 accumulation buffer to absorb reduced BF16 gradient shards across micro-steps, cutting 8B static memory at <i>N</i><sub>d</sub> = 8 from 76.0 GB under ZeRO-1 down to 34.0 GB under ZeRO-2. Because ZeRO-2 runs the exact same <code>ReduceScatter</code> plus <code>AllGather</code> collectives as ZeRO-1 (2Ψ · (<i>N</i><sub>d</sub>−1)/<i>N</i><sub>d</sub> elements total), it carries zero extra communication overhead and strictly dominates ZeRO-1 whenever parameters fit on one GPU.</p>
+
+    <figure id="s-zero2" class="wide">
+      <figcaption><b>Scene 7</b>ZeRO-2 releases non-owned gradients immediately after ReduceScatter at identical 2Ψ volume</figcaption>
+    </figure>
+  </section>
+
+  <section id="s4">
+    <h2><span class="sec">2.4 · tiles 17–18</span>ZeRO-3 (FSDP): parameter partitioning, prefetching, and the activation wall</h2>
+    <p>ZeRO-2 hits an immovable floor at 2Ψ bytes: a 70B model’s BF16 weights alone occupy 140.0 GB (130.39 GiB) and cannot fit on an 80 GB GPU regardless of how many DP ranks you add. ZeRO-3, implemented natively in PyTorch as Fully Sharded Data Parallelism (FSDP), extends partitioning to the parameters themselves, driving persistent static memory down to (2Ψ + 2Ψ + 12Ψ)/<i>N</i><sub>d</sub> = 16Ψ/<i>N</i><sub>d</sub> bytes per GPU.</p>
+    <p>To execute forward and backward passes when every layer’s weights are scattered across <i>N</i><sub>d</sub> ranks, ZeRO-3 gathers each layer on demand and immediately flushes non-owned shards once that layer finishes:</p>
+    <p class="eq">Volume<sub>ZeRO-3</sub> = <span class="c-r">Ψ</span> (fwd AG) + <span class="c-r">Ψ</span> (bwd AG) + <span class="c-r">Ψ</span> (bwd RS) = <span class="c-r">3Ψ</span> elements</p>
+    <p>Accounting for the exact finite-ring factor (<i>N</i><sub>d</sub>−1)/<i>N</i><sub>d</sub> and 2 bytes per BF16 element, ZeRO-3 transfers 6Ψ · (<i>N</i><sub>d</sub>−1)/<i>N</i><sub>d</sub> bytes per rank per step, exactly 1.50× the 4Ψ · (<i>N</i><sub>d</sub>−1)/<i>N</i><sub>d</sub> bytes of DP, ZeRO-1, and ZeRO-2. Retaining the final layer’s parameters across the forward-to-backward turnaround eliminates one redundant gather, requiring 2<i>L</i> − 1 layer <code>AllGather</code> collectives per step (transferring (3 − 1/<i>L</i>)Ψ elements) alongside <i>L</i> gradient <code>ReduceScatter</code> collectives. No post-optimizer <code>AllGather</code> is needed because the next forward pass gathers layer 0 on demand.</p>
+    <p>Prefetching hides this 50% volume increase behind layer computation: while GPU compute executes <code>Forward(Layer n)</code>, the communication stream prefetches <code>AllGather(Layer n+1)</code>; during <code>Backward(Layer n)</code>, communication overlaps <code>AllGather(Layer n−1)</code> and <code>ReduceScatter(Layer n+1)</code>. Prefetching holds peak ephemeral weight memory to 2 layers (current plus prefetched) and hides communication as long as per-layer transfer fits inside per-layer compute, which the playbook summarizes as a practical ceiling around <code>DP</code> ≤ 512 on high-bandwidth fabrics.</p>
+
+    <figure id="s-zero3" class="wide">
+      <figcaption><b>Scene 8</b>ZeRO-3 / FSDP layer-wise AllGather, immediate flush, turnaround retention, and prefetch overlap</figcaption>
+    </figure>
+
+    <h3>Implementation example: ZeRO-3 prefetch event ordering</h3>
+    <p>The helper below encodes the turnaround-retaining ZeRO-3 schedule verified in our PyTorch self-test, emitting 2<i>L</i> − 1 <code>AllGather</code> operations and <i>L</i> <code>ReduceScatter</code> operations per step.</p>
+    <p class="listing-cap"><b>Listing 3</b><code>books/ultra-scale-playbook/code/ch02_examples.py</code> (region <code>zero3_prefetch</code>)</p>
+    <pre class="listing" data-lang="py" data-src="code/ch02_examples.py#zero3_prefetch">def plan_zero3_prefetch_events(n_layers: int) -&gt; List[Tuple[str, str]]:
+    """Build the ordered ZeRO-3 prefetch schedule retaining layer L-1 at turnaround.
+
+    Returns (compute_op, overlapped_comm_op) pairs showing 2*L - 1 AllGathers
+    and L ReduceScatters per training step.
+    """
+    events: List[Tuple[str, str]] = [("wait", "AllGather(L0)")]
+    for l in range(n_layers):
+        comm_op = f"AllGather(L{l + 1})" if l + 1 &lt; n_layers else "retain L_last"
+        events.append((f"Forward(L{l})", comm_op))
+    for l in reversed(range(n_layers)):
+        parts = []
+        if l - 1 &gt;= 0:
+            parts.append(f"AllGather(L{l - 1})")
+        if l + 1 &lt; n_layers:
+            parts.append(f"ReduceScatter(L{l + 1})")
+        events.append((f"Backward(L{l})", " + ".join(parts) if parts else "none"))
+    events.append(("wait", "ReduceScatter(L0)"))
+    events.append(("Optimizer(1/N_d)", "none (all shards ready)"))
+    return events</pre>
+
+    <p>In real FSDP clusters, prefetching requires careful stream synchronization and memory-allocator discipline: launching too many prefetched layers ahead of compute inflates peak HBM and triggers PyTorch caching-allocator fragmentation, while launching too late exposes synchronization stalls before GEMM kernels can start.</p>
+
+    <div class="tablewrap">
+      <table class="data">
+        <thead>
+          <tr>
+            <th>PyTorch run (Ψ = 16,384, <i>L</i> = 4, 5 steps)</th>
+            <th><i>N</i><sub>d</sub> = 4 mem / rank</th>
+            <th><i>N</i><sub>d</sub> = 4 comm / step</th>
+            <th><i>N</i><sub>d</sub> = 8 mem / rank</th>
+            <th><i>N</i><sub>d</sub> = 8 comm / step</th>
+            <th>Max |Δθ| vs DP</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Stage 0 (DP baseline)</td>
+            <td>262,144 B (16Ψ)</td>
+            <td>49,152 B (2.00Ψ)</td>
+            <td>262,144 B (16Ψ)</td>
+            <td>57,344 B (2.00Ψ)</td>
+            <td>0.00e+00</td>
+          </tr>
+          <tr>
+            <td>Stage 1 (ZeRO-1)</td>
+            <td>114,688 B (7Ψ)</td>
+            <td>49,152 B (2.00Ψ)</td>
+            <td>90,112 B (5.5Ψ)</td>
+            <td>57,344 B (2.00Ψ)</td>
+            <td>0.00e+00</td>
+          </tr>
+          <tr>
+            <td>Stage 2 (ZeRO-2)</td>
+            <td>90,112 B (5.5Ψ)</td>
+            <td>49,152 B (2.00Ψ)</td>
+            <td>61,440 B (3.75Ψ)</td>
+            <td>57,344 B (2.00Ψ)</td>
+            <td>0.00e+00</td>
+          </tr>
+          <tr>
+            <td>Stage 3 (ZeRO-3, full flush)</td>
+            <td>65,536 B (4Ψ)</td>
+            <td>73,728 B (3.00Ψ)</td>
+            <td>32,768 B (2Ψ)</td>
+            <td>86,016 B (3.00Ψ)</td>
+            <td>0.00e+00</td>
+          </tr>
+          <tr>
+            <td>Stage 3 (retain <i>L</i><sub>last</sub>, 2<i>L</i>−1 = 7 AG)</td>
+            <td>65,536 B (+8,192 B)</td>
+            <td>67,584 B (2.75Ψ)</td>
+            <td>32,768 B (+8,192 B)</td>
+            <td>78,848 B (2.75Ψ)</td>
+            <td>0.00e+00</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="src">Measured directly via PyTorch tensor storage (<code>numel * element_size</code>) on Apple M3 Max arm64 CPU in <code>code/ch02_examples.py</code> (log: <code>data/ch02-examples-2026-12-20.txt</code>). Stage 3 ephemeral 1-layer buffer is 8,192 B = 2 × 4,096 B. The ranks are simulated in one process and every stage sums gradients in the same order, which is why the difference is exactly zero; real collectives may add in another order and differ in the last bits.</p>
+
+    <figure id="w-timeline" class="widget wide">
+      <figcaption><b>Explore 3</b>Backward bucket overlap and ZeRO-3 prefetch timeline across link bandwidths</figcaption>
+    </figure>
+
+    <h3>Why ZeRO hits the activation wall at long context</h3>
+    <p>ZeRO drives persistent parameter, gradient, and optimizer memory arbitrarily close to zero as <i>N</i><sub>d</sub> grows, provided a single layer still fits in one GPU during its ephemeral <code>AllGather</code>. Yet ZeRO never partitions intermediate activations. For an 8B Llama-like architecture (<i>L</i> = 32 layers, <i>h</i> = 4,096, <i>mbs</i> = 1) using FlashAttention without activation recomputation, activation memory grows linearly with sequence length as 34 · <i>L</i> · <i>seq</i> · <i>mbs</i> · <i>h</i> bytes: 4.56 GB at <code>seq</code> = 1,024, 18.25 GB at <code>seq</code> = 4,096, and 73.01 GB (68.0 GiB) at <code>seq</code> = 16,384. Added to 16.0 GB of ZeRO-3 static state at <i>N</i><sub>d</sub> = 8, total HBM reaches 89.01 GB and overflows an 80 GB H100. Overcoming this activation wall requires an orthogonal axis that splits activations alongside weights: Tensor Parallelism (Chapter 3) and Context Parallelism (Chapter 4).</p>
+
+    <figure id="s-act-wall" class="wide">
+      <figcaption><b>Scene 9</b>Unsharded FlashAttention activations push 8B DP=8 ZeRO-3 past 80 GB at <code>seq</code> = 16,384</figcaption>
+    </figure>
+  </section>
+
+  <section id="since">
+    <h2><span class="sec">Beyond the book · December 2026</span>Since the book</h2>
+    <p>The playbook (February 2025) notes PyTorch FSDP1 and mentions FSDP2 in a margin link. Three developments shape current practice for sharded data parallelism (each post-edition or external engineering summary below is cited from memory, not checked):</p>
+    <ul>
+      <li><strong>PyTorch FSDP2 (<code>fully_shard</code> with <code>DTensor</code>):</strong> PyTorch replaced FSDP1’s flat-parameter wrapper with per-parameter dim-0 sharding backed by <code>DTensor</code>, eliminating flat-buffer metadata complexity, simplifying partial freezing and LoRA adapters, and improving interoperability with <code>torch.compile</code> and tensor parallelism (PyTorch distributed team, 2024–2025, from memory, not checked).</li>
+      <li><strong>TorchTitan composable 3D/4D parallelism:</strong> Meta’s reference training stack composes FSDP2 along the data-parallel mesh dimension with Tensor Parallelism, Context Parallelism, and Pipeline Parallelism via <code>DeviceMesh</code> rather than monolithic wrappers (Liang et al., 2024–2025, from memory, not checked).</li>
+      <li><strong>Communication-quantized ZeRO (ZeRO++):</strong> Quantizing weights during forward/backward <code>AllGather</code> and using hierarchical secondary parameter shards (hpZ) cuts inter-node ZeRO-3 traffic below the 3Ψ BF16 baseline on bandwidth-constrained Ethernet or EFA clusters (Wang et al., 2023, from memory, not checked).</li>
+    </ul>
+  </section>
+
+  <section id="recap">
+    <h2><span class="sec">Recap</span>What the figures establish</h2>
+    <div class="tablewrap mid">
+      <table class="data prose">
+        <thead>
+          <tr>
+            <th>Mechanism</th>
+            <th>Key quantitative result (with hypotheses)</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Bucketed DP + <code>no_sync()</code></td>
+            <td>Under mixed-precision training with <code>gbs</code> = <code>mbs</code> × <code>grad_acc</code> × <code>dp</code>, reverse-ordered contiguous buckets amortize collective latency <i>α</i> while overlapping <code>AllReduce</code> with backward compute; suppressing sync on the first <code>grad_acc</code> − 1 micro-steps cuts DP traffic by exactly <code>grad_acc</code>× with identical weight updates (verified to <code>8.20e-8</code> in PyTorch).</td>
+          </tr>
+          <tr>
+            <td>DP scaling limits</td>
+            <td>In the playbook’s H100 benchmark, per-GPU memory stays flat (36.65 GB) while per-GPU throughput falls to 39.1% at <code>DP</code> = 256; beyond roughly 512 GPUs, ring propagation latency breaks overlap.</td>
+          </tr>
+          <tr>
+            <td>ZeRO-1 and ZeRO-2</td>
+            <td>With mixed-precision Adam (<i>k</i> = 12, no FP32 grad acc), ZeRO-1 cuts static memory to 4Ψ + 12Ψ/<i>N</i><sub>d</sub> (up to 4×) and ZeRO-2 cuts it to 2Ψ + 14Ψ/<i>N</i><sub>d</sub> (up to 8×, and also shards the +4Ψ FP32 grad buffer when enabled). Both replace ring <code>AllReduce</code> (2Ψ) with <code>ReduceScatter</code> (Ψ) plus <code>AllGather</code> (Ψ), keeping exact ring volume unchanged at 2Ψ · (<i>N</i><sub>d</sub>−1)/<i>N</i><sub>d</sub> elements.</td>
+          </tr>
+          <tr>
+            <td>ZeRO-3 / FSDP</td>
+            <td>Sharding parameters too drops persistent static memory to 16Ψ/<i>N</i><sub>d</sub> (+ 1 to 2 layers ephemeral prefetch buffer) at 3Ψ · (<i>N</i><sub>d</sub>−1)/<i>N</i><sub>d</sub> elements (1.50× DP/ZeRO-2, or (3 − 1/<i>L</i>)Ψ with 2<i>L</i> − 1 AllGathers when retaining the final layer). Prefetching hides this volume while layer compute exceeds layer transfer and <i>N</i><sub>d</sub> ≲ 512, but activations stay unsharded and force Tensor or Context Parallelism at long context.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="selfchecks">
+    <h2><span class="sec">Companion self-checks</span>Practice problems (the playbook has no end-of-chapter exercises)</h2>
+    <p>The Ultra-Scale Playbook contains no printed end-of-chapter exercises. The three companion self-checks below test every core formula and design trade-off from tiles 11–18; try each calculation by hand before opening the folded solution.</p>
+
+    <article class="ex" id="ex1">
+      <h3><span class="num">Self-check 1</span><span>1D DP batch budget and <code>no_sync()</code> communication savings</span><span class="where">Companion · tiles 12–13</span></h3>
+      <p class="q">A 3B-parameter model (Ψ = 3 × 10<sup>9</sup>, BF16 gradients) trains with a target global batch size of 2M tokens (2,097,152 tokens, power-of-two convention) at sequence length <code>seq</code> = 2,048. Profiling shows a single GPU fits at most <code>mbs</code> = 4 samples, and you have <code>dp</code> = 64 GPUs connected over an inter-node ring with effective collective bandwidth 40 GB/s. Using the batch relation in <a href="#s-nosync-gbs">Scene 3</a>, compute (a) the global batch size in samples <code>gbs</code> and required <code>grad_acc</code>, (b) the exact ring <code>AllReduce</code> bytes sent per rank per macro-step with <code>with model.no_sync():</code> versus without it, and (c) the communication time saved per macro-step.</p>
+      <details class="answer">
+        <summary>Show the worked answer</summary>
+        <div>
+          <p><strong>Setup and hypotheses.</strong> We assume mixed-precision BF16 gradient synchronization (2 bytes per parameter), a logical ring <code>AllReduce</code> across <i>N</i><sub>d</sub> = 64 ranks transferring 2 · (<i>N</i><sub>d</sub>−1)/<i>N</i><sub>d</sub> times the gradient tensor size per rank, and steady-state bandwidth <i>BW</i> = 40 GB/s (ignoring fixed per-launch latency <i>α</i>, which would only increase the naive penalty further).</p>
+          <p><strong>Part (a): global batch size and accumulation steps.</strong> Dividing total tokens per step by sequence length gives the global batch size in samples:</p>
+          <p class="eq"><i>gbs</i> = <span class="fr"><span>2,097,152</span><span>2,048</span></span> = 1,024 samples</p>
+          <p>Solving <i>gbs</i> = <i>mbs</i> × <i>grad_acc</i> × <i>dp</i> for <i>grad_acc</i> with <i>mbs</i> = 4 and <i>dp</i> = 64 gives:</p>
+          <p class="eq"><i>grad_acc</i> = <span class="fr"><span>1,024</span><span>4 × 64</span></span> = <span class="fr"><span>1,024</span><span>256</span></span> = 4 micro-steps</p>
+          <p><strong>Part (b): exact ring communication bytes per rank.</strong> The full BF16 gradient payload for Ψ = 3 × 10<sup>9</sup> parameters is 2Ψ = 6.0 GB (decimal). A single ring <code>AllReduce</code> across <i>N</i><sub>d</sub> = 64 ranks sends 2 × (63/64) of that payload per rank:</p>
+          <p class="eq"><i>V</i><sub>no_sync</sub> = 2 × <span class="fr"><span>63</span><span>64</span></span> × 6.0 GB = 11.8125 GB / rank</p>
+          <p>With <code>with model.no_sync():</code> guarding micro-steps 0, 1, and 2, the backward hooks defer synchronization until micro-step 3, transferring 11.8125 GB per rank per macro-step. Without <code>no_sync()</code>, every micro-step launches a full gradient <code>AllReduce</code>, multiplying traffic by <code>grad_acc</code> = 4:</p>
+          <p class="eq"><i>V</i><sub>naive</sub> = 4 × 11.8125 GB = 47.25 GB / rank</p>
+          <p><strong>Part (c): time saved and takeaway.</strong> Dividing each volume by 40 GB/s yields <i>t</i><sub>no_sync</sub> = 11.8125 / 40 = 0.29531 s (295.31 ms) versus <i>t</i><sub>naive</sub> = 47.25 / 40 = 1.18125 s (1,181.25 ms). Thus <code>no_sync()</code> eliminates 35.4375 GB per rank and saves 0.88594 s (885.94 ms) of network traffic per macro-step, an exact 4.0× (75%) reduction with mathematically identical accumulated gradients (verified in <code>checks/ch02_checks.py</code>, Check 7).</p>
+        </div>
+      </details>
+    </article>
+
+    <article class="ex" id="ex2">
+      <h3><span class="num">Self-check 2</span><span>Selecting the minimum ZeRO stage for a 70B model on 64 × 80 GB GPUs</span><span class="where">Companion · tiles 15–18</span></h3>
+      <p class="q">You are configuring an <i>L</i> = 80 layer, 70B-parameter Transformer (Ψ = 70 × 10<sup>9</sup>, uniform 0.875B parameters per layer) on <i>N</i><sub>d</sub> = 64 GPUs with 80 GB HBM each, using mixed-precision Adam (<i>k</i> = 12, no FP32 gradient accumulation). Selective activation recomputation caps activations at 18.0 GB per GPU. Using the memory and ring volume formulas in <a href="#s-zero-mem">Scene 5</a> and <a href="#w-zero-mem">Explore 2</a>, compute (a) peak per-GPU memory (decimal GB) for DP, ZeRO-1, ZeRO-2, and ZeRO-3 (including a 2-layer double-buffered BF16 prefetch working buffer under ZeRO-3), (b) the minimum ZeRO stage that fits under 80 GB HBM, and (c) exact per-rank ring communication volume per step for ZeRO-2 versus ZeRO-3 (both full flush and last-layer retention).</p>
+      <details class="answer">
+        <summary>Show the worked answer</summary>
+        <div>
+          <p><strong>Setup and hypotheses.</strong> We work in decimal GB (10<sup>9</sup> B) with mixed-precision Adam (<i>k</i> = 12: 2Ψ = 140 GB BF16 weights, 2Ψ = 140 GB BF16 gradients, 12Ψ = 840 GB FP32 master weights plus Adam moments), <i>N</i><sub>d</sub> = 64, and fixed local activations <i>m</i><sub>act</sub> = 18.0 GB per GPU (unsharded by ZeRO). Under ZeRO-3 with double-buffered prefetching, one active layer and one prefetched layer reside in BF16 simultaneously, adding 2 × (140 / 80) = 2 × 1.75 = 3.50 GB of ephemeral working memory.</p>
+          <p><strong>Part (a): peak per-GPU memory across stages.</strong> Adding static memory and 18.0 GB activations (plus 3.50 GB ephemeral buffer for ZeRO-3) gives:</p>
+          <p class="eq"><i>M</i><sub>DP</sub> = 16(70) + 18.0 = 1,120.0 + 18.0 = 1,138.0 GB</p>
+          <p class="eq"><i>M</i><sub>ZeRO-1</sub> = 280 + <span class="fr"><span>840</span><span>64</span></span> + 18.0 = 293.125 + 18.0 = 311.125 GB</p>
+          <p class="eq"><i>M</i><sub>ZeRO-2</sub> = 140 + <span class="fr"><span>980</span><span>64</span></span> + 18.0 = 155.3125 + 18.0 = 173.3125 GB</p>
+          <p class="eq"><i>M</i><sub>ZeRO-3</sub> = <span class="fr"><span>1,120</span><span>64</span></span> + 18.0 + 3.5 = 17.5 + 21.5 = 39.0 GB</p>
+          <p><strong>Part (b): minimum fitting stage.</strong> DP (1,138.0 GB), ZeRO-1 (311.1 GB), and ZeRO-2 (173.3 GB) all fail with OOM on 80 GB HBM; ZeRO-2 alone cannot fit because replicated BF16 weights already consume 140.0 GB. Only <strong>ZeRO-3 (FSDP)</strong> fits, landing at 39.0 GB per GPU with 41.0 GB of headroom for CUDA allocator overhead and larger micro-batches.</p>
+          <p><strong>Part (c): exact per-rank ring communication volumes.</strong> With ring factor (63/64) and BF16 payload 2Ψ = 140 GB, ZeRO-2 moves 2Ψ elements (<code>ReduceScatter</code> + <code>AllGather</code>):</p>
+          <p class="eq"><i>V</i><sub>ZeRO-2</sub> = 2 × <span class="fr"><span>63</span><span>64</span></span> × 140 GB = 275.625 GB / rank</p>
+          <p>ZeRO-3 with full flushing adds a second parameter <code>AllGather</code> (3Ψ total, exact 1.50×): <i>V</i><sub>ZeRO-3,full</sub> = 3 × (63/64) × 140 = 413.4375 GB/rank. Retaining layer 79 across the forward-to-backward turnaround executes 2<i>L</i> − 1 = 159 AllGathers instead of 160, saving one layer’s gather and trimming volume slightly to (3 − 1/80) × (63/64) × 140 = 411.7148 GB/rank (verified in <code>checks/ch02_checks.py</code>, Check 7).</p>
+        </div>
+      </details>
+    </article>
+
+    <article class="ex" id="ex3">
+      <h3><span class="num">Self-check 3</span><span>ZeRO-3 prefetch bandwidth floor and the long-context activation wall</span><span class="where">Companion · tile 18</span></h3>
+      <p class="q">An 8B Transformer (<i>L</i> = 32 layers, <i>h</i> = 4,096, <i>n</i><sub>heads</sub> = 32, Ψ<sub>layer</sub> = 0.25B parameters per layer) runs ZeRO-3 across <i>N</i><sub>d</sub> = 8 GPUs with <code>mbs</code> = 1 and achieved BF16 compute throughput 400 TFLOP/s per GPU. Using the prefetch schedule in <a href="#s-zero3">Scene 8</a> and the activation study in <a href="#s-act-wall">Scene 9</a>: (a) at <code>seq</code> = 4,096, compute the per-layer forward compute time, per-layer BF16 <code>AllGather</code> bytes per rank, the minimum effective ring bandwidth <i>BW</i><sub>min</sub> required to fully hide forward weight prefetching, and the total exposed forward stall across all 32 layers on a 50 GB/s inter-node link; (b) assuming FlashAttention removes the quadratic attention-score term (leaving 34 · <i>L</i> · <i>seq</i> · <i>mbs</i> · <i>h</i> bytes of activations without checkpointing), verify why even <i>N</i><sub>d</sub> = 8 ZeRO-3 fits at <code>seq</code> = 4,096 yet overflows an 80 GB GPU at <code>seq</code> = 16,384.</p>
+      <details class="answer">
+        <summary>Show the worked answer</summary>
+        <div>
+          <p><strong>Setup and hypotheses.</strong> Forward compute per layer is approximated by 2 · Ψ<sub>layer</sub> · <i>T</i> FLOPs where <i>T</i> = <i>mbs</i> × <i>seq</i> tokens per GPU (standard dense matmul rule from Appendix A2/A3). Each layer’s BF16 weights occupy 2 · Ψ<sub>layer</sub> bytes, so one ring <code>AllGather</code> across <i>N</i><sub>d</sub> = 8 ranks transfers 2 · Ψ<sub>layer</sub> · (<i>N</i><sub>d</sub>−1)/<i>N</i><sub>d</sub> bytes per rank, ignoring fixed launch latency <i>α</i>.</p>
+          <p><strong>Part (a): forward prefetch overlap condition.</strong> At <code>seq</code> = 4,096 and <code>mbs</code> = 1, each layer processes <i>T</i> = 4,096 tokens:</p>
+          <p class="eq"><i>t</i><sub>fwd,layer</sub> = <span class="fr"><span>2 × 0.25 × 10<sup>9</sup> × 4,096</span><span>400 × 10<sup>12</sup></span></span> = <span class="fr"><span>2.048 TFLOP</span><span>400 TFLOP/s</span></span> = 5.12 ms</p>
+          <p>Meanwhile, prefetching the next layer’s BF16 weights over an 8-rank ring moves:</p>
+          <p class="eq"><i>V</i><sub>AG,layer</sub> = 2 × 0.25 GB × <span class="fr"><span>7</span><span>8</span></span> = 0.4375 GB / rank</p>
+          <p>To hide <code>AllGather(Layer n+1)</code> completely inside <code>Forward(Layer n)</code>, we require <i>V</i><sub>AG,layer</sub> / <i>BW</i> ≤ <i>t</i><sub>fwd,layer</sub>:</p>
+          <p class="eq"><i>BW</i><sub>min</sub> = <span class="fr"><span>0.4375 GB</span><span>0.00512 s</span></span> = 85.45 GB/s</p>
+          <p>Intra-node NVLink easily exceeds 85.45 GB/s and hides the gather completely. By contrast, on a 50 GB/s inter-node link, each layer’s <code>AllGather</code> takes 0.4375 / 50 = 8.75 ms. Because layer 0 has no preceding forward compute, <code>AllGather(L0)</code> exposes its full 8.75 ms; each of the remaining 31 prefetched layers (<code>L1</code> through <code>L31</code>) overlaps with the previous layer’s 5.12 ms forward pass and exposes 8.75 − 5.12 = 3.63 ms of stall, while <code>Forward(L31)</code> prefetches nothing. Total exposed forward stall across 32 layers is therefore 8.75 + 31 × 3.63 = 8.75 + 112.53 = 121.28 ms (at the boundary <i>L</i> = 1, the formula reduces cleanly to the full 8.75 ms) unless <code>mbs</code> or <code>seq</code> increases to raise compute per layer.</p>
+          <p><strong>Part (b): the unsharded activation wall.</strong> Persistent ZeRO-3 static memory for 8B at <i>N</i><sub>d</sub> = 8 is 16 × 8 / 8 = 16.0 GB (plus 1.0 GB for 2-layer prefetch). Under FlashAttention without recomputation, activations at <code>seq</code> = 4,096 are 34 × 32 × 4,096 × 1 × 4,096 = 18.25 GB, giving 34.25 GB total (fits easily). At <code>seq</code> = 16,384, activations quadruple to 73.01 GB (68.0 GiB); even ignoring ephemeral buffers, 16.0 + 73.01 = 89.01 GB exceeds 80 GB HBM. Because ZeRO cannot shard micro-batch activations, long-context training requires activation checkpointing, Tensor Parallelism, or Context Parallelism (verified in <code>checks/ch02_checks.py</code>, Check 7).</p>
+        </div>
+      </details>
+    </article>
+  </section>
+
+  <footer class="end">
+    <p>Source: Nouamane Tazi et al., <i>The Ultra-Scale Playbook: Training LLMs on GPU Clusters</i> (Hugging Face, Feb 2025), Chapter 2 (tiles 11–18). All memory formulas, finite-ring communication volumes, alpha-beta bucket sweeps, and self-checks are verified locally on Apple M3 Max arm64 CPU with PyTorch 2.15.0 in <code>code/ch02_examples.py</code> and <code>checks/ch02_checks.py</code> (logs: <code>data/ch02-examples-2026-12-20.txt</code> and <code>data/ch02-checks-2026-12-20.txt</code>). Multi-node H100 cluster throughput benchmarks on tile 14 are quoted directly from the playbook rather than re-executed locally.</p>
+  </footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch02-data.js"></script>
+<script src="assets/ch02.js"></script>
+<script src="assets/ch02-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

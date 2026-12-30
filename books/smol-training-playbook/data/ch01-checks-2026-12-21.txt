@@ -1,0 +1,92 @@
+Smol Training Playbook Ch 1 checks (2026-12-21)
+Platform: Darwin arm64, Python 3.13.9
+NumPy 2.5.5, PyTorch 2.15.0 (CPU-only inside sandbox)
+------------------------------------------------------------------------
+
+== 1. Dense parameter accounting (pp. 15-18, 39) ==
+[PASS] param_count exact match p15_yaml_tied :: 1,235,814,400 == 1,235,814,400
+[PASS] param_count exact match p15_yaml_untied :: 1,498,482,688 == 1,498,482,688
+[PASS] param_count exact match p16_fn_tied :: 1,219,037,184 == 1,219,037,184
+[PASS] param_count exact match p16_fn_untied :: 1,481,705,472 == 1,481,705,472
+[PASS] param_count exact match p17_widget_mha :: 1,335,953,408 == 1,335,953,408
+[PASS] param_count exact match p17_widget_untied :: 1,598,097,408 == 1,598,097,408
+[PASS] param_count exact match p39_l12_gqa4 :: 1,255,196,672 == 1,255,196,672
+[PASS] param_count exact match p39_l12_gqa8 :: 1,242,613,760 == 1,242,613,760
+[PASS] p.17 widget rounds to 1.34B :: 1.3360B
+[PASS] p.17 emb rounds to 262M :: 262.14M
+[PASS] p.17 attn rounds to 268M :: 268.44M
+[PASS] p.17 ffn rounds to 805M :: 805.31M
+[PASS] p.18 norms rounds to 68K (includes final RMSNorm) :: 67,584 vs printed 16*2048*2=65,536
+[PASS] p.18 params/layer rounds to 67M :: 67.11M
+  Tied vs untied reduction: GQA-4 = 17.53%, GQA-8 = 17.73% (p.40 reports 18% for 1.2B vs 1.46B)
+
+== 2. Playbook 1B ablation YAML arithmetic (pp. 13, 15) ==
+[PASS] GBS exact :: 8*16*3*4096 = 1,572,864 (comment says 1.5M)
+[PASS] YAML total tokens :: 31.46B (comment says 30B; p.13 prose says 45B)
+[PASS] Cosine schedule sums to train_steps :: 2000 + 18000 = 20000
+[PASS] 1.5d at 42k tok/s/GPU is ~43.5B :: 43.55B
+  YAML 31.46B runtime at 8x42k tok/s = 26.01 h (1.08 d)
+  45B tokens needs 28,610 steps (37.20 h = 1.55 d)
+[PASS] Cosine LR midpoint :: 2.75e-04
+
+== 3. 2025 model landscape (p. 11) ==
+[PASS] Landscape count loaded :: 32 plotted configs from p.11 table (0.135B to 1000B)
+
+== 4. Benchmark suite & discriminative power (pp. 18-19) ==
+  MMLU           (1B abl.) full=14000 eval_n=1000  SE(p=0.5)=1.58pp  diff_SE unp=2.24pp  pair(.80)=1.00pp
+  ARC            (1B abl.) full= 7000 eval_n=1000  SE(p=0.5)=1.58pp  diff_SE unp=2.24pp  pair(.80)=1.00pp
+  HellaSwag      (1B abl.) full=10000 eval_n=1000  SE(p=0.5)=1.58pp  diff_SE unp=2.24pp  pair(.80)=1.00pp
+  WinoGrande     (1B abl.) full= 1700 eval_n=1000  SE(p=0.5)=1.58pp  diff_SE unp=2.24pp  pair(.80)=1.00pp
+  CommonSenseQA  (1B abl.) full= 1100 eval_n=1000  SE(p=0.5)=1.58pp  diff_SE unp=2.24pp  pair(.80)=1.00pp
+  OpenBookQA     (1B abl.) full=  500 eval_n= 500  SE(p=0.5)=2.24pp  diff_SE unp=3.16pp  pair(.80)=1.41pp
+  PIQA           (1B abl.) full= 1800 eval_n=1000  SE(p=0.5)=1.58pp  diff_SE unp=2.24pp  pair(.80)=1.00pp
+  GSM8K          (3B-only) full= 1300 eval_n=1300  SE(p=0.5)=1.39pp  diff_SE unp=1.96pp  pair(.80)=0.88pp
+  HumanEval      (3B-only) full=  164 eval_n= 164  SE(p=0.5)=3.90pp  diff_SE unp=5.52pp  pair(.80)=2.47pp
+[PASS] HumanEval worst-case single-run SE > 3.8pp :: 3.90pp
+[PASS] OpenBookQA capped at 500 < 1000 :: SE=2.24pp
+[PASS] eval_power rejects rho > Frechet-Hoeffding bound :: p0=0.25, delta=0.08, rho=0.95 > rho_max=0.8227
+[PASS] eval_power accepts exact rho_max :: rho_max=0.8227, n80=85
+[PASS] cost_estimator and eval_power reject NaN and Inf :: ValueError on NaN/Inf
+[PASS] MC unpaired power matches normal approx :: emp=0.1502 ana=0.1454 tol=0.0078
+[PASS] MC paired McNemar power matches normal approx :: emp=0.5146 ana=0.5160 tol=0.0111
+  Empirical pairing gain (n=1000, d=2pp, rho=0.80): 15.0% -> 51.5%
+[PASS] Paired bootstrap SE matches sample paired SE :: obs=+2.90pp boot_SE=1.048pp sample_SE=1.041pp
+
+== 5. Cloze-formulation character normalization & MCF vs CF (p. 19) ==
+[PASS] CF demo flips short-answer bias :: raw: -1.90 vs -8.10; char: -0.633 vs -0.368
+[PASS] Unnormalized sum heavily favors short string :: 99.68% short
+[PASS] Char-normalized CF removes length bias (~50%) :: 49.58% short
+
+== 6. SmolLM3 compute table & cluster sizing (pp. 20, 160, 199) ==
+[PASS] p.20 main GPU-h exact :: 276,480
+[PASS] p.20 pretrain abl GPU-h exact :: 69,120
+[PASS] p.20 midtrain abl GPU-h exact :: 46,080
+[PASS] p.20 reset/debug GPU-h exact :: 384*3*24 + 192*4*24 = 46,080
+[PASS] p.20 total GPU-h exact :: 437,760
+[PASS] p.20 overhead sum exact :: 161,280 = 58.3% of main, 36.8% of total
+  DISCREPANCY p.20: table=15d (69,120 GPU-h) vs prose=20d (92,160 GPU-h), diff=+23,040 GPU-h, total=460,800
+[PASS] p.199 6ND FLOPs exact :: 1.980e+23
+[PASS] p.199 sizing @720*0.30 ~379 GPUs :: 378.91 GPUs
+  Sizing @990*0.30 (p.160 peak): 275.57 GPUs (4w)
+  Realized over 276,480 GPU-h (incl. downtime): 198.9 TFLOPS/GPU (20.1% of 990, 27.6% of 720)
+  Note: Stage 1+2+3 = 8T+2T+1.1T = 11.1T -> 1.998e+23 FLOPs
+
+== 7. Local Apple M3 Max CPU sanity micro-benchmark (tiny SwiGLU LM) ==
+[PASS] TinyLM forward/backward finite & positive timing :: N=492,160, med=6.37ms (IQR 6.25-6.64ms), 79,761 tok/s, 235.5 GFLOP/s (~917x slower than 1 H100 @216 TFLOPS)
+
+== 8. Companion Self-Check answers (EX1, EX2, EX3) ==
+[PASS] EX1 matches meta LlamaForCausalLM
+  EX1 tied L=24: 1,018,111,488 (1.0181B), emb=197,001,216, attn=141,557,760, ffn=679,477,248, norms=75,264
+  EX1 untied L=24: 1,215,112,704 (+197,001,216 = +19.35%)
+  EX1 per layer: 34,212,864; best L'=18 -> 1,009,835,520 (diff=-8.28M, -0.81%)
+  EX1 neighbor L=18: 1,009,835,520 (-8.28M), L=19: 1,044,048,384 (+25.94M)
+  EX2 C = 1.050e+23 FLOPs; @720*0.32=230.4 TF/s -> main=126,591.4 GPU-h
+  EX2 @720 GPUs for 21d: 251.17 -> 32 nodes (256 GPUs), 20.60 d
+  EX2 @990 GPUs for 21d: 182.67 -> 23 nodes (184 GPUs); if true eff=230.4 TF/s, takes 28.67 d (+7.67 d)
+  EX2 reserve(45%)=56,966.1 GPU-h, total=183,557.6 GPU-h, cost=$458,894
+  EX3 n=164  unpaired: SE_alt=5.48pp, z_mean=0.456, power=7.3%
+  EX3 n=1000 unpaired: SE_alt=2.22pp, z_mean=1.127, power=20.2%, n80=6,205
+  EX3 n=1000 paired(.75): SE_alt=1.11pp, z_mean=2.254, power=61.3%, n80=1,552
+
+------------------------------------------------------------------------
+Summary: 41 passed, 0 failed. Wrote assets/ch01-data.js

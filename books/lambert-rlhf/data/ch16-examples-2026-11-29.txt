@@ -1,0 +1,25 @@
+fewshot_prompt: the book's p. 195 prompt, 32 lines, 687 characters
+extract_choice 'Therefore, the answer is (C)'                       phrase C     any C     prefix None 
+extract_choice ' (C)\n\n### Example 3'                              phrase None  any C     prefix C    
+extract_choice 'The Extreme Value Theorem guarantees this. (C)'     phrase None  any C     prefix None 
+extract_choice 'It is not (A) or (B); the answer is (C).'           phrase None  any C     prefix None 
+extract_choice 'C'                                                  phrase None  any None  prefix None 
+extract_math 'so x = \\boxed{\\frac{1}{2}}.'              boxed \frac{1}{2}    answer_is None
+extract_math 'Adding them gives 18.\nThe answer is: 18'   boxed None           answer_is 18
+extract_math 'The answer is: 18, so \\boxed{18}'          boxed 18             answer_is 18, so \boxed{18}
+rerun_sd: 500 questions, formula 1.543 points, 20,000 simulated reruns 1.544 points
+  the same mean accuracy 0.613 with every question equally hard: 2.178 points
+paired_diff: A 55.7 ± 1.57, B 51.1 ± 1.58; A − B = 4.60 ± 1.77 paired, ± 2.23 unpaired
+decontam: 46 8-grams in the duck question; with two numbers changed it still shares 33; flagged: 'and bakes muffins for her friends every day'
+run_eval rule=phrase: 68.0% ± 4.0 over 3 seeds
+run_eval rule=any   : 100.0% ± 0.0 over 3 seeds
+toy bigram: continuation_logprobs matches the chain rule by hand for 5 candidates (max error < 1e-5); padding to 27 tokens does not change any score
+  per token, (A): ' (' -0.008  'A' -5.291  ')' -0.783  sum -6.082
+  per token, (B): ' (' -0.008  'B' -6.362  ')' -0.730  sum -7.099
+  per token, (C): ' (' -0.008  'C' -0.032  ')' -0.722  sum -0.762
+  per token, (D): ' (' -0.008  'D' -3.717  ')' -0.761  sum -4.485
+Qwen3-0.6B-Base, book's 2-shot prompt, letters: (A) 0.005  (B) 0.002  (C) 0.970  (D) 0.023  -> (C)
+Qwen3-0.6B-Base, zero-shot, letters: (A) 0.004  (B) 0.002  (C) 0.937  (D) 0.058  -> (C)
+Qwen3-0.6B-Base, 2-shot, answer texts: 'The Mean Value Theorem' sum -10.72 (5 tokens) per byte -0.466  'The Intermediate Value Theorem' sum -6.39 (5 tokens) per byte -0.206  'The Extreme Value Theorem' sum -1.29 (5 tokens) per byte -0.050  "Rolle's Theorem" sum -10.68 (5 tokens) per byte -0.667
+  acc picks 'The Extreme Value Theorem'; acc_norm picks 'The Extreme Value Theorem'
+wrote ch16-examples.json

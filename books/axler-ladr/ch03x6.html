@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Ch 3x6 · Worked Exercises 3C.1-3C.9 (Minimum Matrix Nonzeros, All-Ones Rank-1 Matrices, Canonical Diagonal 0-1 Form, One-Sided Row/Column Clearing & Row-Combination Products): Axler LADR 4e Companion</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+.c-bd { color: #29ABCA; }
+.c-te { color: #49A88F; }
+.c-ge { color: #C78D46; }
+.w-auto-body { display: grid; gap: 12px; }
+.w-auto-body .controls label { display: inline-flex; gap: 8px; align-items: center; margin-right: 14px; flex-wrap: wrap; }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="index.html"><b>LADR 4e</b> · Ch 3x6 · Exercises 3C.1-3C.9</a>
+  <nav aria-label="Sections">
+    <a href="#s-overview"><span>3C.1-9</span>Overview & Tools</a>
+    <a href="#exercises"><span>Ex</span>3C.1-3C.9</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Chapter 3 Exercises 3C.1-3C.9 · Section 3C · Book pp. 79-80 · PDF pp. 93-94</p>
+  <h1>Worked Exercises 3C.1-3C.9: Lower Bound on Nonzero Entries of M(T), All-Ones Matrix Criterion for Rank-1 Maps, Linearity of M(.), Canonical Diagonal 0-1 Matrix Form via Dual Basis Choice, One-Sided First-Column and First-Row Clearing, and Row-Centric Matrix Products</h1>
+  <p class="lede">Complete step-by-step proofs, constructive basis adaptations, and interactive matrix-canonical-form explorers for Exercises 3C.1 through 3C.9 (Book pp. 79-80, PDF pp. 93-94) in Sheldon Axler's Linear Algebra Done Right (4th ed.).</p>
+  <p class="thesis">Verified Results Across Exercises 3C.1-3C.9 (Book pp. 79-80 · PDF pp. 93-94): &nbsp; <span class="c-n">3C.1 <code>#nonzeros(&#8499;(T)) &ge; dim range T</code> | 3C.2 All-1s Matrix Exists &hArr; <code>dim range T = 1</code></span>, &nbsp; <span class="c-r">3C.3 Linearity of <code>&#8499;(&middot;)</code> | 3C.4-3C.5 Dual Basis Choice Reduces <code>&#8499;(T)</code> to Diagonal <code>I<sub>r</sub> &oplus; 0</code></span>, &nbsp; and &nbsp; <span class="c-q">3C.6-3C.7 One-Sided Clearing of Column 1 or Row 1 | 3C.8-3C.9 <code>(AB)<sub>j,&middot;</sub> = A<sub>j,&middot;</sub>B</code> &amp; <code>aB = &Sigma;a<sub>k</sub>B<sub>k,&middot;</sub></code></span></p>
+  <p class="src">Colour key: <span class="c-q">vector <i>v</i> &isin; <i>V</i>, domain basis &amp; coordinates &#8499;(<i>v</i>) (blue)</span> · <span class="c-t">codomain vector <i>w</i> &isin; <i>W</i>, image <i>Tv</i> &amp; range <i>T</i> (teal)</span> · <span class="c-r">linear map / operator <i>T</i> &amp; matrix &#8499;(<i>T</i>) (gold)</span> · <span class="c-n">scalar in <b>F</b>, norm, inner product, dim &amp; rank (green)</span> · <span class="c-u">subspace <i>U</i>, sum <i>U</i><sub>1</sub> + <i>U</i><sub>2</sub>, eigenspace &amp; projection <i>P<sub>U</sub>v</i> (purple)</span> · <span class="c-e">eigenvalue &lambda;, singular value <i>s<sub>k</sub></i> &amp; polynomial zero (pink)</span> · <span class="c-h">polynomial <i>p</i>(<i>z</i>) &amp; operator polynomial <i>p</i>(<i>T</i>) (orange)</span> · <span class="c-pi">functional &phi; &isin; <i>V</i>&prime;, dual/adjoint <i>T</i>&prime;, <i>T</i><sup>&lowast;</sup> &amp; form (maroon)</span> · <span class="c-bad">null <i>T</i>, dependent vector, residual &amp; failed hypothesis (red)</span>.</p>
+</header>
+
+<section id="s-overview">
+  <h2><span class="sec">Exercises 3C.1-3C.9 · Section 3C · Book pp. 79-80 · PDF pp. 93-94</span>Shaping the matrix M(T) by adapting domain and codomain bases, and proving the row-slice multiplication identities</h2>
+  <p>Exercises <code>3C.1-3C.9</code> (Book pp. 79-80, PDF pp. 93-94; return to <a href="ch03a.html#s3c">Ch 3a Section 3C</a>) illuminate how basis choices sculpt <code>&#8499;(T)</code>: proving that no choice of bases can ever compress <code>&#8499;(T)</code> below <code>dim range T</code> nonzero entries (<code>3C.1</code>), characterizing rank-1 maps as precisely those admitting an all-ones matrix (<code>3C.2</code>), proving additivity and homogeneity of <code>T &mapsto; &#8499;(T)</code> (<code>3C.3</code>), adapting both domain and target bases to place <code>&#8499;(D)</code> and every <code>&#8499;(T)</code> into the canonical diagonal <code>0-1</code> normal form with exactly <code>dim range T</code> ones (<code>3C.4-3C.5</code>, showing <code>3C.1</code>'s bound is sharp), clearing column 1 when only the target basis is free and clearing row 1 via Exercise <code>3B.30</code> when only the domain basis is free (<code>3C.6-3C.7</code>), and proving the row-centric counterparts of Theorems 3.48 and 3.50 used in 3.51(b) (<code>3C.8-3C.9</code>).</p>
+  <details class="scene-fold answer"><summary>Show Scene 1 (it gives away answers to 3C.1 and 3C.2)</summary><div>
+    <figure id="s-3c1-3c2-sparsity-and-all-ones" class="scene"><figcaption><b>Scene 1</b>3C.1-3C.2: M(T) has at least <span class="keep">dim range T</span> nonzero entries, and can be all <span class="keep">1s</span> iff <span class="keep">dim range T = 1</span></figcaption></figure>
+  </div></details>
+  <details class="scene-fold answer"><summary>Show Scene 2 (it gives away answers to 3C.3)</summary><div>
+    <figure id="s-3c3-linearity-of-matrix-map" class="scene"><figcaption><b>Scene 2</b><span class="keep">3C.3(a)-(b)</span>: unique coordinates give M(S + T) = M(S) + M(T) and <span class="keep">M(λT) = λM(T)</span></figcaption></figure>
+  </div></details>
+  <details class="scene-fold answer"><summary>Show Scene 3 (it gives away answers to 3C.4 and 3C.5)</summary><div>
+    <figure id="s-3c4-3c5-canonical-diagonal-01" class="scene"><figcaption><b>Scene 3</b>3C.4-3C.5: bases that put M(D) and every M(T) in diagonal 0-1 form with <span class="keep">dim range T</span> ones</figcaption></figure>
+  </div></details>
+  <details class="scene-fold answer"><summary>Show Scene 4 (it gives away answers to 3C.6 and 3C.7)</summary><div>
+    <figure id="s-3c6-3c7-one-sided-clearing" class="scene"><figcaption><b>Scene 4</b>3C.6-3C.7: clearing column 1 by choosing W's basis, and row 1 by choosing V's basis via a functional</figcaption></figure>
+  </div></details>
+  <details class="scene-fold answer"><summary>Show Scene 5 (it gives away answers to 3C.8 and 3C.9)</summary><div>
+    <figure id="s-3c8-3c9-row-product-identities" class="scene"><figcaption><b>Scene 5</b>3C.8-3C.9: row <span class="keep">j</span> of AB is <span class="keep">A<sub>j,.</sub>B</span>, and aB <span class="keep">= a<sub>1</sub> B<sub>1,.</sub> + ⋯ + a<sub>n</sub> B<sub>n,.</sub></span></figcaption></figure>
+  </div></details>
+  <details class="scene-fold answer wide"><summary>Show Widget 1 (it gives away answers to 3C.1, 3C.2, 3C.4 and 3C.5)</summary><div>
+    <figure id="w-3c2-3c5-basis-sculptor-lab" class="widget wide"><figcaption><b>3C.1-3C.5 Matrix Sculptor</b>Exercises 3C.1, 3C.2, 3C.4 &amp; 3C.5: Interactive Dual-Basis Transformation From Standard M(T) to Sparse Canonical or All-1s Form</figcaption><div class="w-auto-body"></div></figure>
+  </div></details>
+  <details class="scene-fold answer wide"><summary>Show Widget 2 (it gives away answers to 3C.6 and 3C.7)</summary><div>
+    <figure id="w-3c6-3c7-one-sided-normalizer" class="widget wide"><figcaption><b>3C.6 & 3C.7 One-Sided Clearing</b>Exercises 3C.6 &amp; 3C.7: Contrast Clearing Column 1 (Fixed Domain Basis) vs Clearing Row 1 (Fixed Target Basis)</figcaption><div class="w-auto-body"></div></figure>
+  </div></details>
+  <details class="scene-fold answer wide"><summary>Show Widget 3 (it gives away answers to 3C.8 and 3C.9)</summary><div>
+    <figure id="w-3c8-3c9-row-combination-lab" class="widget wide"><figcaption><b>3C.8 & 3C.9 Row Multiplier</b>Exercises 3C.8 &amp; 3C.9: Live Row-Combination Evaluator <span class="keep">(AB)<sub>j,.</sub> = A<sub>j,.</sub> B = A<sub>j,1</sub> B<sub>1,.</sub> + A<sub>j,2</sub> B<sub>2,.</sub></span></figcaption><div class="w-auto-body"></div></figure>
+  </div></details>
+  <details class="scene-fold answer wide"><summary>Show the table of solutions</summary><div>
+    <figure id="w-ch03x6-table" class="widget wide"><figcaption><b>Summary</b>Verified Solutions Matrix for Section 3C Exercises 3C.1-3C.9</figcaption><div class="tablewrap"><table class="data"><thead><tr><th>Exercises</th><th>Mathematical Scope</th><th>Verified Basis Choice / Matrix Identity</th></tr></thead><tbody id="ch03x6-summary-tbody"></tbody></table></div></figure>
+  </div></details>
+</section>
+
+<section id="exercises">
+  <h2><span class="sec">Worked Exercises 3C.1-3C.9 · Book pp. 79-80 · PDF pp. 93-94</span>Complete Worked Proofs and Solutions for Exercises 3C.1-3C.9</h2>
+  <article class="ex" id="ex-3c-01">
+    <h3><b>Exercise 3C.1</b>Proving That M(T) Has at Least dim range T Nonzero Entries With Respect to Every Choice of Bases (Book p. 79 · PDF p. 93)</h3>
+    <p>Suppose <code>T &isin; &#8466;(V, W)</code>. Show that with respect to each choice of bases of <i>V</i> and <i>W</i>, the matrix of <i>T</i> has at least <code>dim range T</code> nonzero entries.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-3c1-3c2-sparsity-and-all-ones">Scene 1</a>, <a href="#w-3c2-3c5-basis-sculptor-lab">Widget 1</a>.</p><p><b>1. Relating Nonzero Columns of <code>A = &#8499;(T)</code> to Nonzero Basis Images <code>Tv<sub>k</sub></code>:</b> Let <code>v<sub>1</sub>, &hellip;, v<sub>n</sub></code> be any basis of <i>V</i> and <code>w<sub>1</sub>, &hellip;, w<sub>m</sub></code> be any basis of <i>W</i>, and let <code>A = &#8499;(T, (v<sub>1</sub>, &hellip;, v<sub>n</sub>), (w<sub>1</sub>, &hellip;, w<sub>m</sub>))</code>. By Definition 3.31:<br><code>Tv<sub>k</sub> = A<sub>1,k</sub>w<sub>1</sub> + &hellip; + A<sub>m,k</sub>w<sub>m</sub></code> &nbsp; for each <code>k &isin; {1, &hellip;, n}</code>.<br>Let <i>q</i> denote the number of columns of <i>A</i> that contain <i>at least one</i> nonzero entry. Clearly the total number of nonzero entries in <i>A</i> is at least <i>q</i> (each of those <i>q</i> columns contributes <code>&ge; 1</code> nonzero entry). If column <i>k</i> of <i>A</i> is not one of those <i>q</i> columns, then <code>A<sub>1,k</sub> = &hellip; = A<sub>m,k</sub> = 0</code>, which implies <code>Tv<sub>k</sub> = 0</code>.</p>
+      <p><b>2. Bounding <code>q &ge; dim range T</code> via Exercise 3B.10 and Theorem 2.22:</b> Because <code>v<sub>1</sub>, &hellip;, v<sub>n</sub></code> spans <i>V</i>, Exercise <code>3B.10</code> guarantees that <code>Tv<sub>1</sub>, &hellip;, Tv<sub>n</sub></code> spans <code>range T</code>. Discarding all indices <i>k</i> where column <i>k</i> is all zeros discards only vectors equal to <code>0 &isin; W</code>, which does not alter the span. Thus the sublist of <i>q</i> vectors <code>Tv<sub>k</sub></code> corresponding to nonzero columns of <i>A</i> still spans the finite-dimensional vector space <code>range T</code>. By Theorem 2.22 (every spanning list of <code>range T</code> has length at least the length of a basis of <code>range T</code>):<br><code>#(</code>nonzero entries of <code>&#8499;(T)) &ge; q &ge; dim range T</code>. <i>(Exercise <code>3C.5</code> shows this lower bound is attained with equality.)</i> &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-3c-02">
+    <h3><b>Exercise 3C.2</b>All-Ones Matrix Criterion: dim range T = 1 If and Only If There Exist Bases Making All Entries of M(T) Equal to 1 (Book p. 79 · PDF p. 93)</h3>
+    <p>Suppose <code>T &isin; &#8466;(V, W)</code>, where <i>V</i> and <i>W</i> are finite-dimensional and nonzero. Prove that <code>dim range T = 1</code> if and only if there exist a basis of <i>V</i> and a basis of <i>W</i> such that with respect to these bases, all entries of <code>&#8499;(T)</code> equal <code>1</code>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-3c1-3c2-sparsity-and-all-ones">Scene 1</a>, <a href="#w-3c2-3c5-basis-sculptor-lab">Widget 1</a>.</p><p><b>1. Reverse Direction <code>(&lArr;)</code>:</b> Let <code>n = dim V &ge; 1</code> and <code>m = dim W &ge; 1</code>, and suppose bases <code>v<sub>1</sub>, &hellip;, v<sub>n</sub></code> of <i>V</i> and <code>w<sub>1</sub>, &hellip;, w<sub>m</sub></code> of <i>W</i> make every entry of <code>&#8499;(T)</code> equal to <code>1</code>. By Definition 3.31, for every <code>k &isin; {1, &hellip;, n}</code>:<br><code>Tv<sub>k</sub> = 1w<sub>1</sub> + 1w<sub>2</sub> + &hellip; + 1w<sub>m</sub> = y</code>,<br>where <code>y = w<sub>1</sub> + &hellip; + w<sub>m</sub> &ne; 0</code> (by linear independence of <code>w<sub>1</sub>, &hellip;, w<sub>m</sub></code> and <code>m &ge; 1</code>). By Exercise <code>3B.10</code>, <code>range T = span(Tv<sub>1</sub>, &hellip;, Tv<sub>n</sub>) = span(y, &hellip;, y) = span(y)</code>, which has basis <i>y</i> (<code>2A.4a</code>) and therefore <code>dim range T = 1</code>.</p>
+      <p><b>2. Forward Direction <code>(&rArr;)</code> Step 1: Domain Basis Sending Every <code>v<sub>k</sub></code> to the Same Nonzero <code>y &isin; range T</code>:</b> Conversely, assume <code>dim range T = 1</code>, so Theorem 3.21 gives <code>dim null T = n &minus; 1</code>. Pick a basis vector <code>y &ne; 0</code> of <code>range T</code>, choose <code>u<sub>1</sub> &isin; V</code> with <code>Tu<sub>1</sub> = y</code>, and choose a basis <code>z<sub>2</sub>, &hellip;, z<sub>n</sub></code> of <code>null T</code> (none if <code>n = 1</code>). Note <code>u<sub>1</sub> &notin; null T</code> (since <code>Tu<sub>1</sub> = y &ne; 0</code>), so <code>u<sub>1</sub>, z<sub>2</sub>, &hellip;, z<sub>n</sub></code> is a length-<i>n</i> independent list (<code>2A.13</code>), hence a basis of <i>V</i> (2.38). Define:<br><code>v<sub>1</sub> = u<sub>1</sub></code>, &nbsp;&nbsp; and &nbsp;&nbsp; <code>v<sub>k</sub> = u<sub>1</sub> + z<sub>k</sub></code> &nbsp; for <code>k = 2, &hellip;, n</code>.<br>Because <code>z<sub>k</sub> = v<sub>k</sub> &minus; v<sub>1</sub></code> recovers <code>u<sub>1</sub>, z<sub>2</sub>, &hellip;, z<sub>n</sub></code>, <code>v<sub>1</sub>, &hellip;, v<sub>n</sub></code> spans <i>V</i> of length <i>n</i>, so it is a basis of <i>V</i> (2.42): and for <i>every</i> <code>k = 1, &hellip;, n</code>, <b><code>Tv<sub>k</sub> = Tu<sub>1</sub> + 0 = y</code></b>.</p>
+      <p><b>3. Step 2: Target Basis Summing to <i>y</i>:</b> Extend independent <code>y &ne; 0</code> via Theorem 2.32 to a basis <code>y, x<sub>2</sub>, &hellip;, x<sub>m</sub></code> of <i>W</i>. If <code>m = 1</code>, set <code>w<sub>1</sub> = y</code>; if <code>m &ge; 2</code>, set:<br><code>w<sub>1</sub> = y &minus; (x<sub>2</sub> + &hellip; + x<sub>m</sub>)</code>, &nbsp;&nbsp; and &nbsp;&nbsp; <code>w<sub>j</sub> = x<sub>j</sub></code> &nbsp; for <code>j = 2, &hellip;, m</code>.<br>Since <code>y = w<sub>1</sub> + w<sub>2</sub> + &hellip; + w<sub>m</sub></code>, the length-<i>m</i> list <code>w<sub>1</sub>, &hellip;, w<sub>m</sub></code> spans <code>span(y, x<sub>2</sub>, &hellip;, x<sub>m</sub>) = W</code>, hence is a basis of <i>W</i> (2.42). And because <code>Tv<sub>k</sub> = y = 1w<sub>1</sub> + &hellip; + 1w<sub>m</sub></code> for every <code>k = 1, &hellip;, n</code>, every entry of <code>&#8499;(T)</code> equals <code>1</code>. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-3c-03">
+    <h3><b>Exercise 3C.3</b>Verifying Theorems 3.35 and 3.38: M(S + T) = M(S) + M(T) and M(lambda*T) = lambda*M(T) (Book p. 79 · PDF p. 93)</h3>
+    <p>Suppose <code>v<sub>1</sub>, &hellip;, v<sub>n</sub></code> is a basis of <i>V</i> and <code>w<sub>1</sub>, &hellip;, w<sub>m</sub></code> is a basis of <i>W</i>. (a) Show that if <code>S, T &isin; &#8466;(V, W)</code>, then <code>&#8499;(S + T) = &#8499;(S) + &#8499;(T)</code>. (b) Show that if <code>&lambda; &isin; <b>F</b></code> and <code>T &isin; &#8466;(V, W)</code>, then <code>&#8499;(&lambda;T) = &lambda;&#8499;(T)</code>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-3c3-linearity-of-matrix-map">Scene 2</a>.</p><p><b>1. Proof of Part (a): Additivity <code>&#8499;(S + T) = &#8499;(S) + &#8499;(T)</code>:</b> Let <code>A = &#8499;(S)</code> and <code>C = &#8499;(T)</code> with respect to the fixed bases <code>v<sub>1</sub>, &hellip;, v<sub>n</sub></code> and <code>w<sub>1</sub>, &hellip;, w<sub>m</sub></code>. By Definition 3.31, for each <code>k &isin; {1, &hellip;, n}</code>:<br><code>Sv<sub>k</sub> = A<sub>1,k</sub>w<sub>1</sub> + &hellip; + A<sub>m,k</sub>w<sub>m</sub></code> &nbsp;&nbsp; and &nbsp;&nbsp; <code>Tv<sub>k</sub> = C<sub>1,k</sub>w<sub>1</sub> + &hellip; + C<sub>m,k</sub>w<sub>m</sub></code>.<br>Evaluating <code>(S + T)v<sub>k</sub></code> via Definition 3.5 and grouping coefficients on each <code>w<sub>j</sub></code> using commutativity, associativity, and scalar-sum distributivity in <i>W</i> gives:<br><code>(S + T)v<sub>k</sub> = Sv<sub>k</sub> + Tv<sub>k</sub> = (A<sub>1,k</sub> + C<sub>1,k</sub>)w<sub>1</sub> + &hellip; + (A<sub>m,k</sub> + C<sub>m,k</sub>)w<sub>m</sub></code>.<br>Because <code>w<sub>1</sub>, &hellip;, w<sub>m</sub></code> is a basis of <i>W</i>, the coordinate representation of <code>(S + T)v<sub>k</sub></code> is <i>unique</i> (Result 2.28), so Definition 3.31 forces entry <code>(j, k)</code> of <code>&#8499;(S + T)</code> to equal <code>A<sub>j,k</sub> + C<sub>j,k</sub></code>, which by Definition 3.34 is entry <code>(j, k)</code> of <code>&#8499;(S) + &#8499;(T)</code>. Hence <code>&#8499;(S + T) = &#8499;(S) + &#8499;(T)</code>.</p>
+      <p><b>2. Proof of Part (b): Homogeneity <code>&#8499;(&lambda;T) = &lambda;&#8499;(T)</code>:</b> Let <code>A = &#8499;(T)</code> and <code>&lambda; &isin; <b>F</b></code>. For each <code>k &isin; {1, &hellip;, n}</code>, Definition 3.5 together with vector-sum distributivity and mixed scalar associativity in <i>W</i> yields:<br><code>(&lambda;T)v<sub>k</sub> = &lambda;(Tv<sub>k</sub>) = &lambda;(A<sub>1,k</sub>w<sub>1</sub> + &hellip; + A<sub>m,k</sub>w<sub>m</sub>) = (&lambda;A<sub>1,k</sub>)w<sub>1</sub> + &hellip; + (&lambda;A<sub>m,k</sub>)w<sub>m</sub></code>.<br>By uniqueness of basis coordinates (Result 2.28) and Definition 3.31, entry <code>(j, k)</code> of <code>&#8499;(&lambda;T)</code> equals <code>&lambda;A<sub>j,k</sub></code>, matching entry <code>(j, k)</code> of <code>&lambda;&#8499;(T)</code> (Definition 3.36). Thus <code>&#8499;(&lambda;T) = &lambda;&#8499;(T)</code>. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-3c-04">
+    <h3><b>Exercise 3C.4</b>Finding Bases of P_3(R) and P_2(R) Making M(D) Equal [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0]] (Book p. 79 · PDF p. 93)</h3>
+    <p>Suppose that <code>D &isin; &#8466;(&#8473;<sub>3</sub>(<b>R</b>), &#8473;<sub>2</sub>(<b>R</b>))</code> is the differentiation map defined by <code>Dp = p&prime;</code>. Find a basis of <code>&#8473;<sub>3</sub>(<b>R</b>)</code> and a basis of <code>&#8473;<sub>2</sub>(<b>R</b>)</code> such that the matrix of <i>D</i> with respect to these bases is <code>[[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0]]</code>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-3c4-3c5-canonical-diagonal-01">Scene 3</a>, <a href="#w-3c2-3c5-basis-sculptor-lab">Widget 1</a>.</p><p><b>1. Explicit Choice of Bases:</b><br>&bull; <i>Domain basis of <code>&#8473;<sub>3</sub>(<b>R</b>)</code>:</i> Choose <b><code>v<sub>1</sub>(x) = x, &nbsp; v<sub>2</sub>(x) = x<sup>2</sup>/2, &nbsp; v<sub>3</sub>(x) = x<sup>3</sup>/3, &nbsp; v<sub>4</sub>(x) = 1</code></b>.<br>&bull; <i>Target basis of <code>&#8473;<sub>2</sub>(<b>R</b>)</code>:</i> Keep the standard basis <b><code>w<sub>1</sub>(x) = 1, &nbsp; w<sub>2</sub>(x) = x, &nbsp; w<sub>3</sub>(x) = x<sup>2</sup></code></b>.<br><i>(Alternative without fractions: keeping domain basis <code>x, x^2, x^3, 1</code> and scaling the target basis to <code>1, 2x, 3x^2</code> produces the exact same matrix.)</i></p>
+      <p><b>2. Verifying Both Lists Are Valid Bases:</b><br>&bull; <code>w<sub>1</sub>, w<sub>2</sub>, w<sub>3</sub> = (1, x, x<sup>2</sup>)</code> is the standard basis of <code>&#8473;<sub>2</sub>(<b>R</b>)</code> (Example 2.27g).<br>&bull; Reordering <code>v<sub>4</sub>, v<sub>1</sub>, v<sub>2</sub>, v<sub>3</sub> = (1, x, x<sup>2</sup>/2, x<sup>3</sup>/3)</code> produces four polynomials of degrees <code>0, 1, 2, 3</code>, which form a basis of <code>&#8473;<sub>3</sub>(<b>R</b>)</code> by Exercise <code>2C.9</code>; reordering a basis preserves both span and linear independence, so <code>v<sub>1</sub>, v<sub>2</sub>, v<sub>3</sub>, v<sub>4</sub></code> is a basis of <code>&#8473;<sub>3</sub>(<b>R</b>)</code>.</p>
+      <p><b>3. Computing the Four Columns of <code>&#8499;(D)</code> via Definition 3.31:</b><br>&bull; Column 1: <code>Dv<sub>1</sub> = (x)&prime; = 1 = 1w<sub>1</sub> + 0w<sub>2</sub> + 0w<sub>3</sub> &rArr; (1, 0, 0)<sup>t</sup></code>.<br>&bull; Column 2: <code>Dv<sub>2</sub> = (x<sup>2</sup>/2)&prime; = x = 0w<sub>1</sub> + 1w<sub>2</sub> + 0w<sub>3</sub> &rArr; (0, 1, 0)<sup>t</sup></code>.<br>&bull; Column 3: <code>Dv<sub>3</sub> = (x<sup>3</sup>/3)&prime; = x<sup>2</sup> = 0w<sub>1</sub> + 0w<sub>2</sub> + 1w<sub>3</sub> &rArr; (0, 0, 1)<sup>t</sup></code>.<br>&bull; Column 4: <code>Dv<sub>4</sub> = (1)&prime; = 0 = 0w<sub>1</sub> + 0w<sub>2</sub> + 0w<sub>3</sub> &rArr; (0, 0, 0)<sup>t</sup></code>.<br>Assembling the four columns gives the required 3-by-4 matrix. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-3c-05">
+    <h3><b>Exercise 3C.5</b>Canonical Diagonal 0-1 Normal Form of M(T) With Ones at (k, k) for 1 <= k <= dim range T (Book p. 79 · PDF p. 93)</h3>
+    <p>Suppose <i>V</i> and <i>W</i> are finite-dimensional and <code>T &isin; &#8466;(V, W)</code>. Prove that there exist a basis of <i>V</i> and a basis of <i>W</i> such that with respect to these bases, all entries of <code>&#8499;(T)</code> are <code>0</code> except that the entries in row <i>k</i>, column <i>k</i>, equal <code>1</code> if <code>1 &le; k &le; dim range T</code>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-3c4-3c5-canonical-diagonal-01">Scene 3</a>, <a href="#w-3c2-3c5-basis-sculptor-lab">Widget 1</a>.</p><p><b>1. Constructing and Ordering the Domain Basis of <i>V</i>:</b> Let <code>n = dim V</code>, <code>m = dim W</code>, and <code>r = dim range T</code>. By the Fundamental Theorem of Linear Maps (3.21), <code>dim null T = n &minus; r</code>. Choose a basis <code>u<sub>1</sub>, &hellip;, u<sub>n&minus;r</sub></code> of <code>null T</code> (empty if <code>r = n</code>), and extend it via Theorem 2.32 to a basis <code>u<sub>1</sub>, &hellip;, u<sub>n&minus;r</sub>, v<sub>1</sub>, &hellip;, v<sub>r</sub></code> of <i>V</i>. Now <b>reverse the two blocks</b> to place the complement vectors first and the null-space vectors last:<br><code>B<sub>V</sub> = (v<sub>1</sub>, &hellip;, v<sub>r</sub>, &nbsp; u<sub>1</sub>, &hellip;, u<sub>n&minus;r</sub>)</code>.<br>Reordering a basis preserves spanning and linear independence, so <code>B<sub>V</sub></code> is a basis of <i>V</i>.</p>
+      <p><b>2. Constructing the Target Basis of <i>W</i> From <code>Tv<sub>1</sub>, &hellip;, Tv<sub>r</sub></code>:</b> Exactly as proved inside the proof of Theorem 3.21 (Book pp. 62-63), the list <code>Tv<sub>1</sub>, &hellip;, Tv<sub>r</sub></code> is a basis of <code>range T</code>. In particular, <code>Tv<sub>1</sub>, &hellip;, Tv<sub>r</sub></code> is a linearly independent list in finite-dimensional <i>W</i> (<code>r <= m</code>). By Theorem 2.32, extend <code>w<sub>1</sub> = Tv<sub>1</sub>, &hellip;, w<sub>r</sub> = Tv<sub>r</sub></code> to a basis of <i>W</i>:<br><code>B<sub>W</sub> = (w<sub>1</sub>, &hellip;, w<sub>r</sub>, &nbsp; w<sub>r+1</sub>, &hellip;, w<sub>m</sub>)</code>.</p>
+      <p><b>3. Reading Off Every Column of <code>A = &#8499;(T, B<sub>V</sub>, B<sub>W</sub>)</code>:</b><br>&bull; For <code>1 &le; k &le; r</code>, the <i>k</i>-th vector of <code>B<sub>V</sub></code> is <code>v<sub>k</sub></code>, and <code>Tv<sub>k</sub> = w<sub>k</sub> = 0w<sub>1</sub> + &hellip; + 1w<sub>k</sub> + &hellip; + 0w<sub>m</sub></code>, so column <i>k</i> of <i>A</i> has <code>A<sub>k,k</sub> = 1</code> and <code>A<sub>j,k</sub> = 0</code> for all <code>j &ne; k</code>.<br>&bull; For <code>r &lt; k &le; n</code>, the <i>k</i>-th vector of <code>B<sub>V</sub></code> is <code>u<sub>k&minus;r</sub> &isin; null T</code>, so <code>Tu<sub>k&minus;r</sub> = 0 = 0w<sub>1</sub> + &hellip; + 0w<sub>m</sub></code>, making column <i>k</i> all zeros. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-3c-06">
+    <h3><b>Exercise 3C.6</b>Clearing Column 1 of M(T) by Adapting Only the Target Basis of W While Holding V's Basis Fixed (Book p. 79 · PDF p. 93)</h3>
+    <p>Suppose <code>v<sub>1</sub>, &hellip;, v<sub>m</sub></code> is a basis of <i>V</i> and <i>W</i> is finite-dimensional. Suppose <code>T &isin; &#8466;(V, W)</code>. Prove that there exists a basis <code>w<sub>1</sub>, &hellip;, w<sub>n</sub></code> of <i>W</i> such that all entries in the first column of <code>&#8499;(T)</code> (with respect to <code>v<sub>1</sub>, &hellip;, v<sub>m</sub></code> and <code>w<sub>1</sub>, &hellip;, w<sub>n</sub></code>) are <code>0</code> except for possibly a <code>1</code> in the first row, first column.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-3c6-3c7-one-sided-clearing">Scene 4</a>, <a href="#w-3c6-3c7-one-sided-normalizer">Widget 2</a>.</p><p><b>1. Splitting Into Two Cases According to Whether <code>Tv<sub>1</sub> = 0</code> or <code>Tv<sub>1</sub> &ne; 0</code>:</b> (Note: if <code>W = {0}</code>, <code>&#8499;(T)</code> has <code>0</code> rows and satisfies the statement vacuously; assume <code>n = dim W &ge; 1</code>.) By Definition 3.31, the first column of <code>&#8499;(T)</code> records the expansion coefficients of the single vector <code>Tv<sub>1</sub> &isin; W</code> in the basis <code>w<sub>1</sub>, &hellip;, w<sub>n</sub></code>.</p>
+      <p><b>2. Case 1: <code>Tv<sub>1</sub> = 0</code>:</b> Choose <i>any</i> basis <code>w<sub>1</sub>, &hellip;, w<sub>n</sub></code> of finite-dimensional <i>W</i> (Corollary 2.31). Because<br><code>Tv<sub>1</sub> = 0 = 0w<sub>1</sub> + 0w<sub>2</sub> + &hellip; + 0w<sub>n</sub></code>,<br>every entry in the first column of <code>&#8499;(T)</code> equals <code>0</code>, satisfying the requirement (<code>possibly a 1</code> allows <code>0</code> in row 1, col 1).</p>
+      <p><b>3. Case 2: <code>Tv<sub>1</sub> &ne; 0</code>:</b> Set <b><code>w<sub>1</sub> = Tv<sub>1</sub></code></b>. Because <code>w<sub>1</sub> &ne; 0</code>, the length-1 list <code>w<sub>1</sub></code> is linearly independent in <i>W</i> (Example 2.16c / Exercise <code>2A.4a</code>). Because <i>W</i> is finite-dimensional of dimension <i>n</i>, Theorem 2.32 extends <code>w<sub>1</sub></code> to a basis <code>w<sub>1</sub>, w<sub>2</sub>, &hellip;, w<sub>n</sub></code> of <i>W</i>. With respect to <code>v<sub>1</sub>, &hellip;, v<sub>m</sub></code> and <code>w<sub>1</sub>, &hellip;, w<sub>n</sub></code>, we have:<br><code>Tv<sub>1</sub> = w<sub>1</sub> = 1w<sub>1</sub> + 0w<sub>2</sub> + &hellip; + 0w<sub>n</sub></code>,<br>so Definition 3.31 places <code>1</code> in row 1, column 1 of <code>&#8499;(T)</code> and <code>0</code> in rows <code>2, &hellip;, n</code> of column 1. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-3c-07">
+    <h3><b>Exercise 3C.7</b>Clearing Row 1 of M(T) by Adapting Only the Domain Basis of V While Holding W's Basis Fixed (Book p. 80 · PDF p. 94)</h3>
+    <p>Suppose <code>w<sub>1</sub>, &hellip;, w<sub>n</sub></code> is a basis of <i>W</i> and <i>V</i> is finite-dimensional. Suppose <code>T &isin; &#8466;(V, W)</code>. Prove that there exists a basis <code>v<sub>1</sub>, &hellip;, v<sub>m</sub></code> of <i>V</i> such that all entries in the first row of <code>&#8499;(T)</code> (with respect to <code>v<sub>1</sub>, &hellip;, v<sub>m</sub></code> and <code>w<sub>1</sub>, &hellip;, w<sub>n</sub></code>) are <code>0</code> except for possibly a <code>1</code> in the first row, first column.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-3c6-3c7-one-sided-clearing">Scene 4</a>, <a href="#w-3c6-3c7-one-sided-normalizer">Widget 2</a>.</p><p><b>1. Isolating the First-Row Coordinate Functional <code>&phi; &isin; &#8466;(V, <b>F</b>)</code>:</b> (If <code>V = {0}</code> or <code>n = 0</code>, the claim holds vacuously; assume <code>m = dim V &ge; 1</code> and <code>n &ge; 1</code>.) Because <code>w<sub>1</sub>, &hellip;, w<sub>n</sub></code> is a fixed basis of <i>W</i>, for every <code>v &isin; V</code> Result 2.28 provides unique scalars <code>&phi;<sub>1</sub>(v), &hellip;, &phi;<sub>n</sub>(v) &isin; <b>F</b></code> such that:<br><code>Tv = &phi;<sub>1</sub>(v)w<sub>1</sub> + &phi;<sub>2</sub>(v)w<sub>2</sub> + &hellip; + &phi;<sub>n</sub>(v)w<sub>n</sub></code>.<br>Notice two key facts about <code>&phi; = &phi;<sub>1</sub> : V &rarr; <b>F</b></code>: (i) by uniqueness of basis expansions alongside linearity of <i>T</i>, <code>&phi;(au + bv) = a&phi;(u) + b&phi;(v)</code>, so <b><code>&phi; &isin; &#8466;(V, <b>F</b>)</code></b>; and (ii) for any domain basis <code>v<sub>1</sub>, &hellip;, v<sub>m</sub></code> of <i>V</i>, entry <code>(1, k)</code> in the first row of <code>&#8499;(T)</code> is literally <b><code>&phi;(v<sub>k</sub>)</code></b>.</p>
+      <p><b>2. Case 1: <code>&phi; = 0</code>:</b> If <code>&phi;(v) = 0</code> for all <code>v &isin; V</code>, choose <i>any</i> basis <code>v<sub>1</sub>, &hellip;, v<sub>m</sub></code> of <i>V</i>; then <code>&phi;(v<sub>k</sub>) = 0</code> for all <code>k = 1, &hellip;, m</code>, so the entire first row of <code>&#8499;(T)</code> is <code>0</code>.</p>
+      <p><b>3. Case 2: <code>&phi; &ne; 0</code> (Using Exercise 3B.30 + Exercise 2B.10):</b> Pick <code>u &isin; V</code> with <code>&phi;(u) &ne; 0</code>, and rescale <b><code>v<sub>1</sub> = (1/&phi;(u))u</code></b> so that <b><code>&phi;(v<sub>1</sub>) = 1</code></b> (in particular <code>v<sub>1</sub> &notin; null &phi;</code>). By Exercise <code>3B.30</code>, <code>V = span(v<sub>1</sub>) &oplus; null &phi;</code> (and by Theorem 3.21, <code>dim null &phi; = m &minus; 1</code>). Choose a basis <code>v<sub>2</sub>, &hellip;, v<sub>m</sub></code> of <code>null &phi;</code> (empty if <code>m = 1</code>). By Exercise <code>2B.10</code>, <code>v<sub>1</sub>, v<sub>2</sub>, &hellip;, v<sub>m</sub></code> is a basis of <i>V</i>, and row 1 of <code>&#8499;(T)</code> is <code>(&phi;(v<sub>1</sub>), &phi;(v<sub>2</sub>), &hellip;, &phi;(v<sub>m</sub>)) = (1, 0, &hellip;, 0)</code>. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-3c-08">
+    <h3><b>Exercise 3C.8</b>Row-Slice Matrix Multiplication Identity: (AB)_{j,.} = A_{j,.} B for Each 1 <= j <= m (Book p. 80 · PDF p. 94)</h3>
+    <p>Suppose <i>A</i> is an <i>m</i>-by-<i>n</i> matrix and <i>B</i> is an <i>n</i>-by-<i>p</i> matrix. Prove that <code>(AB)<sub>j,&middot;</sub> = A<sub>j,&middot;</sub>B</code> for each <code>1 &le; j &le; m</code>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-3c8-3c9-row-product-identities">Scene 5</a>, <a href="#w-3c8-3c9-row-combination-lab">Widget 3</a>.</p><p><b>1. Matching Matrix Dimensions of Both Sides:</b> Fix an integer <code>j &isin; {1, &hellip;, m}</code>.<br>&bull; Because <i>A</i> is <i>m</i>-by-<i>n</i> and <i>B</i> is <i>n</i>-by-<i>p</i>, their product <code>AB</code> is an <i>m</i>-by-<i>p</i> matrix (Definition 3.41). By Notation 3.44, row <i>j</i> of <code>AB</code>, denoted <code>(AB)<sub>j,&middot;</sub></code>, is a <b><code>1</code>-by-<code>p</code> matrix</b>.<br>&bull; On the right-hand side, <code>A<sub>j,&middot;</sub></code> is a <code>1</code>-by-<i>n</i> matrix (Notation 3.44) and <i>B</i> is an <i>n</i>-by-<i>p</i> matrix, so their matrix product <code>A<sub>j,&middot;</sub>B</code> is well-defined and is also a <b><code>1</code>-by-<code>p</code> matrix</b>.<br>To prove equality of two <code>1</code>-by-<i>p</i> matrices, it suffices to prove that their entries in row <code>1</code>, column <i>k</i> coincide for every <code>k &isin; {1, &hellip;, p}</code>.</p>
+      <p><b>2. Matching Entry <code>(1, k)</code> for Arbitrary <code>1 &le; k &le; p</code>:</b><br>&bull; <i>Left-hand side:</i> By Notation 3.44 and Definition 3.41, the <code>(1, k)</code>-entry of <code>(AB)<sub>j,&middot;</sub></code> is entry <code>(j, k)</code> of <code>AB</code>:<br><code>((AB)<sub>j,&middot;</sub>)<sub>1,k</sub> = (AB)<sub>j,k</sub> = A<sub>j,1</sub>B<sub>1,k</sub> + A<sub>j,2</sub>B<sub>2,k</sub> + &hellip; + A<sub>j,n</sub>B<sub>n,k</sub></code>.<br>&bull; <i>Right-hand side:</i> Write <code>R = A<sub>j,&middot;</sub></code> (<code>1 x n</code>), whose <code>(1, r)</code>-entry is <code>R<sub>1,r</sub> = A<sub>j,r</sub></code> for each <code>r = 1, &hellip;, n</code>. Applying Definition 3.41 to the product of <code>1</code>-by-<i>n</i> matrix <i>R</i> and <i>n</i>-by-<i>p</i> matrix <i>B</i> gives:<br><code>(A<sub>j,&middot;</sub>B)<sub>1,k</sub> = (RB)<sub>1,k</sub> = R<sub>1,1</sub>B<sub>1,k</sub> + &hellip; + R<sub>1,n</sub>B<sub>n,k</sub> = A<sub>j,1</sub>B<sub>1,k</sub> + &hellip; + A<sub>j,n</sub>B<sub>n,k</sub></code>.<br>Since both entries match for every <code>1 &le; k &le; p</code>, <code>(AB)<sub>j,&middot;</sub> = A<sub>j,&middot;</sub>B</code>. &#8718;</p>
+    </details>
+  </article>
+
+  <article class="ex" id="ex-3c-09">
+    <h3><b>Exercise 3C.9</b>Row Linear-Combination Identity: aB = a_1 B_{1,.} + .. + a_n B_{n,.} for Any 1-by-n Row a and n-by-p Matrix B (Book p. 80 · PDF p. 94)</h3>
+    <p>Suppose <code>a = (a<sub>1</sub> &hellip; a<sub>n</sub>)</code> is a <code>1</code>-by-<i>n</i> matrix and <i>B</i> is an <i>n</i>-by-<i>p</i> matrix. Prove that <code>aB = a<sub>1</sub>B<sub>1,&middot;</sub> + &hellip; + a<sub>n</sub>B<sub>n,&middot;</sub></code>.</p>
+    <details class="answer">
+      <summary>Show worked solution</summary>
+      
+      <p>See <a href="#s-3c8-3c9-row-product-identities">Scene 5</a>, <a href="#w-3c8-3c9-row-combination-lab">Widget 3</a>.</p><p><b>1. Matching Matrix Dimensions of Both Sides:</b><br>&bull; On the left-hand side, <i>a</i> is a <code>1</code>-by-<i>n</i> matrix (with <code>a<sub>1,r</sub> = a<sub>r</sub></code> for <code>r = 1, &hellip;, n</code>) and <i>B</i> is an <i>n</i>-by-<i>p</i> matrix, so Definition 3.41 produces a <b><code>1</code>-by-<code>p</code> matrix</b> <code>aB</code>.<br>&bull; On the right-hand side, for each <code>r &isin; {1, &hellip;, n}</code>, <code>B<sub>r,&middot;</sub></code> is the <code>1</code>-by-<i>p</i> matrix consisting of row <i>r</i> of <i>B</i> (Notation 3.44, with <code>(B<sub>r,&middot;</sub>)<sub>1,k</sub> = B<sub>r,k</sub></code>), so scaling each by <code>a<sub>r</sub></code> (Definition 3.36) and summing (Definition 3.34) produces a <b><code>1</code>-by-<code>p</code> matrix</b>.</p>
+      <p><b>2. Comparing Entry <code>(1, k)</code> for Every <code>k &isin; {1, &hellip;, p}</code>:</b> Fix <code>k &isin; {1, &hellip;, p}</code>.<br>&bull; By Definition 3.41 of matrix multiplication, entry <code>(1, k)</code> of <code>aB</code> equals:<br><code>(aB)<sub>1,k</sub> = a<sub>1,1</sub>B<sub>1,k</sub> + a<sub>1,2</sub>B<sub>2,k</sub> + &hellip; + a<sub>1,n</sub>B<sub>n,k</sub> = a<sub>1</sub>B<sub>1,k</sub> + a<sub>2</sub>B<sub>2,k</sub> + &hellip; + a<sub>n</sub>B<sub>n,k</sub></code>.<br>&bull; By Definition 3.36 of scalar multiplication of matrices, entry <code>(1, k)</code> of <code>a<sub>r</sub>B<sub>r,&middot;</sub></code> equals <code>a<sub>r</sub>(B<sub>r,&middot;</sub>)<sub>1,k</sub> = a<sub>r</sub>B<sub>r,k</sub></code>, and by Definition 3.34 of matrix addition applied <code>n &minus; 1</code> times, entry <code>(1, k)</code> of <code>a<sub>1</sub>B<sub>1,&middot;</sub> + &hellip; + a<sub>n</sub>B<sub>n,&middot;</sub></code> equals:<br><code>a<sub>1</sub>B<sub>1,k</sub> + a<sub>2</sub>B<sub>2,k</sub> + &hellip; + a<sub>n</sub>B<sub>n,k</sub></code>.<br>Because every entry <code>(1, k)</code> coincides, <code>aB = a<sub>1</sub>B<sub>1,&middot;</sub> + &hellip; + a<sub>n</sub>B<sub>n,&middot;</sub></code>. <i>(Combining Exercises <code>3C.8</code> and <code>3C.9</code> immediately completes the omitted proof of Result <code>3.51(b)</code>: <code>(CR)_{j,.} = C_{j,.} R = C_{j,1} R_{1,.} + .. + C_{j,c} R_{c,.}</code>.)</i> &#8718;</p>
+    </details>
+  </article>
+</section>
+
+<footer class="end">
+  <p>Verified by <code>checks/ch03x6_checks.py</code> (<code>data/ch03x6-checks-2026-12-07.txt</code>). Throughout Axler 4e, <b>F</b> denotes <b>R</b> or <b>C</b>, lists are ordered tuples (not sets), inner products are linear in the first slot and conjugate-linear in the second, and PDF page = Book page + 14.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch03x6-data.js"></script>
+<script src="assets/ch03x6.js"></script>
+<script src="assets/ch03x6-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

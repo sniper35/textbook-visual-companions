@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Ch 3a · Linear Maps: Vector Space L(V, W), Null Spaces, Ranges, Fundamental Theorem & Matrices M(T) (Sections 3A-3C): Axler LADR 4e Companion</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+.c-bd { color: #29ABCA; }
+.c-te { color: #49A88F; }
+.c-ge { color: #C78D46; }
+.w-auto-body { display: grid; gap: 12px; }
+.w-auto-body .controls label { display: inline-flex; gap: 8px; align-items: center; margin-right: 14px; flex-wrap: wrap; }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="index.html"><b>LADR 4e</b> · Ch 3a · Linear Maps & Matrices</a>
+  <nav aria-label="Sections">
+    <a href="#s3a"><span>3A</span>L(V, W) & Products</a>
+    <a href="#s3b"><span>3B</span>Null Space & Range</a>
+    <a href="#s3c"><span>3C</span>Matrices & Rank</a>
+    <a href="#impl"><span>Py</span>Code</a>
+    <a href="#ex-pages"><span>Ex</span>Pages</a>
+    <a href="#since"><span>+</span>Since 2024</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Chapter 3 Part A · Linear Maps · Sections 3A-3C · Book pp. 51-81 · PDF pp. 65-95</p>
+  <h1>Linear Maps & the Vector Space L(V, W), the Linear Map Lemma, Operator Composition, Null Spaces & Injectivity, Ranges & Surjectivity, the Fundamental Theorem of Linear Maps, Matrices M(T), Matrix Multiplication, and Column-Row Factorization</h1>
+  <p class="lede">Opening at Dankwarderode Castle in Brunswick (Carl Friedrich Gauss's birthplace, paired with the Chinese Nine Chapters' 1,600-year head start on Gaussian elimination), Sections 3A-3C turn from static vector spaces to structure-preserving linear maps: proving every linear map is uniquely pinned down by its values on a basis (3.4), establishing dim V = dim null T + dim range T (3.21), defining matrix multiplication so that M(ST) = M(S)M(T) (3.41-3.43), and proving column rank equals row rank via the column-row factorization A = CR (3.56-3.57).</p>
+  <p class="thesis">Sections 3A-3C bridge coordinate-free operators and rectangular arrays: <span class="c-r">linear maps <i>T</i> &isin; &#8466;(<i>V</i>, <i>W</i>) (additivity + homogeneity, 3.1) form a vector space (3.6)</span> where <span class="c-q">prescribing <i>Tv<sub>k</sub></i> = <i>w<sub>k</sub></i> on a basis determines <i>T</i> uniquely (3.4)</span>; <span class="c-bad"><code>null <i>T</i></code> controls injectivity (<code>null <i>T</i> = {0}</code>, 3.15)</span> while <span class="c-t"><code>range <i>T</i></code> controls surjectivity (3.19)</span>, linked by the <b>Fundamental Theorem of Linear Maps</b> <span class="c-n"><code>dim <i>V</i> = dim null <i>T</i> + dim range <i>T</i></code> (3.21)</span>; and <span class="c-r"><code>&#8499;(<i>T</i>) &isin; <b>F</b><sup><i>m,n</i></sup></code> encodes <i>Tv<sub>k</sub></i> in column <i>k</i> (3.31)</span> so that <span class="c-r"><code>&#8499;(<i>ST</i>) = &#8499;(<i>S</i>)&#8499;(<i>T</i>)</code> (3.43)</span> and <span class="c-n"><code><i>A</i> = <i>CR</i></code> (3.56) proves <code>column rank = row rank = rank <i>A</i></code> (3.57)</span>.</p>
+  <p class="src">Colour key: <span class="c-q">vector <i>v</i> &isin; <i>V</i>, domain basis &amp; coordinates &#8499;(<i>v</i>) (blue)</span> · <span class="c-t">codomain vector <i>w</i> &isin; <i>W</i>, image <i>Tv</i> &amp; range <i>T</i> (teal)</span> · <span class="c-r">linear map / operator <i>T</i> &amp; matrix &#8499;(<i>T</i>) (gold)</span> · <span class="c-n">scalar in <b>F</b>, norm, inner product, dim &amp; rank (green)</span> · <span class="c-u">subspace <i>U</i>, sum <i>U</i><sub>1</sub> + <i>U</i><sub>2</sub>, eigenspace &amp; projection <i>P<sub>U</sub>v</i> (purple)</span> · <span class="c-e">eigenvalue &lambda;, singular value <i>s<sub>k</sub></i> &amp; polynomial zero (pink)</span> · <span class="c-h">polynomial <i>p</i>(<i>z</i>) &amp; operator polynomial <i>p</i>(<i>T</i>) (orange)</span> · <span class="c-pi">functional &phi; &isin; <i>V</i>&prime;, dual/adjoint <i>T</i>&prime;, <i>T</i><sup>&lowast;</sup> &amp; form (maroon)</span> · <span class="c-bad">null <i>T</i>, dependent vector, residual &amp; failed hypothesis (red)</span>.</p>
+</header>
+
+<section id="s3a">
+  <h2><span class="sec">Section 3A · Book pp. 52-58 · PDF pp. 66-72</span>Additivity and Homogeneity, Canonical Examples, the Linear Map Lemma, the Vector Space L(V, W), and Noncommutative Operator Products</h2>
+  <p>Standing assumptions for Chapter 3 fix <code><b>F</b> &isin; {<b>R</b>, <b>C</b>}</code> and three vector spaces <i>U</i>, <i>V</i>, <i>W</i> over <b>F</b> (Book p. 51, PDF p. 65). A function <code>T : V &rarr; W</code> is a <b>linear map</b> (or <i>linear transformation</i>, Definition 3.1, often written <i>Tv</i> without parentheses) if it satisfies <b>additivity</b> (<code>T(u + v) = Tu + Tv</code>) and <b>homogeneity</b> (<code>T(&lambda;v) = &lambda;(Tv)</code>). Notation 3.2 writes <code>&#8466;(V, W)</code> for all linear maps from <i>V</i> to <i>W</i> and <code>&#8466;(V) = &#8466;(V, V)</code> for linear maps from <i>V</i> to itself. Example 3.3 spans algebra and calculus: the zero map <code>0v = 0</code>, the identity operator <code>Iv = v</code>, differentiation <code>Dp = p&prime;</code> on <code>&#8473;(<b>R</b>)</code>, definite integration <code>Tp = &int;<sub>0</sub><sup>1</sup> p</code> into <b>R</b>, multiplication by <code>x<sup>2</sup></code>, the backward shift <code>T(x<sub>1</sub>, x<sub>2</sub>, x<sub>3</sub>, &hellip;) = (x<sub>2</sub>, x<sub>3</sub>, &hellip;)</code> on <b>F</b><sup>&infin;</sup>, coordinate maps <code><b>F</b><sup>n</sup> &rarr; <b>F</b><sup>m</sup></code> via <code>&Sigma;<sub>k=1</sub><sup>n</sup> A<sub>j,k</sub>x<sub>k</sub></code>, and right composition <code>(Tp)(x) = p(q(x))</code> (contrast nonlinear left composition <code>q &circ; p</code> in Exercise <code>3A.10</code>, or the Book p. 55 margin jab at students who treat <code>cos</code> as linear).</p>
+  <p>The structural bridge from Chapter 2 bases to Chapter 3 maps is the <b>Linear Map Lemma (3.4)</b>: given any basis <code>v<sub>1</sub>, &hellip;, v<sub>n</sub></code> of <i>V</i> and <i>arbitrary</i> vectors <code>w<sub>1</sub>, &hellip;, w<sub>n</sub> &isin; W</code> (repetitions or zeros allowed), there exists a <b>unique</b> linear map <code>T &isin; &#8466;(V, W)</code> satisfying <code>Tv<sub>k</sub> = w<sub>k</sub></code> for each <code>k = 1, &hellip;, n</code>, defined on the unique coordinate expansion (2.28) by <code>T(c<sub>1</sub>v<sub>1</sub> + &hellip; + c<sub>n</sub>v<sub>n</sub>) = c<sub>1</sub>w<sub>1</sub> + &hellip; + c<sub>n</sub>w<sub>n</sub></code>. Pointwise addition <code>(S + T)(v) = Sv + Tv</code> and scaling <code>(&lambda;T)(v) = &lambda;(Tv)</code> turn <code>&#8466;(V, W)</code> itself into a vector space with additive identity <code>0</code> (3.5-3.6).</p>
+  <p>Whenever <code>T &isin; &#8466;(U, V)</code> and <code>S &isin; &#8466;(V, W)</code> have compatible domain/codomain, their <b>product</b> <code>ST &isin; &#8466;(U, W)</code> is defined by function composition <code>(ST)(u) = S(Tu)</code> (3.7), obeying associativity <code>(T<sub>1</sub>T<sub>2</sub>)T<sub>3</sub> = T<sub>1</sub>(T<sub>2</sub>T<sub>3</sub>)</code>, two-sided identity <code>TI = IT = T</code>, and left/right distributivity (3.8). Crucially, operator multiplication is <b>not commutative</b>: in Example 3.9 on <code>&#8473;(<b>R</b>)</code>, differentiating then multiplying by <code>x<sup>2</sup></code> gives <code>((TD)p)(x) = x<sup>2</sup>p&prime;(x)</code>, whereas multiplying by <code>x<sup>2</sup></code> then differentiating triggers the product rule <code>((DT)p)(x) = x<sup>2</sup>p&prime;(x) + 2xp(x)</code> (<code>DT - TD = 2x I</code>). Finally, Result 3.10 proves <b><code>T(0) = 0</code></b> via <code>T(0) = T(0 + 0) = T(0) + T(0)</code>, showing high-school affine lines <code>f(x) = mx + b</code> are linear maps if and only if <code>b = 0</code>.</p>
+  <div class="note book"><span class="tag">Gauss's Birthplace & Ancient Chinese Gaussian Elimination on Book p. 51</span><p>Chapter 3 opens on Book p. 51 (PDF p. 65) with Dankwarderode Castle in Braunschweig, birthplace of Carl Friedrich Gauss (1777 to 1855), noting that the elimination method Gauss published in 1809 appeared over 1,600 years earlier in a Chinese mathematical classic (<i>The Nine Chapters on the Mathematical Art</i>, <i>Jiuzhang Suanshu</i>).</p></div>
+  <figure id="s-linear-maps-and-lemma-34" class="scene"><figcaption><b>Scene 1</b>3.1-3.4: Additivity and homogeneity, the examples of 3.3, and the Linear Map Lemma (existence and uniqueness)</figcaption></figure>
+  <figure id="s-operator-algebra-noncomm-39" class="scene"><figcaption><b>Scene 2</b>3.5-3.9: L(V, W) as a vector space, products as compositions, and the noncommuting pair TD ≠ DT</figcaption></figure>
+  <figure id="s-zero-to-zero-and-pitfalls-310" class="scene"><figcaption><b>Scene 3</b>3.10 &amp; Book p. 55: Proof that T(0) = 0, the affine and cosine traps, and why T(0) = 0 is not enough</figcaption></figure>
+  <figure id="w-linear-map-basis-interpolator" class="widget wide"><figcaption><b>3.4 & 3.9 Operator Lab</b>Section 3A (3.4 &amp; 3.9): Interactive Linear Map Lemma Basis Interpolator on F<sup>2</sup> and Noncommutativity Explorer [<span class="keep">D, x<sup>2</sup>]</span></figcaption><div class="w-auto-body"></div></figure>
+</section>
+<section id="s3b">
+  <h2><span class="sec">Section 3B · Book pp. 59-68 · PDF pp. 73-82</span>Null Space & Injectivity, Range & Target-Dependent Surjectivity, the Fundamental Theorem of Linear Maps, and Rectangular Linear Systems</h2>
+  <p>Every <code>T &isin; &#8466;(V, W)</code> carves out two canonical subspaces: in the domain, the <b>null space</b> (or <i>kernel</i>) <code>null T = {v &isin; V : Tv = 0}</code> is a subspace of <i>V</i> (3.11, 3.13; e.g., constants for <code>Dp = p&prime;</code>, <code>{0}</code> for multiplication by <code>x<sup>2</sup></code>, and <code>{(a, 0, 0, &hellip;)}</code> for the backward shift, 3.12), and <b><code>T</code> is injective (one-to-one, 3.14) if and only if <code>null T = {0}</code></b> (Theorem 3.15, because <code>Tu = Tv &hArr; T(u &minus; v) = 0 &hArr; u &minus; v &isin; null T</code>). In the target space, the <b>range</b> <code>range T = {Tv : v &isin; V}</code> is a subspace of <i>W</i> (3.16, 3.18), and <i>T</i> is <b>surjective</b> (<i>onto</i>) if <code>range T = W</code> (3.19): a property sensitive to the declared codomain, as Example 3.20 illustrates by contrasting non-surjective <code>D &isin; &#8466;(&#8473;<sub>5</sub>(<b>R</b>))</code> (missing <code>x<sup>5</sup></code>) against surjective <code>S &isin; &#8466;(&#8473;<sub>5</sub>(<b>R</b>), &#8473;<sub>4</sub>(<b>R</b>))</code>.</p>
+  <p>The centerpiece of Chapter 3 is <b>Theorem 3.21 (Fundamental Theorem of Linear Maps / Rank-Nullity)</b>: if <i>V</i> is finite-dimensional and <code>T &isin; &#8466;(V, W)</code> (note <i>W</i> need <i>not</i> be finite-dimensional), then <code>range T</code> is finite-dimensional and <b><code>dim V = dim null T + dim range T</code></b>. Axler's matrix-free proof extends a basis <code>u<sub>1</sub>, &hellip;, u<sub>m</sub></code> of <code>null T</code> to a basis <code>u<sub>1</sub>, &hellip;, u<sub>m</sub>, v<sub>1</sub>, &hellip;, v<sub>n</sub></code> of <i>V</i> (2.32) and proves directly that <code>Tv<sub>1</sub>, &hellip;, Tv<sub>n</sub></code> is a basis of <code>range T</code>: the <code>Tu<sub>k</sub> = 0</code> terms drop out of every image (giving spanning), while <code>&Sigma; c<sub>j</sub>Tv<sub>j</sub> = 0 &rArr; &Sigma; c<sub>j</sub>v<sub>j</sub> &isin; null T = span(u<sub>1</sub>, &hellip;, u<sub>m</sub>)</code> forces <code>c<sub>1</sub> = &hellip; = c<sub>n</sub> = 0</code> by independence of the full basis of <i>V</i>.</p>
+  <p>Two immediate dimension barriers reshape linear equations without a single row operation: <b>if <code>dim V &gt; dim W</code>, no linear map from <i>V</i> to <i>W</i> is injective</b> (3.22: <code>dim null T = dim V &minus; dim range T &ge; dim V &minus; dim W &gt; 0</code>, settling Example 3.23's messy <code>&radic;7, &pi;, 97</code> map <code><b>F</b><sup>4</sup> &rarr; <b>F</b><sup>3</sup></code> by inspection), and <b>if <code>dim V &lt; dim W</code>, no linear map from <i>V</i> to <i>W</i> is surjective</b> (3.24: <code>dim range T &le; dim V &lt; dim W</code>). Encoding <i>m</i> linear equations in <i>n</i> unknowns via <code>T : <b>F</b><sup>n</sup> &rarr; <b>F</b><sup>m</sup></code> (3.25, 3.27) proves instantly that <b>every homogeneous system with more variables than equations (<code>n &gt; m</code>) has nonzero solutions</b> (3.26), and <b>every system with more equations than variables (<code>m &gt; n</code>) has no solution for some choice of constant terms</b> (3.28).</p>
+  <figure id="s-null-range-injective-surjective" class="scene"><figcaption><b>Scene 4</b>3.11-3.20: Null space and range as subspaces, injectivity via <span class="keep">null T = {0}</span>, and surjectivity onto W</figcaption></figure>
+  <figure id="s-fundamental-theorem-proof-321" class="scene"><figcaption><b>Scene 5</b>3.21: Complete proof of the Fundamental Theorem of Linear Maps, <span class="keep">dim V = dim null T + dim range T</span></figcaption></figure>
+  <figure id="s-dimension-barriers-systems-322-328" class="scene"><figcaption><b>Scene 6</b>3.22-3.28: Dimension barriers to injectivity and surjectivity, and their meaning for linear systems</figcaption></figure>
+  <figure id="w-fundamental-theorem-explorer" class="widget wide"><figcaption><b>3.21 Rank-Nullity Lab</b>Section 3B (3.15, 3.20 &amp; 3.21): Interactive Null Space, Range, Injectivity/Surjectivity &amp; Rank-Nullity Balance Explorer</figcaption><div class="w-auto-body"></div></figure>
+  <figure id="w-linear-systems-shape-analyzer" class="widget wide"><figcaption><b>3.22-3.28 Systems Analyzer</b>Section 3B (3.22-3.28): Interactive m-Equations by n-Variables Linear System &amp; Map Feasibility Calculator</figcaption><div class="w-auto-body"></div></figure>
+</section>
+<section id="s3c">
+  <h2><span class="sec">Section 3C · Book pp. 69-81 · PDF pp. 83-95</span>The Matrix M(T) With Respect to Bases, Vector Space F^{m,n}, Matrix Multiplication via M(ST) = M(S)M(T), Column-Row Factorization A = CR, and Column Rank = Row Rank</h2>
+  <p>Fixing a domain basis <code>v<sub>1</sub>, &hellip;, v<sub>n</sub></code> of <i>V</i> (written across the top) and a target basis <code>w<sub>1</sub>, &hellip;, w<sub>m</sub></code> of <i>W</i> (written down the left), Definition 3.31 records <code>T &isin; &#8466;(V, W)</code> as the <i>m</i>-by-<i>n</i> <b>matrix of <i>T</i></b>, denoted <code>&#8499;(T)</code> or <code>&#8499;(T, (v<sub>1</sub>, &hellip;, v<sub>n</sub>), (w<sub>1</sub>, &hellip;, w<sub>m</sub>))</code>, whose 1-based entry <code>A<sub>j,k</sub></code> (row <i>j</i>, column <i>k</i>, 3.29-3.30) is defined by placing the <i>w</i>-coordinates of <code>Tv<sub>k</sub></code> into the <b><i>k</i>-th column</b>: <code>Tv<sub>k</sub> = A<sub>1,k</sub>w<sub>1</sub> + &hellip; + A<sub>m,k</sub>w<sub>m</sub></code> (e.g., 3-by-2 matrix for <code><b>F</b><sup>2</sup> &rarr; <b>F</b><sup>3</sup></code> in 3.32, and the 3-by-4 superdiagonal differentiation matrix <code>&#8499;(D)</code> on <code>1, x, x<sup>2</sup>, x<sup>3</sup> &rarr; 1, x, x<sup>2</sup></code> in 3.33). Entrywise addition and scalar scaling satisfy <code>&#8499;(S + T) = &#8499;(S) + &#8499;(T)</code> (3.35) and <code>&#8499;(&lambda;T) = &lambda;&#8499;(T)</code> (3.38), turning <code><b>F</b><sup>m,n</sup></code> into a vector space of dimension <b><code>dim <b>F</b><sup>m,n</sup> = mn</code></b> (3.39-3.40).</p>
+  <p>Rather than pulling matrix multiplication out of thin air, Axler derives it from composition: for <code>T &isin; &#8466;(U, V)</code> (<code>M(T) = B</code> of size <code>n x p</code>) and <code>S &isin; &#8466;(V, W)</code> (<code>M(S) = A</code> of size <code>m x n</code>), expanding <code>(ST)u<sub>k</sub> = S(&Sigma;<sub>r=1</sub><sup>n</sup> B<sub>r,k</sub>v<sub>r</sub>) = &Sigma;<sub>j=1</sub><sup>m</sup> (&Sigma;<sub>r=1</sub><sup>n</sup> A<sub>j,r</sub>B<sub>r,k</sub>)w<sub>j</sub></code> forces Definition 3.41 <b><code>(AB)<sub>j,k</sub> = &Sigma;<sub>r=1</sub><sup>n</sup> A<sub>j,r</sub>B<sub>r,k</sub></code></b> so that <b><code>&#8499;(ST) = &#8499;(S)&#8499;(T)</code></b> holds automatically (Theorem 3.43). Using row-slice notation <code>A<sub>j,&middot;</sub></code> (<code>1 x n</code>) and column-slice notation <code>A<sub>&middot;,k</sub></code> (<code>m x 1</code>, 3.44-3.45), matrix products admit four complementary views: row-times-column inner dot <code>(AB)<sub>j,k</sub> = A<sub>j,&middot;</sub>B<sub>&middot;,k</sub></code> (3.46), matrix-times-column <code>(AB)<sub>&middot;,k</sub> = AB<sub>&middot;,k</sub></code> (3.48), column linear combination <code>Ab = b<sub>1</sub>A<sub>&middot;,1</sub> + &hellip; + b<sub>n</sub>A<sub>&middot;,n</sub></code> (3.50), and dual column/row combinations in <code>CR</code> (3.51).</p>
+  <p>Section 3C closes with a gem new to recent editions: defining <b>column rank</b> as <code>dim span(A<sub>&middot;,1</sub>, &hellip;, A<sub>&middot;,n</sub>)</code> in <code><b>F</b><sup>m,1</sup></code>, <b>row rank</b> as <code>dim span(A<sub>1,&middot;</sub>, &hellip;, A<sub>m,&middot;</sub>)</code> in <code><b>F</b><sup>1,n</sup></code> (3.52-3.53), and transpose <code>(A<sup>t</sup>)<sub>k,j</sub> = A<sub>j,k</sub></code> (3.54-3.55), <b>Theorem 3.56 (column-row factorization)</b> extracts a basis of <code>c = column rank(A) &ge; 1</code> columns of <i>A</i> into an <i>m</i>-by-<i>c</i> matrix <i>C</i> and places the unique expansion weights of every column of <i>A</i> into a <i>c</i>-by-<i>n</i> matrix <i>R</i> so that <b><code>A = CR</code></b>. By 3.51(b), every row of <code>A = CR</code> is a linear combination of the <i>c</i> rows of <i>R</i>, instantly forcing <code>row rank(A) &le; c = column rank(A)</code>; applying that one-line bound to <code>A<sup>t</sup></code> yields the reverse inequality and proves <b>Theorem 3.57: <code>column rank(A) = row rank(A)</code></b>, unifying both into a single integer <b><code>rank A</code></b> (3.58).</p>
+  <figure id="s-matrix-of-linear-map-331" class="scene"><figcaption><b>Scene 7</b>3.29-3.40: Column <span class="keep">k</span> of M(T) encodes <span class="keep">Tv<sub>k</sub></span> (Examples 3.32-3.33), matrix arithmetic, and <span class="keep">dim F<sup>m,n</sup> = mn</span></figcaption></figure>
+  <figure id="s-matrix-product-four-views-343-351" class="scene"><figcaption><b>Scene 8</b>3.41-3.51: Deriving <span class="keep">(AB)<sub>j,k</sub> = Σ<sub>r</sub> A<sub>j,r</sub> B<sub>r,k</sub></span> from M(ST) = M(S)M(T), and four views of AB</figcaption></figure>
+  <figure id="s-cr-factorization-equal-rank-356-357" class="scene"><figcaption><b>Scene 9</b>3.52-3.58: Column rank, row rank, the factorization A = CR (3.56), and column <span class="keep">rank =</span> row rank (3.57)</figcaption></figure>
+  <figure id="w-matrix-of-map-composition-lab" class="widget wide"><figcaption><b>3.31-3.43 M(ST)=M(S)M(T)</b>Section 3C (3.31-3.43 &amp; Exercises 3C.4-3C.5): Basis-Dependent Matrix M(T) and Composition Verifier</figcaption><div class="w-auto-body"></div></figure>
+  <figure id="w-cr-factorization-rank-inspector" class="widget wide"><figcaption><b>3.56-3.57 A = CR Lab</b>Section 3C (3.56-3.58 &amp; Exercise 3C.16): Interactive Column-Row Factorization A = CR &amp; Column-Rank = Row-Rank Verifier</figcaption><div class="w-auto-body"></div></figure>
+  <figure id="w-ch03a-table" class="widget wide"><figcaption><b>Summary</b>Verified Theorems, Identities &amp; Factorizations Across Chapter 3 Part A (Sections 3A-3C)</figcaption><div class="tablewrap"><table class="data"><thead><tr><th>Section</th><th>Core Concept / Theorem</th><th>Verified Statement & Computational Meaning</th></tr></thead><tbody id="ch03a-summary-tbody"></tbody></table></div></figure>
+</section>
+
+<section id="impl">
+  <h2><span class="sec">Python & NumPy · Sections 3B-3C</span>Implementation examples</h2>
+  <p>Implementing Sections 3B and 3C in Python highlights three translation rules from Axler's notation to code: indices shift from <code>1</code>-based <code>A_{j,k}</code> (<code>1 <= j <= m, 1 <= k <= n</code>) to <code>0</code>-based <code>A[j, k]</code>, matrix-map multiplication uses <code>@</code> (<code>np.matmul</code>, never entrywise <code>*</code>), and exact null-space / <code>A = CR</code> extraction requires exact rationals (<code>fractions.Fraction</code>) or SVD singular-value tolerances:</p>
+  <p class="listing-cap"><b>Listing 3.1</b>Exact rational RREF extraction of bases for <code>null T</code> and <code>range T</code> verifying Theorem 3.21 (<code>dim V = dim null T + dim range T</code>)</p>
+  <pre class="listing" data-lang="python" data-src="code/ch03a_examples.py#null-range-fundamental-theorem">def rref_q(mat_in: list[list[int | Fraction]]) -&gt; tuple[list[list[Fraction]], list[int]]:
+    """Exact rational RREF over Q returning (rref_matrix, pivot_col_indices)."""
+    mat = [[Fraction(x) for x in row] for row in mat_in]
+    m, n = len(mat), len(mat[0])
+    pivots: list[int] = []
+    r = 0
+    for c in range(n):
+        if r &gt;= m:
+            break
+        piv = next((i for i in range(r, m) if mat[i][c] != 0), None)
+        if piv is None:
+            continue
+        mat[r], mat[piv] = mat[piv], mat[r]
+        pv = mat[r][c]
+        mat[r] = [v / pv for v in mat[r]]
+        for i in range(m):
+            if i != r and mat[i][c] != 0:
+                fac = mat[i][c]
+                mat[i] = [mat[i][j] - fac * mat[r][j] for j in range(n)]
+        pivots.append(c)
+        r += 1
+    return mat, pivots
+
+
+def null_and_range_bases_q(
+    mat_in: list[list[int | Fraction]],
+) -&gt; tuple[list[list[Fraction]], list[list[Fraction]]]:
+    """Exact bases of null T (in F^n) and range T (in F^m) for T(x) = A x."""
+    m, n = len(mat_in), len(mat_in[0])
+    rref, pivs = rref_q(mat_in)
+    piv_set = set(pivs)
+    free_cols = [c for c in range(n) if c not in piv_set]
+    null_basis: list[list[Fraction]] = []
+    for fc in free_cols:
+        vec = [Fraction(0)] * n
+        vec[fc] = Fraction(1)
+        for row_idx, pc in enumerate(pivs):
+            vec[pc] = -rref[row_idx][fc]
+        null_basis.append(vec)
+    range_basis = [[Fraction(mat_in[i][pc]) for i in range(m)] for pc in pivs]
+    return null_basis, range_basis
+
+
+# Verify Theorem 3.21 (dim V = dim null T + dim range T) on a 3x5 map T : F^5 -&gt; F^3
+A_map = [[1, 3, 2, 0, 4], [2, 6, 5, 1, 9], [3, 9, 7, 1, 13]]
+null_b, range_b = null_and_range_bases_q(A_map)
+assert len(null_b) == 3 and len(range_b) == 2
+assert len(null_b) + len(range_b) == 5</pre>
+  <p>Numerical pitfalls: Over <code>float64</code>, naive Gaussian elimination without partial pivoting amplifies rounding noise and fails to detect zero pivots (<code>mat[i][c] == 0</code>), turning a rank-2 matrix with <code>dim null T = 3</code> into numerical full rank 3 (<code>dim null T = 2</code>). For floating-point matrices, extract <code>null T</code> from right singular vectors of <code>numpy.linalg.svd</code> (<code>scipy.linalg.null_space</code>) whose singular values fall below <code>max(m, n) * eps * sigma_max</code>.</p>
+  <p class="listing-cap"><b>Listing 3.2</b>Exact column-row factorization <code>A = C R</code> (Theorem 3.56) and <code>0</code>-based NumPy <code>@</code> evaluation of <code>M(D)</code> on <code>P_3(R) -> P_2(R)</code> (Example 3.33)</p>
+  <pre class="listing" data-lang="python" data-src="code/ch03a_examples.py#matrix-of-map-and-cr-factorization">def column_row_factorization_356(
+    mat_in: list[list[int | Fraction]],
+) -&gt; tuple[list[list[Fraction]], list[list[Fraction]]]:
+    """Axler Theorem 3.56 exact factorization A = C R (C is m-by-c, R is c-by-n)."""
+    rref, pivs = rref_q(mat_in)
+    c = len(pivs)
+    assert c &gt;= 1, "Theorem 3.56 assumes column rank c &gt;= 1"
+    m = len(mat_in)
+    C = [[Fraction(mat_in[i][pc]) for pc in pivs] for i in range(m)]
+    R = [rref[row_idx][:] for row_idx in range(c)]
+    return C, R
+
+
+def matmul_q(A: list[list[Fraction]], B: list[list[Fraction]]) -&gt; list[list[Fraction]]:
+    """Exact rational matrix product (3.41): (AB)_{j,k} = sum_r A_{j,r} B_{r,k}."""
+    m, inner, p = len(A), len(A[0]), len(B[0])
+    return [
+        [sum((A[j][r] * B[r][k] for r in range(inner)), Fraction(0)) for k in range(p)]
+        for j in range(m)
+    ]
+
+
+# Verify A = C R and column rank == row rank == 2 on A_map (3x5, rank 2)
+C_fac, R_fac = column_row_factorization_356(A_map)
+assert len(C_fac) == 3 and len(C_fac[0]) == 2 and len(R_fac) == 2 and len(R_fac[0]) == 5
+assert matmul_q(C_fac, R_fac) == [[Fraction(x) for x in row] for row in A_map]
+
+# Verify M(D) on P_3(R) -&gt; P_2(R) (Example 3.33) vs float64 matmul
+M_D = np.array([[0, 1, 0, 0], [0, 0, 2, 0], [0, 0, 0, 3]], dtype=float)
+p_coeffs = np.array([5.0, -2.0, 4.0, 1.0])  # 5 - 2x + 4x^2 + x^3
+assert np.allclose(M_D @ p_coeffs, np.array([-2.0, 8.0, 3.0]))  # -2 + 8x + 3x^2</pre>
+  <p>Numerical pitfalls: (1) Axler's <code>A_{2,3}</code> (Example 3.30) is <code>A[1, 2]</code> in Python (<code>0</code>-based row 1, col 2); (2) <code>M_D * p_coeffs</code> in NumPy broadcasts entrywise instead of applying the linear map: always use <code>M_D @ p_coeffs</code>; (3) in <code>float64</code>, low-rank <code>A ≈ C R</code> is computed via truncated SVD <code>U[:, :c] @ (S[:c, None] * Vt[:c, :])</code> or interpolative decomposition (<code>scipy.linalg.interpolative</code>).</p>
+</section>
+
+<section id="ex-pages">
+  <h2><span class="sec">Exercises · Sections 3A-3C (67 Exercises)</span>Chapter Exercise Pages</h2>
+  <p>Complete rigorous proofs, counterexamples, and matrix constructions for all 67 exercises in Sections 3A-3C appear across seven dedicated pages:</p>
+  <ul class="book-list">
+    <li><a href="ch03x1.html"><b>Ch 3x1 · Exercises 3A.1-3A.9</b> · Linearity thresholds b=c=0, F^n->F^m matrix form, pulling back independence, L(V,W) axioms, 1D maps, and homogeneous vs additive counterexamples.</a></li>
+    <li><a href="ch03x2.html"><b>Ch 3x2 · Exercises 3A.10-3A.17</b> · q o p nonlinearity, center of L(V) (T = lambda I), subspace extension, inf-dim L(V,W), noncommutativity dim V > 1, and two-sided ideals of L(V).</a></li>
+    <li><a href="ch03x3.html"><b>Ch 3x3 · Exercises 3B.1-3B.11</b> · (ST)^2=0, synthesis map F^m->V, range T = null T on R^4 vs impossibility on R^5, non-subspace sets of maps, and direct complements to null T.</a></li>
+    <li><a href="ch03x4.html"><b>Ch 3x4 · Exercises 3B.12-3B.22</b> · Surjectivity from nullity, dim V <= dim W injectivity/surjectivity criteria, left/right inverses, dim T^{-1}(U), and dim null ST <= dim null S + dim null T.</a></li>
+    <li><a href="ch03x5.html"><b>Ch 3x5 · Exercises 3B.23-3B.33</b> · Rank of ST, ST=0 => rk(TS)<=2 in dim 5, T=ES & S=TE factorizations, P^2=P direct sum, 5q''+3q'=p, hyperplane splits, and complexification T_C.</a></li>
+    <li><a href="ch03x6.html"><b>Ch 3x6 · Exercises 3C.1-3C.9</b> · Minimum nonzeros >= rk T, all-1s rank-1 bases, diagonal 0-1 canonical M(T), 1-sided row/col clearing, and row-combination products.</a></li>
+    <li><a href="ch03x7.html"><b>Ch 3x7 · Exercises 3C.10-3C.17</b> · 2x2 noncommutativity, Emil Artin's matrix-free associativity proof, A^3 entries, (AC)^t = C^t A^t, rank-1 outer products, and 5-way operator rank equivalence.</a></li>
+  </ul>
+</section>
+
+<section id="since">
+  <h2><span class="sec">CR / Interpolative Low-Rank Adapters, BLAS & Formalization · 2024-2026</span>Since the book</h2>
+  <p class="src">Numerical linear-algebra references, LAPACK conventions, and Lean 4 mathlib identifiers cited below that were not executed locally are summarized from memory, not checked.</p>
+  <p><b>From Axler's <code>A = CR</code> (3.56) to Gilbert Strang's <code>A = CR</code> curriculum, CUR / interpolative decompositions, and LoRA adapters.</b> Axler's column-row factorization <code>A = C_{m x c} R_{c x n}</code> (3.56): championed alongside Gilbert Strang's <i>Linear Algebra for Everyone</i> (2020): connects abstract linear maps directly to modern low-rank computation: selecting <code>c</code> actual columns/rows of <code>A</code> generalizes to <b>CUR and Interpolative Decompositions</b> (<code>scipy.linalg.interpolative</code>, Mahoney-Drineas leverage-score sampling) that preserve sparsity and physical interpretability, while parameterizing weight updates as <code>Delta W = B A</code> with <code>B in R^{m, r}, A in R^{r, n}</code> (<code>r << min(m, n)</code>, cutting parameters from <code>mn</code> to <code>r(m + n)</code>) is literally <b>Low-Rank Adaptation (LoRA, Hu et al. 2022)</b> used across billion-parameter transformer fine-tuning. Under the hood, <code>M(S) @ M(T)</code> (3.41) dispatches to cache-tiled <code>GEMM</code> kernels (<code>Apple Accelerate / OpenBLAS / cuBLAS</code> Tensor Cores).</p>
+  <p><b>Lean 4 mathlib formalization.</b> In Lean 4's <code>mathlib</code>, linear maps <code>T in L(V, W)</code> (3.1-3.2) are bundled as <code>V →ₗ[F] W</code> (<code>LinearMap</code>), the Linear Map Lemma (3.4) is <code>Basis.constr</code>, <code>null T</code> (3.11) and <code>range T</code> (3.16) are <code>LinearMap.ker T</code> and <code>LinearMap.range T</code>, the Fundamental Theorem of Linear Maps (3.21) is <code>LinearMap.finrank_range_add_finrank_ker</code>, and the matrix representation <code>M(T)</code> (3.31, 3.43) is <code>LinearMap.toMatrix</code> (<code>LinearMap.toMatrix_comp</code>).</p>
+</section>
+
+<footer class="end">
+  <p>Verified by <code>checks/ch03a_checks.py</code> (<code>data/ch03a-checks-2026-12-07.txt</code>). Throughout Axler 4e, <b>F</b> denotes <b>R</b> or <b>C</b>, lists are ordered tuples (not sets), inner products are linear in the first slot and conjugate-linear in the second, and PDF page = Book page + 14.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch03a-data.js"></script>
+<script src="assets/ch03a.js"></script>
+<script src="assets/ch03a-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

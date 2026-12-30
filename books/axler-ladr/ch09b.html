@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Ch 9b · Multilinear Algebra and Determinants: Basis-Free Determinants alpha_T = (det T) alpha, Multiplicativity, Eigenvalue & Singular-Value Products, Volume Change |det T|, Real/Complex Cayley-Hamilton, Hadamard's Inequality, Vandermonde Determinants & Tensor Products V (x) W (Sections 9C-9D): Axler LADR 4e Companion</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+.c-bd { color: #29ABCA; }
+.c-te { color: #49A88F; }
+.c-ge { color: #C78D46; }
+.w-auto-body { display: grid; gap: 12px; }
+.w-auto-body .controls label { display: inline-flex; gap: 8px; align-items: center; margin-right: 14px; flex-wrap: wrap; }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="index.html"><b>LADR 4e</b> · Ch 9b · Determinants & Tensor Products</a>
+  <nav aria-label="Sections">
+    <a href="#s9c-basis-free-determinants-and-core-properties"><span>9C.1</span>Basis-Free det T</a>
+    <a href="#s9c-volume-cayley-hamilton-hadamard-vandermonde"><span>9C.2</span>Volume, Hadamard & Vandermonde</a>
+    <a href="#s9d-tensor-products"><span>9D</span>Tensor Products V (x) W</a>
+    <a href="#impl"><span>Py</span>Code</a>
+    <a href="#ex-pages"><span>Ex</span>Pages</a>
+    <a href="#since"><span>+</span>Since 2024</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Chapter 9 Part B · Multilinear Algebra and Determinants · Sections 9C-9D · Book pp. 354-382 · PDF pp. 368-396</p>
+  <h1>Basis-Free Determinants alpha_T = (det T) alpha, Three-Line Multiplicativity det(ST) = (det S)(det T), Eigenvalue & Singular-Value Products, Volume Scaling |det T|, Unified Characteristic Polynomial & Real Cayley-Hamilton, Hadamard's Inequality & Vandermonde Determinants, and Basis-Free Tensor Products V (x) W = B(V', W') & Universal Property</h1>
+  <p class="lede">Concluding Linear Algebra Done Right across Sections 9C-9D (Book pp. 354-382, PDF pp. 368-396), Axler harvests the one-dimensionality dim V^{(dim V)}_{alt} = 1 into a coordinate-free definition of the determinant alpha_T = (det T) alpha (9.40-9.42), deriving matrix permutation and upper-triangular formulas (9.43-9.48), three-line multiplicativity det(ST) = (det S)(det T) (9.49), invertibility <=> det T ≠ 0 (9.50), similarity invariance and complex eigenvalue product (9.52-9.55), transpose/dual/adjoint rules (9.56), Gaussian row/column operations (9.57), |det T| = prod s_k and volume change |det T| (9.58-9.61), unified real/complex characteristic polynomials det(zI - T) and Cayley-Hamilton (9.62-9.65), Hadamard's inequality via QR (9.66), and Vandermonde determinants via polynomial evaluation maps (9.67), before introducing basis-free tensor products V (x) W = B(V', W'), the Universal Property converting bilinear maps into linear maps, tensor inner products, and multi-factor tensor spaces V_1 (x) .. (x) V_m (9.68-9.92).</p>
+  <p class="thesis">Chapter 9 Part B crowns Axler's determinant-free arc by earning determinants and tensor products cleanly at the finish line: <span class="c-r">because <code>dim V<sup>(dim V)</sup><sub>alt</sub> = 1</code>, pulling forms back via <code>&alpha;<sub>T</sub>(v<sub>1</sub>, &hellip;, v<sub>n</sub>) = &alpha;(Tv<sub>1</sub>, &hellip;, Tv<sub>n</sub>)</code> defines <b><code>&alpha;<sub>T</sub> = (det T)&alpha;</code></b> without bases (9.41), turning <code>det(ST) = (det S)(det T)</code> into a three-line identity (9.49) and connecting <code>|det T| = s<sub>1</sub>⋯s<sub>n</sub></code> (9.60), volume scaling (9.61), real/complex Cayley-Hamilton (9.64), <b>Hadamard's inequality</b> (9.66), and <b>Vandermonde determinants</b> (9.67)</span>; and <span class="c-u">defining <b><code>V &otimes; W = &#8492;(V&prime;, W&prime;)</code></b> with <code>(v &otimes; w)(&phi;, &tau;) = &phi;(v)&tau;(w)</code> (9.71) achieves basis-free <code>dim(V &otimes; W) = (dim V)(dim W)</code> (9.72), the <b>Universal Property</b> <code>&Gamma;̂(v &otimes; w) = &Gamma;(v, w)</code> linearizing bilinear maps (9.79), and canonical tensor inner products <code>&lang;v &otimes; w, u &otimes; x&rang; = &lang;v, u&rang;&lang;w, x&rang;</code> (9.80-9.92)</span>.</p>
+  <p class="src">Colour key: <span class="c-q">vector <i>v</i> &isin; <i>V</i>, domain basis &amp; coordinates &#8499;(<i>v</i>) (blue)</span> · <span class="c-t">codomain vector <i>w</i> &isin; <i>W</i>, image <i>Tv</i> &amp; range <i>T</i> (teal)</span> · <span class="c-r">linear map / operator <i>T</i> &amp; matrix &#8499;(<i>T</i>) (gold)</span> · <span class="c-n">scalar in <b>F</b>, norm, inner product, dim &amp; rank (green)</span> · <span class="c-u">subspace <i>U</i>, sum <i>U</i><sub>1</sub> + <i>U</i><sub>2</sub>, eigenspace &amp; projection <i>P<sub>U</sub>v</i> (purple)</span> · <span class="c-e">eigenvalue &lambda;, singular value <i>s<sub>k</sub></i> &amp; polynomial zero (pink)</span> · <span class="c-h">polynomial <i>p</i>(<i>z</i>) &amp; operator polynomial <i>p</i>(<i>T</i>) (orange)</span> · <span class="c-pi">functional &phi; &isin; <i>V</i>&prime;, dual/adjoint <i>T</i>&prime;, <i>T</i><sup>&lowast;</sup> &amp; form (maroon)</span> · <span class="c-bad">null <i>T</i>, dependent vector, residual &amp; failed hypothesis (red)</span>.</p>
+</header>
+
+<section id="s9c-basis-free-determinants-and-core-properties">
+  <h2><span class="sec">Section 9C (Part 1) · Defining Determinants & Core Algebra (9.40-9.57) · Book pp. 354-361 · PDF pp. 368-375</span>Pullback alpha_T, Coordinate-Free Definition alpha_T = (det T) alpha, Permutation & Upper-Triangular Formulas, Three-Line Multiplicativity, Invertibility, Similarity, Complex Eigenvalue Product, and Row/Column Operations</h2>
+  <p>For any <code>T &isin; &#8466;(V)</code> and <code>&alpha; &isin; V<sup>(m)</sup><sub>alt</sub></code>, <b>Definition 9.40</b> defines <code>&alpha;<sub>T</sub> &isin; V<sup>(m)</sup><sub>alt</sub></code> by <code>&alpha;<sub>T</sub>(v<sub>1</sub>, &hellip;, v<sub>m</sub>) = &alpha;(Tv<sub>1</sub>, &hellip;, Tv<sub>m</sub>)</code>. At <code>m = dim V</code>, <code>&alpha; &mapsto; &alpha;<sub>T</sub></code> is a linear operator on the <b>one-dimensional</b> space <code>V<sup>(dim V)</sup><sub>alt</sub></code> (Theorem 9.37) and is therefore multiplication by a unique scalar, defining <b><code>det T &isin; <b>F</b></code></b> via <b><code>&alpha;<sub>T</sub> = (det T)&alpha;</code></b> for all <code>&alpha; &isin; V<sup>(dim V)</sup><sub>alt</sub></code> (<b>Definition 9.41</b>; immediately giving <code>det I = 1</code>, <code>det(&lambda;T) = &lambda;<sup>dim V</sup> det T</code>, and <code>det T = &lambda;<sub>1</sub>⋯&lambda;<sub>n</sub></code> on an eigenbasis, 9.42). Defining <code>det A</code> for <code>A &isin; <b>F</b><sup>n,n</sup></code> via its standard-basis operator on <code><b>F</b><sup>n</sup></code> (9.43-9.44) makes <code>(v<sub>1</sub>, &hellip;, v<sub>n</sub>) &mapsto; det(v<sub>1</sub> ⋯ v<sub>n</sub>)</code> the unique normalized alternating <i>n</i>-linear form on <code><b>F</b><sup>n</sup></code> (9.45), yielding the <code>n!</code>-term permutation formula <b><code>det A = &Sigma;<sub>(j<sub>1</sub>, &hellip;, j<sub>n</sub>) &isin; perm n</sub> sign(j<sub>1</sub>, &hellip;, j<sub>n</sub>) A<sub>j<sub>1</sub>,1</sub>⋯A<sub>j<sub>n</sub>,n</sub></code></b> (9.46-9.47; impractical at <code>n = 100</code> where <code>100! &approx; 10<sup>158</sup></code>) and collapsing to the diagonal product <b><code>det A = &lambda;<sub>1</sub>⋯&lambda;<sub>n</sub></code></b> on every upper-triangular matrix (9.48).</p>
+  <p>The payoff of Definition 9.41 is immediate: <code>&alpha;<sub>ST</sub>(v<sub>1</sub>, &hellip;, v<sub>n</sub>) = &alpha;(S(Tv<sub>1</sub>), &hellip;, S(Tv<sub>n</sub>)) = (det S)&alpha;(Tv<sub>1</sub>, &hellip;, Tv<sub>n</sub>) = (det S)(det T)&alpha;(v<sub>1</sub>, &hellip;, v<sub>n</sub>)</code> proves <b><code>det(ST) = (det S)(det T)</code></b> and <b><code>det(AB) = (det A)(det B)</code></b> in three lines (<b>Theorem 9.49</b>). Consequently, <b><i>T</i> is invertible iff <code>det T &ne; 0</code></b> with <code>det(T<sup>&minus;1</sup>) = 1/(det T)</code> (9.50), <code>&lambda;</code> is an eigenvalue of <i>T</i> iff <code>det(&lambda;I &minus; T) = 0</code> (9.51), similarity <code>det(S<sup>&minus;1</sup>TS) = det T</code> holds even for isomorphisms <code>S : W &rarr; V</code> between distinct spaces so <b><code>det T = det &#8499;(T)</code></b> in every basis of <i>V</i> (9.52-9.54), and over <b>C</b> Theorem 8.37 + 9.48 prove <b><code>det T</code> equals the product of the eigenvalues of <i>T</i> repeated by multiplicity</b> (9.55). Finally, 1D uniqueness of <code>(<b>F</b><sup>n</sup>)<sup>(n)</sup><sub>alt</sub></code> proves <b><code>det A<sup>t</sup> = det A</code></b>, <b><code>det T&prime; = det T</code></b>, and <b><code>det(T<sup>&lowast;</sup>) = conj(det T)</code></b> (9.56), unlocking row and column Gaussian-elimination evaluation in <code>O(n<sup>3</sup>)</code> arithmetic operations (9.57).</p>
+  <figure id="s-basis-free-det-and-multiplicativity-940-950" class="scene"><figcaption><b>Scene 1</b>9.40-9.50: <span class="keep">det T</span> defined by <span class="keep">α<sub>T</sub> = (det T) α</span>, the permutation formula, and <span class="keep">det(ST) = (det S)(det T)</span></figcaption></figure>
+  <figure id="s-similarity-eigprod-transpose-elim-951-957" class="scene"><figcaption><b>Scene 2</b>9.51-9.57: Similarity invariance, <span class="keep">det T</span> as an eigenvalue product, <span class="keep">det A<sup>t</sup> =</span> det A, and row operations</figcaption></figure>
+  <figure id="w-elimination-vs-leibniz-determinant-lab-9c" class="widget wide"><figcaption><b>9.46, 9.48, 9.57, 9.60 & 9.65 Determinant & Cost Lab</b>Section 9C (9.46, 9.48, 9.57, 9.60 &amp; 9.65): Comparing <span class="keep">O(n!)</span> Leibniz Permutation Sums vs <span class="keep">O(n<sup>3</sup>)</span> Elimination and Verifying <span class="keep">|det A| = s<sub>1</sub> s<sub>2</sub></span></figcaption><div class="w-auto-body"></div></figure>
+</section>
+<section id="s9c-volume-cayley-hamilton-hadamard-vandermonde">
+  <h2><span class="sec">Section 9C (Part 2) · Geometry, Characteristic Polynomials, Hadamard & Vandermonde (9.58-9.67) · Book pp. 362-369 · PDF pp. 376-383</span>Unitary & Positive Determinants, |det T| = prod s_k & Volume Scaling, Unified Characteristic Polynomial det(zI - T) & Real Cayley-Hamilton, Hadamard's Inequality, and Vandermonde Determinants</h2>
+  <p>On inner product spaces, <code>det(S<sup>&lowast;</sup>S) = |det S|<sup>2</sup></code> gives <b><code>|det S| = 1</code></b> for unitary <i>S</i> (9.58), positive operators satisfy <b><code>det T &ge; 0</code></b> (9.59), and <code>|det T|<sup>2</sup> = det(T<sup>&lowast;</sup>T) = s<sub>1</sub><sup>2</sup>⋯s<sub>n</sub><sup>2</sup></code> proves <b><code>|det T| = &radic;(det(T<sup>&lowast;</sup>T)) = s<sub>1</sub>⋯s<sub>n</sub></code></b> (<b>Theorem 9.60</b>), turning Chapter 7's volume theorem (7.111) into the multivariable-calculus Jacobian law <b><code>volume T(&Omega;) = |det T|(volume &Omega;)</code></b> on <code><b>R</b><sup>n</sup></code> (9.61). Next, Theorem 9.62 shows that over <b>C</b> our Chapter 8 characteristic polynomial <code>&Pi;(z &minus; &lambda;<sub>k</sub>)<sup>d<sub>k</sub></sup></code> equals <b><code>det(zI &minus; T)</code></b>, motivating <b>Definition 9.63</b>: <code>q(z) = det(zI &minus; T) = z<sup>n</sup> &minus; (tr T)z<sup>n&minus;1</sup> + ⋯ + (&minus;1)<sup>n</sup>(det T)</code> (9.65) over <i>both</i> <b>R</b> and <b>C</b>, and extending the <b>Cayley-Hamilton Theorem <code>q(T) = 0</code></b> to real vector spaces by viewing <code>A = &#8499;(T)</code> on <code><b>C</b><sup>dim V</sup></code> (<b>Theorem 9.64</b>).</p>
+  <p>Two classic matrix theorems showcase Axler's operator-and-factorization lens. First, factoring invertible <code>A = QR</code> via positive-diagonal QR (7.58) gives <code>|det A| = |det Q||det R| = &Pi;<sub>k=1</sub><sup>n</sup> R<sub>k,k</sub> &le; &Pi;<sub>k=1</sub><sup>n</sup> &Vert;R<sub>&middot;,k</sub>&Vert; = &Pi;<sub>k=1</sub><sup>n</sup> &Vert;v<sub>k</sub>&Vert;</code>, proving <b>Theorem 9.66 (Hadamard's Inequality): <code>|det A| &le; &Pi;<sub>k=1</sub><sup>n</sup> &Vert;v<sub>k</sub>&Vert;</code></b> (among parallelepipeds with fixed edge lengths, orthogonal boxes maximize volume, with sharp bound <code>c<sup>n</sup>n<sup>n/2</sup></code> in Exercise 9C.20.). Second, interpreting the <b>Vandermonde matrix</b> <code>V(&beta;<sub>1</sub>, &hellip;, &beta;<sub>n</sub>)</code> as the matrix of polynomial evaluation <code>Sp = (p(&beta;<sub>1</sub>), &hellip;, p(&beta;<sub>n</sub>)) : &#8473;<sub>n&minus;1</sub>(<b>F</b>) &rarr; <b>F</b><sup>n</sup></code> and pre-composing with the unit-upper-triangular Newton-basis operator <code>Tz<sup>k</sup> = (z &minus; &beta;<sub>1</sub>)⋯(z &minus; &beta;<sub>k</sub>)</code> (<code>det B = 1</code>) turns <code>C = AB</code> lower-triangular and proves <b>Theorem 9.67: <code>det V(&beta;<sub>1</sub>, &hellip;, &beta;<sub>n</sub>) = &Pi;<sub>1&le;j&lt;k&le;n</sub> (&beta;<sub>k</sub> &minus; &beta;<sub>j</sub>)</code></b> without row-reduction induction.</p>
+  <figure id="s-unitary-sv-volume-and-real-ch-958-965" class="scene"><figcaption><b>Scene 3</b>9.58-9.65: <span class="keep">|det T| = s<sub>1</sub></span> … <span class="keep">s<sub>n</sub></span> as the volume factor, <span class="keep">q(z) = det(zI − T)</span>, and real Cayley-Hamilton</figcaption></figure>
+  <figure id="s-hadamard-via-qr-966" class="scene"><figcaption><b>Scene 4</b>9.66 &amp; Ex 9C.18-9C.20: Hadamard's inequality <span class="keep">|det A| ≤</span> prod <span class="keep">‖v<sub>k</sub>‖</span> through the QR factorization</figcaption></figure>
+  <figure id="s-vandermonde-via-newton-map-967" class="scene"><figcaption><b>Scene 5</b>9.67: Vandermonde determinant <span class="keep">det V(β<sub>1</sub></span>, …, <span class="keep">β<sub>n</sub>) = Π<sub>j&lt;k</sub> (β<sub>k</sub> − β<sub>j</sub>)</span> via Newton polynomials</figcaption></figure>
+  <figure id="w-hadamard-volume-and-orthogonality-lab-966" class="widget wide"><figcaption><b>9.61, 9.66 & Ex 9C.18 / 9C.20 Hadamard Volume Lab</b>Section 9C (9.61, 9.66 &amp; Ex 9C.18, 9C.20): Parallelepiped Volume <span class="keep">|det A|</span> vs Edge-Length Product <span class="keep">‖v<sub>1</sub>‖ ‖v<sub>2</sub>‖</span> and Sharp Walsh-Hadamard <span class="keep">2<sup>k</sup></span> Bounds</figcaption><div class="w-auto-body"></div></figure>
+  <figure id="w-vandermonde-newton-factorization-lab-967" class="widget wide"><figcaption><b>9.67 Vandermonde Determinant Explorer</b>Section 9C (Theorem 9.67): Evaluating <span class="keep">det V(β<sub>1</sub>, β<sub>2</sub>, β<sub>3</sub>, β<sub>4</sub>) = Π<sub>1≤j&lt;k≤4</sub> (β<sub>k</sub> − β<sub>j</sub>)</span> via Newton Lower-Triangular Matrix C = AB</figcaption><div class="w-auto-body"></div></figure>
+</section>
+<section id="s9d-tensor-products">
+  <h2><span class="sec">Section 9D · Tensor Products (9.68-9.92) · Book pp. 370-382 · PDF pp. 384-396</span>Bilinear Functionals B(V, W), Basis-Free Tensor Product V (x) W = B(V', W'), Tensor Basis {e_j (x) f_k}, Universal Property Linearizing Bilinear Maps, Tensor Inner Product, and Multi-Factor Tensors V_1 (x) .. (x) V_m</h2>
+  <p>Unlike the Cartesian product <code>V &times; W</code> (<code>dim = dim V + dim W</code>), a genuine multiplicative product space <code>V &otimes; W</code> must satisfy distributive and scalar-associative laws <code>(v<sub>1</sub> + v<sub>2</sub>) &otimes; w = v<sub>1</sub> &otimes; w + v<sub>2</sub> &otimes; w</code>, <code>&lambda;(v &otimes; w) = (&lambda;v) &otimes; w = v &otimes; (&lambda;w)</code> (9.73) and have dimension <code>(dim V)(dim W)</code>. Observing that the space <code>&#8492;(V, W)</code> of bilinear functionals <code>&beta; : V &times; W &rarr; <b>F</b></code> has <code>dim &#8492;(V, W) = (dim V)(dim W)</code> (9.68-9.70), <b>Definition 9.71</b> defines <b><code>V &otimes; W := &#8492;(V&prime;, W&prime;)</code></b> (bilinear functionals on the dual spaces.) and defines the pure tensor <b><code>v &otimes; w &isin; V &otimes; W</code></b> without any choice of basis by <b><code>(v &otimes; w)(&phi;, &tau;) = &phi;(v)&tau;(w)</code></b> for all <code>(&phi;, &tau;) &isin; V&prime; &times; W&prime;</code>. Immediately <code>dim(V &otimes; W) = (dim V)(dim W)</code> (9.72), independent lists <code>e<sub>1</sub>, &hellip;, e<sub>m</sub></code> in <i>V</i> and <code>f<sub>1</sub>, &hellip;, f<sub>n</sub></code> in <i>W</i> produce an independent list <code>{e<sub>j</sub> &otimes; f<sub>k</sub>}</code> (tested on dual functionals <code>(&phi;<sub>M</sub>, &tau;<sub>N</sub>)</code>) which is a <b>basis of <code>V &otimes; W</code></b> when <code>(e<sub>j</sub>)</code> and <code>(f<sub>k</sub>)</code> are bases (<b>Theorem 9.74</b>), and on <code><b>F</b><sup>m</sup> &otimes; <b>F</b><sup>n</sup></code> pure tensors <code>v &otimes; w</code> correspond to rank-<code>&le;1</code> outer-product matrices <code>(v<sub>j</sub>w<sub>k</sub>)</code> while general tensors correspond to arbitrary <i>m</i>-by-<i>n</i> matrices (Example 9.76 &amp; Exercises 9D.4-9D.7).</p>
+  <p>The reason tensor products permeate mathematics, quantum mechanics, and multilinear computing is <b>Theorem 9.79 (Universal Property: Converting Bilinear Maps to Linear Maps): for every vector space <i>U</i> and bilinear map <code>&Gamma; : V &times; W &rarr; U</code>, there exists a unique linear map <code>&Gamma;̂ : V &otimes; W &rarr; U</code> such that <code>&Gamma;̂(v &otimes; w) = &Gamma;(v, w)</code> for all <code>(v, w) &isin; V &times; W</code></b> (and conversely <code>T<sup>#</sup>(v, w) = T(v &otimes; w)</code> recovers <code>&Gamma;</code>). Notice why proof is required before defining maps on pure tensors: representations <code>&Sigma; v<sub>i</sub> &otimes; w<sub>i</sub></code> are <i>not</i> unique, so 9.79 defines <code>&Gamma;̂</code> on a tensor basis <code>e<sub>j</sub> &otimes; f<sub>k</sub></code> and then verifies basis-independence. Likewise, when <i>V</i> and <i>W</i> are inner product spaces, <b>Theorem 9.80 &amp; Definition 9.82</b> construct the <b>unique inner product on <code>V &otimes; W</code></b> satisfying <b><code>&lang;v &otimes; w, u &otimes; x&rang; = &lang;v, u&rang;&lang;w, x&rang;</code></b> (so <code>&Vert;v &otimes; w&Vert; = &Vert;v&Vert;&Vert;w&Vert;</code> and <code>{e<sub>j</sub> &otimes; f<sub>k</sub>}</code> is an ONB for <i>any</i> ONBs of <i>V</i> and <i>W</i>, 9.83). Finally, Sections <code>9.84-9.92</code> extend everything seamlessly to <i>m</i> spaces: <b><code>V<sub>1</sub> &otimes; ⋯ &otimes; V<sub>m</sub> := &#8492;(V<sub>1</sub>&prime;, &hellip;, V<sub>m</sub>&prime;)</code></b> of dimension <code>(dim V<sub>1</sub>)⋯(dim V<sub>m</sub>)</code>, represented in bases by <i>m</i>-index tensor arrays and satisfying the <i>m</i>-linear Universal Property <code>&Gamma;̂(v<sub>1</sub> &otimes; ⋯ &otimes; v<sub>m</sub>) = &Gamma;(v<sub>1</sub>, &hellip;, v<sub>m</sub>)</code>.</p>
+  <figure id="s-basis-free-tensor-product-968-976" class="scene"><figcaption><b>Scene 6</b>9.68-9.76: V ⊗ W = B(V′, W′), its basis <span class="keep">e<sub>j</sub> ⊗ f<sub>k</sub></span>, and pure tensors as rank-1 matrices</figcaption></figure>
+  <figure id="s-universal-property-bilinear-to-linear-977-979" class="scene"><figcaption><b>Scene 7</b>9.77-9.79: The universal property: each bilinear Γ : V × W → U is a unique linear Γ̂ on V ⊗ W</figcaption></figure>
+  <figure id="s-tensor-inner-product-and-onb-980-983" class="scene"><figcaption><b>Scene 8</b>9.80-9.83 &amp; Ex 9D.11: Inner product <span class="keep">⟨v ⊗ w, u ⊗ x⟩ = ⟨v, u⟩⟨w, x⟩</span>, norms, ONBs and adjoints</figcaption></figure>
+  <figure id="s-multifactor-tensors-and-arrays-984-992" class="scene"><figcaption><b>Scene 9</b>9.84-9.92 &amp; Ex 9D.12-9D.13: Multi-factor tensor products <span class="keep">V<sub>1</sub> ⊗ ⋯ ⊗ V<sub>m</sub></span>, m-index arrays and norms</figcaption></figure>
+  <figure id="w-pure-vs-entangled-tensor-rank-lab-9d" class="widget wide"><figcaption><b>9.76 & Ex 9D.4-9D.7 Tensor Rank & Entanglement Lab</b>Section 9D (9.76 &amp; Ex 9D.4-9D.7): Identifying Elements of F<sup>3</sup> ⊗ F<sup>3</sup> With <span class="keep">3x3</span> Matrices: Pure Tensors (Rank ≤ 1) vs Sum of <span class="keep">k</span> Pure Tensors (Rank <span class="keep">≤ k)</span></figcaption><div class="w-auto-body"></div></figure>
+  <figure id="w-kronecker-operator-and-inner-product-lab-9d" class="widget wide"><figcaption><b>9.80-9.83 & Ex 9D.9-9D.11 Operator Tensor S (x) T</b>Section 9D (9.80-9.83 &amp; Ex 9D.9-9D.11): Verifying <span class="keep">⟨v ⊗ w, u ⊗ x⟩ = ⟨v, u⟩⟨w, x⟩, (S ⊗ T)<sup>−1</sup> = S<sup>−1</sup> ⊗ T<sup>−1</sup></span>, and (S ⊗ T)<sup>∗</sup> = S<sup>∗</sup> ⊗ T<sup>∗</sup></figcaption><div class="w-auto-body"></div></figure>
+  <figure id="w-ch09b-table" class="widget wide"><figcaption><b>Summary</b>Verified Determinant Identities, Geometric Bounds &amp; Tensor-Product Theorems Across Chapter 9 Part B (Sections 9C-9D)</figcaption><div class="tablewrap"><table class="data"><thead><tr><th>Section</th><th>Core Concept / Theorem</th><th>Verified Statement & Algebraic / Geometric Meaning</th></tr></thead><tbody id="ch09b-summary-tbody"></tbody></table></div></figure>
+</section>
+
+<section id="impl">
+  <h2><span class="sec">Python & NumPy Verification · Sections 9C-9D</span>Implementation examples</h2>
+  <p>Listing 9.3 and Listing 9.4 verify Section 9C's determinant identities (<code>9.49, 9.60, 9.66-9.67</code> and Jacobi's derivative <code>d/dx|_{x=0} det(I + xA) = tr A</code> in Exercise <code>9C.16</code>) and Section 9D's tensor products, outer/Kronecker representations, and operator tensor inverses/adjoints (<code>9.76, 9.80-9.83</code> and Exercises <code>9D.2, 9D.9-9D.11</code>):</p>
+  <p class="listing-cap"><b>Listing 9.3</b>Multiplicativity <code>det(AB) = det A det B</code> (<code>9.49</code>), singular-value volume <code>|det A| = prod s_k</code> (<code>9.60</code>), Hadamard's inequality & sharp <code>4 x 4</code> Walsh-Hadamard bound <code>|det H_4| = 16</code> (<code>9.66</code> & Exercise <code>9C.20</code>), Vandermonde determinant (<code>9.67</code>), and <code>d/dx|_{x=0} det(I + xA) = tr A</code> (Exercise <code>9C.16</code>)</p>
+  <pre class="listing" data-lang="python" data-src="code/ch09b_examples.py#determinants-hadamard-and-vandermonde-9c">def determinants_hadamard_vandermonde_demo() -&gt; dict[str, object]:
+    """Verify Theorems 9.49, 9.55, 9.60, 9.64-9.67 (Cayley-Hamilton, Hadamard, Vandermonde) &amp; Ex 9C.16."""
+    rng = np.random.default_rng(2026091)
+    A = rng.normal(size=(4, 4))
+    B = rng.normal(size=(4, 4))
+    assert abs(np.linalg.det(A @ B) - np.linalg.det(A) * np.linalg.det(B)) &lt; 1e-11
+
+    # Theorem 9.60: |det A| == prod(singular_values(A)) == sqrt(det(A^T A))
+    sv = np.linalg.svd(A, compute_uv=False)
+    assert abs(abs(np.linalg.det(A)) - float(np.prod(sv))) &lt; 1e-11
+
+    # Theorem 9.66 &amp; Ex 9C.20: Hadamard |det A| &lt;= prod ||A_{.,k}||, and sharp 4x4 Walsh-Hadamard H_4
+    col_prod = float(np.prod([np.linalg.norm(A[:, k]) for k in range(4)]))
+    assert abs(np.linalg.det(A)) &lt;= col_prod + 1e-12
+    H4 = np.array([[1, 1, 1, 1], [1, -1, 1, -1], [1, 1, -1, -1], [1, -1, -1, 1]], dtype=float)
+    assert abs(abs(np.linalg.det(H4)) - (4 ** (4 / 2))) &lt; 1e-11  # |det H4| = 16 = 1^4 * 4^2 (sharp!)
+
+    # Theorem 9.67: Vandermonde determinant det V(beta_1..beta_n) == prod_{1&lt;=j&lt;k&lt;=n} (beta_k - beta_j)
+    betas = np.array([-2.0, 1.0, 3.0, 5.0])
+    V = np.vander(betas, increasing=True)
+    prod_diff = 1.0
+    for j in range(len(betas)):
+        for k in range(j + 1, len(betas)):
+            prod_diff *= (betas[k] - betas[j])
+    assert abs(float(np.linalg.det(V)) - prod_diff) &lt; 1e-10
+
+    # Exercise 9C.16: d/dx|_{x=0} det(I + x A) == tr(A)
+    eps = 1e-7
+    deriv0 = (np.linalg.det(np.eye(4) + eps * A) - np.linalg.det(np.eye(4) - eps * A)) / (2 * eps)
+    assert abs(float(deriv0) - float(np.trace(A))) &lt; 1e-8
+
+    return {
+        "hadamard_H4_det": int(round(abs(np.linalg.det(H4)))),
+        "vandermonde_betas": betas.tolist(),
+        "vandermonde_det": int(round(prod_diff)),
+        "sample_det_abs": round(abs(float(np.linalg.det(A))), 6),
+        "sample_col_norm_prod": round(col_prod, 6),
+    }</pre>
+  <p>Notice how <code>4 x 4</code> Walsh-Hadamard <code>H_4</code> (orthogonal columns of norm <code>sqrt(4) = 2</code> with all entries <code>+-1</code>) achieves <code>|det H_4| = 2^4 = 16 == 1^4 * 4^{4/2}</code>, saturating Exercise <code>9C.20</code> while staying strictly below the naive <code>n! = 24</code> bound.</p>
+  <p class="listing-cap"><b>Listing 9.4</b>Six-vector zero tensor sum without proportional terms (Exercise <code>9D.2</code>), tensor inner product <code>&lt;v (x) w, u (x) x&gt; = &lt;v, u&gt;&lt;w, x&gt;</code> (<code>9.80-9.82</code>), and Kronecker operator inverse & adjoint <code>(S (x) T)^{-1} = S^{-1} (x) T^{-1}</code>, <code>(S (x) T)^* = S^* (x) T^*</code> (Exercises <code>9D.9-9D.11</code>)</p>
+  <pre class="listing" data-lang="python" data-src="code/ch09b_examples.py#tensor-products-kronecker-and-inner-products-9d">def tensor_product_demo() -&gt; dict[str, object]:
+    """Verify Example 9.76, Theorem 9.80-9.83 tensor inner product, and Ex 9D.2, 9D.5, 9D.9-9D.11."""
+    # Exercise 9D.2: 6 distinct vectors in R^3 with v1 (x) w1 + v2 (x) w2 + v3 (x) w3 == 0, non-proportional
+    v1, v2, v3 = np.array([1.0, 0.0, 0.0]), np.array([0.0, 1.0, 0.0]), np.array([1.0, 2.0, 0.0])
+    w1, w2, w3 = np.array([0.0, 0.0, -1.0]), np.array([0.0, 0.0, -2.0]), np.array([0.0, 0.0, 1.0])
+    T1, T2, T3 = np.outer(v1, w1), np.outer(v2, w2), np.outer(v3, w3)
+    assert np.allclose(T1 + T2 + T3, 0.0, atol=1e-15)
+
+    # Theorem 9.80-9.82: &lt;v (x) w, u (x) x&gt; == &lt;v, u&gt;&lt;w, x&gt; and ||v (x) w|| == ||v|| ||w||
+    v = np.array([2.0, -1.0 + 3.0j])
+    u = np.array([1.0 + 1.0j, 4.0])
+    w = np.array([3.0, -2.0j, 1.0])
+    x = np.array([-1.0, 2.0, 3.0j])
+    vw = np.kron(v, w)
+    ux = np.kron(u, x)
+    ip_tensor = np.vdot(ux, vw)  # Axler 1st-slot linear: sum vw * conj(ux)
+    ip_prod = np.vdot(u, v) * np.vdot(x, w)
+    assert abs(ip_tensor - ip_prod) &lt; 1e-12
+    assert abs(np.linalg.norm(vw) - np.linalg.norm(v) * np.linalg.norm(w)) &lt; 1e-12
+
+    # Exercises 9D.9-9D.11: (S (x) T)^{-1} == S^{-1} (x) T^{-1} and (S (x) T)^* == S^* (x) T^*
+    S = np.array([[2.0, 1.0j], [0.0, -3.0]])
+    T = np.array([[1.0, 2.0, 0.0], [-1.0, 3.0, 1.0j], [0.0, 0.0, 2.0]])
+    ST = np.kron(S, T)
+    assert np.allclose(np.linalg.inv(ST), np.kron(np.linalg.inv(S), np.linalg.inv(T)), atol=1e-12)
+    assert np.allclose(ST.conj().T, np.kron(S.conj().T, T.conj().T), atol=1e-12)
+
+    return {
+        "ex9d2_zero_sum_norm": round(float(np.linalg.norm(T1 + T2 + T3)), 15),
+        "tensor_norm_vw": round(float(np.linalg.norm(vw)), 6),
+        "kronecker_det": round(float(abs(np.linalg.det(ST))), 4),
+    }</pre>
+  <p>Watch complex conjugation order in NumPy: <code>np.vdot(a, b)</code> conjugates its first argument <code>a</code>, so Axler's first-slot-linear inner product <code>&lt;x, y&gt;</code> corresponds to <code>np.vdot(y, x)</code>.</p>
+</section>
+
+<section id="ex-pages">
+  <h2><span class="sec">Exercises · Sections 9C-9D (34 Exercises)</span>Chapter Exercise Pages</h2>
+  <p>Complete worked proofs, counterexamples, reciprocal characteristic polynomials, Jacobi's trace derivative, 3D ellipsoid volume, Hadamard equality and positive diagonal bounds, axiomatic uniqueness of determinants on <code>C^{n,n}</code>, rank-1/rank-2 tensor characterizations, and multi-factor tensor inner products for all 34 exercises in Sections 9C and 9D appear across the final three pages of this companion:</p>
+  <ul class="book-list">
+    <li><a href="ch09x3.html"><b>Ch 9x3 · Exercises 9C.1-9C.11</b> · Cofactor column 1, nilpotent det(I+T)=1, unitary <=> |det|=||S||=1, block UT det, char poly of T^{-1}, eigenvalue-free real det > 0, even-dim det < 0, and real det > 0 without sqrt.</a></li>
+    <li><a href="ch09x4.html"><b>Ch 9x4 · Exercises 9C.12-9C.21</b> · det(zS-T), char-poly coeffs, det sqrt(T), polar |det|, (d/dx)det(I+xT)|_0 = tr T, ellipsoid volume 4pi abc/3, Hadamard equality, det T <= prod &lt;Te_k,e_k&gt;, c^n n^{n/2}, and uniqueness of det.</a></li>
+    <li><a href="ch09x5.html"><b>Ch 9x5 · Exercises 9D.1-9D.13</b> · v(x)w=0, 6-vector zero sum in R^3(x)R^3, independent cancellation, rank-<=1 & rank-<=2 matrices, universal property sums, S(x)T inverse & adjoint, and m-factor tensor inner products.</a></li>
+  </ul>
+</section>
+
+<section id="since">
+  <h2><span class="sec">Quantum Tensors, Tensor Networks, Normalizing Flows & Lean 4 · 2024-2026</span>Since the book</h2>
+  <p class="src">Numerical linear-algebra references, LAPACK conventions, and Lean 4 mathlib identifiers cited below that were not executed locally are summarized from memory, not checked.</p>
+  <p><b>Determinants (<code>9.61</code>, Ex <code>9C.16</code>) and Tensor Products (<code>9.71-9.92</code>) in machine learning and quantum computing.</b> Theorem <code>9.61</code> (<code>volume T(Omega) = |det T| volume(Omega)</code>) and Jacobi's derivative <code>(d/dx)|_{x=0} log det(I + xT) = tr T</code> (Exercise <code>9C.16</code>) drive continuous normalizing flows, neural ODE log-density evolution (<code>d/dt log p(z_t) = -tr(df/dz)</code>), and Gaussian process log-marginal likelihoods. Simultaneously, Section <code>9D</code>'s <code>m</code>-fold tensor product <code>V_1 (x) .. (x) V_m</code> with inner product <code>&lt;v_1 (x) .. (x) v_m, u_1 (x) .. (x) u_m&gt; = prod &lt;v_k, u_k&gt;</code> (Exercises <code>9D.12-9D.13</code>) is the exact state space <code>(C^2)^{(x) m}</code> (<code>dim = 2^m</code>) of an <code>m</code>-qubit quantum computer, while Exercises <code>9D.5-9D.7</code> (tensor rank and low-rank sums of pure tensors) underpin Tensor Train / Matrix Product State (MPS) compression and Kronecker-Factored Approximate Curvature (K-FAC) in large-scale neural network training.</p>
+  <p><b>Lean 4 mathlib formalization.</b> In Lean 4's <code>mathlib</code>, the coordinate-free operator determinant (<code>9.41</code>) is <code>LinearMap.det</code> (defined via the 1D exterior power <code>AlternatingMap</code>, matching <code>Matrix.det</code> via <code>LinearMap.det_toMatrix</code> as in <code>9.53</code>), Cayley-Hamilton (<code>9.64</code>) is <code>Matrix.aeval_self_charpoly</code>, Vandermonde (<code>9.67</code>) is <code>Matrix.det_vandermonde</code>, and tensor products (<code>9.71-9.92</code>) are <code>TensorProduct R M N</code> (<code>M ⊗[R] N</code>) with Universal Property <code>TensorProduct.lift</code> (<code>9.79</code>) and <code>PiTensorProduct</code> (<code>⨂[R] i, M i</code>) for <code>9.88-9.92</code>.</p>
+</section>
+
+<footer class="end">
+  <p>Verified by <code>checks/ch09b_checks.py</code> (<code>data/ch09b-checks-2026-12-07.txt</code>). Throughout Axler 4e, <b>F</b> denotes <b>R</b> or <b>C</b>, lists are ordered tuples (not sets), inner products are linear in the first slot and conjugate-linear in the second, and PDF page = Book page + 14.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch09b-data.js"></script>
+<script src="assets/ch09b.js"></script>
+<script src="assets/ch09b-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

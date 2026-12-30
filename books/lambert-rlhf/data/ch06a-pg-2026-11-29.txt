@@ -1,0 +1,82 @@
+
+## A. Policy-gradient theorem on a two-token toy LM (vocab 3, length 2): exact enumeration
+|grad J| = 0.3743   (central differences, h = 1e-6)
+Psi                                         max |E[g_hat] - grad J|  total variance  variance / |grad J|^2
+R(τ), the total reward (eq. 41)                             1.1e-10          0.7729                   5.52
+G_t, reward from t on                                       1.1e-10          1.0265                   7.33
+G_t − V(s_t), with a baseline                               1.1e-10          0.4993                   3.56
+A(s_t, a_t) = Q − V, the true advantage                     1.1e-10          0.3558                   2.54
+dropped term Y = r1 * grad log pi(token 2): Var(Y) = 0.1927, Cov(rest, Y) = -0.2231; Var(R-estimator) - Var(G-estimator) = Var(Y) + 2 Cov = -0.2536
+Monte Carlo, Psi = R(tau), N =     10: rms error of the averaged estimate 0.2748  (x sqrt(N) = 0.869)
+Monte Carlo, Psi = R(tau), N =    100: rms error of the averaged estimate 0.0876  (x sqrt(N) = 0.876)
+Monte Carlo, Psi = R(tau), N =   1000: rms error of the averaged estimate 0.0270  (x sqrt(N) = 0.854)
+Monte Carlo, Psi = R(tau), N =  10000: rms error of the averaged estimate 0.0084  (x sqrt(N) = 0.842)
+
+## B. A baseline has zero expected effect: E_a[b * grad log pi(a|s)] = 0
+b = 3.7: |E[b grad log pi]|_max = 9.5e-17
+
+## C. RLOO (eq. 49-51): exact expectation over all K-tuples of completions
+none             E[estimate] = 1.000000 x grad J, max |E - grad J| = 1.2e-16
+mean_incl_self   E[estimate] = 0.666667 x grad J, max |E - grad J| = 6.3e-02
+rloo             E[estimate] = 1.000000 x grad J, max |E - grad J| = 8.3e-17
+predicted ratio for the batch mean that includes the sample: (K-1)/K = 0.666667
+eq. 51 (K/(K-1) (R - mean) equals R - leave-one-out mean): largest difference 1.1e-16
+Scene 5 example: R = [0.8 0.2 0.5 0.9]  leave-one-out baselines = [0.5333 0.7333 0.6333 0.5   ]  advantages = [ 0.2667 -0.5333 -0.1333  0.4   ]
+
+## D. eq. 62: G/(G-1) x (r_i - mean) = r_i - mean of the others; GRPO numbers
+largest difference over G in (2, 3, 4, 8, 16, 64): 1.1e-16
+two of six: mean 0.3333 std(ddof=1) 0.5164  GRPO [ 1.291  -0.6455 -0.6455  1.291  -0.6455 -0.6455]  Dr.GRPO [ 0.6667 -0.3333 -0.3333  0.6667 -0.3333 -0.3333]  RLOO [ 0.8 -0.4 -0.4  0.8 -0.4 -0.4]
+one of six: mean 0.1667 std(ddof=1) 0.4082  GRPO [-0.4082 -0.4082  2.0412 -0.4082 -0.4082 -0.4082]  Dr.GRPO [-0.1667 -0.1667  0.8333 -0.1667 -0.1667 -0.1667]  RLOO [-0.2 -0.2  1.  -0.2 -0.2 -0.2]
+
+## E. Importance sampling (eq. 63) and the GSPO ratio (eq. 65)
+E_p[f] = 0.752832; E_q[f p/q] = 0.752832 (exact), 0.7502 (200,000 samples from q)
+Scene 9 token ratios [1.05, 0.97, 1.31, 0.92, 1.02, 0.74]: product 0.9265, product^(1/6) 0.9874, exp(mean log) 0.9874
+
+## F. PPO: several gradient steps on one batch (Scene 6)
+step 0: pi = [0.4 0.3 0.2 0.1]  rho = [1. 1.]  gradient flows: [True, True]  objective 0.0000
+step 1: pi = [0.3682 0.3052 0.2249 0.1017]  rho = [1.1243 0.9205]  gradient flows: [True, True]  objective 0.1019
+step 2: pi = [0.3372 0.3068 0.2534 0.1027]  rho = [1.2668 0.8429]  gradient flows: [False, True]  objective 0.1786
+step 3: pi = [0.3201 0.3161 0.2598 0.104 ]  rho = [1.2992 0.8002]  gradient flows: [False, True]  objective 0.1999
+step 4: pi = [0.3039 0.325  0.266  0.1051]  rho = [1.3299 0.7598]  gradient flows: [False, False]  objective 0.2000
+A = +1, rho = 0.6: objective +0.600, d objective / d rho = +1.000
+A = +1, rho = 1.0: objective +1.000, d objective / d rho = +1.000
+A = +1, rho = 1.4: objective +1.200, d objective / d rho = +0.000
+A = -1, rho = 0.6: objective -0.800, d objective / d rho = +0.000
+A = -1, rho = 1.0: objective -1.000, d objective / d rho = -1.000
+A = -1, rho = 1.4: objective -1.400, d objective / d rho = -1.000
+
+## G. The value-function listing (pp. 71-72) on Scene 7's example
+rewards       [-0.0, -0.0, -0.02, -0.01, -0.03, -0.0, -0.01, 0.71]
+returns       [0.64, 0.64, 0.64, 0.66, 0.67, 0.7, 0.7, 0.71]
+values        [0.3, 0.38, 0.45, 0.55, 0.62, 0.68, 0.71, 0.73]
+old_values    [0.3, 0.36, 0.6, 0.42, 0.63, 0.66, 0.7, 0.7]
+v_clip        [0.3, 0.38, 0.5, 0.52, 0.62, 0.68, 0.71, 0.73]
+vf_unclipped  [0.0578, 0.0338, 0.018, 0.006, 0.0012, 0.0002, 0.0001, 0.0002]
+vf_clipped    [0.0578, 0.0338, 0.0098, 0.0098, 0.0012, 0.0002, 0.0001, 0.0002]
+vf_loss_tok   [0.0578, 0.0338, 0.018, 0.0098, 0.0012, 0.0002, 0.0001, 0.0002]
+advantages    [0.34, 0.26, 0.19, 0.11, 0.05, 0.02, -0.01, -0.02]
+value_loss = 0.004925
+
+## H. Measured: cosine between one batch's update and the true gradient, 16 prompts x 8 answers
+[scores] G =  2: cosine none 0.304  RLOO 0.425  Dr.GRPO 0.425  GRPO 0.340 (s.e. <= 0.002); all-equal groups 25.4%; rel. MSE none 9.94 RLOO 4.42; paired GRPO-RLOO -0.0842 +- 0.0008, RLOO-none +0.1209 +- 0.0021
+[scores] G =  4: cosine none 0.412  RLOO 0.649  Dr.GRPO 0.649  GRPO 0.562 (s.e. <= 0.001); all-equal groups 4.2%; rel. MSE none 4.96 RLOO 1.36; paired GRPO-RLOO -0.0862 +- 0.0007, RLOO-none +0.2366 +- 0.0017
+[scores] G =  8: cosine none 0.535  RLOO 0.803  Dr.GRPO 0.803  GRPO 0.745 (s.e. <= 0.001); all-equal groups 0.3%; rel. MSE none 2.49 RLOO 0.56; paired GRPO-RLOO -0.0575 +- 0.0004, RLOO-none +0.2672 +- 0.0013
+[scores] G = 16: cosine none 0.669  RLOO 0.894  Dr.GRPO 0.894  GRPO 0.855 (s.e. <= 0.001); all-equal groups 0.0%; rel. MSE none 1.25 RLOO 0.25; paired GRPO-RLOO -0.0387 +- 0.0002, RLOO-none +0.2243 +- 0.0009
+[scores] G = 32: cosine none 0.787  RLOO 0.945  Dr.GRPO 0.945  GRPO 0.910 (s.e. <= 0.001); all-equal groups 0.0%; rel. MSE none 0.62 RLOO 0.12; paired GRPO-RLOO -0.0345 +- 0.0001, RLOO-none +0.1574 +- 0.0006
+[scores] G = 64: cosine none 0.874  RLOO 0.972  Dr.GRPO 0.972  GRPO 0.938 (s.e. <= 0.000); all-equal groups 0.0%; rel. MSE none 0.31 RLOO 0.06; paired GRPO-RLOO -0.0341 +- 0.0001, RLOO-none +0.0975 +- 0.0004
+[scores] mean expected reward over the batch: 0.521
+[verifier] G =  2: cosine none 0.302  RLOO 0.321  Dr.GRPO 0.321  GRPO 0.321 (s.e. <= 0.001); all-equal groups 66.6%; rel. MSE none 10.13 RLOO 8.41; paired GRPO-RLOO +0.0000 +- 0.0000, RLOO-none +0.0188 +- 0.0012
+[verifier] G =  4: cosine none 0.411  RLOO 0.519  Dr.GRPO 0.519  GRPO 0.518 (s.e. <= 0.001); all-equal groups 40.0%; rel. MSE none 5.06 RLOO 2.71; paired GRPO-RLOO -0.0015 +- 0.0001, RLOO-none +0.1086 +- 0.0010
+[verifier] G =  8: cosine none 0.537  RLOO 0.683  Dr.GRPO 0.683  GRPO 0.675 (s.e. <= 0.001); all-equal groups 22.1%; rel. MSE none 2.54 RLOO 1.15; paired GRPO-RLOO -0.0086 +- 0.0001, RLOO-none +0.1466 +- 0.0009
+[verifier] G = 16: cosine none 0.669  RLOO 0.809  Dr.GRPO 0.809  GRPO 0.794 (s.e. <= 0.001); all-equal groups 11.6%; rel. MSE none 1.27 RLOO 0.53; paired GRPO-RLOO -0.0148 +- 0.0001, RLOO-none +0.1403 +- 0.0008
+[verifier] G = 32: cosine none 0.785  RLOO 0.893  Dr.GRPO 0.893  GRPO 0.876 (s.e. <= 0.001); all-equal groups 5.4%; rel. MSE none 0.64 RLOO 0.26; paired GRPO-RLOO -0.0171 +- 0.0001, RLOO-none +0.1080 +- 0.0006
+[verifier] G = 64: cosine none 0.873  RLOO 0.943  Dr.GRPO 0.943  GRPO 0.927 (s.e. <= 0.000); all-equal groups 1.8%; rel. MSE none 0.32 RLOO 0.13; paired GRPO-RLOO -0.0164 +- 0.0001, RLOO-none +0.0702 +- 0.0004
+[verifier] mean expected reward over the batch: 0.500
+
+## I. Exact per-prompt weight: E[update for one prompt] / (true gradient for that prompt)
+G = 4: p=0.02: RLOO 1.000 Dr 0.750 GRPO 1.492  p=0.1: RLOO 1.000 Dr 0.750 GRPO 1.464  p=0.25: RLOO 1.000 Dr 0.750 GRPO 1.425  p=0.5: RLOO 1.000 Dr 0.750 GRPO 1.400  p=0.75: RLOO 1.000 Dr 0.750 GRPO 1.425  p=0.9: RLOO 1.000 Dr 0.750 GRPO 1.464  p=0.98: RLOO 1.000 Dr 0.750 GRPO 1.492
+G = 8: p=0.02: RLOO 1.000 Dr 0.875 GRPO 2.407  p=0.1: RLOO 1.000 Dr 0.875 GRPO 2.177  p=0.25: RLOO 1.000 Dr 0.875 GRPO 1.895  p=0.5: RLOO 1.000 Dr 0.875 GRPO 1.736  p=0.75: RLOO 1.000 Dr 0.875 GRPO 1.895  p=0.9: RLOO 1.000 Dr 0.875 GRPO 2.177  p=0.98: RLOO 1.000 Dr 0.875 GRPO 2.407
+G = 16: p=0.02: RLOO 1.000 Dr 0.937 GRPO 3.489  p=0.1: RLOO 1.000 Dr 0.938 GRPO 2.757  p=0.25: RLOO 1.000 Dr 0.938 GRPO 2.128  p=0.5: RLOO 1.000 Dr 0.938 GRPO 1.873  p=0.75: RLOO 1.000 Dr 0.938 GRPO 2.128  p=0.9: RLOO 1.000 Dr 0.938 GRPO 2.757  p=0.98: RLOO 1.000 Dr 0.938 GRPO 3.489
+Monte Carlo check, GRPO, G = 8, p = 0.1: weight 2.174 against exact 2.177
+
+wrote data/ch06a-results.json and assets/ch06a-data.js (2026-11-29, numpy 2.0.0, full run)

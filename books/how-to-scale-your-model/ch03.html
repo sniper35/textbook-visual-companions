@@ -1,0 +1,754 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>How to Scale Your Model · Chapter 3 Companion</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+  .sel-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; margin-bottom: 6px; }
+  .sel-grid label { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 12.5px; }
+  .sel-grid select { background: #141824; color: #e6eaf2; border: 1px solid #2c3347; border-radius: 4px; padding: 2px 6px; font-family: var(--mono); font-size: 12px; }
+  .chk-row { display: flex; align-items: center; gap: 8px; font-size: 12.5px; margin: 4px 0; }
+  .btn-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+  .btn-row button.on,
+  .btn-row button[aria-pressed="true"] { background: var(--blue); border-color: var(--blue); color: #04222b; font-weight: 600; }
+  .btn-row button:disabled { opacity: 0.38; cursor: not-allowed; }
+  .mat2 { display: inline-grid; grid-template-columns: auto auto; gap: 2px 10px; vertical-align: middle; padding: 2px 7px; border-left: 1.5px solid #cfd6e6; border-right: 1.5px solid #cfd6e6; border-radius: 6px; text-align: center; font-size: 0.92em; line-height: 1.32; margin: 0 0.12em; }
+  .qsp { display: inline-block; width: 1.5em; }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>Scaling TPUs</b> · Chapter 3</a>
+  <nav aria-label="Sections">
+    <a href="#s31"><span>3.1</span>Notation</a>
+    <a href="#s32"><span>3.2</span>Matmul cases</a>
+    <a href="#s33"><span>3.3</span>Primitives</a>
+    <a href="#s34"><span>3.4</span>Takeaways</a>
+    <a href="#since"><span>+</span>Since the book</a>
+    <a href="#exercises"><span>?</span>Exercises</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Jacob Austin, Sholto Douglas, Roy Frostig et al., How to Scale Your Model (Google DeepMind, 2025) · Chapter 3 · book pp. 25–40 · PDF pp. 26–41</p>
+  <h1>Sharded matrices and how to multiply them</h1>
+  <p class="lede">Training a frontier language model across ten thousand TPUs executes the same abstract matrix multiplications as training on one chip. The difference is that neither weights nor activations fit in a single chip's HBM, so every tensor is partitioned across a physical device mesh. Chapter 3 builds a clean named-axis sharding calculus, classifies every distributed matrix multiplication into four exhaustive cases, derives exact throughput and latency bounds for the four core ICI collectives, and shows why AllToAll costs <i>D</i> / 4(<i>D</i> &minus; 1) of an AllGather on a bidirectional ring of even size <i>D</i>: a third on 4 chips, a quarter in the limit.</p>
+  <p class="thesis"><span class="c-h"><i>T</i><sub>AG / RS</sub></span> = max(<span class="c-bad"><i>T</i><sub>min</sub> &middot; &Sigma;<sub><i>i</i></sub>|<i>X</i><sub><i>i</i></sub>| / 2</span>, <span class="c-fr"><span class="fr"><span><i>V</i></span><span><span class="c-h"><i>W</i><sub>ICI</sub></span> &middot; <i>n</i><sub>axes</sub></span></span></span>), &nbsp;&nbsp; <span class="c-bad"><i>T</i><sub>AR</sub></span> = 2 &middot; <span class="c-h"><i>T</i><sub>AG</sub></span>, &nbsp;&nbsp; <span class="c-n"><i>T</i><sub>AllToAll</sub></span> &approx; <span class="fr"><span>1</span><span>4</span></span> &middot; <span class="c-h"><i>T</i><sub>AG</sub></span>
+    <small>Throughput-bound collective communication on a wraparound bidirectional torus (book pp. 32–38) depends only on tensor volume <i>V</i>, bidirectional ICI bandwidth <i>W</i><sub>ICI</sub>, and active axes <i>n</i><sub>axes</sub>, not on the number of devices |<i>X</i>| once the ring is long, until per-hop payloads drop below the latency floor (45 kB on TPU v5e at <i>T</i><sub>min</sub> &approx; 1 &mu;s).</small></p>
+  <p>Every scene can be played, stepped, or scrubbed. Colours: <span class="c-n">green for compute-bound regions, peak FLOPs/s <i>C</i>, <i>T</i><sub>math</sub>, and reduced outputs</span>, <span class="c-bad">red for communication-bound regions, <i>T</i><sub>comms</sub>, latency floors, and contracting dimension <i>J</i></span>, <span class="c-u">purple for weight matrices <i>B</i> and <i>C</i></span>, <span class="c-q">blue for activation matrices <i>A</i> and <i>x</i></span>, <span class="c-h">orange for ICI links and collectives (AllGather, ReduceScatter, AllReduce, AllToAll)</span>, <span class="c-t">teal for mesh axis <i>X</i></span>, <span class="c-r">gold for mesh axis <i>Y</i> and crossover thresholds</span>, <span class="c-e">pink for mesh axis <i>Z</i></span>, <span class="c-pi">maroon for memory capacity limits</span>, and <span class="c-a">yellow for active ring hops, unreduced partial-sum tags {<i>U</i><sub><i>X</i></sub>}, and operating points</span>.</p>
+  <div class="note box"><span class="tag">Where the numbers come from</span><p>Every analytical communication time, discrete ring-hop simulation (<i>D</i> = 2 to 32), counterexample, and exercise verification on this page is computed deterministically by <code>checks/ch03_checks.py</code> (log: <code>data/ch03-checks-2026-12-20.txt</code>) and <code>code/ch03_examples.py</code> (log: <code>data/ch03-examples-2026-12-20.txt</code>) using Python 3.13.9, NumPy 2.5.5, and JAX 0.12.1 locally on Apple M3 Max (arm64). Multi-device JAX <code>NamedSharding</code>, XLA SPMD lowering, <code>jax.shard_map</code>, and all four collectives execute for real across <b>8 virtual XLA CPU devices</b> via <code>XLA_FLAGS="--xla_force_host_platform_device_count=8"</code>. Physical TPU v4p, v5e, v5p, and v6e ICI timings are analytical calculations from the Chapter 2 hardware table (book p. 19, SI decimal bytes/s) because no physical TPU pod exists in this local environment; virtual CPU timings are explicitly labelled as Apple M3 Max host-memory runs.</p></div>
+  <ol class="roadmap">
+    <li><a href="#s31"><span class="n">3.1</span><span>Partitioning notation and JAX SPMD<small>Book Figure 7, named-axis shardings, multi-axis traversal order, forbidden shardings, Pop Quiz 1, and JAX <code>NamedSharding</code></small></span></a></li>
+    <li><a href="#s32"><span class="n">3.2</span><span>Computation with sharded arrays (Cases 1 to 4)<small>Block matrix multiplication, zero-comms Case 1, AllGather ring cancellation, latency floor and Pop Quiz 2, outer-product Case 3, and Case 4 conflicts</small></span></a></li>
+    <li><a href="#s33"><span class="n">3.3</span><span>Deeper dive into TPU communication primitives<small>AllToAll resharding and why its share of an AllGather tends to 1/4, ReduceScatter reverse-mode VJP duality, and 8-device JAX verification</small></span></a></li>
+    <li><a href="#s34"><span class="n">3.4</span><span>Key takeaways and summary reference<small>Four-case decision matrix, four collective cost formulas, and finite-ring versus asymptotic scaling</small></span></a></li>
+    <li><a href="#exercises"><span class="n">3.5</span><span>Worked problems (Exercises 3.1 to 3.10)<small>All ten exercises verified from first principles, cross-checked against Chapter 12 solutions with arithmetic slips flagged</small></span></a></li>
+  </ol>
+</header>
+
+<section id="s31">
+  <h2><span class="sec">3.1 · book pp. 25–29 · PDF pp. 26–30</span>Partitioning notation and collective operations</h2>
+  <p>Sharding splits a single logical tensor across the HBM banks of a 2D or 3D grid of accelerators called the <b>device mesh</b>. Even when a model would fit on fewer chips, scaling across more chips increases aggregate FLOPs/s and cuts latency (book p. 25 fn. 1). Every sharded array therefore carries two distinct shapes: its <b>global (logical) shape</b>, such as <code>(4, 128)</code>, and its <b>device-local shape</b>, such as <code>(2, 64)</code>, which determines how many bytes reside on each TPU.</p>
+
+  <h3 id="s311">3.1.1 A unified notation for sharding (book pp. 25–29)</h3>
+  <p>Each physical mesh axis receives a name such as <span class="c-t"><i>X</i></span>, <span class="c-r"><i>Y</i></span>, or <span class="c-e"><i>Z</i></span>, for example <code>Mesh(devices=((0, 1), (2, 3)), axis_names=('X', 'Y'))</code> or abbreviated <code>Mesh({'X': 2, 'Y': 2})</code>. A tensor's sharding writes mesh-axis subscripts on its named logical dimensions:</p>
+  <p class="eq"><i>A</i>[<i>I</i><sub><span class="c-t"><i>X</i></span></sub>, <i>J</i><sub><span class="c-r"><i>Y</i></span></sub>] &nbsp;&rArr;&nbsp; local shape (<span class="fr"><span>|<i>I</i>|</span><span>|<span class="c-t"><i>X</i></span>|</span></span>, <span class="fr"><span>|<i>J</i>|</span><span>|<span class="c-r"><i>Y</i></span>|</span></span>),</p>
+  <p class="eq">each TPU holds <span class="fr"><span>1</span><span>|<span class="c-t"><i>X</i></span>| &middot; |<span class="c-r"><i>Y</i></span>|</span></span> of <i>A</i>.</p>
+  <p>Four structural rules govern every sharding expression on pp. 26–28. First, any mesh axis omitted from all subscripts is <b>replicated</b>: <i>A</i>[<i>I</i>, <i>J</i>] stores a full copy on every chip, while <i>A</i>[<i>I</i><sub><i>X</i></sub>, <i>J</i>] shards <i>I</i> across <i>X</i> and replicates each slice across <i>Y</i>. Second, multiple mesh subscripts on one logical dimension flatten those physical axes into a single larger partition: <i>A</i>[<i>I</i><sub><i>XY</i></sub>, <i>J</i>] gives local shape (|<i>I</i>| / (|<i>X</i>| &middot; |<i>Y</i>|), |<i>J</i>|). Third, subscript order specifies physical traversal order across the mesh (<i>I</i><sub><i>XY</i></sub> traverses row-major across <i>X</i> then <i>Y</i>, whereas <i>I</i><sub><i>YX</i></sub> traverses column-major). Fourth, once a mesh axis shards one logical dimension it is spent: <b><i>A</i>[<i>I</i><sub><i>X</i></sub>, <i>J</i><sub><i>X</i></sub>] is forbidden</b> because devices with coordinate <i>X</i> = <i>d</i> would hold only diagonal block <i>A</i><sub><i>d,d</i></sub> and no device would store the off-diagonal blocks.</p>
+  <figure id="s-sharding-grid" class="wide"><figcaption><b>Scene 1</b>Named-axis sharding atlas on a 2&times;2 mesh: replication, 1D/2D sharding (Book Fig. 7), traversal order, and forbidden layouts</figcaption></figure>
+
+  <article class="ex" id="pq1">
+    <h3><span class="num">Pop Quiz 1</span><span>Per-device and total memory for multi-axis sharding</span><span class="where">Section 3.1.1 · book pp. 28–29 (PDF pp. 29–30)</span></h3>
+    <p class="q">Let <i>A</i> have shape <code>int8[128, 2048]</code>, sharding <i>A</i>[<i>I</i><sub><i>XY</i></sub>, <i>J</i>], and device mesh <code>Mesh({'X': 2, 'Y': 8, 'Z': 2})</code> (32 devices total). How many bytes does <i>A</i> occupy per device, and how much total memory does <i>A</i> use across all 32 devices? Compare the multi-axis layout in <a href="#s-sharding-grid">Scene 1</a> before opening the answer.</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>Per-device footprint.</b> Dimension <i>I</i> is partitioned across both <i>X</i> (size 2) and <i>Y</i> (size 8), giving a 16-way split along <i>I</i>, while dimension <i>J</i> is unsharded. Each device therefore holds local shape <code>int8[128 / (2 &times; 8), 2048] = int8[8, 2048]</code>. At 1 byte per <code>int8</code> scalar, per-device memory is 8 &times; 2,048 = <b>16,384 bytes (16 KiB)</b>.</p>
+      <p><b>Cluster-wide footprint.</b> Mesh axis <i>Z</i> (size 2) does not appear in <i>A</i>[<i>I</i><sub><i>XY</i></sub>, <i>J</i>], so the entire array is replicated once per <i>Z</i>-plane. Within each of the 2 <i>Z</i>-planes, the 16 chips across <i>X</i> &times; <i>Y</i> collectively hold exactly one full copy of 128 &times; 2,048 = 262,144 bytes (256 KiB). Summing over both <i>Z</i>-planes (equivalently multiplying 32 chips &times; 16,384 bytes/chip) gives <b>524,288 bytes (512 KiB)</b> total, verified in <code>checks/ch03_checks.py</code> and matching book p. 29 (which also has a tiny repeated-word typo "over X and and Y").</p>
+    </div></details>
+  </article>
+
+  <h3 id="s312">3.1.2 Describing sharding in JAX code (book p. 29)</h3>
+  <p>JAX mirrors this abstract notation directly through <code>Mesh</code> and <code>NamedSharding(mesh, PartitionSpec(...))</code>. In the book's p. 29 preview snippet, an 8-device <code>4&times;2</code> mesh with axes <code>('X', 'Y')</code> places <code>A</code> as <code>P('X', 'Y')</code> (sharding both batch <i>B</i> on <i>X</i> and contracting <i>D</i> on <i>Y</i>) and <code>B</code> as <code>P(None, 'Y')</code> (replicating <i>D</i> while sharding output <i>F</i> on <i>Y</i>). Globally, <code>A.shape</code> and <code>B.shape</code> behave like unsharded arrays, while <code>addressable_shards</code> exposes the true per-device slices. Because <i>D</i> is sharded along <i>Y</i> on <i>A</i> but replicated on <i>B</i>, XLA's SPMD partitioner automatically inserts a single <code>all-gather</code> on <i>A</i> along axis <i>Y</i> before multiplying locally.</p>
+  <figure id="s-jax-spmd" class="wide"><figcaption><b>Scene 2</b>Code-mapped JAX <code>NamedSharding</code> and XLA SPMD lowering on an 8-device 4&times;2 mesh</figcaption></figure>
+
+  <h3>Implementation example</h3>
+  <p class="listing-cap">Executable JAX 0.12.1 reproduction of the Section 3.1.2 4&times;2 mesh snippet with HLO collective verification on 8 virtual XLA CPU devices (<code>code/ch03_examples.py#sharding_intro</code>).</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03_examples.py#sharding_intro">def run_sharding_intro() -&gt; dict[str, object]:
+    """Section 3.1.2 example: 4x2 mesh, NamedSharding, and XLA SPMD einsum."""
+    assert len(jax.devices()) == 8
+    mesh = Mesh(np.array(jax.devices()).reshape(4, 2), axis_names=("X", "Y"))
+
+    def sharding(*axes: str | None) -&gt; NamedSharding:
+        return NamedSharding(mesh, P(*axes))
+
+    key = jax.random.PRNGKey(301)
+    k1, k2 = jax.random.split(key)
+    A_host = jax.random.normal(k1, (8, 256), dtype=jnp.bfloat16)
+    B_host = jax.random.normal(k2, (256, 512), dtype=jnp.bfloat16)
+
+    # A[B_X, D_Y] has local shape (2, 128); B[D, F_Y] has local shape (256, 256).
+    A = jax.device_put(A_host, sharding("X", "Y"))
+    B = jax.device_put(B_host, sharding(None, "Y"))
+
+    compiled = (
+        jax.jit(
+            lambda a, b: jnp.einsum("BD,DF-&gt;BF", a, b),
+            out_shardings=sharding("X", "Y"),
+        )
+        .lower(A, B)
+        .compile()
+    )
+    Y = compiled(A, B)
+    Y_ref = jnp.einsum("BD,DF-&gt;BF", A_host, B_host)
+    max_err = float(jnp.max(jnp.abs(Y.astype(jnp.float32) - Y_ref.astype(jnp.float32))))
+
+    hlo_collectives = [
+        line.strip()
+        for line in compiled.as_text().splitlines()
+        if "all-gather(" in line or "all-reduce(" in line or "reduce-scatter(" in line
+    ]
+    return {
+        "A_global": A.shape,
+        "A_local": A.addressable_shards[0].data.shape,
+        "B_global": B.shape,
+        "B_local": B.addressable_shards[0].data.shape,
+        "Y_global": Y.shape,
+        "Y_local": Y.addressable_shards[0].data.shape,
+        "max_abs_err": max_err,
+        "hlo_collective_count": len(hlo_collectives),
+        "has_all_gather": any("all-gather(" in ln for ln in hlo_collectives),
+    }</pre>
+  <p>Running <code>code/ch03_examples.py</code> locally on Apple M3 Max (8 virtual XLA CPU devices; log <code>data/ch03-examples-2026-12-20.txt</code>) confirms <code>A</code> local shape <code>(2, 128)</code>, <code>B</code> local shape <code>(256, 256)</code>, <code>Y</code> local shape <code>(2, 256)</code>, exactly 1 compiler-inserted <code>all-gather</code> in the lowered XLA HLO, and <code>0.000000e+00</code> maximum absolute error against unsharded <code>jnp.einsum</code>. The real engineering difficulty with compiler-driven SPMD is visibility: a single misplaced <code>PartitionSpec</code> entry can silently trigger a multi-megabyte <code>all-gather</code> on a weight matrix inside a hot loop, so practitioners inspect compiled HLO (Chapter 9) or use explicit <code>jax.shard_map</code> (Chapter 10) whenever communication costs are tight.</p>
+</section>
+
+<section id="s32">
+  <h2><span class="sec">3.2 · book pp. 30–35 · PDF pp. 31–36</span>Computation with sharded arrays (Cases 1 to 4)</h2>
+  <p>Elementwise operations (ReLU, GeLU, additions, scalar scaling) execute independently on every local element and incur zero cross-chip communication for any valid sharding. Matrix multiplications, by contrast, contract across an inner dimension <i>J</i>. Writing matrices in block form (book eq. 3, p. 30) reduces distributed matrix multiplication to moving sharded blocks across ICI, executing local block products, and summing partial results:</p>
+  <p class="eq"><span class="mat2"><span><i>A</i><sub>00</sub></span><span><i>A</i><sub>01</sub></span><span><i>A</i><sub>10</sub></span><span><i>A</i><sub>11</sub></span></span> &middot; <span class="mat2"><span><i>B</i><sub>00</sub></span><span><i>B</i><sub>01</sub></span><span><i>B</i><sub>10</sub></span><span><i>B</i><sub>11</sub></span></span> = <span class="mat2"><span><i>A</i><sub>00</sub><i>B</i><sub>00</sub> + <i>A</i><sub>01</sub><i>B</i><sub>10</sub></span><span><i>A</i><sub>00</sub><i>B</i><sub>01</sub> + <i>A</i><sub>01</sub><i>B</i><sub>11</sub></span><span><i>A</i><sub>10</sub><i>B</i><sub>00</sub> + <i>A</i><sub>11</sub><i>B</i><sub>10</sub></span><span><i>A</i><sub>10</sub><i>B</i><sub>01</sub> + <i>A</i><sub>11</sub><i>B</i><sub>11</sub></span></span>. <span class="no">(3)</span></p>
+  <p>Every distributed matrix multiplication <i>A</i>[<i>I</i>, <i>J</i>] &middot;<sub><i>J</i></sub> <i>B</i>[<i>J</i>, <i>K</i>] &rarr; <i>C</i>[<i>I</i>, <i>K</i>] falls into one of four cases depending on how the contracting axis <i>J</i> and non-contracting axes <i>I</i>, <i>K</i> are partitioned.</p>
+
+  <h3 id="case1">Case 1: Neither multiplicand has a sharded contracting dimension (book pp. 30–31)</h3>
+  <p><b>Case 1 Lemma (hypotheses required):</b> When multiplying two partitioned tensors, local block multiplication is valid with zero communication and preserves both input shardings <i>provided that</i> (1) neither operand is sharded along the contracting dimension <i>J</i>, and (2) the two operands do not share any mesh axis on their non-contracting dimensions <i>I</i> and <i>K</i>. Under these hypotheses, all four combinations work directly with zero ICI bytes: <i>A</i>[<i>I</i>, <i>J</i>] &middot; <i>B</i>[<i>J</i>, <i>K</i>] &rarr; <i>C</i>[<i>I</i>, <i>K</i>], <i>A</i>[<i>I</i><sub><i>X</i></sub>, <i>J</i>] &middot; <i>B</i>[<i>J</i>, <i>K</i>] &rarr; <i>C</i>[<i>I</i><sub><i>X</i></sub>, <i>K</i>], <i>A</i>[<i>I</i>, <i>J</i>] &middot; <i>B</i>[<i>J</i>, <i>K</i><sub><i>Y</i></sub>] &rarr; <i>C</i>[<i>I</i>, <i>K</i><sub><i>Y</i></sub>], and <i>A</i>[<i>I</i><sub><i>X</i></sub>, <i>J</i>] &middot; <i>B</i>[<i>J</i>, <i>K</i><sub><i>Y</i></sub>] &rarr; <i>C</i>[<i>I</i><sub><i>X</i></sub>, <i>K</i><sub><i>Y</i></sub>].</p>
+  <figure id="s-block-case1" class="wide"><figcaption><b>Scene 3</b>Block matrix multiplication (eq. 3) and Case 1: why disjoint non-contracting sharding requires zero ICI communication</figcaption></figure>
+
+  <h3 id="case2">Case 2: One multiplicand has a sharded contracting dimension, and AllGather scaling (book pp. 31–33)</h3>
+  <p>Consider <i>A</i>[<i>I</i>, <i>J</i><sub><i>X</i></sub>] &middot;<sub><i>J</i></sub> <i>B</i>[<i>J</i>, <i>K</i>] &rarr; <i>C</i>[<i>I</i>, <i>K</i>], where <i>A</i> is sharded on the contracting dimension <i>J</i> while <i>B</i> is replicated. Local shards of <i>A</i> lack the remaining columns of <i>J</i>, so the standard strategy inserts an <span class="c-h"><b>AllGather</b><sub><i>X</i></sub></span> to remove the <i>X</i> subscript before multiplying locally: <code>AllGather_X(A[I, J_X]) -&gt; A[I, J]</code>, followed by <code>A[I, J] · B[J, K] -&gt; C[I, K]</code>. (Exercise 3.4 and Exercise 3.9 analyze an alternative strategy that slices the replicated operand locally and finishes with an <code>AllReduce</code> or <code>ReduceScatter</code>.) The same case covers operands that shard <i>J</i> along two different mesh axes: gather one of them first (book p. 37). AllGather can also remove a subset of multi-axis subscripts, such as <i>A</i>[<i>I</i><sub><i>XY</i></sub>, <i>J</i>] &rarr; <i>A</i>[<i>I</i><sub><i>Y</i></sub>, <i>J</i>].</p>
+  <p>On a wraparound bidirectional ring of |<i>X</i>| devices with bidirectional link bandwidth <i>W</i><sub>ICI</sub> = 2 <i>W</i><sub>1way</sub>, each device sends <i>V</i> / |<i>X</i>| bytes in each direction per hop (taking <i>T</i><sub>hop</sub> = (<i>V</i> / |<i>X</i>|) / <i>W</i><sub>1way</sub> = 2<i>V</i> / (|<i>X</i>| &middot; <i>W</i><sub>ICI</sub>)) for |<i>X</i>| / 2 hops (technically &lceil;|<i>X</i>| / 2&rceil; per p. 32 fn. 2). Multiplying hops by per-hop time cancels |<i>X</i>| identically:</p>
+  <p class="eq"><span class="c-h"><i>T</i><sub>total</sub></span> = <span class="fr"><span>|<i>X</i>|</span><span>2</span></span> &middot; <span class="fr"><span>2 &middot; <i>V</i></span><span>|<i>X</i>| &middot; <i>W</i><sub>ICI</sub></span></span> = <span class="fr"><span><i>V</i></span><span><i>W</i><sub>ICI</sub></span></span>,</p>
+  <p class="eq">exact finite-ring cost: <span class="fr"><span>|<i>X</i>| &minus; 1</span><span>|<i>X</i>|</span></span> &middot; <span class="fr"><span><i>V</i></span><span><i>W</i><sub>ICI</sub></span></span>.</p>
+  <p>This cancellation is a central systems insight of TPU scaling: provided the ring has wraparound links and payloads stay in the <b>throughput-bound regime</b>, AllGather time depends only on tensor size <i>V</i> and link speed <i>W</i><sub>ICI</sub>, not on the number of devices |<i>X</i>|. Our independent discrete packet simulator in <code>checks/ch03_checks.py</code> confirms the exact finite-ring prefactor (|<i>X</i>| &minus; 1) / |<i>X</i>| across every ring size from <i>D</i> = 2 to 32 (0.75 at <i>D</i> = 4, 0.875 at <i>D</i> = 8, 0.9375 at <i>D</i> = 16, converging to 1.0).</p>
+  <figure id="s-case2-allgather" class="wide"><figcaption><b>Scene 4</b>Case 2 and animated 4-TPU bidirectional ring AllGather showing why ring size |<i>X</i>| cancels out</figcaption></figure>
+
+  <h3 id="latency-multiaxis">ICI hop latency, multi-axis gathers, and Pop Quiz 2 (book pp. 32–33)</h3>
+  <p>Every physical ICI hop incurs a fixed latency overhead <i>T</i><sub>min</sub> &approx; 1 &mu;s regardless of payload size. On TPU v5e (<i>W</i><sub>1way</sub> = 4.5 &times; 10<sup>10</sup> B/s), any per-hop buffer smaller than 4.5 &times; 10<sup>10</sup> &times; 10<sup>&minus;6</sup> = <b>45 kB</b> (90 kB on TPU v5p and v6e) spends less than 1 &mu;s on the wire and enters the <span class="c-bad">latency-bound regime</span>, where total time grows linearly with hop count |<i>X</i>| / 2. Conversely, gathering simultaneously across <i>n</i><sub>axes</sub> torus dimensions multiplies aggregate ICI bandwidth by <i>n</i><sub>axes</sub> while adding hop counts across axes:</p>
+  <p class="eq"><span class="c-h"><i>T</i><sub>total</sub></span> = max[ <span class="fr"><span><i>T</i><sub>min</sub> &middot; &Sigma;<sub><i>i</i></sub>|<i>X</i><sub><i>i</i></sub>|</span><span>2</span></span>, &nbsp; <span class="fr"><span><i>V</i></span><span><i>W</i><sub>ICI</sub> &middot; <i>n</i><sub>axes</sub></span></span> ].</p>
+  <p><b>Topology caveat (wraparound links):</b> This formula assumes wraparound torus links exist on every active axis. On TPU v5e, wraparound links only close when a mesh axis reaches full pod width (16 chips); on a smaller slice such as <code>|Y| = 4</code>, data must traverse 3 unidirectional hops from one edge to the other, raising bandwidth time from <i>V</i> / <i>W</i><sub>bidi</sub> to 3 &middot; (<i>V</i> / 4) / <i>W</i><sub>1way</sub> = <b>1.5 &middot; <i>V</i> / <i>W</i><sub>bidi</sub></b>.</p>
+  <figure id="s-latency-multiaxis" class="wide"><figcaption><b>Scene 5</b>Latency floor, multi-axis torus bandwidth scaling, and the non-wraparound line penalty on TPU v5e</figcaption></figure>
+
+  <article class="ex" id="pq2">
+    <h3><span class="num">Pop Quiz 2</span><span>AllGather runtime on a TPU v5e 8&times;4 mesh (bandwidth-bound versus latency-bound)</span><span class="where">Section 3.2 · book p. 33 (PDF p. 34)</span></h3>
+    <p class="q">Using the TPU v5e interconnect specs from Chapter 2 and the latency-bandwidth curve in <a href="#s-latency-multiaxis">Scene 5</a>, estimate how long <code>AllGather_Y([E_Y, F]) -&gt; [E, F]</code> takes on a 2D mesh <code>{'X': 8, 'Y': 4}</code> in <code>bfloat16</code> for (a) <i>E</i> = 2048, <i>F</i> = 8192 and (b) <i>E</i> = 256, <i>F</i> = 256. Account for whether wraparound links exist along <i>Y</i> before opening the answer.</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>Hardware parameters.</b> TPU v5e provides <i>W</i><sub>1way</sub> = 4.5 &times; 10<sup>10</sup> B/s per direction (<i>W</i><sub>bidi</sub> = 9.0 &times; 10<sup>10</sup> B/s) on each of its 2 torus axes, with <i>T</i><sub>min</sub> &approx; 1 &mu;s/hop and a 45 kB/hop latency threshold. Crucially, TPU v5e only has wraparound connections on axes of size 16; because |<i>Y</i>| = 4 &lt; 16, the <i>Y</i>-axis is an open 4-chip line with maximum distance 3 hops.</p>
+      <p><b>Part (a): <i>E</i> = 2048, <i>F</i> = 8192 (bandwidth-bound).</b> Each chip holds local shape <code>bf16[512, 8192]</code> = 8,388,608 bytes (8.39 MB; book rounds to 8.4 MB), and the full gathered array is <i>V</i> = 2048 &times; 8192 &times; 2 = 33,554,432 bytes (33.55 MB; book rounds to 34 MB). The naive bidirectional ring formula gives <i>V</i> / <i>W</i><sub>bidi</sub> = 33.554 &times; 10<sup>6</sup> / 9.0 &times; 10<sup>10</sup> = <b>372.8 &mu;s</b> (book writes 34e6 / 9e10 = 377 &mu;s). Accounting for the missing wraparound link, edge shards require 3 hops at <i>W</i><sub>1way</sub>: <i>T</i><sub>nowrap</sub> = 3 &times; 8,388,608 / 4.5 &times; 10<sup>10</sup> = <b>559.2 &mu;s</b> (book rounds 8.4e6 to 560 &mu;s), far above the 3 &mu;s latency floor. The authors' TPU v5e profile (book p. 33 fn. 3) measures <b>680 &mu;s</b>, achieving 559.2 / 680 = 82.2% of theoretical open-line bandwidth.</p>
+      <p><b>Part (b): <i>E</i> = 256, <i>F</i> = 256 (latency-bound).</b> Each chip holds <code>bf16[64, 256]</code> = 32,768 bytes (32 KiB &lt; 45 kB). One hop's wire time is 32,768 / 4.5 &times; 10<sup>10</sup> = 0.728 &mu;s &lt; 1 &mu;s, placing the collective squarely in the latency-bound regime. Across 3 hops, theory predicts 3 &times; 1 &mu;s = <b>3 &mu;s</b>; the authors' hardware profile (fn. 4) measures roughly <b>8 &mu;s</b> due to collective launch and synchronization overhead.</p>
+    </div></details>
+  </article>
+
+  <h3 id="case3">Case 3: Both multiplicands sharded along the contracting dimension (book pp. 33–35)</h3>
+  <p>When both inputs share the same mesh axis along the contracting dimension <i>J</i>, as in <i>A</i>[<i>I</i>, <i>J</i><sub><i>X</i></sub>] &middot;<sub><i>J</i></sub> <i>B</i>[<i>J</i><sub><i>X</i></sub>, <i>K</i>], each chip holds matching columns of <i>A</i> and rows of <i>B</i>. By the outer-product decomposition of matrix multiplication,</p>
+  <p class="eq"><i>A</i> &middot; <i>B</i> = &Sigma;<sub><i>p</i>=1</sub><sup><i>P</i></sup> (<i>A</i><sub>:,<i>p</i></sub> &otimes; <i>B</i><sub><i>p</i>,:</sub>),</p>
+  <p class="eq"><i>A</i>[<i>I</i>, <i>J</i><sub><i>X</i></sub>] &middot;<sub>LOCAL</sub> <i>B</i>[<i>J</i><sub><i>X</i></sub>, <i>K</i>] &rarr; <i>C</i>[<i>I</i>, <i>K</i>]<span class="c-a">{<i>U</i><sub><i>X</i></sub>}</span>,</p>
+  <p>every device computes a full-sized (<i>I</i>, <i>K</i>) partial sum tagged <span class="c-a">{<i>U</i><sub><i>X</i></sub>}</span> ("unreduced along <i>X</i>"). Summing those partial matrices across <i>X</i> requires either an <span class="c-bad"><b>AllReduce</b><sub><i>X</i></sub></span> (yielding replicated <i>C</i>[<i>I</i>, <i>K</i>]) or a <span class="c-h"><b>ReduceScatter</b><sub><i>X,K</i></sub></span> (summing and partitioning the output onto <i>C</i>[<i>I</i>, <i>K</i><sub><i>X</i></sub>] or <i>C</i>[<i>I</i><sub><i>X</i></sub>, <i>K</i>]). Crucially, on a ring topology an AllReduce decomposes into a ReduceScatter followed by an AllGather:</p>
+  <p class="eq"><span class="c-h">ReduceScatter</span><sub><i>Y,J</i></sub> : <i>A</i>[<i>I</i><sub><i>X</i></sub>, <i>J</i>]{<i>U</i><sub><i>Y</i></sub>} &rarr; <i>A</i>[<i>I</i><sub><i>X</i></sub>, <i>J</i><sub><i>Y</i></sub>],</p>
+  <p class="eq"><span class="c-h">AllGather</span><sub><i>Y</i></sub> : <i>A</i>[<i>I</i><sub><i>X</i></sub>, <i>J</i><sub><i>Y</i></sub>] &rarr; <i>A</i>[<i>I</i><sub><i>X</i></sub>, <i>J</i>].</p>
+  <p>Because ReduceScatter passes and sums the same total volume <i>V</i> around the ring as AllGather (ignoring the tiny arithmetic cost of elementwise addition), <i>T</i><sub>RS</sub> = <i>V</i> / <i>W</i><sub>ICI</sub> and <b><i>T</i><sub>AllReduce</sub> = 2 &middot; <i>V</i> / <i>W</i><sub>ICI</sub></b> on a full bidirectional ring. Deferring the AllGather by stopping at ReduceScatter immediately cuts ICI traffic in half whenever the next operation prefers a sharded input.</p>
+  <figure id="s-case3-allreduce" class="wide"><figcaption><b>Scene 6</b>Case 3 outer-product partial sums {<i>U</i><sub><i>X</i></sub>} and ring decomposition AllReduce = ReduceScatter + AllGather</figcaption></figure>
+
+  <h3 id="case4">Case 4: Both multiplicands share a mesh axis on non-contracting dimensions (book p. 35)</h3>
+  <p>Consider <i>A</i>[<i>I</i><sub><i>X</i></sub>, <i>J</i>] &middot;<sub><i>J</i></sub> <i>B</i>[<i>J</i>, <i>K</i><sub><i>X</i></sub>]. Applying the Case 1 rule blindly would produce <i>C</i>[<i>I</i><sub><i>X</i></sub>, <i>K</i><sub><i>X</i></sub>], which violates the single-use rule for mesh axis <i>X</i>. On |<i>X</i>| = 4 chips, chip <i>d</i> only holds row strip <i>A</i><sub><i>d</i></sub> and column strip <i>B</i><sub><i>d</i></sub>, so local multiplication recovers only the 4 diagonal blocks <i>C</i><sub><i>d,d</i></sub>; the other 12 off-diagonal blocks (75% of the matrix) cannot be computed on any chip. Resolving Case 4 requires running <code>AllGather_X</code> on either <i>A</i> (moving 2<i>IJ</i> bytes to yield <i>C</i>[<i>I</i>, <i>K</i><sub><i>X</i></sub>]) or <i>B</i> (moving 2<i>JK</i> bytes to yield <i>C</i>[<i>I</i><sub><i>X</i></sub>, <i>K</i>]), choosing whichever moves fewer bytes or matches the downstream sharding.</p>
+  <figure id="s-case4-conflict" class="wide"><figcaption><b>Scene 7</b>Case 4 conflict: why local multiplication recovers only diagonal blocks and how to resolve via AllGather</figcaption></figure>
+
+  <figure id="w-matmul-lab" class="widget wide">
+    <figcaption><b>Explore</b>Interactive Sharded Matrix Multiplication 4-Case Lab (classify sharding, inspect local shapes, and compare <i>T</i><sub>math</sub> versus <i>T</i><sub>comms</sub>)</figcaption>
+    <div class="split">
+      <div class="scroll"><svg id="w-mm-svg" viewBox="0 0 580 248" width="580" height="248" role="img" aria-label="Interactive sharded matrix multiplication diagram"></svg></div>
+      <div class="panel">
+        <div class="controls">
+          <div class="btn-row">
+            <button type="button" id="w-mm-p1" data-preset="case1" class="on" aria-pressed="true">Case 1 (DP+TP)</button>
+            <button type="button" id="w-mm-p2" data-preset="case2" aria-pressed="false">Case 2 (FSDP)</button>
+            <button type="button" id="w-mm-p3" data-preset="case3" aria-pressed="false">Case 3 (TP down)</button>
+            <button type="button" id="w-mm-p4" data-preset="case4" aria-pressed="false">Case 4 (Conflict)</button>
+          </div>
+          <div class="sel-grid">
+            <label for="w-mm-ai"><i>A</i> row <i>I</i>:
+              <select id="w-mm-ai"><option value="None">None</option><option value="X">X</option><option value="Y">Y</option></select>
+            </label>
+            <label for="w-mm-aj"><i>A</i> col <i>J</i>:
+              <select id="w-mm-aj"><option value="None">None</option><option value="X">X</option><option value="Y">Y</option></select>
+            </label>
+            <label for="w-mm-bj"><i>B</i> row <i>J</i>:
+              <select id="w-mm-bj"><option value="None">None</option><option value="X">X</option><option value="Y">Y</option></select>
+            </label>
+            <label for="w-mm-bk"><i>B</i> col <i>K</i>:
+              <select id="w-mm-bk"><option value="None">None</option><option value="X">X</option><option value="Y">Y</option></select>
+            </label>
+          </div>
+          <div class="btn-row">
+            <button type="button" id="w-mm-v5e" data-chip="tpu_v5e" class="on" aria-pressed="true">TPU v5e</button>
+            <button type="button" id="w-mm-v4p" data-chip="tpu_v4p" aria-pressed="false">TPU v4p</button>
+            <button type="button" id="w-mm-v5p" data-chip="tpu_v5p" aria-pressed="false">TPU v5p</button>
+            <button type="button" id="w-mm-v6e" data-chip="tpu_v6e" aria-pressed="false">TPU v6e</button>
+          </div>
+          <div class="btn-row">
+            <button type="button" id="w-mm-m1" data-mesh="1x1" aria-pressed="false">1&times;1</button>
+            <button type="button" id="w-mm-m2" data-mesh="2x2" aria-pressed="false">2&times;2</button>
+            <button type="button" id="w-mm-m4" data-mesh="4x4" class="on" aria-pressed="true">4&times;4</button>
+            <button type="button" id="w-mm-m16" data-mesh="16x16" aria-pressed="false">16&times;16</button>
+          </div>
+          <label class="chk-row" for="w-mm-wrap"><input type="checkbox" id="w-mm-wrap"> Wraparound torus links active</label>
+          <label for="w-mm-i">Rows <i>I</i>: <output id="w-mm-i-out">2048</output>
+            <input type="range" id="w-mm-i" min="0" max="7" step="1" value="5">
+          </label>
+          <label for="w-mm-j">Contracting <i>J</i>: <output id="w-mm-j-out">8192</output>
+            <input type="range" id="w-mm-j" min="0" max="6" step="1" value="4">
+          </label>
+          <label for="w-mm-k">Cols <i>K</i>: <output id="w-mm-k-out">32768</output>
+            <input type="range" id="w-mm-k" min="0" max="6" step="1" value="6">
+          </label>
+        </div>
+        <div id="w-mm-readout" class="readout"></div>
+      </div>
+    </div>
+  </figure>
+
+  <h3>Implementation example</h3>
+  <p class="listing-cap">Explicit <code>jax.shard_map</code> implementations of all four Section 3.2 cases verified against dense <code>A @ B</code> on 8 virtual XLA CPU devices (<code>code/ch03_examples.py#four_cases</code>).</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03_examples.py#four_cases">def run_four_matmul_cases() -&gt; dict[str, dict[str, float | tuple[int, int]]]:
+    """Explicit shard_map implementations of all four Section 3.2 matmul cases."""
+    mesh = Mesh(np.array(jax.devices()).reshape(4, 2), axis_names=("X", "Y"))
+    S = lambda *axes: NamedSharding(mesh, P(*axes))
+
+    key = jax.random.PRNGKey(302)
+    k1, k2 = jax.random.split(key)
+    I, J, K = 64, 128, 96
+    A_ref = jax.random.normal(k1, (I, J), dtype=jnp.float32)
+    B_ref = jax.random.normal(k2, (J, K), dtype=jnp.float32)
+    C_ref = A_ref @ B_ref
+    c_norm = float(jnp.linalg.norm(C_ref))
+
+    # Case 1: A[I_X, J] . B[J, K_Y] -&gt; C[I_X, K_Y] (zero communication).
+    @jax.shard_map(
+        mesh=mesh,
+        in_specs=(P("X", None), P(None, "Y")),
+        out_specs=P("X", "Y"),
+        check_vma=False,
+    )
+    def case1(a_loc, b_loc):
+        return a_loc @ b_loc
+
+    # Case 2: A[I, J_X] . B[J, K] -&gt; C[I, K] via AllGather_X(A).
+    @jax.shard_map(
+        mesh=mesh,
+        in_specs=(P(None, "X"), P(None, None)),
+        out_specs=P(None, None),
+        check_vma=False,
+    )
+    def case2(a_loc, b_loc):
+        a_full = jax.lax.all_gather(a_loc, "X", axis=1, tiled=True)
+        return a_full @ b_loc
+
+    # Case 3a: A[I, J_X] . B[J_X, K] -&gt; C[I, K] via local dot + AllReduce_X.
+    @jax.shard_map(
+        mesh=mesh,
+        in_specs=(P(None, "X"), P("X", None)),
+        out_specs=P(None, None),
+        check_vma=False,
+    )
+    def case3_allreduce(a_loc, b_loc):
+        partial = a_loc @ b_loc
+        return jax.lax.psum(partial, "X")
+
+    # Case 3b: A[I, J_X] . B[J_X, K] -&gt; C[I, K_X] via local dot + ReduceScatter.
+    @jax.shard_map(
+        mesh=mesh,
+        in_specs=(P(None, "X"), P("X", None)),
+        out_specs=P(None, "X"),
+        check_vma=False,
+    )
+    def case3_reducescatter(a_loc, b_loc):
+        partial = a_loc @ b_loc
+        return jax.lax.psum_scatter(partial, "X", scatter_dimension=1, tiled=True)
+
+    # Case 4: A[I_X, J] . B[J, K_X] -&gt; resolve conflict by AllGather_X(A).
+    @jax.shard_map(
+        mesh=mesh,
+        in_specs=(P("X", None), P(None, "X")),
+        out_specs=P(None, "X"),
+        check_vma=False,
+    )
+    def case4_gather_a(a_loc, b_loc):
+        a_full = jax.lax.all_gather(a_loc, "X", axis=0, tiled=True)
+        return a_full @ b_loc
+
+    c1 = case1(jax.device_put(A_ref, S("X", None)), jax.device_put(B_ref, S(None, "Y")))
+    c2 = case2(jax.device_put(A_ref, S(None, "X")), jax.device_put(B_ref, S(None, None)))
+    c3a = case3_allreduce(
+        jax.device_put(A_ref, S(None, "X")), jax.device_put(B_ref, S("X", None))
+    )
+    c3b = case3_reducescatter(
+        jax.device_put(A_ref, S(None, "X")), jax.device_put(B_ref, S("X", None))
+    )
+    c4 = case4_gather_a(
+        jax.device_put(A_ref, S("X", None)), jax.device_put(B_ref, S(None, "X"))
+    )
+
+    out = {}
+    for name, arr in [
+        ("case1_zero_comm", c1),
+        ("case2_allgather", c2),
+        ("case3_allreduce", c3a),
+        ("case3_reducescatter", c3b),
+        ("case4_gather_a", c4),
+    ]:
+        rel_err = float(jnp.linalg.norm(arr - C_ref)) / c_norm
+        out[name] = {
+            "local_shape": arr.addressable_shards[0].data.shape,
+            "rel_err": rel_err,
+        }
+    return out</pre>
+  <p>In <code>data/ch03-examples-2026-12-20.txt</code> (float32, 64&times;128 by 128&times;96 on a 4&times;2 mesh), <code>case1_zero_comm</code>, <code>case2_allgather</code>, and <code>case4_gather_a</code> match dense <code>A @ B</code> to <code>0.000e+00</code> relative error, while <code>case3_allreduce</code> and <code>case3_reducescatter</code> match to <code>2.147e-07</code> (exact float32 non-associative summation order across 4 partial sums). Notice how <code>jax.shard_map</code> forces every collective to be written explicitly, making communication volume auditable directly in Python source code.</p>
+
+  <div class="note book"><span class="tag">Book pp. 31–36 editorial slips verified on PDF pp. 32–37</span><p>Four minor print slips appear in Sections 3.2 and 3.3 and are corrected here. (1) On book p. 31 (PDF p. 32), the Case 2 heading mistakenly prints <i>"Case 2: neither multiplicand has a sharded contracting dimension"</i>, duplicating Case 1's heading; Case 2 treats <i>one</i> multiplicand sharded along the contracting dimension. (2) On p. 31, the text cites <i>"Figure 1 shows an example. Each of the 8 devices starts with 1/8th"</i>, whereas the static figure on p. 32 (PDF p. 33) draws a 3-device AllGather (0, 1, 2). (3) On p. 35 (PDF p. 36), the ReduceScatter paragraph writes <i>"Just as the AllReduce removes a subscript (F<sub>Y</sub> &rarr; F above)"</i> (it is <b>AllGather</b> that removes a subscript, while AllReduce removes {<i>U</i><sub><i>Y</i></sub>}), and calls <i>V</i> / <i>W</i><sub>ICI</sub> the "per-hop" time using "per-shard bytes <i>V</i>" (it is the <b>total</b> collective time using <b>total</b> bytes <i>V</i>). (4) The Section 3.3 heading on p. 36 (and TOC p. 1) misspells "Communication" as "Communicaton".</p></div>
+</section>
+
+<section id="s33">
+  <h2><span class="sec">3.3 · book pp. 36–37 · PDF pp. 37–38</span>A deeper dive into TPU communication primitives</h2>
+  <p>Sharded matrix multiplication already introduced three core collectives: <code>AllGather</code> (removes a sharding subscript), <code>ReduceScatter</code> (resolves an unreduced tag {<i>U</i><sub><i>X</i></sub>} and introduces a sharding subscript), and <code>AllReduce</code> (resolves {<i>U</i><sub><i>X</i></sub>} without introducing sharding, implemented as <code>ReduceScatter + AllGather</code>). One final primitive completes the TPU communication toolkit.</p>
+
+  <h3 id="s331">3.3.1 Our final communication primitive: the AllToAll (book p. 36)</h3>
+  <p>An <span class="c-h"><b>AllToAll</b></span> executes a sharded transposition that moves a mesh-axis subscript from one logical dimension to another without replicating data:</p>
+  <p class="eq"><span class="c-h">AllToAll</span><sub><i>X,J</i></sub>(<i>A</i>[<i>I</i><sub><i>X</i></sub>, <i>J</i>]) &rarr; <i>A</i>[<i>I</i>, <i>J</i><sub><i>X</i></sub>].</p>
+  <p>AllToAll arises constantly when routing tokens to experts in Mixture-of-Experts (MoE) layers or transitioning between sequence-sharded attention and head-sharded attention. Because each chip sends distinct sub-blocks only to their target devices rather than broadcasting its full shard around the whole ring, AllToAll moves far less data per link than AllGather. On a unidirectional ring of <i>D</i> devices, dropping one sub-block per hop turns the rectangular volume <i>D</i>(<i>D</i> &minus; 1) into the triangular sum (<i>D</i> &minus; 1) + &hellip; + 1 = <i>D</i>(<i>D</i> &minus; 1) / 2, an exact <b>1/2</b> factor for all <i>D</i> &ge; 2. Adding bidirectional wraparound links halves AllGather link load (2&times; win) while cutting AllToAll link load by 4(<i>D</i> &minus; 1)/<i>D</i>, up to <b>4&times;</b> (routing half the sub-blocks clockwise and half counterclockwise over at most &lfloor;<i>D</i> / 2&rfloor; hops). Combined, a bidirectional ring AllToAll carries <i>V</i> / 8 bytes per directional link (for balanced even <i>D</i>, or total <i>V</i> / 4 across both directions per book p. 36 fn. 5), so <b><i>T</i><sub>AllToAll</sub> tends to <i>T</i><sub>AllGather</sub> / 4</b> as <i>D</i> grows (exact ratio <i>T</i><sub>AllGather</sub> / <i>T</i><sub>AllToAll</sub> = 4(<i>D</i> &minus; 1)/<i>D</i> for even <i>D</i> and 4<i>D</i>/(<i>D</i> + 1) for odd <i>D</i>: 2 on two chips, 3 on four, 3.5 on eight).</p>
+  <figure id="s-alltoall-ring" class="wide"><figcaption><b>Scene 8</b>AllToAll sharded transpose on a 4-TPU ring, one way and then by the shortest path, against the cost of an AllGather for <i>D</i> = 2 to 32</figcaption></figure>
+
+  <h3 id="s332">3.3.2 More about the ReduceScatter: reverse-mode VJP duality (book pp. 36–37)</h3>
+  <p>ReduceScatter is more fundamental than it first appears because <b>ReduceScatter and AllGather are reverse-mode automatic differentiation adjoints (transposes) of one another</b>:</p>
+  <p class="eq">Forward: AllGather<sub><i>X</i></sub>(<i>A</i>[<i>I</i><sub><i>X</i></sub>]) &rarr; <i>A</i>[<i>I</i>],</p>
+  <p class="eq">Backward (VJP): ReduceScatter<sub><i>X</i></sub>(<i>A</i>&prime;[<i>I</i>]{<i>U</i><sub><i>X</i></sub>}) &rarr; <i>A</i>&prime;[<i>I</i><sub><i>X</i></sub>],</p>
+  <p class="eq">Forward: ReduceScatter<sub><i>X</i></sub>(<i>Y</i>[<i>I</i>]{<i>U</i><sub><i>X</i></sub>}) &rarr; <i>Y</i>[<i>I</i><sub><i>X</i></sub>],</p>
+  <p class="eq">Backward (VJP): AllGather<sub><i>X</i></sub>(<i>Y</i>&prime;[<i>I</i><sub><i>X</i></sub>]) &rarr; <i>Y</i>&prime;[<i>I</i>].</p>
+  <p>Intuitively, copying a shard to all |<i>X</i>| devices in the forward pass is a fan-out broadcast; by the multivariable chain rule, its reverse-mode vector-Jacobian product (VJP) sums the |<i>X</i>| distinct upstream cotangents back onto the owning shard, which is precisely <code>ReduceScatter</code>. Symmetrically, the transpose of summing into a shard is broadcasting that shard's gradient back to every contributor, which is <code>AllGather</code>. Moreover, replacing <code>AllReduce</code> with <code>ReduceScatter</code> lets us preserve sharding along either non-contracting axis (<i>C</i>[<i>I</i><sub><i>X</i></sub>, <i>K</i>] or <i>C</i>[<i>I</i>, <i>K</i><sub><i>X</i></sub>]) and defer any <code>AllGather</code> until a later layer genuinely requires replication.</p>
+  <figure id="s-vjp-duality" class="wide"><figcaption><b>Scene 9</b>Reverse-mode VJP duality between AllGather and ReduceScatter, verified to 0.00e+00 error in JAX</figcaption></figure>
+
+  <figure id="w-collective-calc" class="widget wide">
+    <figcaption><b>Explore</b>Interactive Torus Collective Cost and Ring-Efficiency Calculator (bandwidth versus latency floor, multi-axis scaling, and exact AllToAll ratio)</figcaption>
+    <div class="split">
+      <div class="scroll"><svg id="w-cc-svg" viewBox="0 0 580 256" width="580" height="256" role="img" aria-label="Interactive collective communication cost and AllToAll scaling plot"></svg></div>
+      <div class="panel">
+        <div class="controls">
+          <div class="btn-row">
+            <button type="button" id="w-cc-ag" data-op="all_gather" class="on" aria-pressed="true">AllGather</button>
+            <button type="button" id="w-cc-rs" data-op="reduce_scatter" aria-pressed="false">ReduceScatter</button>
+            <button type="button" id="w-cc-ar" data-op="all_reduce" aria-pressed="false">AllReduce</button>
+            <button type="button" id="w-cc-a2a" data-op="all_to_all" aria-pressed="false">AllToAll</button>
+          </div>
+          <div class="btn-row">
+            <button type="button" id="w-cc-v4p" data-chip="tpu_v4p" aria-pressed="false">TPU v4p (3D)</button>
+            <button type="button" id="w-cc-v5e" data-chip="tpu_v5e" class="on" aria-pressed="true">TPU v5e (2D)</button>
+            <button type="button" id="w-cc-v5p" data-chip="tpu_v5p" aria-pressed="false">TPU v5p (3D)</button>
+            <button type="button" id="w-cc-v6e" data-chip="tpu_v6e" aria-pressed="false">TPU v6e (2D)</button>
+          </div>
+          <div class="btn-row">
+            <button type="button" id="w-cc-ax1" data-axes="1" class="on" aria-pressed="true">1 axis</button>
+            <button type="button" id="w-cc-ax2" data-axes="2" aria-pressed="false">2 axes</button>
+            <button type="button" id="w-cc-ax3" data-axes="3" aria-pressed="false">3 axes</button>
+          </div>
+          <label class="chk-row" for="w-cc-wrap"><input type="checkbox" id="w-cc-wrap" checked> Wraparound torus ring</label>
+          <label for="w-cc-d">Ring size <i>D</i>: <output id="w-cc-d-out">4</output>
+            <input type="range" id="w-cc-d" min="0" max="7" step="1" value="3">
+          </label>
+          <label for="w-cc-v">Tensor volume <i>V</i>: <output id="w-cc-v-out">33.55 MB</output>
+            <input type="range" id="w-cc-v" min="0" max="9" step="1" value="8">
+          </label>
+        </div>
+        <div id="w-cc-readout" class="readout"></div>
+      </div>
+    </div>
+  </figure>
+
+  <h3>Implementation example</h3>
+  <p class="listing-cap">All four JAX collectives, exact <code>AllReduce = AllGather(ReduceScatter)</code> identity, <code>jax.vjp</code> duality proof, and local 8-virtual-CPU benchmark for Exercise 3.8 (<code>code/ch03_examples.py#collectives_bench</code>).</p>
+  <pre class="listing" data-lang="py" data-src="code/ch03_examples.py#collectives_bench">def run_collectives_and_vjp(n_iters: int = 25) -&gt; dict[str, object]:
+    """Exercise 3.8 &amp; Section 3.3.2: benchmark 4 collectives and test VJP duality."""
+    mesh = Mesh(np.array(jax.devices()), axis_names=("X",))
+    S = lambda *axes: NamedSharding(mesh, P(*axes))
+
+    # 8 devices along X: global bf16[2048, 1024] = 4.194 MB total (524 KB/device).
+    key = jax.random.PRNGKey(308)
+    X_host = jax.random.normal(key, (2048, 1024), dtype=jnp.bfloat16)
+    X_row = jax.device_put(X_host, S("X", None))   # local (256, 1024)
+    X_rep = jax.device_put(X_host, S(None, None))  # local (2048, 1024)
+
+    @jax.jit
+    @jax.shard_map(mesh=mesh, in_specs=(P("X", None),), out_specs=P(None, None), check_vma=False)
+    def op_all_gather(x):
+        return jax.lax.all_gather(x, "X", axis=0, tiled=True)
+
+    @jax.jit
+    @jax.shard_map(mesh=mesh, in_specs=(P(None, None),), out_specs=P("X", None), check_vma=False)
+    def op_reduce_scatter(x):
+        return jax.lax.psum_scatter(x, "X", scatter_dimension=0, tiled=True)
+
+    @jax.jit
+    @jax.shard_map(mesh=mesh, in_specs=(P(None, None),), out_specs=P(None, None), check_vma=False)
+    def op_all_reduce(x):
+        return jax.lax.psum(x, "X")
+
+    @jax.jit
+    @jax.shard_map(mesh=mesh, in_specs=(P("X", None),), out_specs=P(None, "X"), check_vma=False)
+    def op_all_to_all(x):
+        return jax.lax.all_to_all(x, "X", split_axis=1, concat_axis=0, tiled=True)
+
+    # Section 3.3.2 VJP duality: reverse-mode derivative of AllGather is ReduceScatter.
+    # Each device holds a distinct upstream cotangent G_d on the replicated output.
+    Z_host = jax.random.normal(jax.random.PRNGKey(309), (64, 64), dtype=jnp.float32)
+    Z_sharded = jax.device_put(Z_host, S("X", None))
+    G_shards = jax.random.normal(jax.random.PRNGKey(310), (8, 64, 64), dtype=jnp.float32)
+
+    @jax.shard_map(
+        mesh=mesh,
+        in_specs=(P("X", None), P("X", None, None)),
+        out_specs=(P("X", None), P("X", None)),
+        check_vma=False,
+    )
+    def test_vjp_duality(x_loc, g_loc):
+        g_mat = g_loc[0]  # per-device upstream gradient of shape (64, 64)
+        _, vjp_fn = jax.vjp(lambda z: jax.lax.all_gather(z, "X", axis=0, tiled=True), x_loc)
+        (grad_vjp,) = vjp_fn(g_mat)
+        grad_rs = jax.lax.psum_scatter(g_mat, "X", scatter_dimension=0, tiled=True)
+        return grad_vjp, grad_rs
+
+    grad_vjp, grad_rs = test_vjp_duality(Z_sharded, jax.device_put(G_shards, S("X", None, None)))
+    vjp_rel_err = float(jnp.linalg.norm(grad_vjp - grad_rs)) / float(jnp.linalg.norm(grad_rs))
+
+    # Identity: AllReduce(u) == AllGather(ReduceScatter(u)) on distinct per-device partial sums.
+    @jax.shard_map(
+        mesh=mesh,
+        in_specs=(P("X", None, None),),
+        out_specs=(P(None, None), P(None, None)),
+        check_vma=False,
+    )
+    def test_ar_decomp(u_loc):
+        u = u_loc[0]
+        direct = jax.lax.psum(u, "X")
+        composed = jax.lax.all_gather(
+            jax.lax.psum_scatter(u, "X", scatter_dimension=0, tiled=True),
+            "X",
+            axis=0,
+            tiled=True,
+        )
+        return direct, composed
+
+    ar_direct, ar_comp = test_ar_decomp(jax.device_put(G_shards, S("X", None, None)))
+    ar_decomp_err = float(jnp.linalg.norm(ar_direct - ar_comp)) / float(jnp.linalg.norm(ar_direct))
+
+    # Semantics checks on bf16 benchmark tensors.
+    ag_out = op_all_gather(X_row).block_until_ready()
+    rs_out = op_reduce_scatter(X_rep).block_until_ready()
+    ar_out = op_all_reduce(X_rep).block_until_ready()
+    a2a_out = op_all_to_all(X_row).block_until_ready()
+
+    assert jnp.array_equal(ag_out, X_host)
+    assert jnp.array_equal(a2a_out, X_host)
+    assert a2a_out.addressable_shards[0].data.shape == (2048, 128)
+    assert float(jnp.max(jnp.abs(rs_out.astype(jnp.float32) - 8.0 * X_host.astype(jnp.float32)))) &lt; 1e-1
+    assert float(jnp.max(jnp.abs(ar_out.astype(jnp.float32) - 8.0 * X_host.astype(jnp.float32)))) &lt; 1e-1
+
+    def time_op(fn, arg) -&gt; dict[str, float]:
+        for _ in range(5):
+            fn(arg).block_until_ready()
+        samples_us = []
+        for _ in range(n_iters):
+            t0 = time.perf_counter()
+            fn(arg).block_until_ready()
+            samples_us.append((time.perf_counter() - t0) * 1e6)
+        samples_us.sort()
+        q1 = samples_us[len(samples_us) // 4]
+        q3 = samples_us[(3 * len(samples_us)) // 4]
+        return {
+            "median_us": statistics.median(samples_us),
+            "iqr_us": q3 - q1,
+            "min_us": samples_us[0],
+            "max_us": samples_us[-1],
+        }
+
+    timings = {
+        "all_gather": time_op(op_all_gather, X_row),
+        "reduce_scatter": time_op(op_reduce_scatter, X_rep),
+        "all_reduce": time_op(op_all_reduce, X_rep),
+        "all_to_all": time_op(op_all_to_all, X_row),
+    }
+    return {
+        "tensor_shape": (2048, 1024),
+        "tensor_bytes": 2048 * 1024 * 2,
+        "vjp_duality_rel_err": vjp_rel_err,
+        "ar_decomp_rel_err": ar_decomp_err,
+        "timings_virtual_cpu_us": timings,
+    }</pre>
+  <p>Running on 8 virtual XLA CPU devices (Apple M3 Max arm64, <code>bf16[2048, 1024]</code> = 4.194 MB, 25 timed trials after 5 warmups; <code>data/ch03-examples-2026-12-20.txt</code>) confirms <code>0.000e+00</code> relative error for both <code>VJP(all_gather) == psum_scatter</code> and <code>psum == all_gather(psum_scatter)</code>, plus exact bit-for-bit equality for <code>all_gather</code> and <code>all_to_all</code>. Because virtual XLA CPU devices share host DRAM rather than a physical TPU ICI ring, measured medians (AllToAll 489.2 &mu;s, AllGather 1,540.2 &mu;s, ReduceScatter 1,681.7 &mu;s, AllReduce 2,726.0 &mu;s) reflect unified-memory copies and CPU reductions rather than optical ICI links, yet they preserve the qualitative hierarchy (AllToAll fastest at 0.32&times; AllGather; AllReduce slowest at 1.77&times; AllGather).</p>
+</section>
+
+<section id="s34">
+  <h2><span class="sec">3.4 · book pp. 37–38 · PDF pp. 38–39</span>Key takeaways and collective cost table</h2>
+  <p>The book's summary table on p. 38 distills all four primitives into their sharding transformations and throughput-bound bidirectional torus runtimes. Remember the two standing hypotheses behind every runtime cell below: (1) wraparound torus links exist on all <i>n</i><sub>axes</sub> active axes, and (2) payloads are large enough to sit above the latency floor <i>T</i><sub>min</sub> &middot; &Sigma;<sub><i>i</i></sub>|<i>X</i><sub><i>i</i></sub>| / 2 (45 kB/hop on TPU v4p and v5e; 90 kB/hop on TPU v5p and v6e).</p>
+  <div class="tablewrap">
+    <table class="data prose">
+      <thead>
+        <tr>
+          <th>Operation</th>
+          <th>Semantics</th>
+          <th>Sharding signature</th>
+          <th>Throughput-bound torus runtime</th>
+          <th>Exact finite-ring factor (even <i>D</i>)</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><b>AllGather</b></td>
+          <td>Gathers all shards along an axis, removing a subscript.</td>
+          <td>[<i>A</i><sub><i>X</i></sub>, <i>B</i>] &rarr; [<i>A</i>, <i>B</i>]</td>
+          <td><i>V</i> / (<i>W</i><sub>ICI</sub> &middot; <i>n</i><sub>axes</sub>)</td>
+          <td>(<i>D</i> &minus; 1) / <i>D</i></td>
+        </tr>
+        <tr>
+          <td><b>ReduceScatter</b></td>
+          <td>Sums partial values along an axis and shards another dimension (adding a subscript).</td>
+          <td>[<i>A</i>, <i>B</i>]{<i>U</i><sub><i>X</i></sub>} &rarr; [<i>A</i><sub><i>X</i></sub>, <i>B</i>] or [<i>A</i>, <i>B</i><sub><i>X</i></sub>]</td>
+          <td><i>V</i> / (<i>W</i><sub>ICI</sub> &middot; <i>n</i><sub>axes</sub>)</td>
+          <td>(<i>D</i> &minus; 1) / <i>D</i></td>
+        </tr>
+        <tr>
+          <td><b>AllReduce</b></td>
+          <td>Sums partial values along an axis, removing {<i>U</i><sub><i>Y</i></sub>}; implemented as ReduceScatter + AllGather.</td>
+          <td>[<i>A</i><sub><i>X</i></sub>, <i>B</i>]{<i>U</i><sub><i>Y</i></sub>} &rarr; [<i>A</i><sub><i>X</i></sub>, <i>B</i>]</td>
+          <td>2 &middot; <i>V</i> / (<i>W</i><sub>ICI</sub> &middot; <i>n</i><sub>axes</sub>)</td>
+          <td>2(<i>D</i> &minus; 1) / <i>D</i></td>
+        </tr>
+        <tr>
+          <td><b>AllToAll</b></td>
+          <td>Reshards by moving a subscript from one dimension to another across the same axis.</td>
+          <td>[<i>A</i>, <i>B</i><sub><i>X</i></sub>] &rarr; [<i>A</i><sub><i>X</i></sub>, <i>B</i>]</td>
+          <td><i>V</i> / (4 &middot; <i>W</i><sub>ICI</sub>) on one axis; <i>V</i> &middot; <i>D</i> / (4 &middot; <i>N</i> &middot; <i>W</i><sub>ICI</sub>) over all <i>N</i> = <i>D</i><sup><i>k</i></sup> chips of a <i>k</i>-axis torus</td>
+          <td>1/4 exact (even <i>D</i>, balanced); (<i>D</i><sup>2</sup> &minus; 1)/(4<i>D</i><sup>2</sup>) odd</td>
+        </tr>
+      </tbody>
+    </table>
+    <p class="src">Book p. 38 (PDF p. 39) summary table extended with exact discrete finite-ring factors verified for <i>D</i> = 2 to 32 in <code>checks/ch03_checks.py</code>. The multi-axis AllToAll entry is ours: unlike an AllGather, an AllToAll over a whole 2D or 3D torus does not gain only a factor <i>n</i><sub>axes</sub>, because each block travels just <i>D</i>/4 hops per axis on average while the number of links grows with <i>N</i>. The same script routes every block on 4&times;4, 8&times;8 and 4&times;4&times;4 tori to confirm it. Note that the bullet list above the book's p. 38 table writes ReduceScatter scattering onto <i>B</i><sub><i>X</i></sub> while the table scatters onto <i>A</i><sub><i>X</i></sub>; both are valid because ReduceScatter can target any unsharded logical dimension.</p>
+  </div>
+</section>
+
+<section id="since">
+  <h2><span class="sec">Beyond the book · reviewed 2026-12-20</span>Since the book</h2>
+  <p>The mathematical sharding rules and ring-bandwidth identities in Chapter 3 are timeless consequences of block linear algebra and torus graph theory, while the JAX/XLA compiler ecosystem implementing them has continued to evolve since the February 2025 PDF build:</p>
+  <ul>
+    <li><b>Promotion of <code>jax.shard_map</code> and explicit sharding types:</b> JAX 0.8.0 (October 2025) deprecated <code>jax.experimental.shard_map</code> in favour of the top-level <code>jax.shard_map</code> (JAX changelog). In our local JAX 0.12.1, <code>jax.make_mesh</code> defaults to explicit sharding propagation with static varying-manual-axes (VMA) checks (requiring <code>check_vma=False</code> or explicit axis-type annotations when collectives replicate outputs).</li>
+    <li><b>Shardy (SDY) partitioner replaced GSPMD:</b> JAX moved its default partitioner from GSPMD to the MLIR-based Shardy in version 0.7.0 (July 2025), and since 0.12.1 (November 2026) JAX always uses Shardy (JAX changelog, read 2026-12-22).</li>
+    <li><b>High-radix switched GPU domains versus TPU tori:</b> While TPU pods rely on 2D/3D nearest-neighbor tori where hop latency scales as &Sigma;|<i>X</i><sub><i>i</i></sub>| / 2 and wraparound links matter on sub-pod slices, NVIDIA Blackwell GB200 NVL72 connects 72 GPUs in a single all-to-all NVSwitch domain with uniform 1-hop latency and hardware SHARP in-network reductions (NVIDIA, 2024–2025, from memory, not checked), shrinking the gap between ring and switched collectives at medium scales while leaving the four sharded-matmul cases unchanged.</li>
+  </ul>
+</section>
+
+<section id="recap">
+  <h2><span class="sec">Recap</span>What Chapter 3 establishes</h2>
+  <p>Every distributed tensor layout is fixed by a physical <code>Mesh</code> and a named-axis sharding assigning each mesh axis to at most one logical dimension; unmentioned mesh axes replicate the tensor. Multiplying sharded matrices falls into four cases: Case 1 (disjoint non-contracting shardings, zero ICI comms), Case 2 (one sharded contracting dimension, resolved by <code>AllGather</code>), Case 3 (matching sharded contracting dimensions, producing unreduced {<i>U</i><sub><i>X</i></sub>} resolved by <code>ReduceScatter</code> or <code>AllReduce</code>), and Case 4 (shared non-contracting axis conflict, resolved by <code>AllGather</code> on one input). On a wraparound bidirectional torus in the throughput-bound regime (payloads well above the per-hop latency floor <i>T</i><sub>min</sub> &middot; <i>W</i><sub>1way</sub>, e.g. 45 kB on TPU v5e), <code>AllGather</code> and <code>ReduceScatter</code> take <i>V</i> / (<i>W</i><sub>ICI</sub> &middot; <i>n</i><sub>axes</sub>) independent of axis length |<i>X</i>|, <code>AllReduce</code> costs 2&times; as much, and <code>AllToAll</code> along one axis costs <i>V</i> / (4 <i>W</i><sub>ICI</sub>), a quarter of an <code>AllGather</code> on a long ring but a third on 4 chips and a half on 2 (over several axes at once it follows the last row of the table, not a flat quarter); whenever wraparound links are absent (such as sub-16 axes on TPU v5e) or payloads fall below the latency floor, exact hop count and open-line bottlenecks must be restored.</p>
+</section>
+
+<section id="exercises">
+  <h2><span class="sec">3.5 · book pp. 38–40 · PDF pp. 39–41</span>Worked problems (Exercises 3.1 to 3.10)</h2>
+  <p>Every exercise below is paraphrased from book pp. 38–40 (PDF pp. 39–41) with its full worked answer folded inside <code>Show the worked answer</code>. Chapter 12 prints solutions for 6 of the 10 exercises (3.1–3.4, 3.9, 3.10) and leaves 4 unsolved (3.5–3.8). We derive all 10 independently in <code>checks/ch03_checks.py</code> and flag three substantive Chapter 12 solution slips inside the folded answers.</p>
+
+  <article class="ex" id="ex31">
+    <h3><span class="num">Exercise 3.1</span><span>Replicated sharding memory ratio</span><span class="where">Section 3.5 · book p. 38 (Ch 12 sol. p. 131)</span></h3>
+    <p class="q">An array is sharded as <i>A</i>[<i>I</i><sub><i>X</i></sub>, <i>J</i>, <i>K</i>, &hellip;] (partitioned only along <i>X</i>) on a 3D device mesh <code>Mesh({'X': 4, 'Y': 8, 'Z': 2})</code>. What is the ratio of the total number of bytes occupied by <i>A</i> across all chips to the size of one logical copy of <i>A</i>? Compare the replication rule in <a href="#s-sharding-grid">Scene 1</a>.</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>Mesh size and per-chip slice.</b> The 3D mesh <code>Mesh({'X': 4, 'Y': 8, 'Z': 2})</code> contains |<i>X</i>| &middot; |<i>Y</i>| &middot; |<i>Z</i>| = 4 &times; 8 &times; 2 = 64 physical chips. Let <i>S</i> = sizeof(<i>A</i>) denote the byte size of one unsharded logical copy of <i>A</i>. Because only the first dimension <i>I</i> carries a sharding subscript (<i>X</i>), every device holds a local tensor of shape [|<i>I</i>| / 4, |<i>J</i>|, |<i>K</i>|, &hellip;], whose memory footprint is <i>S</i> / |<i>X</i>| = <i>S</i> / 4 bytes per chip.</p>
+      <p><b>Total cluster memory and replication ratio.</b> Neither mesh axis <i>Y</i> nor mesh axis <i>Z</i> appears in the sharding expression <i>A</i>[<i>I</i><sub><i>X</i></sub>, <i>J</i>, <i>K</i>, &hellip;]. Every (<i>y</i>, <i>z</i>) slice of 4 chips along <i>X</i> therefore holds one complete sharded copy of <i>A</i>, and that sharded copy is replicated across all |<i>Y</i>| &middot; |<i>Z</i>| = 8 &times; 2 = 16 distinct (<i>y</i>, <i>z</i>) coordinates. Computing the total bytes two independent ways confirms the result:</p>
+      <p class="eq">Total bytes = 64 &times; <span class="fr"><span><i>S</i></span><span>4</span></span> = 16 &middot; <i>S</i>,</p>
+      <p class="eq"><span class="fr"><span>Total bytes</span><span>One copy <i>S</i></span></span> = |<i>Y</i>| &middot; |<i>Z</i>| = 8 &times; 2 = <b>16</b>.</p>
+      <p><b>General rule and cross-check.</b> In named-axis sharding, the cluster-wide memory amplification factor of any tensor equals the product of the sizes of all mesh axes <i>not</i> appearing in its sharding subscripts. Here, sharding along <i>X</i> divides per-chip memory by 4 while leaving 16 full replicas across <i>Y</i> &times; <i>Z</i>. This matches Chapter 12 Solution 3.1 (book p. 131) and <code>checks/ch03_checks.py</code> exactly.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex32">
+    <h3><span class="num">Exercise 3.2</span><span>Multi-axis AllGather and sharded AllReduce latency on TPU v4p 4&times;4&times;4</span><span class="where">Section 3.5 · book p. 39 (Ch 12 sol. p. 131)</span></h3>
+    <p class="q">On a TPU v4p 4&times;4&times;4 slice with mesh <code>Mesh({'X': 4, 'Y': 4, 'Z': 4})</code> and dimensions <i>B</i> = 1024, <i>D</i> = 4096 in <code>bfloat16</code>, estimate the communication time of: (1) <code>AllGather_X([B_X, D_Y])</code>, (2) <code>AllGather_{XY}([B_X, D_Y])</code>, and (3) <code>AllReduce_Z([B_X, D_Y]{U_Z})</code>. Use the multi-axis torus model from <a href="#s-latency-multiaxis">Scene 5</a> and the <a href="#w-collective-calc">Collective Calculator</a>.</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>Hardware and tensor setup.</b> From the Chapter 2 spec table (book p. 19), TPU v4p has 3D torus connectivity with wraparound links active on a full 4&times;4&times;4 cube (all three axes close as rings of length 4), bidirectional ICI bandwidth <i>W</i><sub>ICI</sub> = 9.0 &times; 10<sup>10</sup> B/s per axis (4.5 &times; 10<sup>10</sup> B/s per direction), and hop latency <i>T</i><sub>min</sub> = 1 &mu;s. The full unsharded <code>bfloat16[1024, 4096]</code> tensor has volume <i>V</i> = 2 &times; 1024 &times; 4096 = 8,388,608 bytes (8 MiB = 8.39 MB).</p>
+      <p><b>Part 1: <code>AllGather_X([B_X, D_Y]) -&gt; [B, D_Y]</code>.</b> Because dimension <i>D</i> remains sharded across <i>Y</i> (|<i>Y</i>| = 4), each <i>X</i>-ring only gathers a slice of volume <i>V</i><sub><i>Y</i></sub> = <i>V</i> / |<i>Y</i>| = 2,097,152 bytes over 1 axis. Using the book's asymptotic torus formula, <i>T</i><sub>1</sub> = 2,097,152 / 9.0 &times; 10<sup>10</sup> = <b>23.30 &mu;s</b> (Chapter 12 prints 23 &mu;s; including the exact finite-ring factor (|<i>X</i>| &minus; 1) / |<i>X</i>| = 3/4 gives 17.48 &mu;s). The latency floor is (4 / 2) &times; 1 &mu;s = 2 &mu;s, so Part 1 is solidly bandwidth-bound.</p>
+      <p><b>Part 2: <code>AllGather_{XY}([B_X, D_Y]) -&gt; [B, D]</code>.</b> Removing both subscripts gathers the full <i>V</i> = 8,388,608 bytes simultaneously across <i>n</i><sub>axes</sub> = 2 axes (2 &middot; <i>W</i><sub>ICI</sub> = 1.8 &times; 10<sup>11</sup> B/s). Thus <i>T</i><sub>2</sub> = 8,388,608 / (2 &times; 9.0 &times; 10<sup>10</sup>) = <b>46.60 &mu;s</b> (Chapter 12 prints 46 &mu;s), well above the 2-axis latency floor (4 + 4) / 2 &times; 1 &mu;s = 4 &mu;s. (Notice that running <code>AllGather_X</code> then <code>AllGather_Y</code> sequentially instead of pipelining both axes would take 23.3 + 93.2 = 116.5 &mu;s.)</p>
+      <p><b>Part 3: <code>AllReduce_Z([B_X, D_Y]{U_Z}) -&gt; [B_X, D_Y]</code> (critical correction to Chapter 12).</b> Every chip in a <i>Z</i>-ring only holds the local slice sharded across <b>both <i>X</i> and <i>Y</i></b>, of shape [<i>B</i> / 4, <i>D</i> / 4] = [256, 1024] and volume <i>V</i><sub><i>XY</i></sub> = <i>V</i> / (|<i>X</i>| &middot; |<i>Y</i>|) = 8,388,608 / 16 = <b>524,288 bytes</b>. Because <code>AllReduce_Z</code> operates purely along <i>Z</i> (1 axis) and leaves <i>X</i> and <i>Y</i> sharded, its asymptotic runtime is 2 &middot; <i>V</i><sub><i>XY</i></sub> / <i>W</i><sub>ICI</sub> = 2 &times; 524,288 / 9.0 &times; 10<sup>10</sup> = <b>11.65 &mu;s</b> (exact 3/4 ring factor: <b>8.74 &mu;s</b>; latency floor for ReduceScatter + AllGather = 4 hops = 4 &mu;s, still bandwidth-bound).</p>
+      <div class="note book"><span class="tag">Chapter 12 Solution 3.2 part 3 slip · verified on PDF p. 132</span><p>Chapter 12 Solution 3.2 part 3 (book p. 131) writes <code>4 * 1024 * 4096 / 9e10 = 190us</code> (exact 186.41 &mu;s), which omits the 1 / (|<i>X</i>| &middot; |<i>Y</i>|) = 1/16 sharding factor present in <code>[B_X, D_Y]{U_Z}</code>. That 186.4 &mu;s value is the cost of <code>AllReduce_Z([B, D]{U_Z})</code> on a fully unsharded matrix and overstates the true sharded <code>AllReduce_Z</code> cost (11.65 &mu;s) by exactly <b>16&times;</b>.</p></div>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex33">
+    <h3><span class="num">Exercise 3.3</span><span>Latency-bound AllGather on a small vector</span><span class="where">Section 3.5 · book p. 39 (Ch 12 sol. p. 131)</span></h3>
+    <p class="q">Suppose we perform <code>AllGather_X([B_X])</code> in <code>bfloat16</code> with <i>B</i> = 128 on a TPU v4p 4&times;4&times;4 slice with mesh <code>Mesh({'X': 4, 'Y': 4, 'Z': 4})</code>. How long should this collective take? Compare the latency floor in <a href="#s-latency-multiaxis">Scene 5</a>.</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>Payload and per-hop wire time.</b> A <code>bfloat16[128]</code> vector has total size <i>V</i> = 128 &times; 2 = <b>256 bytes</b>. Sharded across |<i>X</i>| = 4 chips, each TPU holds 256 / 4 = <b>64 bytes</b>. Because the 4&times;4&times;4 TPU v4p slice is a closed 3D torus with wraparound links on <i>X</i>, a bidirectional ring AllGather sends half the shard (32 bytes) clockwise and half (32 bytes) counterclockwise on every hop. At TPU v4p's unidirectional link rate <i>W</i><sub>1way</sub> = 4.5 &times; 10<sup>10</sup> B/s, the wire serialization time per hop is:</p>
+      <p class="eq"><i>T</i><sub>wire, hop</sub> = <span class="fr"><span>32 bytes</span><span>4.5 &times; 10<sup>10</sup> B/s</span></span> = 0.711 ns &ll; 1,000 ns = <i>T</i><sub>min</sub>.</p>
+      <p>Even the entire collective's theoretical bandwidth time <i>V</i> / <i>W</i><sub>bidi</sub> = 256 / 9.0 &times; 10<sup>10</sup> = 2.84 ns is more than 700&times; smaller than the fixed hop latency overhead.</p>
+      <p><b>Latency-bound total time.</b> On a 4-chip wraparound ring, the farthest chip is |<i>X</i>| / 2 = 2 hops away, so completing the bidirectional gather requires 2 hops. Applying the general formula <i>T</i><sub>total</sub> = max(<i>T</i><sub>min</sub> &middot; |<i>X</i>| / 2, <i>V</i> / <i>W</i><sub>ICI</sub>) yields max(2 &times; 1 &mu;s, 0.00284 &mu;s) = <b>2 &mu;s</b>. This matches Chapter 12 Solution 3.3 (book p. 131) and illustrates why small-vector collectives (such as LayerNorm statistics or scalar sampling logits) are insensitive to link bandwidth and scale strictly with ring diameter.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex34">
+    <h3><span class="num">Exercise 3.4</span><span>Comparing two Case 2 sharded matmul strategies</span><span class="where">Section 3.5 · book p. 39 (Ch 12 sol. p. 132)</span></h3>
+    <p class="q">To compute <i>A</i>[<i>B</i>, <i>D</i>] &middot;<sub><i>D</i></sub> <i>B</i>[<i>D</i><sub><i>X</i></sub>, <i>F</i>] &rarr; <i>C</i>[<i>B</i>, <i>F</i>] in <code>bfloat16</code>, compare two strategies using the collective cost models from <a href="#s-case2-allgather">Scene 4</a> and <a href="#s-case3-allreduce">Scene 6</a>: Strategy 1 slices <i>A</i> locally along <i>D</i><sub><i>X</i></sub>, multiplies local shards to obtain <i>C</i>[<i>B</i>, <i>F</i>]{<i>U</i><sub><i>X</i></sub>}, and executes <code>AllReduce_X</code>; Strategy 2 (the Case 2 baseline) executes <code>AllGather_X(B[D_X, F])</code> first and then multiplies the replicated matrices locally. Compute the per-chip FLOPs and communication bytes of each strategy, determine when each is faster, and explain why.</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>Strategy 1 (local slice multiply + <code>AllReduce_X</code> on <i>C</i>).</b> Because <i>A</i>[<i>B</i>, <i>D</i>] is replicated, chip <i>d</i> simply indexes its matching local slice <i>A</i>[:, <i>D</i><sub><i>d</i></sub>] with zero communication, computes the local matmul of shape [<i>B</i>, <i>D</i>/<i>X</i>] &middot; [<i>D</i>/<i>X</i>, <i>F</i>], and sums partial outputs across <i>X</i>. Per-chip FLOPs are 2<i>BDF</i> / <i>X</i>, and the bfloat16 <code>AllReduce_X</code> of <i>C</i>[<i>B</i>, <i>F</i>] moves effective volume 2 &times; 2<i>BF</i> = 4<i>BF</i> bytes:</p>
+      <p class="eq"><i>T</i><sub>1</sub> = max( <span class="fr"><span>2<i>BDF</i></span><span><i>X</i> &middot; <i>C</i></span></span>, &nbsp; <span class="fr"><span>4<i>BF</i></span><span><i>W</i><sub>ICI</sub></span></span> ).</p>
+      <p>Strategy 1 is compute-bound only when <i>D</i> / (2<i>X</i>) &gt; <i>C</i> / <i>W</i><sub>ICI</sub>. On TPU v5p (<i>C</i> / <i>W</i><sub>ICI</sub> = 4.59 &times; 10<sup>14</sup> / 1.8 &times; 10<sup>11</sup> = 2,550), even for <i>D</i> = 8,192 that requires <i>X</i> &lt; 1.61, so for any <i>X</i> &ge; 2 Strategy 1 is communication-bound at <i>T</i><sub>1</sub> = 4<i>BF</i> / <i>W</i><sub>ICI</sub>.</p>
+      <p><b>Strategy 2 (baseline: <code>AllGather_X(B[D_X, F])</code> + replicated multiply).</b> Gathering <i>B</i>[<i>D</i><sub><i>X</i></sub>, <i>F</i>] &rarr; <i>B</i>[<i>D</i>, <i>F</i>] moves the full byte volume of <i>B</i>, which is <b>2<i>DF</i> bytes</b> (not 2<i>BD</i> bytes). Every chip then multiplies the full unsharded matrices, performing 2<i>BDF</i> FLOPs per chip:</p>
+      <p class="eq"><i>T</i><sub>2</sub> = max( <span class="fr"><span>2<i>BDF</i></span><span><i>C</i></span></span>, &nbsp; <span class="fr"><span>2<i>DF</i></span><span><i>W</i><sub>ICI</sub></span></span> ).</p>
+      <p>Strategy 2 is compute-bound when 2<i>BDF</i> / <i>C</i> &gt; 2<i>DF</i> / <i>W</i><sub>ICI</sub>, which simplifies cleanly to <b><i>B</i> &gt; <i>C</i> / <i>W</i><sub>ICI</sub></b> (2,550 on TPU v5p; 2,189 on TPU v5e).</p>
+      <p><b>Exact winner across both batch regimes.</b> Comparing <i>T</i><sub>1</sub> against <i>T</i><sub>2</sub> splits cleanly into two regimes:</p>
+      <ul>
+        <li><b>Regime A (large batch, <i>B</i> &ge; <i>C</i> / <i>W</i><sub>ICI</sub>):</b> Strategy 2 is compute-bound at 2<i>BDF</i> / <i>C</i>. Because <i>T</i><sub>math,1</sub> = <i>T</i><sub>math,2</sub> / <i>X</i> &lt; <i>T</i><sub>2</sub> automatically, Strategy 1 beats Strategy 2 iff 4<i>BF</i> / <i>W</i><sub>ICI</sub> &lt; 2<i>BDF</i> / <i>C</i>, i.e., <b><i>D</i> &gt; 2<i>C</i> / <i>W</i><sub>ICI</sub></b> (5,100 on TPU v5p, 4,378 on TPU v5e). For example, at <i>B</i> = 4096, <i>D</i> = 8192, <i>F</i> = 32768, <i>X</i> = 4 on TPU v5p, <i>T</i><sub>1</sub> = 2,982.6 &mu;s &lt; <i>T</i><sub>2</sub> = 4,790.9 &mu;s (ratio 8192 / 5100 = 1.61&times;).</li>
+        <li><b>Regime B (small batch, <i>B</i> &lt; <i>C</i> / <i>W</i><sub>ICI</sub>):</b> Strategy 2 is communication-bound at 2<i>DF</i> / <i>W</i><sub>ICI</sub>. Here <i>T</i><sub>math,1</sub> &lt; <i>T</i><sub>2</sub> / <i>X</i> automatically, so Strategy 1 beats Strategy 2 iff 4<i>BF</i> / <i>W</i><sub>ICI</sub> &lt; 2<i>DF</i> / <i>W</i><sub>ICI</sub>, i.e., <b><i>B</i> &lt; <i>D</i> / 2</b> (even when <i>D</i> &lt; 5,100). For instance, at <i>B</i> = 512, <i>D</i> = 4096, <i>F</i> = 16384, <i>X</i> = 4 on TPU v5p, <i>T</i><sub>1</sub> = 186.4 &mu;s beats <i>T</i><sub>2</sub> = 745.7 &mu;s by 4&times;, whereas at <i>B</i> = 2048, <i>D</i> = 3072 (<i>B</i> &gt; <i>D</i>/2), Strategy 2 wins (559.2 &mu;s vs 745.7 &mu;s).</li>
+      </ul>
+      <div class="note book"><span class="tag">Chapter 12 Solution 3.4 matrix-volume slip · verified on PDF p. 133</span><p>Chapter 12 Solution 3.4 (book p. 132) mistakenly writes Strategy 2's <code>AllGather</code> volume as <code>2·B·D</code> (the size of <i>A</i>, not <i>B</i>) instead of <code>2·D·F</code>, leading it to write <i>F</i> &lt; <i>C</i> / <i>W</i><sub>ICI</sub> instead of <i>B</i> &lt; <i>C</i> / <i>W</i><sub>ICI</sub> for Strategy 2's comms-bound threshold (it also has a LaTeX typo <code>2/W &lt;_{ICI}</code>). In Regime A (<i>B</i> &ge; 2,550), Strategy 2 is compute-bound either way so the headline threshold <i>D</i> &gt; 5,100 still holds; in Regime B (<i>B</i> &lt; 2,550, such as <i>B</i> = 512, <i>D</i> = 4096), Chapter 12's formula gives <i>T</i><sub>2,slip</sub> = 149.7 &mu;s &lt; <i>T</i><sub>1</sub> = 186.4 &mu;s and picks the wrong strategy, whereas true <i>T</i><sub>2</sub> = 745.7 &mu;s makes Strategy 1 four times faster. Note also Chapter 12's practical remark: in FSDP (Chapter 5), <i>A</i> is already sharded on <i>X</i> (<i>A</i>[<i>B</i><sub><i>X</i></sub>, <i>D</i>]), so Strategy 1 cannot avoid gathering without conflicting on <i>X</i>.</p></div>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex35">
+    <h3><span class="num">Exercise 3.5</span><span>Minimum-latency sharding on a TPU v5p 4&times;4&times;4 3D torus</span><span class="where">Section 3.5 · book p. 39 (no printed Ch 12 solution)</span></h3>
+    <p class="q">Suppose you want to execute <i>A</i>[<i>B</i>, <i>D</i>] &middot;<sub><i>D</i></sub> <i>B</i>[<i>D</i>, <i>F</i>] &rarr; <i>C</i>[<i>B</i>, <i>F</i>] in <code>bfloat16</code> on a 64-chip TPU v5p 4&times;4&times;4 slice with the lowest possible latency, and you are free to choose how the inputs are sharded. How should the inputs be sharded, and what are the resulting per-chip FLOPs and communication times? Distinguish sharded versus replicated outputs and compute-bound versus HBM-bound batch regimes, comparing against <a href="#s-block-case1">Scene 3</a> and the <a href="#w-matmul-lab">4-Case Lab</a>.</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>Hardware baseline (TPU v5p 4&times;4&times;4).</b> The 64-chip 3D torus has wraparound links on all three axes (<i>X</i> = 4, <i>Y</i> = 4, <i>Z</i> = 4), per-chip peak <i>C</i> = 4.59 &times; 10<sup>14</sup> bf16 FLOPs/s, HBM bandwidth <i>W</i><sub>HBM</sub> = 2.8 &times; 10<sup>12</sup> B/s, and bidirectional ICI bandwidth <i>W</i><sub>ICI</sub> = 1.8 &times; 10<sup>11</sup> B/s per axis (<i>T</i><sub>min</sub> = 1 &mu;s/hop). Any sharding that keeps all 64 chips busy without duplicating work achieves the absolute minimum compute time:</p>
+      <p class="eq">FLOPs<sub>chip</sub> = <span class="fr"><span>2<i>BDF</i></span><span>64</span></span>,<span class="qsp"></span><i>T</i><sub>math</sub> = <span class="fr"><span>2<i>BDF</i></span><span>64 &middot; <i>C</i></span></span>.</p>
+      <p><b>Regime 1: Compute-bound / standard sharded output (optimal = Case 1, zero ICI).</b> Whenever <i>B</i> and <i>F</i> are large enough to partition across all 64 chips (for instance <i>A</i>[<i>B</i><sub><i>X</i></sub>, <i>D</i>] &middot; <i>B</i>[<i>D</i>, <i>F</i><sub><i>YZ</i></sub>] &rarr; <i>C</i>[<i>B</i><sub><i>X</i></sub>, <i>F</i><sub><i>YZ</i></sub>], or <i>A</i>[<i>B</i><sub><i>XY</i></sub>, <i>D</i>] &middot; <i>B</i>[<i>D</i>, <i>F</i><sub><i>Z</i></sub>] &rarr; <i>C</i>[<i>B</i><sub><i>XY</i></sub>, <i>F</i><sub><i>Z</i></sub>], or <i>A</i>[<i>B</i><sub><i>XYZ</i></sub>, <i>D</i>] &middot; <i>B</i>[<i>D</i>, <i>F</i>] &rarr; <i>C</i>[<i>B</i><sub><i>XYZ</i></sub>, <i>F</i>]), Case 1 executes with <b>zero ICI communication</b> (<i>T</i><sub>ICI</sub> = 0) and full 64&times; compute scaling. To minimize per-chip HBM reads 2<i>D</i>(<i>B</i>/<i>x</i> + <i>F</i>/<i>y</i>) subject to <i>x</i> &middot; <i>y</i> = 64, choose <i>x</i> / <i>y</i> &approx; <i>B</i> / <i>F</i>. For a large MLP layer with <i>B</i> = 1024, <i>D</i> = 8192, <i>F</i> = 32768 (<i>B</i> / <i>F</i> = 1/32), whole mesh axes allow <i>x</i> &isin; {1, 4, 16, 64}. Taking <i>x</i> = 1, <i>y</i> = 64 reads the fewest bytes (<i>T</i><sub>HBM</sub> = 9.36 &mu;s) and <i>x</i> = 4, <i>y</i> = 16 is next (13.86 &mu;s). Both stay below <i>T</i><sub>math</sub> = <b>18.71 &mu;s</b> with <i>T</i><sub>ICI</sub> = <b>0 &mu;s</b>, so either one reaches the compute floor. With <i>x</i> = 16, <i>y</i> = 4 the chip would read a quarter of the weights and become HBM-bound at 48.68 &mu;s.</p>
+      <p><b>Regime 2: Replicated output <i>C</i>[<i>B</i>, <i>F</i>] required.</b> If all 64 chips must hold a full copy of <i>C</i>[<i>B</i>, <i>F</i>] at the end, Case 1 followed by 3-axis <code>AllGather_{XYZ}(C)</code> costs max(6 &mu;s, 2<i>BF</i> / (3<i>W</i><sub>ICI</sub>)), which is strictly half the ICI cost of a pure contracting split <i>A</i>[<i>B</i>, <i>D</i><sub><i>XYZ</i></sub>] &middot; <i>B</i>[<i>D</i><sub><i>XYZ</i></sub>, <i>F</i>] + <code>AllReduce_{XYZ}(C)</code> (max(12 &mu;s, 4<i>BF</i> / (3<i>W</i><sub>ICI</sub>))). At <i>B</i> = 1024, <i>F</i> = 32768, 3-axis AllGather takes 124.28 &mu;s versus 248.55 &mu;s for 3-axis AllReduce.</p>
+      <p><b>Regime 3: Small-batch HBM-bound inference (e.g., <i>B</i> = 16, <i>D</i> = 8192, <i>F</i> = 32768).</b> When <i>B</i> is tiny the weight read dominates, so the weight matrix should be split 64 ways. Case 1 with <i>x</i> = 4, <i>y</i> = 16 splits it only 16 ways, and each chip streams 33.55 MB from HBM in <i>T</i><sub>HBM</sub> = <b>12.01 &mu;s</b> (while <i>T</i><sub>math</sub> is only 0.29 &mu;s). The rule <i>x</i> / <i>y</i> &approx; <i>B</i> / <i>F</i> = 1/2048 points to <i>x</i> = 1, <i>y</i> = 64: <i>A</i>[<i>B</i>, <i>D</i>] &middot; <i>B</i>[<i>D</i>, <i>F</i><sub><i>XYZ</i></sub>] &rarr; <i>C</i>[<i>B</i>, <i>F</i><sub><i>XYZ</i></sub>]. Activations are replicated, each chip owns 512 output columns and 8.39 MB of weights, and the step takes <b>3.10 &mu;s</b> with zero ICI, 3.9&times; faster. Splitting the contracting dimension instead, <i>A</i>[<i>B</i>, <i>D</i><sub><i>XY</i></sub>] &middot; <i>B</i>[<i>D</i><sub><i>XY</i></sub>, <i>F</i><sub><i>Z</i></sub>], reads equally few weight bytes but then needs an <code>AllReduce_{XY}</code> that costs max(8 &mu;s, 1.46 &mu;s) = <b>8.00 &mu;s</b> of hop latency (4.00 &mu;s for a <code>ReduceScatter</code>). At this batch size the lowest-latency choice is therefore the one that never contracts over a sharded dimension. If every chip needs all of <i>C</i>, add the 6 &mu;s <code>AllGather_{XYZ}</code> of Regime 2. Verified in <code>checks/ch03_checks.py</code>.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex36">
+    <h3><span class="num">Exercise 3.6</span><span>Three production sharding patterns on TPU v5e 4&times;4</span><span class="where">Section 3.5 · book p. 39 (no printed Ch 12 solution)</span></h3>
+    <p class="q">On a TPU v5e 4&times;4 slice (|<i>X</i>| = 4, |<i>Y</i>| = 4, 16 chips, <code>bfloat16</code>), identify the required communication and compare <i>T</i><sub>comms</sub> against <i>T</i><sub>math</sub> for: (main) <i>A</i>[<i>I</i><sub><i>X</i></sub>, <i>J</i><sub><i>Y</i></sub>] &middot;<sub><i>J</i></sub> <i>B</i>[<i>J</i><sub><i>Y</i></sub>, <i>K</i>] &rarr; <i>C</i>[<i>I</i><sub><i>X</i></sub>, <i>K</i>]; (1) <i>A</i>[<i>I</i><sub><i>X</i></sub>, <i>J</i>] &middot;<sub><i>J</i></sub> <i>B</i>[<i>J</i><sub><i>X</i></sub>, <i>K</i><sub><i>Y</i></sub>] &rarr; <i>C</i>[<i>I</i><sub><i>X</i></sub>, <i>K</i><sub><i>Y</i></sub>] (standard training with DP + ZeRO/FSDP + TP); and (2) <i>A</i>[<i>I</i><sub><i>X</i></sub>, <i>J</i>] &middot;<sub><i>J</i></sub> <i>B</i>[<i>J</i>, <i>K</i><sub><i>Y</i></sub>] &rarr; <i>C</i>[<i>I</i><sub><i>X</i></sub>, <i>K</i><sub><i>Y</i></sub>] (standard inference with DP + TP). Try all three in the <a href="#w-matmul-lab">4-Case Lab</a> before opening the answer.</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>Hardware parameters and no-wraparound note.</b> TPU v5e has <i>C</i> = 1.97 &times; 10<sup>14</sup> bf16 FLOPs/s, <i>W</i><sub>1way</sub> = 4.5 &times; 10<sup>10</sup> B/s, and <i>W</i><sub>bidi</sub> = 9.0 &times; 10<sup>10</sup> B/s, giving bidirectional ICI ridge <i>C</i> / <i>W</i><sub>bidi</sub> = <b>2,188.9</b>. Because all three patterns divide total FLOPs evenly across all 16 chips, every part shares the same per-chip math time <i>T</i><sub>math</sub> = 2<i>IJK</i> / (16<i>C</i>) = <i>IJK</i> / (8<i>C</i>). Importantly, TPU v5e only has wraparound links on axes of size 16; on a 4&times;4 slice, each 4-chip axis is an open line whose bandwidth time is 3 &middot; (<i>V</i> / 4) / <i>W</i><sub>1way</sub> = <b>1.5 &middot; <i>V</i> / <i>W</i><sub>bidi</sub></b>. We report both the textbook wraparound formula and the exact TPU v5e 4&times;4 open-line threshold below.</p>
+      <p><b>Main: <i>A</i>[<i>I</i><sub><i>X</i></sub>, <i>J</i><sub><i>Y</i></sub>] &middot;<sub><i>J</i></sub> <i>B</i>[<i>J</i><sub><i>Y</i></sub>, <i>K</i>] &rarr; <i>C</i>[<i>I</i><sub><i>X</i></sub>, <i>K</i>] (Case 3, tensor-parallel down-projection).</b> Both inputs are sharded along contracting axis <i>J</i> on <i>Y</i>. Local matmul produces <i>C</i>[<i>I</i><sub><i>X</i></sub>, <i>K</i>]{<i>U</i><sub><i>Y</i></sub>} of slice volume <i>V</i><sub><i>X</i></sub> = 2(<i>I</i> / 4)<i>K</i> = <i>IK</i> / 2 bytes, followed by <b><code>AllReduce_Y</code></b>: <i>T</i><sub>comms, ring</sub> = 2<i>V</i><sub><i>X</i></sub> / <i>W</i><sub>bidi</sub> = <i>IK</i> / <i>W</i><sub>bidi</sub> (1.5<i>IK</i> / <i>W</i><sub>bidi</sub> without wraparound). Compute dominates iff <i>IJK</i> / (8<i>C</i>) &gt; <i>IK</i> / <i>W</i><sub>bidi</sub>, cancelling <i>I</i> and <i>K</i> to yield <b><i>J</i> &gt; 8(<i>C</i> / <i>W</i><sub>bidi</sub>) = 17,511</b> (or <b><i>J</i> &gt; 26,267</b> without wraparound). For a concrete layer <i>I</i> = 8192, <i>J</i> = 8192, <i>K</i> = 32768, <i>T</i><sub>math</sub> = 1,395.3 &mu;s while <i>T</i><sub>comms</sub> = 2,982.6 &mu;s (ring) or 4,473.9 &mu;s (no-wrap), so it is communication-bound unless <code>ReduceScatter_Y</code> is used to halve comms.</p>
+      <p><b>Part 1: <i>A</i>[<i>I</i><sub><i>X</i></sub>, <i>J</i>] &middot;<sub><i>J</i></sub> <i>B</i>[<i>J</i><sub><i>X</i></sub>, <i>K</i><sub><i>Y</i></sub>] &rarr; <i>C</i>[<i>I</i><sub><i>X</i></sub>, <i>K</i><sub><i>Y</i></sub>] (Case 2, FSDP + TP training).</b> Only <i>B</i> is sharded on contracting <i>J</i> (along <i>X</i>). We first run <b><code>AllGather_X(B[J_X, K_Y]) -&gt; B[J, K_Y]</code></b> on slice volume <i>V</i><sub><i>Y</i></sub> = 2<i>JK</i> / 4 = <i>JK</i> / 2 bytes, then run a Case 1 local multiply with zero further comms. Thus <i>T</i><sub>comms, ring</sub> = <i>JK</i> / (2<i>W</i><sub>bidi</sub>) (0.75<i>JK</i> / <i>W</i><sub>bidi</sub> without wraparound). Compute dominates iff <i>IJK</i> / (8<i>C</i>) &gt; <i>JK</i> / (2<i>W</i><sub>bidi</sub>), cancelling <i>J</i> and <i>K</i> to give per-data-replica batch <b><i>I</i> / |<i>X</i>| &gt; <i>C</i> / <i>W</i><sub>bidi</sub> = 2,189</b>, i.e. global batch <b><i>I</i> &gt; 8,756</b> tokens (or <b><i>I</i> &gt; 13,133</b> without wraparound). At <i>I</i> = 8192, <i>J</i> = 8192, <i>K</i> = 32768, <i>T</i><sub>math</sub> = 1,395.3 &mu;s is nearly balanced with <i>T</i><sub>comms, ring</sub> = 1,491.3 &mu;s (2,237.0 &mu;s no-wrap).</p>
+      <p><b>Part 2: <i>A</i>[<i>I</i><sub><i>X</i></sub>, <i>J</i>] &middot;<sub><i>J</i></sub> <i>B</i>[<i>J</i>, <i>K</i><sub><i>Y</i></sub>] &rarr; <i>C</i>[<i>I</i><sub><i>X</i></sub>, <i>K</i><sub><i>Y</i></sub>] (Case 1, DP + TP inference).</b> Neither operand is sharded along contracting <i>J</i> and non-contracting axes <i>X</i> and <i>Y</i> are disjoint. Therefore <b>ICI communication is strictly zero</b> (<i>T</i><sub>ICI</sub> = 0), and only compute <i>T</i><sub>math</sub> = <i>IJK</i> / (8<i>C</i>) plus single-chip HBM weight streaming (requiring <i>I</i> / |<i>X</i>| &gt; 243 tokens to saturate the MXU) remain.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex37">
+    <h3><span class="num">Exercise 3.7</span><span>Memory-constrained Transformer MLP sharding on TPU v5e 2&times;2</span><span class="where">Section 3.5 · book p. 39 (no printed Ch 12 solution)</span></h3>
+    <p class="q">A Transformer MLP block computes <i>y</i> = <i>C</i> &middot; <i>B</i> &middot; <i>x</i> with <i>x</i>[<i>B</i>, <i>D</i>], <i>B</i>[<i>D</i>, <i>F</i>], and <i>C</i>[<i>F</i>, <i>D</i>] in <code>bfloat16</code>, where <i>D</i> = 8192, <i>F</i> = 32768, and <i>B</i> = 128. Running on a TPU v5e 2&times;2 slice where each TPU has only <b>300 MB</b> of free memory, how should <i>B</i>, <i>C</i>, and the output be sharded to fit under 300 MB while minimizing total runtime? Calculate the memory per chip, FLOPs time, HBM time, and ICI communication time, and test candidate shardings in the <a href="#w-matmul-lab">4-Case Lab</a>.</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>Memory budget analysis (why 4-way weight sharding is mandatory).</b> In <code>bfloat16</code> (2 bytes/scalar), the two weight matrices are massive relative to the activations:</p>
+      <ul>
+        <li>Weight <i>B</i>[8192, 32768]: 2 &times; 8192 &times; 32768 = 536,870,912 bytes = <b>536.87 MB</b> (512 MiB).</li>
+        <li>Weight <i>C</i>[32768, 8192]: <b>536.87 MB</b> (512 MiB). Total weights = <b>1,073.74 MB</b> (1,024 MiB).</li>
+        <li>Activations: <i>x</i>[128, 8192] = <b>2.10 MB</b>, hidden <i>h</i>[128, 32768] = <b>8.39 MB</b>, output <i>y</i>[128, 8192] = <b>2.10 MB</b>.</li>
+      </ul>
+      <p>Any 2-way sharding leaves 1,073.74 / 2 = 536.87 MB of weights per chip (exceeding 300 MB). Equally, FSDP-style <code>AllGather</code> of either <i>B</i> or <i>C</i> onto a chip would materialize 536.87 MB for a single weight matrix and immediately exceed memory capacity. Therefore <b>both <i>B</i> and <i>C</i> must remain permanently sharded 4-ways across the entire 2&times;2 mesh (<i>XY</i>)</b>, using 1,073.74 / 4 = 268.44 MB/chip for weights and leaving 31.56 MB of headroom for activations.</p>
+      <p><b>Optimal sharding: Megatron-style 4-way tensor parallelism along <i>F</i>.</b> Shard the wide intermediate dimension <i>F</i> across all 4 chips (<i>XY</i>):</p>
+      <p class="eq"><i>x</i>[<i>B</i>, <i>D</i>] &middot;<sub><i>D</i></sub> <i>B</i>[<i>D</i>, <i>F</i><sub><i>XY</i></sub>] &rarr; <i>h</i>[<i>B</i>, <i>F</i><sub><i>XY</i></sub>] &nbsp; (Case 1, 0 comms),</p>
+      <p class="eq"><i>h</i>[<i>B</i>, <i>F</i><sub><i>XY</i></sub>] &middot;<sub>LOCAL</sub> <i>C</i>[<i>F</i><sub><i>XY</i></sub>, <i>D</i>] &rarr; <i>y</i>[<i>B</i>, <i>D</i>]{<i>U</i><sub><i>XY</i></sub>} &nbsp; (Case 3).</p>
+      <p>Each TPU holds 134.22 MB for <i>B</i>, 134.22 MB for <i>C</i>, 2.10 MB for <i>x</i>, 2.10 MB for sharded <i>h</i>, and 2.10 MB for <i>y</i>, totalling <b>274.73 MB &lt; 300 MB</b>. We finish with a single 2-axis <code>AllReduce_{XY}(y[B, D]{U_{XY}}) -&gt; y[B, D]</code> (or <code>ReduceScatter_{XY}</code> if sharded output <i>y</i>[<i>B</i><sub><i>XY</i></sub>, <i>D</i>] or <i>y</i>[<i>B</i>, <i>D</i><sub><i>XY</i></sub>] is allowed). Notice why this strictly beats 2D weight sharding <i>B</i>[<i>D</i><sub><i>X</i></sub>, <i>F</i><sub><i>Y</i></sub>], <i>C</i>[<i>F</i><sub><i>Y</i></sub>, <i>D</i><sub><i>X</i></sub>]: 2D sharding forces an <code>AllReduce_X</code> on the 4&times;-wider hidden layer <i>h</i>[<i>B</i>, <i>F</i><sub><i>Y</i></sub>] (93.21 &mu;s) plus an <code>AllReduce_Y</code> on <i>y</i>[<i>B</i>, <i>D</i><sub><i>X</i></sub>] (23.30 &mu;s) = 116.51 &mu;s, which is <b>3.33&times; more ICI communication</b> than the exact physical 2&times;2 bound below (and 5.0&times; under the naive wraparound formula).</p>
+      <p><b>FLOPs, physical 2&times;2 ICI, and HBM timing breakdown (TPU v5e 2&times;2).</b> Total FLOPs across both matmuls are 4<i>BDF</i> = 1.374 &times; 10<sup>11</sup>, or 3.436 &times; 10<sup>10</sup> FLOPs/chip, giving <b><i>T</i><sub>math</sub> = 3.436 &times; 10<sup>10</sup> / 1.97 &times; 10<sup>14</sup> = 174.41 &mu;s</b>. On a TPU v5e 2&times;2 slice, neither axis reaches length 16, so <b>there are no wraparound links</b>: each chip has only 2 outgoing physical ICI links (1 along <i>X</i> and 1 along <i>Y</i>), providing total egress bandwidth 2 &middot; <i>W</i><sub>1way</sub> = 9.0 &times; 10<sup>10</sup> B/s (not 2 &middot; <i>W</i><sub>bidi</sub> = 1.8 &times; 10<sup>11</sup> B/s). During <code>ReduceScatter_{XY}</code> of <i>y</i> (<i>V</i> = 2.097 MB), 3/4 of each chip's data (1.573 MB) must leave over those 2 links, giving an exact achievable physical lower bound of <b><i>T</i><sub>RS, phys</sub> = (3/4 &middot; 2.097 MB) / 9.0 &times; 10<sup>10</sup> = 17.48 &mu;s</b> and <b><i>T</i><sub>AR, phys</sub> = 2 &middot; 17.48 = 34.95 &mu;s</b> (by contrast, applying the book's naive wraparound formula 2<i>V</i> / (2<i>W</i><sub>bidi</sub>) assumes 4 outgoing links per chip and underestimates ICI at 11.65 &mu;s for RS and 23.30 &mu;s for AR). Finally, checking single-chip HBM bandwidth (<i>W</i><sub>HBM</sub> = 8.1 &times; 10<sup>11</sup> B/s) reveals the dominant bottleneck: streaming 268.44 MB of sharded weights plus 8.39 MB of activation I/O takes <b><i>T</i><sub>HBM</sub> = 276.82 MB / 8.1 &times; 10<sup>11</sup> = 341.76 &mu;s</b>. Because batch size <i>B</i> = 128 sits below TPU v5e's HBM ridge of 243 tokens, the block is <b>HBM-bandwidth-bound at ~342 &mu;s</b>, while both compute (174 &mu;s) and physical ICI communication (35.0 &mu;s) remain hidden underneath weight loading.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex38">
+    <h3><span class="num">Exercise 3.8</span><span>Challenge: implementing and benchmarking all four collectives in JAX</span><span class="where">Section 3.5 · book p. 39 (no printed Ch 12 solution)</span></h3>
+    <p class="q">Using the Section 3.1.2 JAX snippet (<a href="#s-jax-spmd">Scene 2</a>) as a template, allocate a sharded array and implement and benchmark all four core communication primitives (<code>jax.lax.all_gather</code>, <code>jax.lax.psum</code>, <code>jax.lax.psum_scatter</code>, and <code>jax.lax.all_to_all</code>) with <code>shard_map</code> or <code>pmap</code>. Explain the exact semantics of each function and compare your measured runtimes against analytical TPU ICI predictions from the <a href="#w-collective-calc">Collective Calculator</a>.</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>Exact semantics of the four JAX primitives inside <code>jax.shard_map</code>.</b> All four operations run in SPMD mode over a named mesh axis <code>'X'</code> (here 8 devices in a 1D mesh, global tensor <code>bf16[2048, 1024]</code> = 4.194 MB, implemented and self-tested in <code>code/ch03_examples.py#collectives_bench</code>):</p>
+      <ul>
+        <li><code>jax.lax.all_gather(x, 'X', axis=0, tiled=True)</code>: takes local shape <code>(256, 1024)</code> and concatenates all 8 shards along axis 0 into replicated shape <code>(2048, 1024)</code> (<code>[I_X, J] -&gt; [I, J]</code>).</li>
+        <li><code>jax.lax.psum_scatter(x, 'X', scatter_dimension=0, tiled=True)</code>: sums distinct local arrays of shape <code>(2048, 1024)</code> across <code>'X'</code> and returns only each device's 1/8 slice <code>(256, 1024)</code> (<code>[I, J]{U_X} -&gt; [I_X, J]</code>).</li>
+        <li><code>jax.lax.psum(x, 'X')</code>: sums local arrays of shape <code>(2048, 1024)</code> across <code>'X'</code> and replicates the full summed <code>(2048, 1024)</code> array on every device (<code>[I, J]{U_X} -&gt; [I, J]</code>; equals <code>all_gather(psum_scatter(x))</code> to <code>0.00e+00</code> error).</li>
+        <li><code>jax.lax.all_to_all(x, 'X', split_axis=1, concat_axis=0, tiled=True)</code>: splits each device's <code>(256, 1024)</code> along axis 1 into 8 blocks of <code>(256, 128)</code>, routes block <i>k</i> to device <i>k</i>, and concatenates along axis 0 to yield local shape <code>(2048, 128)</code> (<code>[I_X, J] -&gt; [I, J_X]</code>).</li>
+      </ul>
+      <p><b>Measured local timings (Apple M3 Max, 8 virtual XLA CPU devices) versus analytical TPU ICI.</b> Because no physical Cloud TPU VM is attached in this sandbox, we ran 25 timed trials after 5 warmups on 8 virtual XLA CPU devices (<code>data/ch03-examples-2026-12-20.txt</code>) alongside exact analytical TPU v5e and v5p torus predictions for the same 4.194 MB tensor:</p>
+      <div class="tablewrap">
+        <table class="data">
+          <thead>
+            <tr>
+              <th>JAX collective</th>
+              <th>M3 Max 8-vCPU median (&mu;s)</th>
+              <th>M3 Max IQR (&mu;s)</th>
+              <th>Ratio vs AG (vCPU)</th>
+              <th>TPU v5e ring theory (&mu;s)</th>
+              <th>TPU v5p ring theory (&mu;s)</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td><code>all_gather</code></td><td>1,540.2</td><td>85.9</td><td>1.00&times;</td><td>46.60</td><td>23.30</td></tr>
+            <tr><td><code>psum_scatter</code></td><td>1,681.7</td><td>117.3</td><td>1.09&times;</td><td>46.60</td><td>23.30</td></tr>
+            <tr><td><code>psum</code> (AllReduce)</td><td>2,726.0</td><td>115.2</td><td>1.77&times;</td><td>93.21</td><td>46.60</td></tr>
+            <tr><td><code>all_to_all</code></td><td>489.2</td><td>48.4</td><td>0.32&times;</td><td>11.65</td><td>5.83</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p><b>Interpretation.</b> Even on virtual CPU devices communicating through Apple M3 Max unified RAM, the relative hierarchy mirrors the chapter's analytical ratios closely: <code>all_to_all</code> is fastest (0.32&times; of <code>all_gather</code>), <code>psum</code> is roughly twice <code>all_gather</code> (1.77&times;), and <code>psum_scatter</code> sits slightly above <code>all_gather</code>; a likely reason is the extra <code>bfloat16</code> additions, which we did not isolate. On physical TPU v5p (1.8 &times; 10<sup>11</sup> B/s bidi), all four collectives complete in 6–47 &mu;s.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex39">
+    <h3><span class="num">Exercise 3.9</span><span>Alternative Case 2 sharded matrix multiplication strategies</span><span class="where">Section 3.5 · book p. 40 (Ch 12 sol. p. 132)</span></h3>
+    <p class="q">For the Case 2 product <i>A</i>[<i>N</i>, <i>M</i>] &middot; <i>B</i>[<i>M</i>, <i>K</i>] &rarr; <i>O</i>[<i>N</i>, <i>K</i>] where <i>A</i> is sharded along its contracting axis as <i>A</i>[<i>N</i>, <i>M</i><sub><i>X</i></sub>] across <i>N</i><sub><i>D</i></sub> devices and <i>B</i> is replicated (compare the outer-product view in <a href="#s-case3-allreduce">Scene 6</a>): (1) explicitly write the per-device index computation for multiplying locally and finishing with <code>AllReduce</code>; (2) explain how the algorithm changes if sharded output <i>O</i>[<i>N</i><sub><i>X</i></sub>, <i>K</i>] or <i>O</i>[<i>N</i>, <i>K</i><sub><i>X</i></sub>] is acceptable; and (3) compare the communication cost of part (2) against the baseline strategy that runs <code>AllGather_X(A)</code> before multiplying.</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>Part 1: Explicit per-device outer-product algorithm.</b> Partition the contracting index set {0, &hellip;, <i>M</i> &minus; 1} into <i>N</i><sub><i>D</i></sub> contiguous chunks <i>M</i><sub><i>d</i></sub> = {<i>d</i> &middot; (<i>M</i> / <i>N</i><sub><i>D</i></sub>), &hellip;, (<i>d</i> + 1) &middot; (<i>M</i> / <i>N</i><sub><i>D</i></sub>) &minus; 1} for device <i>d</i> &isin; {0, &hellip;, <i>N</i><sub><i>D</i></sub> &minus; 1}. For instance, if <i>M</i> = 16 and <i>N</i><sub><i>D</i></sub> = 4, device 0 owns <i>M</i><sub>0</sub> = {0, 1, 2, 3}, device 1 owns {4, 5, 6, 7}, device 2 owns {8, 9, 10, 11}, and device 3 owns {12, 13, 14, 15}. Because <i>B</i>[<i>M</i>, <i>K</i>] is replicated on every device, device <i>d</i> slices rows <i>B</i>[<i>M</i><sub><i>d</i></sub>, :] locally with zero communication and computes its partial outer-product sum <i>O</i><sup>(<i>d</i>)</sup> &isin; &Ropf;<sup><i>N</i>&times;<i>K</i></sup>:</p>
+      <p class="eq"><i>O</i><sup>(<i>d</i>)</sup>[<i>n</i>, <i>k</i>] = &Sigma;<sub><i>m</i> &isin; <i>M</i><sub><i>d</i></sub></sub> <i>A</i>[<i>n</i>, <i>m</i>] &middot; <i>B</i>[<i>m</i>, <i>k</i>],</p>
+      <p class="eq"><i>O</i><sup>(<i>d</i>)</sup> = &Sigma;<sub><i>m</i> &isin; <i>M</i><sub><i>d</i></sub></sub> <i>A</i>[:, <i>m</i>] &otimes; <i>B</i>[<i>m</i>, :].</p>
+      <p>This leaves <i>O</i>[<i>N</i>, <i>K</i>]{<i>U</i><sub><i>X</i></sub>} across the <i>N</i><sub><i>D</i></sub> devices. Running <code>AllReduce_X(O[N, K]{U_X})</code> sums <i>O</i> = &Sigma;<sub><i>d</i></sub> <i>O</i><sup>(<i>d</i>)</sup> and replicates the exact matrix product on every device (verified to <code>2.12e-16</code> relative error in <code>checks/ch03_checks.py</code> on <i>N</i> = 16, <i>M</i> = 24, <i>K</i> = 12, <i>N</i><sub><i>D</i></sub> = 4).</p>
+      <p><b>Part 2: Sharded output via <code>ReduceScatter</code>.</b> If the output does not need to be replicated, replace step 2's <code>AllReduce_X</code> with a single <b><code>ReduceScatter</code></b> along either non-contracting axis: <code>ReduceScatter_{X, N}(O[N, K]{U_X}) -&gt; O[N_X, K]</code> or <code>ReduceScatter_{X, K}(O[N, K]{U_X}) -&gt; O[N, K_X]</code>. This cuts communication volume in half while reducing each device's output memory footprint by <i>N</i><sub><i>D</i></sub>&times;.</p>
+      <p><b>Part 3: Communication ratio versus <code>AllGather(A)</code> baseline.</b> In the throughput-bound regime, <code>AllGather</code> and <code>ReduceScatter</code> share the identical cost formula <i>V</i> / <i>W</i><sub>ICI</sub>. Gathering <i>A</i>[<i>N</i>, <i>M</i><sub><i>X</i></sub>] transfers volume proportional to <i>N</i> &middot; <i>M</i>, whereas reduce-scattering <i>O</i>[<i>N</i>, <i>K</i>]{<i>U</i><sub><i>X</i></sub>} transfers volume proportional to <i>N</i> &middot; <i>K</i>. The communication cost ratio is therefore:</p>
+      <p class="eq"><span class="fr"><span>Comms(AllGather <i>A</i>)</span><span>Comms(ReduceScatter <i>O</i>)</span></span> = <span class="fr"><span><i>N</i> &middot; <i>M</i></span><span><i>N</i> &middot; <i>K</i></span></span> = <span class="fr"><span><i>M</i></span><span><i>K</i></span></span>.</p>
+      <p>Hence local-multiply plus <code>ReduceScatter</code> uses less communication whenever <i>K</i> &lt; <i>M</i> (a shrinking projection such as an MLP down-projection <i>F</i> &rarr; <i>D</i>), while gathering <i>A</i> first uses less communication whenever <i>M</i> &lt; <i>K</i> (an expanding projection such as <i>D</i> &rarr; <i>F</i>).</p>
+      <div class="note book"><span class="tag">Chapter 12 Solution 3.9 index slip · verified on PDF p. 133</span><p>Chapter 12 Solution 3.9 part 1 (book p. 132) prints the index equation as <code>o_{kj} = sum_i a_{ik} b_{ji}</code>, which swaps the row and column indices of <i>A</i>[<i>N</i>, <i>M</i>], <i>B</i>[<i>M</i>, <i>K</i>], and <i>O</i>[<i>N</i>, <i>K</i>] (it contracts the first index of <i>A</i> with the second index of <i>B</i>, producing <i>A</i><sup>T</sup><i>B</i><sup>T</sup> = (<i>BA</i>)<sup>T</sup> rather than <i>AB</i>). The correct index equation is <i>O</i>[<i>n</i>, <i>k</i>] = &Sigma;<sub><i>m</i> &isin; <i>M</i><sub><i>d</i></sub></sub> <i>A</i>[<i>n</i>, <i>m</i>] <i>B</i>[<i>m</i>, <i>k</i>] as written above. (The prompt on p. 40 also refers to "part (b), not (a)" while numbering the subparts 1, 2, 3.)</p></div>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex310">
+    <h3><span class="num">Exercise 3.10</span><span>Fun with AllToAll: where the factor of 4 on a bidirectional ring comes from</span><span class="where">Section 3.5 · book p. 40 (Ch 12 sol. p. 133)</span></h3>
+    <p class="q">Consider an <i>N</i> &times; <i>N</i> matrix sharded as <i>A</i>[<i>I</i><sub><i>X</i></sub>, <i>J</i>] across a <i>D</i>-device ring (<i>D</i> divides <i>N</i>). Work through all six steps to derive the throughput-bound ratio between <code>AllGather</code> and <code>AllToAll</code>: (1) scalars crossing a single unidirectional ICI link during <code>AllGather</code> or <code>ReduceScatter</code>; (2) scalars crossing a single unidirectional link during <code>AllToAll</code>; (3) the unidirectional ratio and its intuitive cause; (4) effect of adding bidirectional links to <code>AllGather</code>; (5) effect of adding bidirectional links to <code>AllToAll</code>; and (6) the combined bidirectional ratio. Compare the exact curve in <a href="#s-alltoall-ring">Scene 8</a>.</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>Part 1 (Unidirectional <code>AllGather</code> / <code>ReduceScatter</code>).</b> Each device starts with one row strip of size <i>N</i><sup>2</sup> / <i>D</i> scalars. On a unidirectional ring, every device forwards one strip per step for <i>D</i> &minus; 1 steps until every strip has visited every other device. Across any single directed ICI link, the total scalar count is (<i>D</i> &minus; 1) &middot; (<i>N</i><sup>2</sup> / <i>D</i>) = <b><i>N</i><sup>2</sup>(1 &minus; 1/<i>D</i>)</b>, approaching <i>N</i><sup>2</sup> for large <i>D</i>.</p>
+      <p><b>Part 2 (Unidirectional <code>AllToAll</code>).</b> Divide each device's strip into <i>D</i> sub-blocks of size <i>N</i><sup>2</sup> / <i>D</i><sup>2</sup>, one destined for each target chip. For device 0, sub-block 0 stays local (0 hops), sub-block 1 travels 1 hop, sub-block 2 travels 2 hops, &hellip;, and sub-block <i>D</i> &minus; 1 travels <i>D</i> &minus; 1 hops. By ring symmetry, the total number of sub-blocks crossing each directed link equals the sum of hop distances from one device: 1 + 2 + &hellip; + (<i>D</i> &minus; 1) = <i>D</i>(<i>D</i> &minus; 1) / 2. Multiplying by sub-block size <i>N</i><sup>2</sup> / <i>D</i><sup>2</sup> gives:</p>
+      <p class="eq">Uni AllToAll / link = <span class="fr"><span><i>N</i><sup>2</sup></span><span><i>D</i><sup>2</sup></span></span> &middot; <span class="fr"><span><i>D</i>(<i>D</i> &minus; 1)</span><span>2</span></span> = <span class="fr"><span><i>N</i><sup>2</sup>(<i>D</i> &minus; 1)</span><span>2<i>D</i></span></span> &rarr; <span class="fr"><span><i>N</i><sup>2</sup></span><span>2</span></span>.</p>
+      <p><b>Part 3 (Unidirectional ratio = exact 1/2).</b> Dividing Part 2 by Part 1 gives <b>exactly 1/2 for every <i>D</i> &ge; 2</b>. Intuitively, <code>AllGather</code> carries all <i>D</i> sub-blocks across every one of the <i>D</i> &minus; 1 hops (a rectangle of area <i>D</i>(<i>D</i> &minus; 1)), whereas <code>AllToAll</code> drops off one delivered sub-block at each hop (a triangle of area <i>D</i>(<i>D</i> &minus; 1) / 2, exactly half the rectangle).</p>
+      <p><b>Part 4 (Bidirectional <code>AllGather</code>: 2&times; win).</b> With bidirectional links, each chip splits its strip in half, sending half clockwise and half counterclockwise simultaneously. Each directional link therefore carries half as many scalars: <b><i>N</i><sup>2</sup>(<i>D</i> &minus; 1) / (2<i>D</i>)</b> &rarr; <i>N</i><sup>2</sup> / 2, yielding an exact <b>2&times;</b> speedup over the unidirectional ring.</p>
+      <p><b>Part 5 (Bidirectional <code>AllToAll</code>: up to a 4&times; win).</b> With bidirectional links, every sub-block routes along the <i>shortest</i> arc (maximum distance &lfloor;<i>D</i> / 2&rfloor; instead of <i>D</i> &minus; 1). We win twice: only half the sub-blocks take a given direction, <i>and</i> their average distance is cut in about half (exactly half in the large-<i>D</i> limit). For even <i>D</i> (splitting the antipodal block at distance <i>D</i> / 2 equally between clockwise and counterclockwise links), each directional link carries:</p>
+      <p class="eq"><span class="fr"><span><i>N</i><sup>2</sup></span><span><i>D</i><sup>2</sup></span></span> &middot; [ &Sigma;<sub><i>k</i>=1</sub><sup><i>D</i>/2 &minus; 1</sup> <i>k</i> + <span class="fr"><span>1</span><span>2</span></span> &middot; <span class="fr"><span><i>D</i></span><span>2</span></span> ] = <span class="fr"><span><i>N</i><sup>2</sup></span><span><i>D</i><sup>2</sup></span></span> &middot; <span class="fr"><span><i>D</i><sup>2</sup></span><span>8</span></span> = <span class="fr"><span><i>N</i><sup>2</sup></span><span>8</span></span>,</p>
+      <p class="eq">odd <i>D</i>: <span class="fr"><span><i>N</i><sup>2</sup>(<i>D</i><sup>2</sup> &minus; 1)</span><span>8<i>D</i><sup>2</sup></span></span>.</p>
+      <p>Compared to unidirectional AllToAll's <i>N</i><sup>2</sup> / 2, bidirectional links reduce the per-link volume by 4(<i>D</i> &minus; 1)/<i>D</i>, the full <b>4&times;</b> only in the large-<i>D</i> limit. (Note a tiny algebra slip in Chapter 12 Solution 3.10 part 5 on p. 133, which writes <i>D</i>/2 + (<i>D</i>/2 &minus; 1) + &hellip; = (<i>D</i>/2)(<i>D</i>/2 &minus; 1)/2; the upper triangle sum is (<i>D</i>/2)(<i>D</i>/2 + 1)/2, while splitting the antipodal tie yields exact <i>D</i><sup>2</sup> / 8 per directional link, summing to <i>D</i><sup>2</sup> / 4 across both links exactly as in book p. 36 fn. 5.)</p>
+      <p><b>Part 6 (Combined bidirectional ratio &rarr; 4&times;).</b> Starting from the 2&times; unidirectional advantage of AllToAll, adding bidirectionality speeds up AllToAll by 4(<i>D</i> &minus; 1)/<i>D</i> but AllGather by only 2&times;. The gap is then 2 &middot; 4(<i>D</i> &minus; 1)/<i>D</i> / 2 = 4(<i>D</i> &minus; 1)/<i>D</i>, which tends to <b>4&times;</b>. Our discrete packet simulator in <code>checks/ch03_checks.py</code> confirms the exact finite-<i>D</i> ratio 4(<i>D</i> &minus; 1)/<i>D</i> for balanced even <i>D</i> (3.00&times; at <i>D</i> = 4, 3.50&times; at <i>D</i> = 8, 3.75&times; at <i>D</i> = 16, 3.875&times; at <i>D</i> = 32, converging to 4.00&times;).</p>
+    </div></details>
+  </article>
+</section>
+
+<footer class="end"><p>Companion to Jacob Austin et al., <i>How to Scale Your Model: A Systems View of LLMs on TPUs</i> (Google DeepMind, February 2025 PDF), Chapter 3 (book pp. 25–40, PDF pp. 26–41; Pop Quizzes 1–2 and Exercises 3.1–3.10 cross-checked against Chapter 12 solutions on book pp. 131–133). Verified locally on Apple M3 Max (arm64, Python 3.13.9, NumPy 2.5.5, JAX 0.12.1 on 8 virtual XLA CPU devices) via <code>checks/ch03_checks.py</code> (log: <code>data/ch03-checks-2026-12-20.txt</code>) and <code>code/ch03_examples.py</code> (log: <code>data/ch03-examples-2026-12-20.txt</code>). Physical Cloud TPU ICI timings are analytical calculations from book p. 19 hardware tables and are not benchmarked on TPU hardware.</p></footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch03-data.js"></script>
+<script src="assets/ch03.js"></script>
+<script src="assets/ch03-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

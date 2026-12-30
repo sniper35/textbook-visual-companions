@@ -1,0 +1,11 @@
+JAX 0.12.1 on 8 virtual XLA CPU devices (cpu)
+[10.1.1 jit_matmul_hlo] local shapes In=(4, 1024) W=(1024, 8192) Out=(4, 8192) | HLO={'all-reduce': 1, 'all-gather': 0, 'reduce-scatter': 0, 'collective-permute': 0, 'all-to-all': 0, 'dot': 1} | spmd_ar=True | rel_err=2.822e-03
+[10.1.1 with_sharding_constraint] TP HLO={'all-reduce': 1, 'all-gather': 0, 'reduce-scatter': 0, 'collective-permute': 0, 'all-to-all': 0, 'dot': 2} vs Rep HLO={'all-reduce': 1, 'all-gather': 1, 'reduce-scatter': 0, 'collective-permute': 0, 'all-to-all': 0, 'dot': 2} | max_diff=0.000e+00
+[10.1.2 shard_map_slice] local=(64,) out=(4,) values=[224.0, 225.0, 226.0, 227.0] max_err=0.000e+00
+[10.1.2 collective_matmul_ag] int_exact=True rel_err=3.001e-07 | CM HLO={'all-reduce': 0, 'all-gather': 0, 'reduce-scatter': 0, 'collective-permute': 3, 'all-to-all': 0, 'dot': 4} | JIT HLO={'all-reduce': 0, 'all-gather': 1, 'reduce-scatter': 0, 'collective-permute': 0, 'all-to-all': 0, 'dot': 1}
+[10.1.2 fsdp_tp_parity] loss=0.039012 | jit_err(loss=1.12e-08, dX=2.51e-07, dWi=2.03e-07, dWo=1.81e-07) | sm_err(loss=1.49e-08, dX=2.51e-07, dWi=2.03e-07, dWo=1.81e-07) | a2a_err=0.00e+00
+[Ex 10.1 AllReduce CM] tiled_rel=2.194e-07 (HLO={'all-reduce': 1, 'all-gather': 0, 'reduce-scatter': 0, 'collective-permute': 0, 'all-to-all': 0, 'dot': 4}) | ring_rel=2.200e-07 (HLO={'all-reduce': 0, 'all-gather': 0, 'reduce-scatter': 0, 'collective-permute': 6, 'all-to-all': 0, 'dot': 4})
+[Ex 10.2 ReduceScatter CM] rel_err=2.966e-07 (HLO={'all-reduce': 0, 'all-gather': 0, 'reduce-scatter': 0, 'collective-permute': 3, 'all-to-all': 0, 'dot': 4})
+[Ex 10.3 Transformer MLP] fwd_rel=4.086e-07 loss_err=3.725e-09 grads(dX=4.394e-07, dWi=4.000e-07, dWo=3.747e-07) HLO={'all-reduce': 0, 'all-gather': 0, 'reduce-scatter': 0, 'collective-permute': 6, 'all-to-all': 0, 'dot': 8}
+[Ex 10.4 Bidirectional CM] RS_bidi_rel=2.970e-07 (HLO={'all-reduce': 0, 'all-gather': 0, 'reduce-scatter': 0, 'collective-permute': 6, 'all-to-all': 0, 'dot': 8}) | AR_bidi_rel=2.199e-07 (HLO={'all-reduce': 0, 'all-gather': 0, 'reduce-scatter': 0, 'collective-permute': 12, 'all-to-all': 0, 'dot': 8})
+ALL CH10 EXAMPLES PASSED.

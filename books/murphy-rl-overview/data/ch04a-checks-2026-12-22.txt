@@ -1,0 +1,405 @@
+
+== 4.1 background planning against decision-time planning: an open W x W grid, goal in the centre, no chance, model known
+  W = 11: value iteration 11 sweeps, 4 x 121 x 11 = 5324 calls; decision time from distance 5: [100, 84, 52, 20, 4], sum 260; ratio 20.5 episodes
+  W = 21: value iteration 21 sweeps, 4 x 441 x 21 = 37044 calls; decision time from distance 10: [400, 384, 352, 304, 240, 164, 100, 52, 20, 4], sum 2020; ratio 18.3 episodes
+  W = 31: value iteration 31 sweeps, 4 x 961 x 31 = 119164 calls; decision time from distance 15: [900, 884, 852, 804, 740, 660, 564, 452, 340, 244, 164, 100, 52, 20, 4], sum 6780; ratio 17.6 episodes
+  W = 41: value iteration 41 sweeps, 4 x 1681 x 41 = 275684 calls; decision time from distance 20: [1600, 1584, 1552, 1504, 1440, 1360, 1264, 1152, 1024, 880, 724, 580, 452, 340, 244, 164, 100, 52, 20, 4], sum 16040; ratio 17.2 episodes
+  W = 21, distance 8: calls per move [352, 304, 240, 164, 100, 52, 20, 4], sum 1236; value iteration 37044; ratio 29.97 episodes
+  W = 21 with stored answers: the table asks 1764 different questions, 1.43 episodes of a search without a store; a search with a store asks 352 from this start
+
+== Algorithm 12 with its switches: the maze with 30 % random moves, 3,000 real steps, 30 seeds, step size 0.1; loss = V* - V of the greedy policy at the start
+  V*(start) = 0.2895, shortest path without slips 18, free cells 30
+  real data only, no replay : loss 0.2895 (se 9.4e-07), second batch 0.2895 (se 9.4e-07); both 0.2895 (se 6.6e-07); model calls 0
+  replay 4                  : loss 0.06166 (se 0.019), second batch 0.08076 (se 0.021); both 0.07121 (se 0.014); model calls 0
+  imagine 4 x 1 step        : loss 0.07528 (se 0.018), second batch 0.09579 (se 0.02); both 0.08554 (se 0.014); model calls 12000
+  imagine 1 x 4 steps       : loss 0.088 (se 0.02), second batch 0.06071 (se 0.018); both 0.07436 (se 0.014); model calls 11678
+  replay 2, imagine 2 x 1   : loss 0.04681 (se 0.017), second batch 0.0458 (se 0.017); both 0.0463 (se 0.012); model calls 6000
+
+== 4.2.1.1 forward search on three states and two actions, depth 2, gamma = 1
+  values at depth 1 [ 0.  4. 10.]; Q of the root [2.4 2.9]; best path from each action [10.  9.]; model calls 42, by table 2 sweeps x 3 x 2 x 3 = 36
+  chance that the best path happens: 0.2
+    depth 1: tree 6 calls, table 18
+    depth 2: tree 42 calls, table 36
+    depth 3: tree 258 calls, table 54
+    depth 4: tree 1554 calls, table 72
+    depth 5: tree 9330 calls, table 90
+    depth 6: tree 55986 calls, table 108
+
+== 4.2.1.2 and 4.2.1.3 cutting the tree: a random MDP with 8 states and 3 actions, gamma = 0.9, depth 4
+  V* - lower bound: from 0.142 to 0.318; V* at the root 7.0604, Q* there [6.9415 6.9382 7.0604]
+  forward search with the lower bound at the leaves: value 6.9394, action 2, 346200 calls (sum of 24^k = 346200)
+  branch and bound, upper bound Q* + 0.0: same value and action, 32464 calls
+  branch and bound, upper bound Q* + 0.1: same value and action, 86784 calls
+  branch and bound, upper bound Q* + 0.3: same value and action, 192000 calls
+  branch and bound, upper bound Q* + 1.0: same value and action, 346200 calls
+  sparse sampling, m = 1: 120 calls; right action in 0.58 and 0.50 of 100 runs each; value 7.148 (se 0.012), exact 6.939
+  sparse sampling, m = 3: 7380 calls; right action in 0.76 and 0.70 of 100 runs each; value 6.992 (se 0.0055), exact 6.939
+
+== 4.2.1 receding horizon control in a corridor: 10 cells, left door pays 1, right door 4, slip 0.1, gamma 0.9
+  V* [1.235 1.402 1.593 1.811 2.059 2.341 2.661 3.025 3.439 3.91 ]
+  value of the random policy [0.722 0.493 0.373 0.336 0.374 0.495 0.726 1.119 1.76  2.792]; largest error 1.9347
+  always left [0.977 0.86  0.756 0.665 0.585 0.515 0.453 0.402 0.39  0.716]
+  leaf zero   d =  1: L========R  largest loss 1.670 (cell 7), mean loss 1.099
+  leaf zero   d =  2: LL======RR  largest loss 1.410 (cell 6), mean loss 0.801
+  leaf zero   d =  3: LLL====RRR  largest loss 1.154 (cell 5), mean loss 0.577
+  leaf zero   d =  4: LLLL==RRRR  largest loss 1.099 (cell 4), mean loss 0.450
+  leaf zero   d =  5: LLLLLRRRRR  largest loss 1.308 (cell 5), mean loss 0.421
+  leaf zero   d =  6: LLLLRRRRRR  largest loss 1.012 (cell 4), mean loss 0.274
+  leaf zero   d =  7: LLLRRRRRRR  largest loss 0.732 (cell 3), mean loss 0.160
+  leaf zero   d =  8: LLRRRRRRRR  largest loss 0.465 (cell 2), mean loss 0.077
+  leaf zero   d =  9: LRRRRRRRRR  largest loss 0.211 (cell 1), mean loss 0.023
+  leaf zero   d = 10: LRRRRRRRRR  largest loss 0.211 (cell 1), mean loss 0.023
+  leaf zero   d = 11: LRRRRRRRRR  largest loss 0.211 (cell 1), mean loss 0.023
+  leaf zero   d = 12: RRRRRRRRRR  largest loss 0.000 (cell 1), mean loss 0.000
+  leaf zero   d = 13: RRRRRRRRRR  largest loss 0.000 (cell 1), mean loss 0.000
+  leaf zero   d = 14: RRRRRRRRRR  largest loss 0.000 (cell 1), mean loss 0.000
+  leaf random d =  1: LLLRRRRRRR  largest loss 0.732 (cell 3), mean loss 0.160
+  leaf random d =  2: LLLRRRRRRR  largest loss 0.732 (cell 3), mean loss 0.160
+  leaf random d =  3: LLLRRRRRRR  largest loss 0.732 (cell 3), mean loss 0.160
+  leaf random d =  4: LLLRRRRRRR  largest loss 0.732 (cell 3), mean loss 0.160
+  leaf random d =  5: LLLRRRRRRR  largest loss 0.732 (cell 3), mean loss 0.160
+  leaf random d =  6: LLLRRRRRRR  largest loss 0.732 (cell 3), mean loss 0.160
+  leaf random d =  7: LLRRRRRRRR  largest loss 0.465 (cell 2), mean loss 0.077
+  leaf random d =  8: LLRRRRRRRR  largest loss 0.465 (cell 2), mean loss 0.077
+  leaf random d =  9: LRRRRRRRRR  largest loss 0.211 (cell 1), mean loss 0.023
+  leaf random d = 10: LRRRRRRRRR  largest loss 0.211 (cell 1), mean loss 0.023
+  leaf random d = 11: RRRRRRRRRR  largest loss 0.000 (cell 1), mean loss 0.000
+  leaf random d = 12: RRRRRRRRRR  largest loss 0.000 (cell 1), mean loss 0.000
+  leaf random d = 13: RRRRRRRRRR  largest loss 0.000 (cell 1), mean loss 0.000
+  leaf random d = 14: RRRRRRRRRR  largest loss 0.000 (cell 1), mean loss 0.000
+  leaf star   d =  1: RRRRRRRRRR  largest loss 0.000 (cell 1), mean loss 0.000
+  leaf star   d =  2: RRRRRRRRRR  largest loss 0.000 (cell 1), mean loss 0.000
+  leaf star   d =  3: RRRRRRRRRR  largest loss 0.000 (cell 1), mean loss 0.000
+  leaf star   d =  4: RRRRRRRRRR  largest loss 0.000 (cell 1), mean loss 0.000
+  leaf star   d =  5: RRRRRRRRRR  largest loss 0.000 (cell 1), mean loss 0.000
+  leaf star   d =  6: RRRRRRRRRR  largest loss 0.000 (cell 1), mean loss 0.000
+  leaf star   d =  7: RRRRRRRRRR  largest loss 0.000 (cell 1), mean loss 0.000
+  leaf star   d =  8: RRRRRRRRRR  largest loss 0.000 (cell 1), mean loss 0.000
+  leaf star   d =  9: RRRRRRRRRR  largest loss 0.000 (cell 1), mean loss 0.000
+  leaf star   d = 10: RRRRRRRRRR  largest loss 0.000 (cell 1), mean loss 0.000
+  leaf star   d = 11: RRRRRRRRRR  largest loss 0.000 (cell 1), mean loss 0.000
+  leaf star   d = 12: RRRRRRRRRR  largest loss 0.000 (cell 1), mean loss 0.000
+  leaf star   d = 13: RRRRRRRRRR  largest loss 0.000 (cell 1), mean loss 0.000
+  leaf star   d = 14: RRRRRRRRRR  largest loss 0.000 (cell 1), mean loss 0.000
+  zero leaves, ties go to a coin: largest loss for d = 1 to 7 [1.67, 1.41, 1.154, 1.099, 1.308, 1.012, 0.732]
+  zero leaves, ties go to left: largest loss for d = 1 to 7 [2.761, 2.347, 1.97, 1.626, 1.308, 1.012, 0.732]
+  zero leaves, ties go to right: largest loss for d = 1 to 7 [0.211, 0.465, 0.732, 1.012, 1.308, 1.012, 0.732]
+  leaves V* + 0.6 in odd and - 0.6 in even cells, no ties: largest loss for d = 1 to 4 [0.211, 0.0, 0.211, 0.0]
+  bound 2 gamma^d / (1 - gamma) max|leaf - V*| for the random policy at d = 1: 34.8; for zero leaves at d = 5: 46.2
+
+== 4.2.2 Monte Carlo tree search on tic-tac-toe
+  distinct positions 5478, moves in the full tree from the empty board 549945
+  fork O..XX....: moves [1, 2, 5, 6, 7, 8], minimax [-1, -1, 0, -1, -1, -1], mean result of random play [-0.4, -0.267, -0.367, -0.667, -0.667, -0.733]
+    full tree 1054 calls, alpha-beta 165, one table of 215 positions 390
+    UCT,   10 simulations: most visited move is right (ties share the point) in 0.240 and 0.227 of 200 runs; share of its visits 0.1883 (se 0.0048); Q of it -0.583; model calls 45
+    UCT,   30 simulations: most visited move is right (ties share the point) in 0.305 and 0.409 of 200 runs; share of its visits 0.2344 (se 0.0061); Q of it -0.517; model calls 133
+    UCT,  100 simulations: most visited move is right (ties share the point) in 0.873 and 0.925 of 200 runs; share of its visits 0.3473 (se 0.0052); Q of it -0.426; model calls 429
+    UCT,  300 simulations: most visited move is right (ties share the point) in 1.000 and 1.000 of 200 runs; share of its visits 0.7059 (se 0.0031); Q of it -0.189; model calls 1517
+    UCT, 1000 simulations: most visited move is right (ties share the point) in 1.000 and 1.000 of 200 runs; share of its visits 0.911 (se 0.00088); Q of it -0.062; model calls 5657
+    UCT, 3000 simulations: most visited move is right (ties share the point) in 1.000 and 1.000 of 200 runs; share of its visits 0.9696 (se 0.00027); Q of it -0.024; model calls 17608
+  corner X........: moves [1, 2, 3, 4, 5, 6, 7, 8], minimax [-1, -1, -1, 0, -1, -1, -1, -1], mean result of random play [-0.457, -0.286, -0.457, -0.114, -0.429, -0.286, -0.429, -0.286]
+    full tree 59704 calls, alpha-beta 1902, one table of 1870 positions 4791
+    UCT,   10 simulations: most visited move is right (ties share the point) in 0.165 and 0.195 of 200 runs; share of its visits 0.1311 (se 0.0021); Q of it -0.221; model calls 66
+    UCT,   30 simulations: most visited move is right (ties share the point) in 0.242 and 0.268 of 200 runs; share of its visits 0.1656 (se 0.0058); Q of it -0.388; model calls 196
+    UCT,  100 simulations: most visited move is right (ties share the point) in 0.502 and 0.550 of 200 runs; share of its visits 0.2448 (se 0.0072); Q of it -0.272; model calls 657
+    UCT,  300 simulations: most visited move is right (ties share the point) in 0.743 and 0.715 of 200 runs; share of its visits 0.3639 (se 0.0085); Q of it -0.184; model calls 1956
+    UCT, 1000 simulations: most visited move is right (ties share the point) in 0.975 and 0.980 of 200 runs; share of its visits 0.7128 (se 0.0069); Q of it -0.026; model calls 6745
+    UCT, 3000 simulations: most visited move is right (ties share the point) in 1.000 and 1.000 of 200 runs; share of its visits 0.8941 (se 0.0022); Q of it -0.009; model calls 21818
+    PUCT, prior flat,   10 simulations: right in 0.247 and 0.262; share 0.1941 (se 0.0055); calls 46
+    PUCT, prior flat,   30 simulations: right in 0.412 and 0.453; share 0.3166 (se 0.013); calls 138
+    PUCT, prior flat,  100 simulations: right in 0.845 and 0.855; share 0.6008 (se 0.013); calls 494
+    PUCT, prior flat,  300 simulations: right in 1.000 and 1.000; share 0.8483 (se 0.0051); calls 1661
+    PUCT, prior flat, 1000 simulations: right in 1.000 and 1.000; share 0.9462 (se 0.0013); calls 5815
+    PUCT, prior flat, 3000 simulations: right in 1.000 and 1.000; share 0.977 (se 0.00034); calls 17725
+    PUCT, prior good,   10 simulations: right in 0.497 and 0.543; share 0.2961 (se 0.0085); calls 47
+    PUCT, prior good,   30 simulations: right in 0.890 and 0.868; share 0.6027 (se 0.0091); calls 150
+    PUCT, prior good,  100 simulations: right in 1.000 and 1.000; share 0.854 (se 0.005); calls 543
+    PUCT, prior good,  300 simulations: right in 1.000 and 1.000; share 0.9512 (se 0.0017); calls 1726
+    PUCT, prior good, 1000 simulations: right in 1.000 and 1.000; share 0.9755 (se 0.00041); calls 5878
+    PUCT, prior good, 3000 simulations: right in 1.000 and 1.000; share 0.9871 (se 0.00011); calls 17796
+    PUCT, prior bad ,   10 simulations: right in 0.187 and 0.149; share 0.1767 (se 0.0054); calls 46
+    PUCT, prior bad ,   30 simulations: right in 0.255 and 0.258; share 0.2065 (se 0.011); calls 129
+    PUCT, prior bad ,  100 simulations: right in 0.645 and 0.620; share 0.4686 (se 0.016); calls 450
+    PUCT, prior bad ,  300 simulations: right in 0.950 and 0.970; share 0.7636 (se 0.01); calls 1571
+    PUCT, prior bad , 1000 simulations: right in 1.000 and 1.000; share 0.9224 (se 0.0029); calls 5722
+    PUCT, prior bad , 3000 simulations: right in 1.000 and 1.000; share 0.9685 (se 0.00081); calls 17620
+  the run of Scenes 5 and 6: seed 0
+    simulation  1: moves [], new node O..XX...., result -1 for its player (OOXXXXO..); root N [0, 0, 0, 0, 0, 0], Q [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    simulation  2: moves [1], new node OO.XX...., result 1 for its player (OO.XXX.OX); root N [1, 0, 0, 0, 0, 0], Q [-1.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    simulation  3: moves [2], new node O.OXX...., result 1 for its player (OXOXXOOXX); root N [1, 1, 0, 0, 0, 0], Q [-1.0, -1.0, 0.0, 0.0, 0.0, 0.0]
+    simulation  4: moves [5], new node O..XXO..., result -1 for its player (OOOXXO.XX); root N [1, 1, 1, 0, 0, 0], Q [-1.0, -1.0, 1.0, 0.0, 0.0, 0.0]
+    simulation  5: moves [6], new node O..XX.O.., result 1 for its player (OXOXXOOXX); root N [1, 1, 1, 1, 0, 0], Q [-1.0, -1.0, 1.0, -1.0, 0.0, 0.0]
+    simulation  6: moves [7], new node O..XX..O., result 1 for its player (OX.XXXOO.); root N [1, 1, 1, 1, 1, 0], Q [-1.0, -1.0, 1.0, -1.0, -1.0, 0.0]
+    simulation  7: moves [8], new node O..XX...O, result -1 for its player (O.OXXOXXO); root N [1, 1, 1, 1, 1, 1], Q [-1.0, -1.0, 1.0, -1.0, -1.0, 1.0]
+    simulation  8: moves [5, 1], new node OX.XXO..., result -1 for its player (OXXXXOXOO); root N [1, 1, 2, 1, 1, 1], Q [-1.0, -1.0, 0.0, -1.0, -1.0, 1.0]
+    simulation  9: moves [8, 1], new node OX.XX...O, result -1 for its player (OXOXX..XO); root N [1, 1, 2, 1, 1, 2], Q [-1.0, -1.0, 0.0, -1.0, -1.0, 0.0]
+    simulation 10: moves [5, 2], new node O.XXXO..., result 0 for its player (OXXXXOOOX); root N [1, 1, 3, 1, 1, 2], Q [-1.0, -1.0, 0.0, -1.0, -1.0, 0.0]
+    simulation 11: moves [8, 2], new node O.XXX...O, result -1 for its player (O.XXXX.OO); root N [1, 1, 3, 1, 1, 3], Q [-1.0, -1.0, 0.0, -1.0, -1.0, -0.333]
+    simulation 12: moves [5, 6], new node O..XXOX.., result -1 for its player (OXXXXOXOO); root N [1, 1, 4, 1, 1, 3], Q [-1.0, -1.0, -0.25, -1.0, -1.0, -0.333]
+    after 10 simulations: N [1, 1, 3, 1, 1, 2], Q [-1.0, -1.0, 0.0, -1.0, -1.0, 0.0]
+    after 30 simulations: N [3, 3, 8, 2, 5, 8], Q [-0.667, -0.667, -0.375, -1.0, -0.6, -0.25]
+    after 100 simulations: N [13, 14, 40, 5, 8, 19], Q [-0.615, -0.571, -0.325, -1.0, -0.75, -0.474]
+    after 300 simulations: N [16, 20, 220, 9, 11, 23], Q [-0.688, -0.6, -0.182, -0.889, -0.818, -0.565]
+    after 1000 simulations: N [16, 20, 920, 9, 11, 23], Q [-0.688, -0.6, -0.058, -0.889, -0.818, -0.565]
+    after 3000 simulations: N [16, 22, 2915, 10, 13, 23], Q [-0.688, -0.591, -0.024, -0.9, -0.769, -0.565]
+    UCT scores after 7 simulations: [0.339, 0.339, 2.339, 0.339, 0.339, 2.339]
+    the move 5 is the most visited one from simulation 47 on
+  visits (3, 1), temperature 1: as printed [0.75 0.25] (sum 1.0000), normalised [0.75 0.25]
+  visits (3, 1), temperature 0.5: as printed [0.5625 0.0625] (sum 0.6250), normalised [0.9 0.1]
+
+== 4.2.2.1 self-play with a table in place of the network, 25 simulations a move
+  after     0 games (0 model calls): the greedy table, without search, cannot be beaten as X in 0.00 and 0.00, as O in 0.00 and 0.00 of 30 runs
+  after   100 games (28299 model calls): the greedy table, without search, cannot be beaten as X in 0.00 and 0.00, as O in 0.00 and 0.00 of 30 runs
+  after   300 games (93072 model calls): the greedy table, without search, cannot be beaten as X in 0.40 and 0.33, as O in 0.00 and 0.00 of 30 runs
+  after  1000 games (390922 model calls): the greedy table, without search, cannot be beaten as X in 1.00 and 0.97, as O in 0.07 and 0.07 of 30 runs
+  after  3000 games (1314408 model calls): the greedy table, without search, cannot be beaten as X in 1.00 and 1.00, as O in 0.53 and 0.40 of 30 runs
+  after 10000 games (4662118 model calls): the greedy table, without search, cannot be beaten as X in 1.00 and 1.00, as O in 0.67 and 0.63 of 30 runs
+  seed 0 after 0 games, position O..XX....: policy [0.167, 0.167, 0.167, 0.167, 0.167, 0.167], value 0.000; search of 25 with this net: N [3, 3, 7, 4, 4, 4], Q [-0.333, -0.333, 0.0, -0.25, -0.25, -0.25], 45 calls
+  seed 0 after 1000 games, position O..XX....: policy [0.04, 0.04, 0.8, 0.04, 0.04, 0.04], value -0.113; search of 25 with this net: N [1, 1, 20, 1, 1, 1], Q [-0.79, -0.488, -0.027, -0.79, -0.738, -0.59], 76 calls
+  seed 0 after 3000 games, position O..XX....: policy [0.04, 0.04, 0.8, 0.04, 0.04, 0.04], value -0.203; search of 25 with this net: N [1, 1, 20, 1, 1, 1], Q [-1.0, -1.0, -0.116, -1.0, -1.0, -1.0], 79 calls
+  PUCT with prior and value from 20 nets after 1,000 games: 10 simulations, right in 1.00, share 0.844, calls 21 (2.08 a simulation)
+  PUCT with prior and value from 20 nets after 1,000 games: 30 simulations, right in 1.00, share 0.821, calls 96 (3.20 a simulation)
+  PUCT with prior and value from 20 nets after 1,000 games: 100 simulations, right in 1.00, share 0.947, calls 473 (4.73 a simulation)
+
+== 4.2.2.2 which parts of the MuZero loss (4.5), (4.6) train the latent dynamics M^z
+  loss summed over 1 step(s): gradient norms encoder 0.440, M^z 0.000, M^r 0.434, value 0.513, policy 0.152
+  loss summed over 2 step(s): gradient norms encoder 0.456, M^z 0.367, M^r 0.770, value 0.706, policy 0.168
+  loss summed over 3 step(s): gradient norms encoder 0.453, M^z 0.555, M^r 0.766, value 1.286, policy 0.203
+  one step, with a layer shared by next vector and reward: gradient norm of the shared layer 0.445, of the part for the next vector None (never used)
+
+== 4.2.4 the cart: LQR, horizon, terminal value
+  S = [[4.5086, 1.7774], [1.7774, 1.559]], gain K = [2.2505 2.5367], best cost from (2, 0) 18.0344, first action -4.5011
+  horizon  1, terminal value zero: gain [0. 0.], spectral radius 1.000, cost above the optimum inf
+  horizon  1, terminal value S   : gain [2.251 2.537], spectral radius 0.712, cost above the optimum 0.0000
+  horizon  2, terminal value zero: gain [0.    0.235], spectral radius 1.000, cost above the optimum inf
+  horizon  2, terminal value S   : gain [2.251 2.537], spectral radius 0.712, cost above the optimum 0.0000
+  horizon  3, terminal value zero: gain [0.539 0.688], spectral radius 0.928, cost above the optimum 9.0117
+  horizon  3, terminal value S   : gain [2.251 2.537], spectral radius 0.712, cost above the optimum 0.0000
+  horizon  4, terminal value zero: gain [1.314 1.354], spectral radius 0.862, cost above the optimum 1.8050
+  horizon  4, terminal value S   : gain [2.251 2.537], spectral radius 0.712, cost above the optimum 0.0000
+  horizon  5, terminal value zero: gain [1.901 1.96 ], spectral radius 0.793, cost above the optimum 0.3132
+  horizon  5, terminal value S   : gain [2.251 2.537], spectral radius 0.712, cost above the optimum 0.0000
+  horizon  6, terminal value zero: gain [2.16  2.311], spectral radius 0.746, cost above the optimum 0.0506
+  horizon  6, terminal value S   : gain [2.251 2.537], spectral radius 0.712, cost above the optimum 0.0000
+  horizon  7, terminal value zero: gain [2.224 2.456], spectral radius 0.725, cost above the optimum 0.0067
+  horizon  7, terminal value S   : gain [2.251 2.537], spectral radius 0.712, cost above the optimum 0.0000
+  horizon  8, terminal value zero: gain [2.227 2.503], spectral radius 0.717, cost above the optimum 0.0008
+  horizon  8, terminal value S   : gain [2.251 2.537], spectral radius 0.712, cost above the optimum 0.0000
+  horizon  9, terminal value zero: gain [2.224 2.516], spectral radius 0.714, cost above the optimum 0.0008
+  horizon  9, terminal value S   : gain [2.251 2.537], spectral radius 0.712, cost above the optimum 0.0000
+  horizon 10, terminal value zero: gain [2.227 2.521], spectral radius 0.713, cost above the optimum 0.0007
+  horizon 10, terminal value S   : gain [2.251 2.537], spectral radius 0.712, cost above the optimum 0.0000
+  horizon 16, terminal value zero: gain [2.25  2.536], spectral radius 0.712, cost above the optimum 0.0000
+  horizon 16, terminal value S   : gain [2.251 2.537], spectral radius 0.712, cost above the optimum 0.0000
+  horizon 30, terminal value zero: gain [2.251 2.537], spectral radius 0.712, cost above the optimum 0.0000
+  horizon 30, terminal value S   : gain [2.251 2.537], spectral radius 0.712, cost above the optimum 0.0000
+
+== 4.2.3 sequential Monte Carlo for the cart: ten moves, policy N(0, 2^2), V = -s'Ss
+  temperature 100.0: exact first action -0.4876, standard deviation 1.8611
+  temperature 10.0: exact first action -1.4277, standard deviation 1.6310
+  temperature 1.0: exact first action -3.2017, standard deviation 1.1379
+  temperature 0.1: exact first action -4.2907, standard deviation 0.4798
+  temperature 0.01: exact first action -4.4785, standard deviation 0.1583
+  eta 1.0, N =   50, one weight per plan: RMS error of the first action 1.431 and 1.383 (400 runs each); mean -2.346, exact -3.202; median effective sample size at the end 1.5
+  eta 1.0, N =   50, resampling: RMS error of the first action 0.636 and 0.679 (400 runs each); mean -3.138, exact -3.202; median effective sample size at the end 38.0
+  eta 1.0, N =  200, one weight per plan: RMS error of the first action 0.872 and 0.873 (400 runs each); mean -2.868, exact -3.202; median effective sample size at the end 2.6
+  eta 1.0, N =  200, resampling: RMS error of the first action 0.327 and 0.341 (400 runs each); mean -3.196, exact -3.202; median effective sample size at the end 148.6
+  eta 1.0, N = 1000, one weight per plan: RMS error of the first action 0.478 and 0.495 (400 runs each); mean -3.085, exact -3.202; median effective sample size at the end 6.9
+  eta 1.0, N = 1000, resampling: RMS error of the first action 0.151 and 0.155 (400 runs each); mean -3.208, exact -3.202; median effective sample size at the end 1000.0
+  eta 0.1, N =   50, one weight per plan: RMS error of the first action 2.291 and 2.308 (400 runs each); mean -2.400, exact -4.291; median effective sample size at the end 1.0
+  eta 0.1, N =   50, resampling: RMS error of the first action 0.645 and 0.640 (400 runs each); mean -4.064, exact -4.291; median effective sample size at the end 50.0
+  eta 0.1, N =  200, one weight per plan: RMS error of the first action 1.709 and 1.612 (400 runs each); mean -3.048, exact -4.291; median effective sample size at the end 1.0
+  eta 0.1, N =  200, resampling: RMS error of the first action 0.257 and 0.254 (400 runs each); mean -4.264, exact -4.291; median effective sample size at the end 200.0
+  eta 0.1, N = 1000, one weight per plan: RMS error of the first action 1.193 and 1.236 (400 runs each); mean -3.483, exact -4.291; median effective sample size at the end 1.0
+  eta 0.1, N = 1000, resampling: RMS error of the first action 0.109 and 0.108 (400 runs each); mean -4.288, exact -4.291; median effective sample size at the end 1000.0
+    run of Scene 10, move 1: effective sample size 13.9 of 60, resample, 19 different first actions left; mean first action -2.221
+    run of Scene 10, move 2: effective sample size 24.1 of 60, resample, 11 different first actions left; mean first action -2.499
+    run of Scene 10, move 3: effective sample size 43.1 of 60; mean first action -2.624
+    run of Scene 10, move 4: effective sample size 32.5 of 60; mean first action -2.710
+    run of Scene 10, move 5: effective sample size 24.0 of 60, resample, 8 different first actions left; mean first action -2.506
+    run of Scene 10, move 6: effective sample size 40.7 of 60; mean first action -2.535
+    run of Scene 10, move 7: effective sample size 28.0 of 60, resample, 6 different first actions left; mean first action -2.554
+    run of Scene 10, move 8: effective sample size 43.3 of 60; mean first action -2.445
+    run of Scene 10, move 9: effective sample size 29.0 of 60, resample, 6 different first actions left; mean first action -2.450
+    run of Scene 10, move 10: effective sample size 43.8 of 60; mean first action -2.374
+    the same number of plans weighted once at the end: effective sample size 2.17, mean -1.173; exact -3.202
+    Algorithm 16 with loop from t + 1 as printed (t = 3): index 4 is asked for and does not exist
+    Algorithm 16 with line 3 as printed, w_t = 1 (t = 3): index 2 is asked for and does not exist
+    Algorithm 16 with all repairs, 5 seeds: the same first actions and weights as smc_rhc
+
+== 4.2.4.4 to 4.2.4.6 the plan of two moves: shooting, CEM and MPPI
+  best plan [-4.5011 -1.6466], cost 18.0344; cost above it = half (a - a*) H (a - a*), H = [[0.5537, 0.2504], [0.2504, 0.3949]]
+  shooting, 100 plans, seed 0: best sample [-3.889 -2.616], 0.141 above the optimum; plan 0 costs 8.000 more than the optimum
+  MPPI on the same plans, lambda 1: weighted mean [-3.296 -1.333], 0.516 above; effective sample size 11.1; its limit for many samples [-3.134 -1.539], 0.556 above
+  CEM round 1, 20 plans, best 2 kept: mean [-3.571 -0.951], spread [1.08  0.514], 0.497 above
+  CEM round 2, 20 plans, best 2 kept: mean [-4.446 -1.422], spread [0.405 0.132], 0.014 above
+  CEM round 3, 20 plans, best 2 kept: mean [-4.556 -1.565], spread [0.044 0.002], 0.001 above
+  CEM round 4, 20 plans, best 2 kept: mean [-4.542 -1.565], spread [0.001 0.001], 0.001 above
+  CEM round 5, 20 plans, best 2 kept: mean [-4.542 -1.567], spread [0.001 0.001], 0.001 above
+    200 seeds, two batches, shooting: mean 0.2635 (se 0.017) and 0.2355 (se 0.016), median 0.185 above the optimum
+    200 seeds, two batches, CEM: mean 0.4501 (se 0.044) and 0.4667 (se 0.044), median 0.191 above the optimum
+    200 seeds, two batches, MPPI: mean 0.681 (se 0.024) and 0.6574 (se 0.022), median 0.604 above the optimum
+
+== 4.2.4 closed loop: 16 real steps, plans of 10 moves, sigma 2; cost above the optimum, mean of 100 runs, two batches
+  cem      shifted N =   50 (  500 calls a decision): 11.43 (se 0.4), second batch 11.36 (se 0.44)
+  cem      shifted N =  100 ( 1000 calls a decision): 5.354 (se 0.21), second batch 5.639 (se 0.22)
+  cem      shifted N =  200 ( 2000 calls a decision): 1.88 (se 0.089), second batch 1.927 (se 0.097)
+  cem      shifted N =  500 ( 5000 calls a decision): 0.6253 (se 0.03), second batch 0.688 (se 0.036)
+  cem      shifted N = 1000 (10000 calls a decision): 0.3762 (se 0.017), second batch 0.3695 (se 0.018)
+  cem      shifted N = 2000 (20000 calls a decision): 0.2457 (se 0.01), second batch 0.2304 (se 0.011)
+  cem      fresh   N =   50 (  500 calls a decision): 8.161 (se 0.39), second batch 8.655 (se 0.54)
+  cem      fresh   N =  100 ( 1000 calls a decision): 5.113 (se 0.21), second batch 5.085 (se 0.25)
+  cem      fresh   N =  200 ( 2000 calls a decision): 1.948 (se 0.1), second batch 2.02 (se 0.091)
+  cem      fresh   N =  500 ( 5000 calls a decision): 0.7223 (se 0.036), second batch 0.7966 (se 0.041)
+  cem      fresh   N = 1000 (10000 calls a decision): 0.4575 (se 0.021), second batch 0.4414 (se 0.02)
+  cem      fresh   N = 2000 (20000 calls a decision): 0.3035 (se 0.012), second batch 0.2806 (se 0.012)
+  mppi     shifted N =   50 (  500 calls a decision): 4.051 (se 0.13), second batch 3.894 (se 0.15)
+  mppi     shifted N =  100 ( 1000 calls a decision): 2.208 (se 0.088), second batch 2.162 (se 0.079)
+  mppi     shifted N =  200 ( 2000 calls a decision): 1.295 (se 0.06), second batch 1.299 (se 0.052)
+  mppi     shifted N =  500 ( 5000 calls a decision): 0.7472 (se 0.034), second batch 0.7875 (se 0.034)
+  mppi     shifted N = 1000 (10000 calls a decision): 0.5607 (se 0.023), second batch 0.5974 (se 0.028)
+  mppi     shifted N = 2000 (20000 calls a decision): 0.4907 (se 0.018), second batch 0.4797 (se 0.019)
+  mppi     fresh   N =   50 (  500 calls a decision): 3.671 (se 0.2), second batch 3.482 (se 0.16)
+  mppi     fresh   N =  100 ( 1000 calls a decision): 2.345 (se 0.11), second batch 2.446 (se 0.11)
+  mppi     fresh   N =  200 ( 2000 calls a decision): 1.579 (se 0.074), second batch 1.426 (se 0.063)
+  mppi     fresh   N =  500 ( 5000 calls a decision): 1.01 (se 0.042), second batch 1.039 (se 0.046)
+  mppi     fresh   N = 1000 (10000 calls a decision): 0.8053 (se 0.029), second batch 0.8618 (se 0.036)
+  mppi     fresh   N = 2000 (20000 calls a decision): 0.7483 (se 0.021), second batch 0.7535 (se 0.025)
+  mppi0.3  shifted N =   50 (  500 calls a decision): 6.544 (se 0.2), second batch 6.524 (se 0.21)
+  mppi0.3  shifted N =  100 ( 1000 calls a decision): 4.319 (se 0.15), second batch 4.084 (se 0.13)
+  mppi0.3  shifted N =  200 ( 2000 calls a decision): 2.623 (se 0.093), second batch 2.66 (se 0.11)
+  mppi0.3  shifted N =  500 ( 5000 calls a decision): 1.37 (se 0.055), second batch 1.504 (se 0.054)
+  mppi0.3  shifted N = 1000 (10000 calls a decision): 0.901 (se 0.036), second batch 0.9382 (se 0.041)
+  mppi0.3  shifted N = 2000 (20000 calls a decision): 0.606 (se 0.026), second batch 0.5891 (se 0.027)
+  mppi3    shifted N =   50 (  500 calls a decision): 3.174 (se 0.11), second batch 3.118 (se 0.11)
+  mppi3    shifted N =  100 ( 1000 calls a decision): 2.188 (se 0.073), second batch 2.259 (se 0.067)
+  mppi3    shifted N =  200 ( 2000 calls a decision): 1.701 (se 0.049), second batch 1.77 (se 0.05)
+  mppi3    shifted N =  500 ( 5000 calls a decision): 1.455 (se 0.029), second batch 1.463 (se 0.03)
+  mppi3    shifted N = 1000 (10000 calls a decision): 1.357 (se 0.02), second batch 1.387 (se 0.022)
+  mppi3    shifted N = 2000 (20000 calls a decision): 1.331 (se 0.015), second batch 1.329 (se 0.016)
+  45 settings for each planner and budget: noise (and elite share or temperature); the smallest mean on 60 seeds is chosen, then run on two batches of 100 other seeds
+  shoot   N =   50: noise 1.0, value None: 4.253 (se 0.12), second batch 4.286 (se 0.12), both 4.270; tuning seeds: chosen 4.058, worst neighbour 4.312, best for each shared noise {0.5: 5.6601, 1.0: 4.0581, 1.5: 5.3621, 2.0: 8.2927, 2.5: 11.6193, 3.0: 15.1657, 4.0: 28.0825, 6.0: 62.0112, 8.0: 114.9759}
+  shoot   N =  100: noise 1.1, value None: 3.162 (se 0.1), second batch 3.345 (se 0.12), both 3.253; tuning seeds: chosen 3.075, worst neighbour 3.135, best for each shared noise {0.5: 5.2264, 1.0: 3.123, 1.5: 3.9516, 2.0: 5.8494, 2.5: 8.8707, 3.0: 10.7879, 4.0: 20.128, 6.0: 48.3131, 8.0: 74.6082}
+  shoot   N =  200: noise 1.0, value None: 2.519 (se 0.077), second batch 2.684 (se 0.084), both 2.601; tuning seeds: chosen 2.462, worst neighbour 2.505, best for each shared noise {0.5: 4.507, 1.0: 2.4624, 1.5: 3.0406, 2.0: 4.276, 2.5: 6.7885, 3.0: 8.9256, 4.0: 16.7261, 6.0: 35.1797, 8.0: 60.3484}
+  shoot   N =  500: noise 1.1, value None: 1.986 (se 0.067), second batch 1.94 (se 0.066), both 1.963; tuning seeds: chosen 1.816, worst neighbour 1.910, best for each shared noise {0.5: 3.9003, 1.0: 1.8369, 1.5: 2.29, 2.0: 3.2115, 2.5: 4.514, 3.0: 6.2819, 4.0: 11.7577, 6.0: 26.4092, 8.0: 44.012}
+  shoot   N = 1000: noise 1.1, value None: 1.592 (se 0.056), second batch 1.649 (se 0.057), both 1.620; tuning seeds: chosen 1.475, worst neighbour 1.568, best for each shared noise {0.5: 3.4323, 1.0: 1.5319, 1.5: 1.791, 2.0: 2.5896, 2.5: 3.8035, 3.0: 5.1425, 4.0: 9.3737, 6.0: 20.6924, 8.0: 38.5667}
+  shoot   N = 2000: noise 1.2, value None: 1.29 (se 0.05), second batch 1.307 (se 0.049), both 1.298; tuning seeds: chosen 1.204, worst neighbour 1.230, best for each shared noise {0.5: 3.1525, 1.0: 1.3881, 1.5: 1.398, 2.0: 2.0281, 2.5: 3.1229, 3.0: 4.401, 4.0: 7.4733, 6.0: 16.2696, 8.0: 29.483}
+  cem     N =   50: noise 1.0, value 0.01 (end of the grid: second value): 5.646 (se 0.2), second batch 5.708 (se 0.2), both 5.677; tuning seeds: chosen 5.339, worst neighbour 7.152, best for each shared noise {0.5: 6.1386, 1.0: 5.3389, 1.5: 7.1521, 2.0: 10.816, 2.5: 16.1607, 3.0: 22.2093, 4.0: 39.2238, 6.0: 82.3295, 8.0: 146.3313}
+  cem     N =  100: noise 1.0, value 0.2 (end of the grid: second value): 2.995 (se 0.11), second batch 2.99 (se 0.11), both 2.992; tuning seeds: chosen 2.782, worst neighbour 3.809, best for each shared noise {0.5: 3.8092, 1.0: 2.7817, 1.5: 3.2687, 2.0: 4.5206, 2.5: 6.2162, 3.0: 8.583, 4.0: 13.8339, 6.0: 29.9991, 8.0: 53.1446}
+  cem     N =  200: noise 1.5, value 0.1: 1.542 (se 0.077), second batch 1.68 (se 0.08), both 1.611; tuning seeds: chosen 1.356, worst neighbour 2.201, best for each shared noise {0.5: 2.8619, 1.0: 1.5615, 1.5: 1.3556, 2.0: 1.6879, 2.5: 2.228, 3.0: 3.0071, 4.0: 4.7974, 6.0: 10.2893, 8.0: 19.6313}
+  cem     N =  500: noise 2.0, value 0.05: 0.6498 (se 0.038), second batch 0.6321 (se 0.038), both 0.641; tuning seeds: chosen 0.563, worst neighbour 1.664, best for each shared noise {0.5: 2.0987, 1.0: 0.8506, 1.5: 0.599, 2.0: 0.5632, 2.5: 0.6351, 3.0: 0.928, 4.0: 1.6468, 6.0: 3.2238, 8.0: 5.8816}
+  cem     N = 1000: noise 2.0, value 0.05: 0.2377 (se 0.015), second batch 0.25 (se 0.015), both 0.244; tuning seeds: chosen 0.194, worst neighbour 0.326, best for each shared noise {0.5: 1.6993, 1.0: 0.5669, 1.5: 0.2616, 2.0: 0.1936, 2.5: 0.2424, 3.0: 0.3384, 4.0: 0.5006, 6.0: 1.1133, 8.0: 1.933}
+  cem     N = 2000: noise 2.0, value 0.02: 0.08719 (se 0.0074), second batch 0.08151 (se 0.0062), both 0.084; tuning seeds: chosen 0.086, worst neighbour 0.169, best for each shared noise {0.5: 1.4315, 1.0: 0.4056, 1.5: 0.1364, 2.0: 0.0859, 2.5: 0.0947, 3.0: 0.1309, 4.0: 0.1986, 6.0: 0.4125, 8.0: 0.7683}
+  mppi    N =   50: noise 1.5, value 1.0: 2.667 (se 0.11), second batch 2.743 (se 0.12), both 2.705; tuning seeds: chosen 2.600, worst neighbour 3.777, best for each shared noise {0.5: 5.4022, 1.0: 3.0374, 1.5: 2.6004, 2.0: 3.0921, 2.5: 3.6107, 3.0: 5.0135, 4.0: 6.6767, 6.0: 20.7019, 8.0: 58.9172}
+  mppi    N =  100: noise 1.5, value 1.0: 1.815 (se 0.073), second batch 1.953 (se 0.083), both 1.884; tuning seeds: chosen 1.853, worst neighbour 2.696, best for each shared noise {0.5: 5.0526, 1.0: 2.1993, 1.5: 1.8528, 2.0: 2.0381, 2.5: 2.2285, 3.0: 2.9121, 4.0: 4.0957, 6.0: 9.9889, 8.0: 30.4554}
+  mppi    N =  200: noise 2.0, value 1.0: 1.295 (se 0.06), second batch 1.299 (se 0.052), both 1.297; tuning seeds: chosen 1.186, worst neighbour 2.706, best for each shared noise {0.5: 4.3588, 1.0: 1.6598, 1.5: 1.3469, 2.0: 1.1858, 2.5: 1.4095, 3.0: 1.5563, 4.0: 2.3492, 6.0: 4.763, 8.0: 15.5468}
+  mppi    N =  500: noise 2.0, value 1.0: 0.7472 (se 0.034), second batch 0.7875 (se 0.034), both 0.767; tuning seeds: chosen 0.715, worst neighbour 1.416, best for each shared noise {0.5: 3.799, 1.0: 1.3078, 1.5: 1.0054, 2.0: 0.7145, 2.5: 0.9104, 3.0: 0.9404, 4.0: 1.4742, 6.0: 2.227, 8.0: 6.6377}
+  mppi    N = 1000: noise 2.0, value 1.0: 0.5607 (se 0.023), second batch 0.5974 (se 0.028), both 0.579; tuning seeds: chosen 0.503, worst neighbour 1.331, best for each shared noise {0.5: 3.3756, 1.0: 1.1032, 1.5: 0.6716, 2.0: 0.503, 2.5: 0.54, 3.0: 0.7359, 4.0: 0.8635, 6.0: 1.2796, 8.0: 3.2942}
+  mppi    N = 2000: noise 2.5, value 1.0: 0.3867 (se 0.019), second batch 0.3875 (se 0.018), both 0.387; tuning seeds: chosen 0.429, worst neighbour 1.310, best for each shared noise {0.5: 3.117, 1.0: 0.9707, 1.5: 0.4951, 2.0: 0.4532, 2.5: 0.429, 3.0: 0.6023, 4.0: 0.5516, 6.0: 0.8412, 8.0: 1.705}
+  smc     N =   50: noise 2.0, value 0.1 (end of the grid: second value): 0.4441 (se 0.018), second batch 0.4627 (se 0.017), both 0.453; tuning seeds: chosen 0.388, worst neighbour 0.760, best for each shared noise {0.5: 4.9567, 1.0: 1.5042, 1.5: 0.6059, 2.0: 0.3877, 2.5: 0.4384, 3.0: 0.4874, 4.0: 0.6359, 6.0: 0.7444, 8.0: 0.8533}
+  smc     N =  100: noise 2.0, value 0.1 (end of the grid: second value): 0.2497 (se 0.011), second batch 0.2578 (se 0.013), both 0.254; tuning seeds: chosen 0.234, worst neighbour 0.470, best for each shared noise {0.5: 4.2244, 1.0: 1.1166, 1.5: 0.3542, 2.0: 0.2345, 2.5: 0.2759, 3.0: 0.3009, 4.0: 0.3897, 6.0: 0.4942, 8.0: 0.5915}
+  smc     N =  200: noise 2.0, value 0.1 (end of the grid: second value): 0.1321 (se 0.0066), second batch 0.1227 (se 0.0048), both 0.127; tuning seeds: chosen 0.116, worst neighbour 0.287, best for each shared noise {0.5: 3.6931, 1.0: 0.8021, 1.5: 0.1892, 2.0: 0.1159, 2.5: 0.1334, 3.0: 0.1659, 4.0: 0.2089, 6.0: 0.2679, 8.0: 0.3343}
+  smc     N =  500: noise 2.0, value 0.1 (end of the grid: second value): 0.06163 (se 0.0024), second batch 0.05923 (se 0.0022), both 0.060; tuning seeds: chosen 0.061, worst neighbour 0.172, best for each shared noise {0.5: 3.2068, 1.0: 0.583, 1.5: 0.1047, 2.0: 0.0609, 2.5: 0.0612, 3.0: 0.0671, 4.0: 0.0824, 6.0: 0.1208, 8.0: 0.1519}
+  smc     N = 1000: noise 2.5, value 0.1 (end of the grid: second value): 0.03301 (se 0.0011), second batch 0.03575 (se 0.0014), both 0.034; tuning seeds: chosen 0.035, worst neighbour 0.095, best for each shared noise {0.5: 2.8448, 1.0: 0.4516, 1.5: 0.066, 2.0: 0.0379, 2.5: 0.0353, 3.0: 0.0369, 4.0: 0.0447, 6.0: 0.0645, 8.0: 0.0759}
+  smc     N = 2000: noise 3.0, value 0.1 (end of the grid: second value): 0.01955 (se 0.00078), second batch 0.02056 (se 0.00075), both 0.020; tuning seeds: chosen 0.019, worst neighbour 0.053, best for each shared noise {0.5: 2.6418, 1.0: 0.367, 1.5: 0.0534, 2.0: 0.0251, 2.5: 0.0197, 3.0: 0.0193, 4.0: 0.0206, 6.0: 0.0348, 8.0: 0.0445}
+  smcend  N =   50: noise 1.5, value 0.3: 2.634 (se 0.13), second batch 2.564 (se 0.1), both 2.599; tuning seeds: chosen 2.469, worst neighbour 5.562, best for each shared noise {0.5: 6.9075, 1.0: 3.2895, 1.5: 2.469, 2.0: 2.6351, 2.5: 2.7294, 3.0: 3.2995, 4.0: 4.4504, 6.0: 6.5721, 8.0: 6.2998}
+  smcend  N =  100: noise 2.0, value 1.0: 1.61 (se 0.064), second batch 1.591 (se 0.067), both 1.601; tuning seeds: chosen 1.490, worst neighbour 3.022, best for each shared noise {0.5: 5.8496, 1.0: 2.3443, 1.5: 1.8696, 2.0: 1.4904, 2.5: 1.6046, 3.0: 1.9349, 4.0: 2.8949, 6.0: 3.8218, 8.0: 4.8}
+  smcend  N =  200: noise 2.5, value 1.0: 1.056 (se 0.046), second batch 0.9666 (se 0.044), both 1.011; tuning seeds: chosen 0.956, worst neighbour 1.827, best for each shared noise {0.5: 5.0587, 1.0: 1.8784, 1.5: 1.3, 2.0: 1.0597, 2.5: 0.9558, 3.0: 1.0689, 4.0: 1.6903, 6.0: 2.2487, 8.0: 2.8394}
+  smcend  N =  500: noise 2.5, value 1.0: 0.5733 (se 0.02), second batch 0.6602 (se 0.025), both 0.617; tuning seeds: chosen 0.589, worst neighbour 1.609, best for each shared noise {0.5: 4.4991, 1.0: 1.4041, 1.5: 0.99, 2.0: 0.8463, 2.5: 0.5892, 3.0: 0.6227, 4.0: 0.8105, 6.0: 0.9199, 8.0: 1.1428}
+  smcend  N = 1000: noise 3.0, value 1.0: 0.395 (se 0.016), second batch 0.3619 (se 0.014), both 0.378; tuning seeds: chosen 0.391, worst neighbour 1.071, best for each shared noise {0.5: 3.8328, 1.0: 1.2779, 1.5: 0.7534, 2.0: 0.7305, 2.5: 0.4453, 3.0: 0.3905, 4.0: 0.4002, 6.0: 0.5508, 8.0: 0.6859}
+  smcend  N = 2000: noise 4.0, value 1.0: 0.2799 (se 0.014), second batch 0.2573 (se 0.012), both 0.269; tuning seeds: chosen 0.251, worst neighbour 0.630, best for each shared noise {0.5: 3.6245, 1.0: 1.049, 1.5: 0.6416, 2.0: 0.6864, 2.5: 0.3909, 3.0: 0.274, 4.0: 0.2511, 6.0: 0.2926, 8.0: 0.3731}
+  orders among the four planners with V at the end only: A < B if A is smaller in both batches; "firm" if also every neighbour of the setting of A beats the chosen B on the tuning seeds
+      500 calls: shoot < cem firm; mppi < shoot firm; mppi < cem firm; smcend < shoot; smcend < cem; smcend < mppi
+     1000 calls: cem < shoot; mppi < shoot firm; mppi < cem firm; smcend < shoot firm; smcend < cem; smcend < mppi
+     2000 calls: cem < shoot firm; mppi < shoot; mppi < cem; smcend < shoot firm; smcend < cem; smcend < mppi
+     5000 calls: cem < shoot firm; cem < mppi; mppi < shoot firm; smcend < shoot firm; smcend < mppi
+    10000 calls: cem < shoot firm; cem < mppi firm; cem < smcend firm; mppi < shoot firm; smcend < shoot firm; smcend < mppi
+    20000 calls: cem < shoot firm; cem < mppi firm; cem < smcend firm; mppi < shoot; smcend < shoot firm; smcend < mppi
+
+== 4.2.4.1 Figure 4.3: open loop, replanned open loop, closed loop
+  safe branch pays 20: plans {'up, up': 15.0, 'up, down': 15.0, 'down, up': 20, 'down, down': 20}; the best plan starts with down and expects 20; with a new plan after one step it earns 20; closed loop earns 30
+  safe branch pays 14: plans {'up, up': 15.0, 'up, down': 15.0, 'down, up': 14, 'down, down': 14}; the best plan starts with up and expects 15.0; with a new plan after one step it earns 30; closed loop earns 30
+
+== 4.3.1 a Nash equilibrium with a wrong model: two roads, reward 1 for arriving in time
+  the policy takes road A; the model says [0.5 0.2], the world [0.5 0.9]. Model loss on visited data 0, policy is a best response in the model. J = 0.5, best 0.9, lost 0.4
+  KL of the model on road B 1.1457, total variation there 0.7; with a share u of forced visits to B the model loss is 1.146 u
+
+== 4.3.1 a model that cannot be right about both actions: P(A) = 0.3, P(B) = 0.4, the model says theta and 1 - theta
+  equilibrium: q = 1/3, theta = 0.500, real value 0.3667; always B 0.40, always A 0.30, coin 0.35; model loss there 0.0409
+  best    ('both best', 40): first policies [0.5, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0]; last q [1.0, 0.0, 0.0, 1.0], theta [0.3, 0.3, 0.6, 0.6]; over the last 40 rounds mean q 0.500, theta from 0.300 to 0.600, mean real value 0.3500
+  gda     ('GDA', 200, 5.0, 0.1): first policies [0.5, 0.679, 0.716, 0.719, 0.701, 0.668, 0.624, 0.571, 0.516]; last q [0.333, 0.333, 0.333, 0.333], theta [0.5, 0.5, 0.5, 0.5]; over the last 40 rounds mean q 0.333, theta from 0.500 to 0.500, mean real value 0.3667
+  gdabig  ('GDA', 200, 5.0, 0.6): first policies [0.5, 0.679, 0.421, 0.706, 0.465, 0.746, 0.538, 0.797, 0.641]; last q [0.985, 0.983, 0.985, 0.984], theta [0.01, 0.99, 0.01, 0.99]; over the last 40 rounds mean q 0.983, theta from 0.010 to 0.990, mean real value 0.3017
+  pal     ('PAL', 200, 5.0): first policies [0.5, 0.469, 0.444, 0.424, 0.408, 0.395, 0.384, 0.376, 0.369]; last q [0.333, 0.333, 0.333, 0.333], theta [0.5, 0.5, 0.5, 0.5]; over the last 40 rounds mean q 0.333, theta from 0.500 to 0.500, mean real value 0.3667
+  palbig  ('PAL', 200, 200.0): first policies [0.5, 0.007, 0.009, 0.012, 0.019, 0.038, 0.124, 0.683, 0.0]; last q [0.002, 0.002, 0.002, 0.002], theta [0.599, 0.599, 0.599, 0.599]; over the last 40 rounds mean q 0.001, theta from 0.599 to 0.600, mean real value 0.3999
+  mal     ('MAL', 200, 0, 0.02): first policies [0.5, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]; last q [1.0, 0.0, 0.0, 1.0], theta [0.489, 0.498, 0.506, 0.489]; over the last 40 rounds mean q 0.350, theta from 0.484 to 0.508, mean real value 0.3650
+  one number per action, both best at once, unvisited entries kept, from (0.8, 0.5): [[1.0, 0.3, 0.5], [0.0, 0.3, 0.5], [0.0, 0.3, 0.4], [0.0, 0.3, 0.4], [0.0, 0.3, 0.4], [0.0, 0.3, 0.4]]
+
+== 4.3.2 Algorithm 17 in the maze: 18 moves, reward 1 at the goal, gamma 0.95, eps 0.1, step size 0.5
+  N =   0: real steps until the greedy path is shortest 7424 (se 3.5e+02), second batch 7075 (se 2.2e+02); first arrival at the goal 1045 (se 74); steps after it 6205 (se 2e+02) (batches 6370, 6040); model calls 0
+  N =   1: real steps until the greedy path is shortest 2015 (se 90), second batch 2071 (se 84); first arrival at the goal 979.4 (se 57); steps after it 1063 (se 22) (batches 1070, 1057); model calls 2043
+  N =   3: real steps until the greedy path is shortest 1465 (se 92), second batch 1407 (se 1e+02); first arrival at the goal 1029 (se 67); steps after it 407.2 (se 7.5) (batches 409, 405); model calls 4309
+  N =  10: real steps until the greedy path is shortest 1301 (se 1.1e+02), second batch 1149 (se 97); first arrival at the goal 1087 (se 74); steps after it 137.7 (se 6.9) (batches 132, 144); model calls 12247
+  N =  30: real steps until the greedy path is shortest 1186 (se 95), second batch 1102 (se 84); first arrival at the goal 1088 (se 63); steps after it 55.88 (se 7) (batches 55, 57); model calls 34323
+  N = 100: real steps until the greedy path is shortest 1082 (se 86), second batch 1021 (se 83); first arrival at the goal 1009 (se 58); steps after it 42.69 (se 19) (batches 22, 63); model calls 105146
+    a model call costs 0 real steps: total [7249.0, 2043.0, 1436.0, 1225.0, 1144.0, 1051.0], best N = 100
+    a model call costs 0.001 real steps: total [7249.0, 2045.0, 1441.0, 1237.0, 1178.0, 1157.0], best N = 100
+    a model call costs 0.01 real steps: total [7249.0, 2063.0, 1479.0, 1347.0, 1487.0, 2103.0], best N = 10
+    a model call costs 0.1 real steps: total [7249.0, 2247.0, 1867.0, 2449.0, 4576.0, 11566.0], best N = 3
+    a model call costs 1 real steps: total [7249.0, 4085.0, 5745.0, 13471.0, 35467.0, 106198.0], best N = 1
+    a model call costs 10 real steps: total [7249.0, 22470.0, 44524.0, 123691.0, 344376.0, 1052516.0], best N = 0
+    seed 0: goal reached after 340 real steps, 91 pairs known; after 0 imagined updates 1 of 29 cells have a value, greedy path None
+    seed 0: goal reached after 340 real steps, 91 pairs known; after 100 imagined updates 3 of 29 cells have a value, greedy path None
+    seed 0: goal reached after 340 real steps, 91 pairs known; after 300 imagined updates 7 of 29 cells have a value, greedy path None
+    seed 0: goal reached after 340 real steps, 91 pairs known; after 1000 imagined updates 16 of 29 cells have a value, greedy path None
+    seed 0: goal reached after 340 real steps, 91 pairs known; after 3000 imagined updates 26 of 29 cells have a value, greedy path 18
+    batch 1, 100 seeds: real steps to the first arrival 1054 (se 1e+02); imagined updates until the greedy path reaches the goal: median 1360, largest 2440
+    batch 2, 100 seeds: real steps to the first arrival 1035 (se 1.1e+02); imagined updates until the greedy path reaches the goal: median 1290, largest 2520
+    every entry of the model table equals the real transition: imagining one step and replaying it are the same update
+
+== 4.3.2 the world changes after 10,000 steps
+  closes N =   0: old path learned in 1.00; median steps until the new shortest path 16020 and 15354; not found within 40,000 steps: 0.00 and 0.00
+  closes N =   1: old path learned in 1.00; median steps until the new shortest path 1489 and 1035; not found within 40,000 steps: 0.00 and 0.00
+  closes N =  10: old path learned in 1.00; median steps until the new shortest path 1213 and 1802; not found within 40,000 steps: 0.00 and 0.00
+  closes N = 100: old path learned in 1.00; median steps until the new shortest path 2616 and 1838; not found within 40,000 steps: 0.00 and 0.00
+  opens  N =   0: old path learned in 0.94; median steps until the new shortest path 24720 and 19812; not found within 40,000 steps: 0.34 and 0.20
+  opens  N =   1: old path learned in 1.00; median steps until the new shortest path 3150 and 4018; not found within 40,000 steps: 0.10 and 0.06
+  opens  N =  10: old path learned in 1.00; median steps until the new shortest path 1782 and 2998; not found within 40,000 steps: 0.00 and 0.00
+  opens  N = 100: old path learned in 1.00; median steps until the new shortest path 2417 and 4358; not found within 40,000 steps: 0.02 and 0.08
+
+== 4.3.2 the world slips: 30 % random moves, 10,000 real steps, step size 0.1
+  model keeps the last outcome, N =  0: V* - V of the greedy policy 0.02646 (se 0.0099), second batch 0.0344 (se 0.013); learned value minus V* at the start -0.2513 (se 0.0069)
+  model keeps the last outcome, N =  1: V* - V of the greedy policy 0.008417 (se 0.00064), second batch 0.006834 (se 0.00061); learned value minus V* at the start 0.007023 (se 0.0038)
+  model keeps the last outcome, N =  3: V* - V of the greedy policy 0.009641 (se 0.0015), second batch 0.007861 (se 0.00097); learned value minus V* at the start 0.04455 (se 0.0009)
+  model keeps the last outcome, N = 10: V* - V of the greedy policy 0.03329 (se 0.0093), second batch 0.02203 (se 0.0053); learned value minus V* at the start 0.07163 (se 0.0016)
+  model keeps the last outcome, N = 30: V* - V of the greedy policy 0.05895 (se 0.014), second batch 0.04466 (se 0.0094); learned value minus V* at the start 0.07921 (se 0.0026)
+  model keeps all outcomes, N =  0: V* - V of the greedy policy 0.02646 (se 0.0099), second batch 0.0344 (se 0.013); learned value minus V* at the start -0.2513 (se 0.0069)
+  model keeps all outcomes, N =  1: V* - V of the greedy policy 0.005574 (se 0.0006), second batch 0.01386 (se 0.0053); learned value minus V* at the start -0.01603 (se 0.0034)
+  model keeps all outcomes, N =  3: V* - V of the greedy policy 0.002061 (se 0.00055), second batch 0.001904 (se 0.00051); learned value minus V* at the start 0.003401 (se 0.00099)
+  model keeps all outcomes, N = 10: V* - V of the greedy policy 0.002477 (se 0.00065), second batch 0.0009105 (se 0.00038); learned value minus V* at the start 0.001993 (se 0.0009)
+  model keeps all outcomes, N = 30: V* - V of the greedy policy 0.001531 (se 0.00045), second batch 0.0008572 (se 0.00028); learned value minus V* at the start 0.001536 (se 0.00085)
+  V*(start) = 0.2895
+
+== the saved runs, repeated for a few seeds
+  8 experiments, seeds of both batches: equal
+
+== self-checks
+  1: UCT scores [0.727 1.045 1.165]; PUCT, prior [0.1 0.3 0.6]: [0.236 0.5   0.7  ]; after the visit with u = -1: Q = -0.75, N = 2
+     visits [10  5  2]: shares [0.588 0.294 0.118], temperature 0.5 [0.775 0.194 0.031]; largest Q is action 2, most visited is action 1
+     Scene 6 after 1,000 simulations: UCT scores [-0.03, -0.012, 0.029, -0.013, -0.026, -0.017], visits [16, 20, 920, 9, 11, 23]
+     a move worse by 1 gets about log N / gap^2 visits: N = 1000 -> 6.9
+     a move worse by 2 gets about log N / gap^2 visits: N = 1000 -> 1.7
+  2: gamma = 0.9, error 2: d = 1 bound 36.0; smallest d with bound below 0.5: 42
+     gamma = 0.99: 666
+     corridor, d = 1, leaves V* + 5: in cell 10 left is worth 7.236 and right 4.360; largest loss 2.518
+     halving the error is worth 6.58 steps of depth; with 4 branches a step that is a factor 9138 in calls
+  3: particle A: log weights [1, 1], sum 2 = rewards -5 + last value -1 - first value -8; rewards alone after one move -4
+  3: particle B: log weights [-1, 1], sum 0 = rewards -7 + last value -1 - first value -8; rewards alone after one move -2
+     after one move: weights with V [0.881 0.119], effective size 1.27; by rewards alone [0.119 0.881]
+  4: N =   0: the estimate moves a share 0.1000 toward the newest outcome; standard deviation measured 0.0662, formula 0.0688
+  4: N =   1: the estimate moves a share 0.1900 toward the newest outcome; standard deviation measured 0.0947, formula 0.0972
+  4: N =  10: the estimate moves a share 0.6862 toward the newest outcome; standard deviation measured 0.2154, formula 0.2168
+  4: N = 100: the estimate moves a share 1.0000 toward the newest outcome; standard deviation measured 0.2968, formula 0.3000
+  5: with stored answers 1764 calls, 0.0176 s
+  5: value iteration 37044 calls against 1236 calls an episode: 29.97 episodes; the longest wait 352 calls; at 10 microseconds a call 0.370 s and 3.52 ms
+
+all assertions passed

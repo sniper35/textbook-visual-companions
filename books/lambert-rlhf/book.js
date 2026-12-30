@@ -1,0 +1,31 @@
+/* Lambert, Reinforcement Learning from Human Feedback (web edition of 11 November 2026) — the pages of this companion, in book order.
+ * [id, file, short label, title, built?]  A page with built === false is listed without a link. */
+window.BOOK = {
+  id: 'lambert-rlhf',
+  short: 'RLHF',
+  title: 'Reinforcement Learning from Human Feedback (Lambert, 2026)',
+  home: 'index.html',
+  pages: [
+    ['ch01', 'ch01.html', 'Ch 1', 'Introduction'],
+    ['ch02', 'ch02.html', 'Ch 2', 'A tiny history of RLHF'],
+    ['ch03', 'ch03.html', 'Ch 3', 'Training overview'],
+    ['ch04', 'ch04.html', 'Ch 4', 'Instruction fine-tuning'],
+    ['ch05', 'ch05.html', 'Ch 5', 'Reward modeling'],
+    ['ch06a', 'ch06a.html', 'Ch 6a', 'Reinforcement learning: policy-gradient algorithms'],
+    ['ch06b', 'ch06b.html', 'Ch 6b', 'Reinforcement learning: implementation'],
+    ['ch07', 'ch07.html', 'Ch 7', 'Reasoning and inference-time scaling'],
+    ['ch08', 'ch08.html', 'Ch 8', 'Direct-alignment algorithms'],
+    ['ch09', 'ch09.html', 'Ch 9', 'Rejection sampling'],
+    ['ch10', 'ch10.html', 'Ch 10', 'The nature of preferences'],
+    ['ch11', 'ch11.html', 'Ch 11', 'Preference data'],
+    ['ch12', 'ch12.html', 'Ch 12', 'Synthetic data & distillation'],
+    ['ch13', 'ch13.html', 'Ch 13', 'Tool use and function calling'],
+    ['ch14', 'ch14.html', 'Ch 14', 'Over-optimization'],
+    ['ch15', 'ch15.html', 'Ch 15', 'Regularization'],
+    ['ch16', 'ch16.html', 'Ch 16', 'Evaluation'],
+    ['ch17', 'ch17.html', 'Ch 17', 'Crafting model character and products'],
+    ['appA', 'appA.html', 'App A', 'Definitions'],
+    ['appB', 'appB.html', 'App B', 'Beyond “just style”'],
+    ['appC', 'appC.html', 'App C', 'Practical issues'],
+  ],
+};

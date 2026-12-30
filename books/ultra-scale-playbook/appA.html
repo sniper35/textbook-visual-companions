@@ -1,0 +1,811 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>App A · Appendices A0–A3: collectives, profiling, LLM scales, and overlap math · The Ultra-Scale Playbook</title>
+  <meta name="claude:viewport-fit-sides" content="cover">
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+  <link rel="stylesheet" href="../../engine/companion.css">
+  <style>
+    .widget .row.sliders {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+      gap: 10px 14px;
+      align-items: center;
+    }
+    .widget .row.sliders label {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .widget .row.sliders label > span {
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .widget .row.sliders input[type="range"] {
+      width: auto;
+      min-width: 0;
+      flex: 1;
+    }
+    .widget .row.sliders output {
+      min-width: 58px;
+      text-align: right;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.85em;
+    }
+    .widget .seg button.on,
+    .widget .seg button[aria-pressed="true"] {
+      background: rgba(88, 196, 221, 0.18);
+      border-color: #58C4DD;
+      color: #ffffff;
+    }
+  </style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>Ultra-Scale</b> · App A</a>
+  <nav aria-label="Sections">
+    <a href="#s0"><span>A0</span>Collectives</a>
+    <a href="#s1"><span>A1</span>Profiling</a>
+    <a href="#s2"><span>A2</span>LLM Scales</a>
+    <a href="#s3"><span>A3</span>Overlap Math</a>
+    <a href="#since">Since the book</a>
+    <a href="#recap">Recap</a>
+    <a href="#selfchecks">Self-checks</a>
+  </nav>
+</div></div>
+
+<main id="top">
+  <header class="hero">
+    <p class="eyebrow">Tazi et al. · The Ultra-Scale Playbook (Hugging Face, 2025) · Appendices A0–A3 · tiles 57–67</p>
+    <h1>Appendices A0–A3: collectives, profiling, LLM scales, and overlap math</h1>
+    <p class="lede">The four appendices collect the mathematical and systems toolbox behind the entire playbook: distributed communication primitives and Ring AllReduce, asynchronous GPU profiling and Nsight Compute roofline diagnosis, back-of-the-envelope Transformer training scales, and closed-form compute/communication overlap inequalities for DP, ZeRO-3, TP, and PP.</p>
+    <p class="thesis">
+      <span class="fr"><span><span class="c-r"><i>t</i><sub>comm</sub></span></span><span><span class="c-q"><i>t</i><sub>compute</sub></span></span></span>
+      ≤ 1
+      <small>Every parallelism axis hides communication only while its collective or point-to-point time stays below the concurrent compute window.</small>
+    </p>
+    <p>Colour key kept across every scene and widget: <span class="c-q">parameters, compute, and forward pass are blue</span>, <span class="c-h">gradients and ReduceScatter partial sums are orange</span>, <span class="c-u">optimizer states and checkpoints are purple</span>, <span class="c-t">activations, tokens, and tree latency curves are teal</span>, <span class="c-r">collectives and ring traffic are gold</span>, <span class="c-n">hidden overlap and completed sums are green</span>, <span class="c-bad">exposed stalls and barriers are red</span>, <span class="c-e">Tensor Parallelism and All-to-All are pink</span>, <span class="c-pi">Pipeline Parallelism is maroon</span>, and <span class="c-a">active focus and thresholds are yellow</span>.</p>
+    <ol class="roadmap">
+      <li><a href="#s0"><span class="n">A0</span><span>Parallel Programming Crash Course: 8 collectives, Ring AllReduce, Tree crossover, Barrier, and NCCL vs Gloo<small>Tiles 57–62 · Scenes 1–3 · Explore 1</small></span></a></li>
+      <li><a href="#s1"><span class="n">A1</span><span>Distributed Training Profiling: async CUDA launch trap, Events, PyTorch Profiler, Nsight Compute, and C++ extensions<small>Tiles 63–65 · Scenes 4–5</small></span></a></li>
+      <li><a href="#s2"><span class="n">A2</span><span>Typical Scales in LLM Training: 16<i>h</i><sup>2</sup> GLU anatomy, <i>C</i> = 6<i>ND</i> GPU-hours, and Adam checkpoints<small>Tile 65 · Scene 6</small></span></a></li>
+      <li><a href="#s3"><span class="n">A3</span><span>Math for Compute/Communication Overlap: closed-form ratios and critical thresholds for DP, ZeRO-3, TP, and PP<small>Tiles 65–67 · Scenes 7–9 · Explore 2</small></span></a></li>
+      <li><a href="#selfchecks"><span class="n">SC</span><span>Three companion self-checks with folded worked answers<small>Playbook has no printed exercises</small></span></a></li>
+    </ol>
+  </header>
+
+  <section id="s0">
+    <h2><span class="sec">A0 · tiles 57–62</span>Parallel Programming Crash Course: collectives, Ring AllReduce, and backends</h2>
+    <p>Scaling training from one GPU to hundreds requires moving weights, gradients, and activations between independent ranks at step boundaries. PyTorch exposes these patterns through <code>torch.distributed</code> once every worker joins a process group via <code>dist.init_process_group(backend=...)</code>, discovers its rank with <code>dist.get_rank()</code>, and learns total group size with <code>dist.get_world_size()</code>. Sub-groups (such as an intra-node TP group or an inter-node DP group) are carved from the global mesh with <code>dist.new_group</code>.</p>
+
+    <figure id="s-collectives-map" class="wide">
+      <figcaption><b>Scene 1</b>Taxonomy of eight distributed collectives across three ranks with exact playbook payloads</figcaption>
+    </figure>
+
+    <p>Four pairs plus personalized exchange cover every collective used across Chapters 2 through 6:</p>
+    <ul>
+      <li><strong>Broadcast</strong> (<code>dist.broadcast(tensor, src=0)</code>) copies a tensor from one root rank to every other rank.</li>
+      <li><strong>Reduce and AllReduce</strong> (<code>dist.reduce</code>, <code>dist.all_reduce</code>) combine rank tensors via an associative operator such as <code>dist.ReduceOp.SUM</code>; <code>Reduce</code> updates only <code>dst</code> while <code>AllReduce</code> writes the reduced result to every rank.</li>
+      <li><strong>Gather and AllGather</strong> (<code>dist.gather</code>, <code>dist.all_gather</code>) collect each rank’s chunk without modification onto <code>dst</code> or onto every rank (used in ZeRO-3 parameter reconstruction and Sequence Parallelism).</li>
+      <li><strong>Scatter and ReduceScatter</strong> (<code>dist.scatter</code>, <code>dist.reduce_scatter</code>) slice data from one root to all ranks, or sum across all ranks and partition the reduced slices across ranks (used in ZeRO-2/3 gradient sharding).</li>
+      <li><strong>All-to-All</strong> exchanges a distinct personalized chunk between every ordered pair of ranks (used in MoE Expert Parallelism token dispatch and Context Parallelism).</li>
+    </ul>
+
+    <div class="note book">
+      <p><b>Source slips verified on tiles 57–59</b> Three small typos appear in the Appendix A0 code and prose on tiles 57–59: (1) tile 57 prose writes <code>dist.initi_process_group</code> where the real PyTorch API is <code>dist.init_process_group</code>, and the snippet on tile 58 invokes <code>example_broadcats()</code> instead of <code>example_broadcast()</code>; (2) <code>example_reduce</code> on tile 58 prints <code>rank</code> without defining that local variable (it should call <code>dist.get_rank()</code>); (3) the printed output for <code>AllGather</code> on rank 1 (tile 59) lists <code>device='cuda:0'</code> on two of the three gathered tensors instead of <code>device='cuda:1'</code>.</p>
+    </div>
+
+    <h3>Ring AllReduce: bandwidth-optimal decomposition into ReduceScatter plus AllGather</h3>
+    <p>A naive root-and-broadcast implementation of <code>AllReduce</code> bottlenecks the root rank’s network link by a factor of <i>N</i> − 1. <strong>Ring AllReduce</strong> eliminates any central hub by organizing all <i>N</i> GPUs into a logical ring and splitting the length-<i>K</i> tensor (size <i>M</i> bytes) into <i>N</i> equal chunks of <i>K</i>/<i>N</i> elements (<i>M</i>/<i>N</i> bytes). In Phase 1 (<strong>ReduceScatter</strong>), each GPU sends one chunk clockwise and accumulates the incoming chunk for <i>N</i> − 1 hops until every GPU holds one completely summed chunk. In Phase 2 (<strong>AllGather</strong>), those completed chunks circulate clockwise for another <i>N</i> − 1 hops, overwriting local slots until every GPU holds the complete reduced tensor.</p>
+    <p class="eq"><i>V</i><sub>RS</sub> = <i>V</i><sub>AG</sub> = <span class="fr"><span><i>N</i> − 1</span><span><i>N</i></span></span> · <i>M</i></p>
+    <p class="eq"><i>V</i><sub>Ring-AR</sub> = 2 · <span class="fr"><span><i>N</i> − 1</span><span><i>N</i></span></span> · <i>M</i> ≈ 2<i>M</i> &nbsp; (for large <i>N</i>)</p>
+
+    <figure id="s-ring-allreduce" class="wide">
+      <figcaption><b>Scene 2</b>Step-by-step Ring AllReduce on four GPUs: three ReduceScatter hops plus three AllGather hops</figcaption>
+    </figure>
+
+    <h3>Ring versus Tree latency crossover, Barrier stragglers, and NCCL versus Gloo</h3>
+    <p>Because Ring AllReduce touches every neighbor sequentially, its total communication time under an alpha-beta link model (per-hop startup latency <i>α</i>, unidirectional link bandwidth <i>BW</i>) is:</p>
+    <p class="eq"><i>T</i><sub>ring</sub>(<i>N</i>, <i>M</i>) = 2(<i>N</i> − 1)<i>α</i> + 2 · <span class="fr"><span><i>N</i> − 1</span><span><i>N</i></span></span> · <span class="fr"><span><i>M</i></span><span><i>BW</i></span></span></p>
+    <p>For small tensors at large <i>N</i>, the linear latency term 2(<i>N</i> − 1)<i>α</i> dominates. A binary tree reduces hop depth exponentially to 2 log<sub>2</sub>(<i>N</i>), giving unpipelined tree time <i>T</i><sub>tree</sub>(<i>N</i>, <i>M</i>) = 2 log<sub>2</sub>(<i>N</i>) · (<i>α</i> + <i>M</i>/<i>BW</i>) and a closed-form crossover size <i>M</i>* (for <i>N</i> ≥ 4):</p>
+    <p class="eq"><i>M</i>* = <i>α</i> · <i>BW</i> · <span class="fr"><span>(<i>N</i> − 1) − log<sub>2</sub>(<i>N</i>)</span><span>log<sub>2</sub>(<i>N</i>) − (<i>N</i> − 1)/<i>N</i></span></span></p>
+    <p>At <i>N</i> = 64 over 50 GB/s IB with <i>α</i> = 10 µs, Ring and unpipelined Binary Tree cross at <i>M</i>* = 5.68 MB (with Ring latency 10.5× higher for tiny messages); NCCL combines both regimes via <strong>Double Binary Trees</strong> (pipelining two complementary trees for <i>O</i>(log<sub>2</sub> <i>N</i>) latency and full ring bandwidth) and switches dynamically by message size. Appendix A0 also cautions against unnecessary <code>dist.barrier()</code> calls (tile 62): when ranks sleep 0, 1, and 2 seconds before a barrier, every rank blocks for 2.00 s. For PyTorch backend selection, GPU-to-GPU training uses <strong>NCCL</strong> (NVIDIA Collective Communications Library), whereas CPU-to-CPU and CPU-to-GPU collectives use <strong>Gloo</strong> (or optional MPI on HPC clusters).</p>
+
+    <figure id="s-ring-vs-tree" class="wide">
+      <figcaption><b>Scene 3</b>Ring versus Binary Tree crossover at <i>N</i> = 64 IB, Barrier straggler stall, and backend selection</figcaption>
+    </figure>
+
+    <figure id="w-collectives" class="widget wide">
+      <figcaption><b>Explore 1</b>Interactive collective volume and Ring-versus-Tree latency-bandwidth explorer</figcaption>
+    </figure>
+
+    <h3>Implementation example: simulated multi-rank collective library and Ring-vs-Tree solver</h3>
+    <p>Because multi-GPU NCCL execution is unavailable on our local Apple M3 Max arm64 CPU, the listing below implements exact multi-rank ring, tree, and personalized collectives in PyTorch, verifying both numerical equivalence to independent NumPy ground truths and exact per-rank byte transfers across <i>N</i> = 1, 2, 4, 8.</p>
+    <p class="listing-cap"><b>Listing 1</b><code>books/ultra-scale-playbook/code/appA_examples.py</code> (region <code>ring_collectives</code>)</p>
+    <pre class="listing" data-lang="py" data-src="code/appA_examples.py#ring_collectives">@dataclass
+class CommStats:
+    """Exact per-rank communication accounting for simulated collectives."""
+
+    n_ranks: int
+    sent_bytes_per_rank: List[int]
+    recv_bytes_per_rank: List[int]
+    steps: int
+
+    @property
+    def max_sent_bytes(self) -&gt; int:
+        return max(self.sent_bytes_per_rank)
+
+    @property
+    def max_recv_bytes(self) -&gt; int:
+        return max(self.recv_bytes_per_rank)
+
+
+def sim_broadcast(tensors: List[torch.Tensor], src: int = 0) -&gt; Tuple[List[torch.Tensor], CommStats]:
+    """Broadcast tensor from src to all ranks (star topology accounting)."""
+    n = len(tensors)
+    nbytes = tensors[src].numel() * tensors[src].element_size()
+    out = [tensors[src].clone() for _ in range(n)]
+    sent = [0] * n
+    recv = [0] * n
+    if n &gt; 1:
+        sent[src] = (n - 1) * nbytes
+        for r in range(n):
+            if r != src:
+                recv[r] = nbytes
+    return out, CommStats(n, sent, recv, steps=0 if n &lt;= 1 else 1)
+
+
+def sim_reduce(tensors: List[torch.Tensor], dst: int = 0) -&gt; Tuple[List[torch.Tensor], CommStats]:
+    """Sum tensors from all ranks onto dst; non-dst ranks keep their local tensors."""
+    n = len(tensors)
+    nbytes = tensors[0].numel() * tensors[0].element_size()
+    out = [t.clone() for t in tensors]
+    total = torch.stack(tensors, dim=0).sum(dim=0)
+    out[dst] = total
+    sent = [0] * n
+    recv = [0] * n
+    if n &gt; 1:
+        recv[dst] = (n - 1) * nbytes
+        for r in range(n):
+            if r != dst:
+                sent[r] = nbytes
+    return out, CommStats(n, sent, recv, steps=0 if n &lt;= 1 else 1)
+
+
+def sim_gather(tensors: List[torch.Tensor], dst: int = 0) -&gt; Tuple[List[List[torch.Tensor] | None], CommStats]:
+    """Gather one chunk from each rank into a list on dst."""
+    n = len(tensors)
+    nbytes = tensors[0].numel() * tensors[0].element_size()
+    out: List[List[torch.Tensor] | None] = [None] * n
+    out[dst] = [t.clone() for t in tensors]
+    sent = [0] * n
+    recv = [0] * n
+    if n &gt; 1:
+        recv[dst] = (n - 1) * nbytes
+        for r in range(n):
+            if r != dst:
+                sent[r] = nbytes
+    return out, CommStats(n, sent, recv, steps=0 if n &lt;= 1 else 1)
+
+
+def sim_scatter(src_list: List[torch.Tensor], src: int = 0) -&gt; Tuple[List[torch.Tensor], CommStats]:
+    """Scatter chunk i from src_list on rank src to rank i."""
+    n = len(src_list)
+    nbytes = src_list[0].numel() * src_list[0].element_size()
+    out = [src_list[r].clone() for r in range(n)]
+    sent = [0] * n
+    recv = [0] * n
+    if n &gt; 1:
+        sent[src] = (n - 1) * nbytes
+        for r in range(n):
+            if r != src:
+                recv[r] = nbytes
+    return out, CommStats(n, sent, recv, steps=0 if n &lt;= 1 else 1)
+
+
+def ring_reduce_scatter(tensors: List[torch.Tensor]) -&gt; Tuple[List[torch.Tensor], CommStats]:
+    """Bandwidth-optimal Ring ReduceScatter across N ranks in N - 1 steps.
+
+    Each rank r starts with a 1D tensor of length K (divisible by N) split into N chunks
+    of length K / N. After N - 1 ring hops, rank r owns the globally summed chunk r.
+    Exact bytes sent and received per rank: ((N - 1) / N) * M.
+    """
+    n = len(tensors)
+    if n == 0:
+        raise ValueError("ring_reduce_scatter requires at least one rank tensor")
+    for r, t in enumerate(tensors):
+        if t.numel() % n != 0:
+            raise ValueError(f"rank {r} tensor length {t.numel()} must be divisible by world size {n}")
+    elem_bytes = tensors[0].element_size()
+    chunks = [list(t.clone().chunk(n)) for t in tensors]
+    sent = [0] * n
+    recv = [0] * n
+    if n == 1:
+        return [chunks[0][0]], CommStats(1, sent, recv, steps=0)
+
+    chunk_bytes = chunks[0][0].numel() * elem_bytes
+    for step in range(n - 1):
+        # Stage all outgoing sends simultaneously before applying additions.
+        in_flight: Dict[int, Tuple[int, torch.Tensor]] = {}
+        for r in range(n):
+            send_idx = (r - step) % n
+            nxt = (r + 1) % n
+            in_flight[nxt] = (send_idx, chunks[r][send_idx].clone())
+            sent[r] += chunk_bytes
+            recv[nxt] += chunk_bytes
+        for r in range(n):
+            recv_idx, payload = in_flight[r]
+            chunks[r][recv_idx] = chunks[r][recv_idx] + payload
+
+    # After N - 1 hops, rank r holds the full sum at index (r + 1) % n.
+    # Re-index so rank r returns its owned reduced chunk (r + 1) % n along with index.
+    owned = [chunks[r][(r + 1) % n].clone() for r in range(n)]
+    return owned, CommStats(n, sent, recv, steps=n - 1)
+
+
+def ring_all_gather(owned_chunks: List[torch.Tensor], start_offsets: List[int] | None = None) -&gt; Tuple[List[torch.Tensor], CommStats]:
+    """Bandwidth-optimal Ring AllGather across N ranks in N - 1 steps.
+
+    Each rank starts with 1 chunk of size M / N (at slot start_offsets[r], defaulting to r)
+    and circulates chunks clockwise until every rank holds the concatenated length-K tensor.
+    Exact bytes sent and received per rank: ((N - 1) / N) * M.
+    """
+    n = len(owned_chunks)
+    elem_bytes = owned_chunks[0].element_size()
+    chunk_bytes = owned_chunks[0].numel() * elem_bytes
+    offsets = start_offsets if start_offsets is not None else list(range(n))
+    slots: List[List[torch.Tensor | None]] = [[None] * n for _ in range(n)]
+    for r in range(n):
+        slots[r][offsets[r]] = owned_chunks[r].clone()
+
+    sent = [0] * n
+    recv = [0] * n
+    for step in range(n - 1):
+        in_flight: Dict[int, Tuple[int, torch.Tensor]] = {}
+        for r in range(n):
+            send_idx = (offsets[r] - step) % n
+            nxt = (r + 1) % n
+            buf = slots[r][send_idx]
+            assert buf is not None
+            in_flight[nxt] = (send_idx, buf.clone())
+            sent[r] += chunk_bytes
+            recv[nxt] += chunk_bytes
+        for r in range(n):
+            recv_idx, payload = in_flight[r]
+            slots[r][recv_idx] = payload
+
+    out = [torch.cat([c for c in slots[r] if c is not None], dim=0) for r in range(n)]
+    return out, CommStats(n, sent, recv, steps=max(0, n - 1))
+
+
+def ring_all_reduce(tensors: List[torch.Tensor]) -&gt; Tuple[List[torch.Tensor], CommStats]:
+    """Ring AllReduce = Ring ReduceScatter + Ring AllGather in 2 * (N - 1) steps.
+
+    Total bytes sent and received per rank: 2 * ((N - 1) / N) * M.
+    """
+    n = len(tensors)
+    rs_chunks, rs_stats = ring_reduce_scatter(tensors)
+    offsets = [(r + 1) % n for r in range(n)]
+    ag_full, ag_stats = ring_all_gather(rs_chunks, start_offsets=offsets)
+    total_sent = [a + b for a, b in zip(rs_stats.sent_bytes_per_rank, ag_stats.sent_bytes_per_rank)]
+    total_recv = [a + b for a, b in zip(rs_stats.recv_bytes_per_rank, ag_stats.recv_bytes_per_rank)]
+    return ag_full, CommStats(n, total_sent, total_recv, steps=rs_stats.steps + ag_stats.steps)
+
+
+def tree_all_reduce(tensors: List[torch.Tensor]) -&gt; Tuple[List[torch.Tensor], CommStats]:
+    """Binomial-tree AllReduce (log2 N reduce up + log2 N broadcast down) for power-of-2 N."""
+    n = len(tensors)
+    assert n &gt;= 1 and (n &amp; (n - 1)) == 0, "tree_all_reduce expects power-of-two N"
+    nbytes = tensors[0].numel() * tensors[0].element_size()
+    buf = [t.clone() for t in tensors]
+    sent = [0] * n
+    recv = [0] * n
+    if n == 1:
+        return buf, CommStats(1, sent, recv, steps=0)
+
+    levels = int(math.log2(n))
+    # Upward tree reduction to rank 0.
+    for lvl in range(levels):
+        stride = 1 &lt;&lt; lvl
+        for r in range(0, n, 2 * stride):
+            partner = r + stride
+            buf[r] = buf[r] + buf[partner]
+            sent[partner] += nbytes
+            recv[r] += nbytes
+    # Downward tree broadcast from rank 0.
+    for lvl in reversed(range(levels)):
+        stride = 1 &lt;&lt; lvl
+        for r in range(0, n, 2 * stride):
+            partner = r + stride
+            buf[partner] = buf[r].clone()
+            sent[r] += nbytes
+            recv[partner] += nbytes
+    return buf, CommStats(n, sent, recv, steps=2 * levels)
+
+
+def sim_all_to_all(send_chunks: List[List[torch.Tensor]]) -&gt; Tuple[List[List[torch.Tensor]], CommStats]:
+    """All-to-All personalized exchange: rank r sends chunk j to rank j (j != r)."""
+    n = len(send_chunks)
+    chunk_bytes = send_chunks[0][0].numel() * send_chunks[0][0].element_size()
+    recv_chunks: List[List[torch.Tensor]] = [[torch.empty(0)] * n for _ in range(n)]
+    sent = [0] * n
+    recv = [0] * n
+    for r in range(n):
+        for j in range(n):
+            recv_chunks[j][r] = send_chunks[r][j].clone()
+            if r != j:
+                sent[r] += chunk_bytes
+                recv[j] += chunk_bytes
+    return recv_chunks, CommStats(n, sent, recv, steps=0 if n &lt;= 1 else 1)
+
+
+def ring_vs_tree_latency(
+    n_ranks: int,
+    msg_bytes: float,
+    alpha_s: float,
+    bw_Bps: float,
+) -&gt; Dict[str, float]:
+    """Alpha-beta latency model comparing Ring and unpipelined Binary Tree AllReduce.
+
+    Ring:         T_ring = 2 * (N - 1) * alpha + 2 * ((N - 1) / N) * (M / BW)
+    Binary Tree:  T_tree = 2 * log2(N) * alpha + 2 * log2(N) * (M / BW)   (unpipelined)
+    """
+    logn = math.log2(n_ranks) if n_ranks &gt; 1 else 0.0
+    ring_factor = (n_ranks - 1) / n_ranks if n_ranks &gt; 1 else 0.0
+    t_ring = 2.0 * (n_ranks - 1) * alpha_s + 2.0 * ring_factor * (msg_bytes / bw_Bps)
+    t_tree = 2.0 * logn * alpha_s + 2.0 * logn * (msg_bytes / bw_Bps)
+    # Closed-form crossover where T_ring == T_tree (valid for N &gt;= 4 where N - 1 &gt; log2 N):
+    if n_ranks &gt;= 4:
+        m_cross_tree = alpha_s * bw_Bps * ((n_ranks - 1) - logn) / (logn - ring_factor)
+    else:
+        m_cross_tree = 0.0
+    return {
+        "t_ring_s": t_ring,
+        "t_tree_s": t_tree,
+        "m_cross_bytes": m_cross_tree,
+        "latency_ratio_ring_over_tree": (n_ranks - 1) / logn if logn &gt; 0 else 1.0,
+    }</pre>
+
+    <div class="tablewrap mid">
+      <table class="data">
+        <thead>
+          <tr>
+            <th>Ranks <i>N</i></th>
+            <th>Payload <i>M</i></th>
+            <th>RS / AG / A2A B/rank</th>
+            <th>Ring AR B/rank</th>
+            <th>Ring steps</th>
+            <th>Tree steps</th>
+            <th>Ring AR max err (FP64)</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td>1</td><td>1,024 B</td><td>0 B</td><td>0 B</td><td>0</td><td>0</td><td>0.00e+00</td></tr>
+          <tr><td>2</td><td>1,024 B</td><td>512 B</td><td>1,024 B</td><td>2</td><td>2</td><td>0.00e+00</td></tr>
+          <tr><td>4</td><td>1,024 B</td><td>768 B</td><td>1,536 B</td><td>6</td><td>4</td><td>3.55e-15</td></tr>
+          <tr><td>8</td><td>1,024 B</td><td>896 B</td><td>1,792 B</td><td>14</td><td>6</td><td>5.33e-15</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="src">Verified locally on Apple M3 Max arm64 CPU in <code>checks/appA_checks.py</code> (Check 1, <i>K</i> = 128 FP64 elements = 1,024 B, max error ≤ 5.33e-15; <code>code/appA_examples.py</code> at <i>K</i> = 64 gives ≤ 1.78e-15; logs: <code>data/appA-checks-2026-12-20.txt</code> and <code>data/appA-examples-2026-12-20.txt</code>). Playbook 3-rank <code>ReduceScatter</code> (tile 60–61) also verified exact: <code>[6, 12]</code>, <code>[14, 56]</code>, <code>[36, 288]</code>.</p>
+  </section>
+
+  <section id="s1">
+    <h2><span class="sec">A1 · tiles 63–65</span>Distributed Training Profiling: async launches, PyTorch Profiler, and Nsight Compute</h2>
+    <p>Accurate performance engineering on GPUs begins with one hardware fact: CUDA kernel launches are <strong>asynchronous</strong>. When Python invokes <code>F.layer_norm(a, ...)</code> on a CUDA tensor, the CPU thread queues <code>cudaLaunchKernel</code> onto a GPU stream and returns in tens of microseconds while the GPU runs the actual kernel much later. Bracketing the call with Python <code>time.time()</code> therefore measures only host dispatch overhead. In the profiler table on tile 63, one <code>aten::layer_norm</code> call takes 55.9 µs on the CPU and its kernel 433 µs on the GPU, so the naive reading would be about 7.7× too low.</p>
+    <p>Appendix A1 fixes this trap in two steps (tile 63). First, run a warmup loop (10 iterations) so CUDA context creation, kernel loading, and memory-pool allocation settle. Second, record hardware stream timestamps with <code>torch.cuda.Event(enable_timing=True)</code> via <code>start.record()</code> and <code>end.record()</code>, call <code>torch.cuda.synchronize()</code> so the host waits for stream completion, and read exact GPU duration via <code>start.elapsed_time(end)</code>.</p>
+
+    <figure id="s-async-timing" class="wide">
+      <figcaption><b>Scene 4</b>Asynchronous GPU kernel launches break <code>time.time()</code> and require <code>torch.cuda.Event</code> plus synchronization</figcaption>
+    </figure>
+
+    <h3>PyTorch Profiler traces, Nsight Compute (<code>ncu</code>), and C++/CUDA extensions</h3>
+    <p>To inspect an entire training step across CPU threads, GPU streams, and NCCL collectives, Appendix A1 configures <code>torch.profiler.profile</code> with <code>schedule(wait=1, warmup=3, active=2, repeat=1)</code> and exports Chrome traces via <code>tensorboard_trace_handler</code> for inspection in <code>chrome://tracing</code> (enabling <code>profile_memory=True</code> when debugging allocations). On an H100 profiling <code>10,000 × 10,000</code> FP32 <code>layer_norm</code> (tiles 63–64), the trace shows CPU <code>aten::layer_norm → aten::native_layer_norm → cudaLaunchKernel</code> feeding GPU stream 7, where <code>vectorized_layer_norm_kernel</code> is listed with 1.734 ms over 4 calls, 66.69% of 2.600 ms total CUDA time. That share is an accounting artifact: only two calls ran in the two active steps (<code>cudaLaunchKernel</code> also shows 2 calls), the kernel row counts them twice, and the other 0.866 ms is the same kernel time booked again under <code>ProfilerStep*</code>. The number to keep is about 433 µs per call.</p>
+    <p>For kernel-level hardware counters, running <code>ncu --set full -o output python layer_norm.py</code> (tile 64) reports H100 80GB HBM3 <strong>DRAM throughput at 78.13%</strong> and L2 cache at 74.86%, against <strong>Compute (SM) throughput at only 24.06%</strong> (436.61 µs, IPC active 0.97). A count by hand gives lower bounds: reading and writing 10<sup>8</sup> FP32 elements once moves 800 MB in 436.61 µs (1,832 GB/s, 55% of 3,350 GB/s), and roughly 5 FLOPs per element is 1.145 TFLOP/s, 1.7% of the FP32 peak. The counters report more of both. DRAM at 78.13% is about 2,617 GB/s, or 1.14 GB in all, 1.43× our minimum, and <code>ncu</code> puts the kernel at 6% of FP32 peak, about 4.0 TFLOP/s. The profile does not say where the extra bytes and FLOPs come from. The diagnosis is the same either way: 0.625 FLOP/byte by hand, or about 1.5 from the counters, sits 32× or 13× below the FP32 ridge point of 19.97 FLOP/byte (66.9 TFLOP/s ÷ 3,350 GB/s, NVIDIA specifications from memory, not checked). When an operator is not built into PyTorch, <code>torch.utils.cpp_extension.load</code> JIT-compiles custom <code>.cu</code> kernels exposed through <code>PYBIND11_MODULE</code> so both PyTorch Profiler and <code>ncu</code> can analyze them directly (tiles 64–65).</p>
+
+    <figure id="s-profiler-ncu" class="wide">
+      <figcaption><b>Scene 5</b>H100 Nsight Compute roofline places LayerNorm deep in the memory-bound regime alongside C++ extension JIT flow</figcaption>
+    </figure>
+
+    <h3>Implementation example: real CPU <code>torch.profiler</code> and async-stream timing trap</h3>
+    <p>Because CUDA and <code>ncu</code> require NVIDIA GPUs unavailable on our local Apple M3 Max arm64 machine, the script below runs real PyTorch <code>torch.profiler</code> on CPU <code>F.layer_norm</code> (2,048 × 2,048 FP32) and reproduces the exact asynchronous host-dispatch versus synchronized-completion timing trap using a dedicated worker thread stream over 20 repeated trials.</p>
+    <p class="listing-cap"><b>Listing 2</b><code>books/ultra-scale-playbook/code/appA_examples.py</code> (region <code>profiler_async_trap</code>)</p>
+    <pre class="listing" data-lang="py" data-src="code/appA_examples.py#profiler_async_trap">def run_cpu_profiler_and_async_trap(
+    rows: int = 2048,
+    cols: int = 2048,
+    trials: int = 20,
+    ops_per_trial: int = 4,
+) -&gt; Dict[str, float]:
+    """Run real PyTorch CPU profiler on F.layer_norm and demonstrate the async timing trap.
+
+    On CUDA GPUs, Python launches kernels asynchronously onto a GPU stream, so time.time()
+    around a kernel call measures only host launch overhead unless torch.cuda.synchronize()
+    or torch.cuda.Event is used. On Apple M3 Max CPU (where PyTorch CPU ops execute
+    synchronously), we profile real F.layer_norm with torch.profiler and reproduce the
+    exact host-vs-device async queue mechanism with a dedicated worker thread stream.
+    """
+    torch.manual_seed(42)
+    x = torch.randn(rows, cols, dtype=torch.float32)
+
+    # 1. Real PyTorch Profiler trace on F.layer_norm (schedule matching Appendix A1).
+    with profile(
+        activities=[ProfilerActivity.CPU],
+        schedule=schedule(wait=1, warmup=3, active=2, repeat=1),
+        record_shapes=True,
+    ) as prof:
+        for _ in range(6):
+            _ = F.layer_norm(x, (cols,))
+            prof.step()
+
+    events = prof.key_averages()
+    ln_total_us = 0.0
+    self_cpu_total_us = 0.0
+    for evt in events:
+        self_cpu_total_us += float(evt.self_cpu_time_total)
+        if "layer_norm" in evt.key:
+            ln_total_us = max(ln_total_us, float(evt.cpu_time_total))
+
+    # 2. Asynchronous stream dispatch trap: host thread enqueues kernels onto a worker
+    #    stream without waiting (unsynced) versus waiting on the stream barrier (synced).
+    def _device_kernel(tensor: torch.Tensor) -&gt; torch.Tensor:
+        return F.layer_norm(tensor, (cols,))
+
+    unsynced_ms: List[float] = []
+    synced_ms: List[float] = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as stream:
+        # Warmup stream.
+        stream.submit(_device_kernel, x).result()
+        for _ in range(trials):
+            t0 = time.perf_counter()
+            futs = [stream.submit(_device_kernel, x) for _ in range(ops_per_trial)]
+            t_dispatch = time.perf_counter()
+            for f in futs:
+                f.result()
+            t_sync = time.perf_counter()
+            unsynced_ms.append((t_dispatch - t0) * 1e3)
+            synced_ms.append((t_sync - t0) * 1e3)
+
+    def _med_iqr(vals: List[float]) -&gt; Tuple[float, float]:
+        s = sorted(vals)
+        q1 = s[len(s) // 4]
+        q3 = s[(3 * len(s)) // 4]
+        return statistics.median(s), q3 - q1
+
+    med_u, iqr_u = _med_iqr(unsynced_ms)
+    med_s, iqr_s = _med_iqr(synced_ms)
+    return {
+        "rows": rows,
+        "cols": cols,
+        "profiler_self_cpu_total_us": self_cpu_total_us,
+        "profiler_layer_norm_us": ln_total_us,
+        "unsynced_median_ms": med_u,
+        "unsynced_iqr_ms": iqr_u,
+        "synced_median_ms": med_s,
+        "synced_iqr_ms": iqr_s,
+        "underreport_factor": med_s / max(med_u, 1e-9),
+    }</pre>
+    <p class="src">Measured locally on Apple M3 Max arm64 CPU in <code>checks/appA_checks.py</code> (Check 3; log: <code>data/appA-checks-2026-12-20.txt</code>): CPU <code>torch.profiler</code> records 573.9 µs self CPU total (527.3 µs in <code>layer_norm</code>), while the async-stream trap records unsynchronized enqueue median <strong>0.0224 ms</strong> (IQR 0.0111 ms) versus synchronized completion median <strong>1.137 ms</strong> (IQR 0.156 ms), a <strong>50.8× under-report</strong>. The size of that factor depends only on how much work we queue per trial, so it is not an estimate for a GPU. H100 <code>ncu</code> counters (78.13% DRAM, 24.06% SM, 436.61 µs) are quoted directly from playbook tile 64.</p>
+  </section>
+
+  <section id="s2">
+    <h2><span class="sec">A2 · tile 65</span>Typical Scales in LLM Training: parameter anatomy, 6<i>ND</i> FLOPs, and checkpoints</h2>
+    <p>Before designing a multi-node parallelism plan, Appendix A2 builds quick mental estimates of tensor sizes, parameter counts, and FLOPs from layer count <i>L</i>, hidden dimension <i>h</i>, micro-batch size <code>mbs</code>, and sequence length <code>seq</code>. Each micro-batch contains <code>seq · mbs</code> tokens and produces per-layer hidden states of <code>seq · mbs · h</code> elements. Inside one Transformer block with a GLU MLP (two <i>h</i> × 4<i>h</i> gate/up matrices plus one 4<i>h</i> × <i>h</i> down projection) and full MHA (3<i>h</i><sup>2</sup> QKV plus <i>h</i><sup>2</sup> output projection), parameters total <strong>16<i>h</i><sup>2</sup> per layer</strong> (versus 12<i>h</i><sup>2</sup> for a standard non-GLU MLP in Chapter 1), plus <code>vocab_size · h</code> for input embeddings (and again for an untied LM head).</p>
+    <p class="eq"><i>N</i><sub>blocks</sub> ≈ 16<i>h</i><sup>2</sup><i>L</i> &nbsp; (GLU 4<i>h</i>; 12<i>h</i><sup>2</sup><i>L</i> without GLU)</p>
+    <p class="eq"><i>C</i><sub>fwd</sub> ≈ 2<i>ND</i>, &nbsp; <i>C</i><sub>bwd</sub> ≈ 4<i>ND</i></p>
+    <p class="eq"><i>C</i><sub>total</sub> ≈ 6<i>ND</i></p>
+    <p class="eq">GPU-hours = <span class="fr"><span>6<i>ND</i></span><span>MFU · <i>F</i><sub>peak</sub> · 3,600</span></span></p>
+
+    <div class="note book">
+      <p><b>Source unit slip verified on tile 65</b> In the Appendix A2 optimizer-states bullet, the playbook adds FP32 momentum and variance (<code>2 · h²</code>) to FP32 master weights (<code>h²</code>) and writes total optimizer states as <code>6 · h²</code> per <i>h</i><sup>2</sup> weight matrix. Adding 2<i>h</i><sup>2</sup> + <i>h</i><sup>2</sup> actually yields <strong>3<i>h</i><sup>2</sup> FP32 elements</strong>, which occupy <strong>12<i>h</i><sup>2</sup> bytes</strong> (matching 12Ψ bytes in Chapter 2). The printed <code>6 · h²</code> figure equals 12<i>h</i><sup>2</sup> bytes expressed in 2-byte BF16-element units rather than FP32 elements or bytes.</p>
+    </div>
+
+    <figure id="s-llm-scales" class="wide">
+      <figcaption><b>Scene 6</b>Transformer 16<i>h</i><sup>2</sup> GLU block anatomy, Adam state accounting, and 6<i>ND</i> H100 GPU-hours from 1B to 671B</figcaption>
+    </figure>
+
+    <p>Combining <i>C</i> = 6<i>ND</i> with NVIDIA H100 SXM peak throughput (989 TFLOP/s BF16 dense, 1,979 TFLOP/s FP8 dense), an assumed MFU of 35% to 55%, intra-node NVLink 4.0 bandwidth (900 GB/s bidirectional, 450 GB/s unidirectional), and inter-node 400 Gb/s IB/EFA bandwidth (50 GB/s per NIC) quantifies cluster compute and storage requirements across modern open models. For Mixture-of-Experts models such as DeepSeek-V3 (671B total parameters, 37B active per token), active parameters govern training FLOPs (6<i>N</i><sub>active</sub><i>D</i>), whereas total parameters govern Adam checkpoint storage (14<i>N</i><sub>total</sub> bytes for BF16 weights plus FP32 master weights and moments, or 16<i>N</i><sub>total</sub> bytes when live BF16 gradients are included).</p>
+
+    <div class="tablewrap mid">
+      <table class="data">
+        <thead>
+          <tr>
+            <th>Model scale</th>
+            <th><i>N</i><sub>tot</sub> / <i>N</i><sub>act</sub></th>
+            <th>Tokens <i>D</i></th>
+            <th><i>C</i> = 6<i>N</i><sub>act</sub><i>D</i></th>
+            <th>H100 BF16 GPU-h (35% / 45% / 55%)</th>
+            <th>H100 FP8 GPU-h (if MFU stays 45%)</th>
+            <th>Ckpt 14<i>N</i> (write @ 100 GB/s)</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td>1B Dense (<i>L</i>=24, <i>h</i>=2048)</td><td>1B / 1B</td><td>2.0T</td><td>1.20e22</td><td>0.010M / 0.007M / 0.006M</td><td>0.004M</td><td>14 GB (0.14 s)</td></tr>
+          <tr><td>Llama-8B (<i>L</i>=32, <i>h</i>=4096)</td><td>8B / 8B</td><td>15.0T</td><td>7.20e23</td><td>0.578M / 0.449M / 0.368M</td><td>0.225M</td><td>112 GB (1.12 s)</td></tr>
+          <tr><td>Llama-70B (<i>L</i>=80, <i>h</i>=8192)</td><td>70B / 70B</td><td>15.0T</td><td>6.30e24</td><td>5.056M / 3.932M / 3.217M</td><td>1.965M</td><td>980 GB (9.80 s)</td></tr>
+          <tr><td>Llama-405B (<i>L</i>=126, <i>h</i>=16384)</td><td>405B / 405B</td><td>15.6T</td><td>3.79e25</td><td>30.42M / 23.66M / 19.36M</td><td>11.82M</td><td>5,670 GB (56.7 s)</td></tr>
+          <tr><td>DeepSeek-V3 (<i>L</i>=61, <i>h</i>=7168)</td><td>671B / 37B</td><td>14.8T</td><td>3.29e24</td><td>2.637M / 2.051M / 1.678M</td><td>1.025M</td><td>9,394 GB (93.9 s)</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="src">Verified in <code>checks/appA_checks.py</code> (Check 4; log: <code>data/appA-checks-2026-12-20.txt</code>). Real production SwiGLU + GQA architectures (such as Llama-3 70B with intermediate dimension 3.5<i>h</i> and 8 KV heads) have fewer parameters than the rough 16<i>h</i><sup>2</sup><i>L</i> = 85.9B estimate while sitting above non-GLU 12<i>h</i><sup>2</sup><i>L</i> = 64.4B. The H100 peak figures are half of the with-sparsity figures in NVIDIA’s H100 SXM specifications (1,979 TFLOP/s in BF16 and 3,958 in FP8, looked up on 2026-12-22); the playbook does not print them. The FP8 column assumes that the MFU stays at 45% of a peak twice as high, which is optimistic. The DeepSeek-V3 report gives 2.664M H800 GPU-hours for pre-training in FP8, so 6<i>N</i><sub>act</sub><i>D</i> came out at about 17% of the 1,979 TFLOP/s FP8 peak (35% of the BF16 peak), if an H800 computes as fast as an H100.</p>
+  </section>
+
+  <section id="s3">
+    <h2><span class="sec">A3 · tiles 65–67</span>Math for Compute/Communication Overlap: DP, ZeRO-3, TP, and PP</h2>
+    <p>Appendix A3 converts the Appendix A2 tensor and FLOP scales into four closed-form overlap inequalities of the form <i>t</i><sub>comm</sub> / <i>t</i><sub>compute</sub> ≤ 1, written below with hardware peak compute <i>F</i><sub>peak</sub> (<code>peak_flops</code>) and link bandwidth <i>BW</i> (<code>peak_bw</code>). Every formula keeps the element byte-width factor <i>b</i> explicit (<i>b</i> = 2 bytes per element for BF16/FP16 when <i>BW</i> is in bytes/s; setting <i>b</i> = 1 reproduces the playbook’s element-form ratios on tiles 66–67, where bandwidth is treated in elements/s).</p>
+
+    <h3>1. Data Parallelism (DP) and 2. ZeRO-3 / FSDP (tile 66)</h3>
+    <p>In bucketed DP, total ring <code>AllReduce</code> communication across <code>DP</code> ranks moves <i>b</i> · <i>N</i> · 2(<code>DP</code> − 1)/<code>DP</code> bytes per rank, overlapping with a backward pass of 4<i>N</i> · <i>T</i><sub>sync</sub> FLOPs. The playbook writes <code>num_tokens</code> without saying which tokens count. With gradient accumulation under <code>no_sync()</code> (Chapter 2) the <code>AllReduce</code> runs only during the backward pass of the last micro-batch, so <i>T</i><sub>sync</sub> = <code>seq · mbs</code>, without <code>gas</code>. Dividing <i>t</i><sub>comm</sub> by <i>t</i><sub>compute</sub> cancels <i>N</i> completely:</p>
+    <p class="eq"><span class="fr"><span><i>t</i><sub>comm,DP</sub></span><span><i>t</i><sub>comp,DP</sub></span></span> = <span class="fr"><span><i>b</i></span><span>2 · <i>T</i><sub>sync</sub></span></span> · <span class="fr"><span><code>DP</code> − 1</span><span><code>DP</code></span></span> · <span class="fr"><span><i>F</i><sub>peak</sub></span><span><i>BW</i></span></span> ≤ 1</p>
+    <p>Accumulation helps in another way. If the ratio is <i>r</i> &gt; 1, the step waits once for (<i>r</i> − 1) backward passes, and that wait is shared by <code>gas</code> micro-batches. A forward plus a backward pass is 6<i>NT</i> FLOPs, so the stall is (<i>r</i> − 1) · 4 / (6 · <code>gas</code>) of the step’s compute. For <code>seq</code> = 4,096, <code>mbs</code> = 1, <code>DP</code> = 64, 989 TFLOP/s, and 50 GB/s, <i>r</i> = 4.75: the stall is 250% of the compute at <code>gas</code> = 1 and 31% at <code>gas</code> = 8. It vanishes only when <code>seq · mbs</code> reaches 19,471 tokens.</p>
+    <p>In ZeRO-3 / FSDP, each Transformer block holds 16<i>h</i><sup>2</sup> parameters; prefetching the next layer’s weights via <code>AllGather</code> moves <i>b</i> · 16<i>h</i><sup>2</sup> · (<code>DP</code> − 1)/<code>DP</code> bytes per rank during the current layer’s forward pass of 2 · (<code>seq · mbs</code>) · 16<i>h</i><sup>2</sup> = 32 · <code>seq · mbs</code> · <i>h</i><sup>2</sup> FLOPs. Here 16<i>h</i><sup>2</sup> cancels identically (and during backward, <code>AllGather</code> + <code>ReduceScatter</code> doubles communication while backward FLOPs double to 64 · <code>seq · mbs</code> · <i>h</i><sup>2</sup>, leaving the exact same ratio):</p>
+    <p class="eq"><span class="fr"><span><i>t</i><sub>comm,Z3</sub></span><span><i>t</i><sub>comp,Z3</sub></span></span> = <span class="fr"><span><i>b</i></span><span>2 · <code>seq</code> · <code>mbs</code></span></span> · <span class="fr"><span><code>DP</code> − 1</span><span><code>DP</code></span></span> · <span class="fr"><span><i>F</i><sub>peak</sub></span><span><i>BW</i></span></span> ≤ 1</p>
+
+    <div class="note book">
+      <p><b>Two source slips verified on tiles 66–67</b> First, in the DP overlap equation on tile 66, the playbook prints an uncancelled <code>num_params</code> in the numerator (<code>num_params / (2 · num_tokens) · ...</code>). Because <code>num_params</code> scales both total gradient bytes and backward compute 4 · <code>num_tokens</code> · <code>num_params</code>, it cancels out; leaving it in would inflate the ratio to <i>O</i>(10<sup>9</sup>). Second, all four A3 equations on tiles 66–67 omit the byte-width factor <i>b</i> (equivalently setting <i>b</i> = 1, i.e., bandwidth in elements/s rather than bytes/s); physical BF16 training with <code>peak_bw</code> in bytes/s multiplies every ratio by <i>b</i> = 2.</p>
+    </div>
+
+    <figure id="s-overlap-dp-zero3" class="wide">
+      <figcaption><b>Scene 7</b>DP and ZeRO-3 face the same ratio: <code>gas</code> spreads the DP stall over more compute, and only a larger <code>seq · mbs</code> or a faster link hides it</figcaption>
+    </figure>
+
+    <h3>3. Tensor Parallelism (TP) and critical <code>TP<sub>max</sub></code> (tiles 66–67)</h3>
+    <p>Inside each Transformer block, Tensor Parallelism runs an activation <code>AllGather</code> (or <code>AllReduce</code> / <code>ReduceScatter</code>) of <i>b</i> · <code>seq · mbs</code> · <i>h</i> · (<code>TP</code> − 1)/<code>TP</code> bytes per rank, overlapping against a linear projection with <i>h</i><sup>2</sup> weights split across <code>TP</code> ranks (2 · <code>seq · mbs</code> · <i>h</i><sup>2</sup> / <code>TP</code> FLOPs). Both <code>seq · mbs</code> and the 1/<code>TP</code> factors cancel cleanly:</p>
+    <p class="eq"><span class="fr"><span><i>t</i><sub>comm,TP</sub></span><span><i>t</i><sub>comp,TP</sub></span></span> = <span class="fr"><span><i>b</i> · (<code>TP</code> − 1)</span><span>2<i>h</i></span></span> · <span class="fr"><span><i>F</i><sub>peak</sub></span><span><i>BW</i></span></span> ≤ 1</p>
+    <p class="eq"><code>TP</code><sub>max</sub> = ⌊ 1 + <span class="fr"><span>2<i>h</i></span><span><i>b</i></span></span> · <span class="fr"><span><i>BW</i></span><span><i>F</i><sub>peak</sub></span></span> ⌋</p>
+    <p>This result explains two foundational rules of LLM systems. First, enlarging micro-batch size or sequence length cannot hide TP communication because <code>seq · mbs</code> drops out completely. Second, wider hidden dimensions <i>h</i> (such as 16,384 in Llama-405B) expand compute headroom as <i>h</i><sup>2</sup> while activation transfers grow only as <i>h</i>, letting <code>TP</code> = 8 hide completely inside a 450 GB/s NVLink node (ratio 0.939 at <i>b</i> = 2, 989 TFLOP/s), whereas putting every rank of the group behind its own 50 GB/s IB link raises the ratio by 9× to 8.451 and collapses <code>TP</code><sub>max</sub> to 1. That is the worst case, one rank per node. A group that fills whole nodes loses less: the playbook’s 256 MB <code>AllReduce</code> benchmark (tiles 28–29, Chapter 3) measured 436 GB/s on one node of 8 GPUs, 361.7 on two, 160.1 on four, and 99.6 on eight.</p>
+
+    <figure id="s-overlap-tp" class="wide">
+      <figcaption><b>Scene 8</b>Tensor Parallelism overlap scales as (TP − 1)/<i>h</i> and grows 9× if each rank sits behind its own 50 GB/s link</figcaption>
+    </figure>
+
+    <h3>4. Pipeline Parallelism (PP) and the unified 4-axis hierarchy (tile 67)</h3>
+    <p>Pipeline Parallelism sends one boundary activation tensor of <i>b</i> · <code>seq · mbs</code> · <i>h</i> bytes point-to-point between adjacent stages (total 4 · <code>gas</code> · <code>seq · mbs</code> · <i>h</i> elements across forward and backward passes) while the next stage computes 32 · <code>seq · mbs</code> · <i>h</i><sup>2</sup> · <i>L</i><sub>stage</sub> FLOPs across its <i>L</i><sub>stage</sub> = <code>num_layers_in_next_pp</code> GLU blocks:</p>
+    <p class="eq"><span class="fr"><span><i>t</i><sub>comm,PP</sub></span><span><i>t</i><sub>comp,PP</sub></span></span> = <span class="fr"><span><i>b</i> · <i>F</i><sub>peak</sub></span><span>32 · <i>h</i> · <i>L</i><sub>stage</sub> · <i>BW</i></span></span> ≤ 1</p>
+    <p>Like TP, PP overlap is independent of sequence length and micro-batch size, yet its denominator carries an extra factor of 16 · <i>L</i><sub>stage</sub>. Even over a 50 GB/s inter-node IB link at full 989 TFLOP/s BF16 peak (<i>b</i> = 2), <code>PP</code> = 8 yields ratios of just 0.0755 (8B), 0.0151 (70B), and 0.0048 (405B). Pipeline communication is therefore almost always negligible compared to pipeline bubbles (Chapter 5), making PP the natural inter-node model-parallel axis.</p>
+
+    <figure id="s-overlap-pp" class="wide">
+      <figcaption><b>Scene 9</b>Pipeline Parallelism P2P transfer stays far below 1.0 even on 50 GB/s IB, fixing the 4-axis cluster hierarchy</figcaption>
+    </figure>
+
+    <figure id="w-overlap" class="widget wide">
+      <figcaption><b>Explore 2</b>Appendix A3 compute/communication overlap inequality lab across DP, ZeRO-3, TP, and PP</figcaption>
+    </figure>
+
+    <h3>Implementation example: unified Appendix A2 scaling and Appendix A3 overlap solver</h3>
+    <p>The solver below computes Appendix A2 training FLOPs, GPU-hours, and checkpoint sizes alongside all four Appendix A3 overlap ratios and exact critical thresholds for arbitrary models, byte conventions, and cluster fabrics.</p>
+    <p class="listing-cap"><b>Listing 3</b><code>books/ultra-scale-playbook/code/appA_examples.py</code> (region <code>overlap_solver</code>)</p>
+    <pre class="listing" data-lang="py" data-src="code/appA_examples.py#overlap_solver">def llm_scale_metrics(
+    num_params: float,
+    num_tokens: float,
+    mfu: float = 0.45,
+    peak_tflops: float = 989.0,
+    storage_bw_gbps: float = 100.0,
+) -&gt; Dict[str, float]:
+    """Appendix A2 LLM training scale calculator (C = 6 N D, GPU-hours, Adam checkpoint)."""
+    total_flops = 6.0 * num_params * num_tokens
+    achieved_flops_s = mfu * peak_tflops * 1e12
+    gpu_hours = total_flops / (achieved_flops_s * 3600.0)
+    # Mixed-precision Adam checkpoint: 2N BF16 weights + 12N FP32 (master + m + v) = 14N bytes
+    # (or 16N bytes if BF16 gradients are included in live static memory).
+    ckpt_weights_opt_gb = (14.0 * num_params) / 1e9
+    static_mem_gb = (16.0 * num_params) / 1e9
+    ckpt_write_s = ckpt_weights_opt_gb / storage_bw_gbps
+    return {
+        "total_flops": total_flops,
+        "gpu_hours": gpu_hours,
+        "ckpt_weights_opt_gb": ckpt_weights_opt_gb,
+        "static_mem_gb": static_mem_gb,
+        "ckpt_write_s": ckpt_write_s,
+    }
+
+
+def appendix_a3_overlap(
+    h: int,
+    num_layers: int,
+    seq_len: int,
+    mbs: int,
+    gas: int,
+    dp: int,
+    tp: int,
+    pp: int,
+    peak_flops: float,
+    bw_dp: float,
+    bw_tp: float,
+    bw_pp: float,
+    bytes_per_elem: int = 2,
+) -&gt; Dict[str, float]:
+    """Unified Appendix A3 compute/communication overlap inequality solver.
+
+    Computes exact T_comm / T_comp ratios for DP, ZeRO-3/FSDP, TP, and PP using the
+    GLU 16 * h^2 Transformer block convention from tiles 65-67, keeping element byte
+    width b explicit (b = 2 for BF16 physical bytes/s; b = 1 reproduces the playbook's
+    element-form ratios when bandwidth is stated in elements/s).
+    """
+    b = float(bytes_per_elem)
+    local_tokens_micro = float(seq_len * mbs)
+    layers_per_pp = max(1.0, num_layers / float(pp))
+
+    # 1. Data Parallelism (DP): with no_sync() the AllReduce runs only during the LAST
+    #    micro-batch's backward pass (4 * N * seq * mbs FLOPs), so gas is not in the ratio.
+    #    N cancels. What sticks out is one stall per step, shared by gas micro-batches (6 N T each).
+    dp_ring = (dp - 1.0) / dp if dp &gt; 1 else 0.0
+    ratio_dp = (b / (2.0 * local_tokens_micro)) * dp_ring * (peak_flops / bw_dp)
+    dp_stall_frac = max(0.0, ratio_dp - 1.0) * 4.0 / (6.0 * gas)
+    dp_min_tokens = (b / 2.0) * dp_ring * (peak_flops / bw_dp)
+
+    # 2. ZeRO-3 / FSDP: per-layer AllGather (16 h^2 params) vs forward compute (32 h^2 * seq * mbs).
+    ratio_zero3 = (b / (2.0 * local_tokens_micro)) * dp_ring * (peak_flops / bw_dp)
+    zero3_min_tokens = (b / 2.0) * dp_ring * (peak_flops / bw_dp)
+
+    # 3. Tensor Parallelism (TP): AllGather (seq * mbs * h) vs h^2 linear compute (2 * seq * mbs * h^2 / TP).
+    ratio_tp = (b * (tp - 1.0) / (2.0 * h)) * (peak_flops / bw_tp)
+    tp_max = math.floor(1.0 + (2.0 * h / b) * (bw_tp / peak_flops))
+
+    # 4. Pipeline Parallelism (PP): P2P activation hop (seq * mbs * h) vs next stage compute.
+    ratio_pp = (b * peak_flops) / (32.0 * h * layers_per_pp * bw_pp)
+    pp_min_layers = (b * peak_flops) / (32.0 * h * bw_pp)
+
+    return {
+        "ratio_dp": ratio_dp,
+        "dp_min_tokens": dp_min_tokens,
+        "dp_stall_frac": dp_stall_frac,
+        "ratio_zero3": ratio_zero3,
+        "zero3_min_tokens": zero3_min_tokens,
+        "ratio_tp": ratio_tp,
+        "tp_max": float(tp_max),
+        "ratio_pp": ratio_pp,
+        "pp_min_layers": pp_min_layers,
+    }</pre>
+
+    <div class="tablewrap mid">
+      <table class="data">
+        <thead>
+          <tr>
+            <th>Model (<i>h</i>, <i>L</i>)</th>
+            <th>DP IB (<i>mbs</i>=1, <i>b</i>=2; stall at <i>gas</i>=8)</th>
+            <th>ZeRO-3 IB (<i>mbs</i>=1, <i>b</i>=2)</th>
+            <th>ZeRO-3 NV (<i>mbs</i>=1, <i>b</i>=2)</th>
+            <th>TP=8 NV (<i>b</i>=2 / <i>b</i>=1)</th>
+            <th>TP<sub>max</sub> NV (<i>b</i>=2 / <i>b</i>=1)</th>
+            <th>TP=8 IB (<i>b</i>=2)</th>
+            <th>PP=8 IB (<i>b</i>=2)</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td>Llama-8B (4096, 32)</td><td>4.754 (31% of step)</td><td>4.754</td><td>0.528</td><td>3.756 / 1.878</td><td>2 / 4</td><td>33.80</td><td>0.0755</td></tr>
+          <tr><td>Llama-70B (8192, 80)</td><td>4.754 (31% of step)</td><td>4.754</td><td>0.528</td><td>1.878 / 0.939</td><td>4 / 8</td><td>16.90</td><td>0.0151</td></tr>
+          <tr><td>Llama-405B (16384, 126)</td><td>4.754 (31% of step)</td><td>4.754</td><td>0.528</td><td>0.939 / 0.470</td><td>8 / 15</td><td>8.451</td><td>0.0048</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="src">Evaluated at H100 BF16 peak <code>F_peak = 989 TFLOP/s</code>, <code>seq = 4,096</code>, <code>mbs = 1</code>, <code>gas = 8</code>, <code>DP = 64</code>, <code>BW_NVLink = 450 GB/s</code> (unidirectional), <code>BW_IB = 50 GB/s</code> in <code>checks/appA_checks.py</code> (Check 5; log: <code>data/appA-checks-2026-12-20.txt</code>). At 50% achieved MFU (494.5 TFLOP/s), every ratio halves and <code>TP_max</code> about doubles.</p>
+  </section>
+
+  <section id="since">
+    <h2><span class="sec">Beyond the book · December 2026</span>Since the book</h2>
+    <p>The Ultra-Scale Playbook (February 2025) grounds its formulas on NVIDIA H100 Hopper nodes (NVLink 4.0, 400 Gb/s IB/EFA) and PyTorch 2.x tooling. Three developments extend these appendices in current clusters (each post-edition or external engineering summary below is cited from memory, not checked):</p>
+    <ul>
+      <li><strong>NVLink SHARP (NVLS) and NCCL user-buffer registration:</strong> NVIDIA NCCL 2.22+ and Hopper/Blackwell NVSwitch hardware offload intra-node <code>AllReduce</code> and <code>ReduceScatter</code> reductions directly into NVSwitch silicon, cutting per-GPU NVLink traffic roughly in half relative to classic software rings (NVIDIA NCCL documentation, 2024–2025, from memory, not checked).</li>
+      <li><strong>Blackwell compute-to-bandwidth ratio and FP4 scales:</strong> NVIDIA B200/GB200 systems raise per-GPU NVLink 5.0 bandwidth to 1.8 TB/s bidirectional (900 GB/s unidirectional) and expand NVLink domains up to 72 GPUs while introducing FP4 Tensor Cores, so the TP or EP group that can stay on NVLink grows with the domain. The BF16 <i>F</i><sub>peak</sub>/<i>BW</i> ratio itself does not improve, because compute per GPU rose at least as much as the link (NVIDIA Blackwell architecture whitepaper, 2024–2025, from memory, not checked).</li>
+      <li><strong>Distributed trace correlation and Flight Recorder:</strong> PyTorch Flight Recorder and Kineto/Holistic Trace Analysis correlate NCCL watchdog dumps with rank-aligned Chrome traces so straggler ranks and stuck collectives can be pinpointed on multi-thousand-GPU jobs without rerunning under full profiler overhead (PyTorch distributed team and Meta HTA, 2024–2025, from memory, not checked).</li>
+    </ul>
+  </section>
+
+  <section id="recap">
+    <h2><span class="sec">Recap</span>What the appendices establish</h2>
+    <div class="tablewrap mid">
+      <table class="data prose">
+        <thead>
+          <tr>
+            <th>Appendix</th>
+            <th>Core quantitative result (with explicit hypotheses)</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>A0: Collectives</td>
+            <td>Under uniform link bandwidth <i>BW</i> and hop latency <i>α</i>, Ring <code>AllReduce</code> decomposes into <code>ReduceScatter</code> + <code>AllGather</code>, transferring exactly 2((<i>N</i>−1)/<i>N</i>)<i>M</i> bytes per rank in 2(<i>N</i>−1) hops (each half moves ((<i>N</i>−1)/<i>N</i>)<i>M</i>, matching <code>All-to-All</code>). Tree algorithms reduce hop latency to 2 log<sub>2</sub>(<i>N</i>)<i>α</i> and win below crossover <i>M</i>* (5.68 MB for <i>N</i> = 64 on 50 GB/s IB, <i>α</i> = 10 µs). Use NCCL on GPUs, Gloo on CPUs, and avoid unneeded barriers.</td>
+          </tr>
+          <tr>
+            <td>A1: Profiling</td>
+            <td>Because CUDA launches are asynchronous, plain <code>time.time()</code> captures host enqueue time (about 7.7× too low for the LayerNorm on tile 63). Always warm up and bracket with <code>torch.cuda.Event</code> plus <code>torch.cuda.synchronize()</code>, use <code>torch.profiler</code> for timelines, and use <code>ncu</code> rooflines to separate memory-bound kernels (LayerNorm: 78.1% DRAM, 24.1% SM, at most about 1.5 FLOP/B) from compute-bound GEMMs.</td>
+          </tr>
+          <tr>
+            <td>A2: LLM Scales</td>
+            <td>Under the 16<i>h</i><sup>2</sup> GLU block convention (12<i>h</i><sup>2</sup> without GLU), forward + backward compute totals <i>C</i> ≈ 6<i>N</i><sub>active</sub><i>D</i> FLOPs, GPU-hours equal 6<i>N</i><sub>active</sub><i>D</i>/(MFU · <i>F</i><sub>peak</sub> · 3,600), and mixed-precision Adam stores 12<i>N</i><sub>total</sub> bytes of FP32 optimizer state (3<i>h</i><sup>2</sup> FP32 elements per <i>h</i><sup>2</sup> matrix, clarifying tile 65’s 6<i>h</i><sup>2</sup> BF16-unit phrasing) for 14<i>N</i><sub>total</sub> byte checkpoints (16<i>N</i><sub>total</sub> with live gradients).</td>
+          </tr>
+          <tr>
+            <td>A3: Overlap Math</td>
+            <td>With explicit element byte width <i>b</i> (<i>b</i> = 2 BF16 physical bytes/s, <i>b</i> = 1 playbook element form) and GLU 16<i>h</i><sup>2</sup> blocks: DP and ZeRO-3 cancel <i>N</i> and depend on the tokens of one micro-batch, <code>seq·mbs</code> (<code>gas</code> only spreads the DP stall over more compute); TP cancels <code>seq·mbs</code> and scales as <i>b</i>(TP−1)/(2<i>h</i>)·(<i>F</i>/<i>BW</i>) (which favors keeping TP inside NVLink nodes); PP cancels <code>seq·mbs</code> and scales as <i>bF</i>/(32<i>h L</i><sub>stage</sub><i>BW</i>) (overlapping easily over 50 GB/s IB).</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="selfchecks">
+    <h2><span class="sec">Companion self-checks</span>Companion self-checks (the playbook has no end-of-chapter exercises)</h2>
+    <p>The Ultra-Scale Playbook contains no printed end-of-chapter exercises. The three companion self-checks below test every formula and engineering trade-off across Appendices A0–A3; work through each problem by hand before opening the folded solution.</p>
+
+    <article class="ex" id="ex1">
+      <h3><span class="num">Self-check 1</span><span>Ring AllReduce byte budget and Ring-versus-Tree latency crossover</span><span class="where">Companion · tiles 60–62</span></h3>
+      <p class="q">A gradient bucket of size <i>M</i> = 32 MB (32 × 10<sup>6</sup> B, decimal) is synchronized across <i>N</i> = 128 GPUs on an inter-node InfiniBand fabric with unidirectional link bandwidth <i>BW</i> = 50 GB/s and per-hop latency <i>α</i> = 12 µs. Using the collective formulas in <a href="#s-ring-allreduce">Scene 2</a> and <a href="#w-collectives">Explore 1</a>, compute: (a) the exact per-rank bytes transferred in Phase 1 (<code>ReduceScatter</code>), Phase 2 (<code>AllGather</code>), and total Ring <code>AllReduce</code>, plus the exact hop count; (b) the alpha-beta completion time of Ring <code>AllReduce</code> versus unpipelined Binary Tree <code>AllReduce</code> at <i>M</i> = 32 MB and at <i>M</i> = 0.5 MB; and (c) the closed-form crossover size <i>M</i>* for this 128-GPU IB ring compared against a 16-GPU fabric with <i>BW</i> = 100 GB/s and <i>α</i> = 8 µs.</p>
+      <details class="answer">
+        <summary>Show the worked answer</summary>
+        <div>
+          <p><strong>Setup and hypotheses.</strong> We work in decimal bytes (1 MB = 10<sup>6</sup> B, 1 GB/s = 10<sup>9</sup> B/s) under the standard alpha-beta collective model with uniform unidirectional ring bandwidth <i>BW</i> and per-hop startup latency <i>α</i>, comparing Ring <code>AllReduce</code> against unpipelined Binary Tree <code>AllReduce</code> (upward reduction plus downward broadcast, depth log<sub>2</sub> <i>N</i>).</p>
+          <p><strong>Part (a): exact per-rank bytes and hop counts.</strong> With <i>N</i> = 128 and <i>M</i> = 32 MB, each chunk holds <i>M</i>/<i>N</i> = 0.25 MB. Phase 1 (<code>ReduceScatter</code>) executes <i>N</i> − 1 = 127 clockwise hops, sending and receiving 127 × 0.25 = <strong>31.75 MB</strong> per rank (exact ((<i>N</i> − 1)/<i>N</i>)<i>M</i>). Phase 2 (<code>AllGather</code>) executes another 127 hops for <strong>31.75 MB</strong> per rank. Total Ring <code>AllReduce</code> moves exactly 2 × 31.75 = <strong>63.50 MB</strong> per rank across 2(<i>N</i> − 1) = <strong>254 hops</strong> (whereas Binary Tree uses only 2 log<sub>2</sub>(128) = <strong>14 hops</strong>).</p>
+          <p><strong>Part (b): latency at 32 MB versus 0.5 MB.</strong> Plugging into <i>T</i><sub>ring</sub> = 2(<i>N</i> − 1)<i>α</i> + 2((<i>N</i> − 1)/<i>N</i>)(<i>M</i>/<i>BW</i>) and <i>T</i><sub>tree</sub> = 2 log<sub>2</sub>(<i>N</i>)(<i>α</i> + <i>M</i>/<i>BW</i>) with <i>α</i> = 12 µs and <i>BW</i> = 50 GB/s:</p>
+          <p class="eq"><i>T</i><sub>ring</sub>(32 MB) = 254(0.012 ms) + <span class="fr"><span>63.50 MB</span><span>50 GB/s</span></span></p>
+          <p class="eq">= 3.048 ms + 1.270 ms = 4.318 ms</p>
+          <p class="eq"><i>T</i><sub>tree</sub>(32 MB) = 14(0.012 ms) + 14 · <span class="fr"><span>32 MB</span><span>50 GB/s</span></span></p>
+          <p class="eq">= 0.168 ms + 8.960 ms = 9.128 ms</p>
+          <p>At 32 MB, bandwidth dominates and Ring beats unpipelined Tree by 2.11×. Shrinking the message to <i>M</i> = 0.5 MB reverses the winner because Ring still pays its full 3.048 ms hop floor: <i>T</i><sub>ring</sub>(0.5 MB) = 3.048 + 0.0198 = <strong>3.0678 ms</strong>, whereas <i>T</i><sub>tree</sub>(0.5 MB) = 0.168 + 0.140 = <strong>0.3080 ms</strong> (Tree is 9.96× faster).</p>
+          <p><strong>Part (c): closed-form crossover <i>M</i>*.</strong> Setting <i>T</i><sub>ring</sub>(<i>M</i>*) = <i>T</i><sub>tree</sub>(<i>M</i>*) and solving for <i>M</i>* gives:</p>
+          <p class="eq"><i>M</i>*<sub>IB,128</sub> = (12 µs)(50 GB/s) · <span class="fr"><span>127 − 7</span><span>7 − 127/128</span></span></p>
+          <p class="eq">= 0.6 MB · <span class="fr"><span>120</span><span>6.0078125</span></span> = 11.9844 MB</p>
+          <p>On the 16-GPU fabric (<i>N</i> = 16, log<sub>2</sub> 16 = 4, <i>BW</i> = 100 GB/s, <i>α</i> = 8 µs), <i>α</i> · <i>BW</i> = 0.8 MB and (15 − 4)/(4 − 15/16) = 11 / 3.0625 = 3.5918, giving <i>M</i>*<sub>16,100G</sub> = <strong>2.8735 MB</strong>. Thus large DP gradient buckets (25–250 MB) belong in the bandwidth-optimal Ring (or Double Binary Tree) regime, whereas small scalar reductions belong in the low-latency Tree regime (verified in <code>checks/appA_checks.py</code>, Check 6).</p>
+        </div>
+      </details>
+    </article>
+
+    <article class="ex" id="ex2">
+      <h3><span class="num">Self-check 2</span><span>120B training compute budget, MFU wall-clock sensitivity, and Adam checkpoint I/O</span><span class="where">Companion · tile 65</span></h3>
+      <p class="q">You are sizing a pretraining run for a 120B-parameter GLU Transformer (<i>L</i> = 96 layers, <i>h</i> = 9,216, <i>N</i> = 120 × 10<sup>9</sup> parameters) over <i>D</i> = 12 × 10<sup>12</sup> tokens on a 2,048-GPU H100 SXM cluster (BF16 peak <i>F</i><sub>peak</sub> = 989 TFLOP/s per GPU). Using the formulas in <a href="#s-llm-scales">Scene 6</a>, compute: (a) the Appendix A2 GLU parameter estimate 16<i>h</i><sup>2</sup><i>L</i> versus non-GLU 12<i>h</i><sup>2</sup><i>L</i>, and explain why the actual 120B model sits between them; (b) total FLOPs <i>C</i> = 6<i>ND</i>, total H100 GPU-hours, and wall-clock days on 2,048 GPUs at 38% MFU versus 48% MFU (including exact days saved); and (c) the mixed-precision Adam checkpoint size (14<i>N</i> bytes without gradients, in decimal GB and binary GiB) and synchronous flush time to a 160 GB/s parallel filesystem.</p>
+      <details class="answer">
+        <summary>Show the worked answer</summary>
+        <div>
+          <p><strong>Setup and hypotheses.</strong> We apply the Appendix A2 dense Transformer scaling rules (<i>C</i> = 6<i>ND</i> ignoring minor attention-quadratic FLOPs at moderate context, H100 BF16 peak 989 TFLOP/s = 9.89 × 10<sup>14</sup> FLOP/s, 1 GB = 10<sup>9</sup> B, 1 GiB = 2<sup>30</sup> B) and mixed-precision Adam state accounting (2<i>N</i> BF16 weights plus 12<i>N</i> FP32 master weights, momentum, and variance = 14<i>N</i> bytes on disk; 16<i>N</i> bytes in live GPU memory with BF16 gradients).</p>
+          <p><strong>Part (a): GLU versus non-GLU block estimate.</strong> With <i>L</i> = 96 and <i>h</i> = 9,216 (<i>h</i><sup>2</sup> = 84,934,656):</p>
+          <p class="eq">16<i>h</i><sup>2</sup><i>L</i> = 16 × 84,934,656 × 96 = 130.460B</p>
+          <p class="eq">12<i>h</i><sup>2</sup><i>L</i> = 12 × 84,934,656 × 96 = 97.845B</p>
+          <p>The actual 120B model sits between 97.8B and 130.5B for two architectural reasons: Grouped-Query Attention (GQA) shrinks the <i>K</i> and <i>V</i> projection matrices well below 2<i>h</i><sup>2</sup>, and production SwiGLU MLPs with intermediate dimension near 3.5<i>h</i> (giving 10.5<i>h</i><sup>2</sup> MLP weights, as in Llama-3 70B) sit between 12<i>h</i><sup>2</sup> and 16<i>h</i><sup>2</sup> per block (whereas an 8/3 <i>h</i> intermediate dimension gives 8<i>h</i><sup>2</sup> MLP weights, landing at or below 12<i>h</i><sup>2</sup> with GQA), while untied embeddings add 2 · <code>vocab_size</code> · <i>h</i>.</p>
+          <p><strong>Part (b): total FLOPs, GPU-hours, and wall-clock savings.</strong> Multiplying 6<i>ND</i> gives <i>C</i> = 6 × (120 × 10<sup>9</sup>) × (12 × 10<sup>12</sup>) = <strong>8.64 × 10<sup>24</sup> FLOPs</strong>. Dividing by MFU × 989 × 10<sup>12</sup> × 3,600 yields:</p>
+          <p class="eq">GPU-h<sub>38%</sub> = <span class="fr"><span>8.64 × 10<sup>24</sup></span><span>0.38 × 9.89 × 10<sup>14</sup> × 3,600</span></span> = 6.3860M</p>
+          <p class="eq">GPU-h<sub>48%</sub> = <span class="fr"><span>8.64 × 10<sup>24</sup></span><span>0.48 × 9.89 × 10<sup>14</sup> × 3,600</span></span> = 5.0556M</p>
+          <p>Dividing by 2,048 GPUs × 24 hours/day gives <strong>129.92 days</strong> at 38% MFU versus <strong>102.86 days</strong> at 48% MFU. Raising cluster MFU by 10 percentage points (from 38% to 48%) cuts total runtime by 20.8% and saves <strong>27.07 wall-clock days</strong> (1.33M H100 GPU-hours).</p>
+          <p><strong>Part (c): checkpoint size and storage flush stall.</strong> Storing BF16 weights (2<i>N</i>) plus FP32 master weights, momentum, and variance (12<i>N</i>; note that tile 65’s printed <code>6h²</code> optimizer bullet equals 12<i>h</i><sup>2</sup> bytes measured in 2-byte BF16 units, not FP32 elements) gives 14 × 120 × 10<sup>9</sup> = <strong>1,680.0 GB</strong> (decimal), or 1,680 × 10<sup>9</sup> / 2<sup>30</sup> = <strong>1,564.62 GiB</strong> (1,920.0 GB if live BF16 gradients are included). Writing 1,680.0 GB synchronously to a 160 GB/s parallel filesystem stalls all 2,048 GPUs for 1,680 / 160 = <strong>10.50 seconds</strong> per checkpoint, which is why production runs stage checkpoints to host RAM and flush asynchronously in the background (verified in <code>checks/appA_checks.py</code>, Check 6).</p>
+        </div>
+      </details>
+    </article>
+
+    <article class="ex" id="ex3">
+      <h3><span class="num">Self-check 3</span><span>Unified Appendix A3 overlap audit for a 39B model at 600 TFLOP/s achieved compute</span><span class="where">Companion · tiles 65–67</span></h3>
+      <p class="q">Audit all four Appendix A3 overlap inequalities for a 39B GLU Transformer (<i>h</i> = 6,144, <i>L</i> = 64) on H100 GPUs running at an achieved compute rate of <i>F</i><sub>eff</sub> = 600 TFLOP/s (physical BF16 byte width <i>b</i> = 2 bytes/element) with <code>seq</code> = 8,192, <code>mbs</code> = 2, <code>gas</code> = 4, <code>DP</code> = 32 (over 50 GB/s IB), <code>TP</code> = 8 (compare 450 GB/s unidirectional NVLink versus 50 GB/s IB), and <code>PP</code> = 4 (16 layers/stage, over 50 GB/s IB). Using <a href="#s-overlap-dp-zero3">Scenes 7–9</a> and <a href="#w-overlap">Explore 2</a>: (a) compute the exact <i>t</i><sub>comm</sub> / <i>t</i><sub>compute</sub> ratio for DP, ZeRO-3, TP (NVLink and IB), and PP under <i>b</i> = 2, and state how each scales under the playbook’s <i>b</i> = 1 element form; (b) solve for the critical thresholds <i>T</i><sub>min,DP</sub>, <code>mbs</code><sub>min</sub> (ZeRO-3 on IB at <code>seq</code> = 8,192), <code>TP</code><sub>max</sub> (NVLink and IB for an <i>h</i><sup>2</sup> linear), and <i>L</i><sub>min,PP</sub>; and (c) explain how these numbers dictate 4D/5D cluster topology placement.</p>
+      <details class="answer">
+        <summary>Show the worked answer</summary>
+        <div>
+          <p><strong>Setup and hypotheses.</strong> We evaluate the exact Appendix A3 ratios using the GLU 16<i>h</i><sup>2</sup> block model at <i>F</i><sub>eff</sub> = 600 × 10<sup>12</sup> FLOP/s, <i>BW</i><sub>NV</sub> = 450 × 10<sup>9</sup> B/s, <i>BW</i><sub>IB</sub> = 50 × 10<sup>9</sup> B/s, and physical BF16 byte width <i>b</i> = 2 bytes/element. The achieved compute-to-bandwidth ratios are <i>F</i><sub>eff</sub>/<i>BW</i><sub>IB</sub> = 12,000 FLOP/B and <i>F</i><sub>eff</sub>/<i>BW</i><sub>NV</sub> = 1,333.33 FLOP/B (an exact 9× factor). Switching to the playbook’s <i>b</i> = 1 element-form convention halves every ratio below.</p>
+          <p><strong>Part (a): exact overlap ratios at <i>b</i> = 2 (and <i>b</i> = 1).</strong> With <i>T</i><sub>micro</sub> = 8,192 × 2 = 16,384 tokens and (<code>DP</code> − 1)/<code>DP</code> = 31/32 = 0.96875. <code>gas</code> = 4 does not enter: under <code>no_sync()</code> the DP <code>AllReduce</code> overlaps only the last micro-batch, so <i>T</i><sub>sync</sub> = <i>T</i><sub>micro</sub> and DP has the same ratio as ZeRO-3:</p>
+          <p class="eq">DP (IB): <span class="fr"><span>2</span><span>2 × 16,384</span></span> × <span class="fr"><span>31</span><span>32</span></span> × 12,000 = 0.7095</p>
+          <p class="eq">ZeRO-3 (IB): <span class="fr"><span>2</span><span>2 × 16,384</span></span> × <span class="fr"><span>31</span><span>32</span></span> × 12,000 = 0.7095</p>
+          <p class="eq">TP=8 (NV): <span class="fr"><span>2 × 7</span><span>2 × 6,144</span></span> × 1,333.33 = 1.5191</p>
+          <p class="eq">TP=8 (IB): 9 × 1.5191 = 13.6719</p>
+          <p class="eq">PP=4 (IB): <span class="fr"><span>2 × 12,000</span><span>32 × 6,144 × 16</span></span> = 0.00763</p>
+          <p>Under the playbook’s <i>b</i> = 1 element-form convention, every ratio halves: DP (IB) = 0.3548, ZeRO-3 (IB) = 0.3548, TP=8 (NVLink) = 0.7595, TP=8 (IB) = 6.8359, and PP=4 (IB) = 0.00381.</p>
+          <p><strong>Part (b): critical overlap thresholds (<i>b</i> = 2, 600 TFLOP/s).</strong> Setting each ratio equal to 1 gives: (1) DP requires <i>T</i><sub>min,DP</sub> = (31/32) × 12,000 = <strong>11,625.0 tokens</strong> in the micro-batch that synchronizes (cleared by 16,384, with 29% to spare; at <code>mbs</code> = 1 the ratio would be 1.419 and <code>gas</code> = 4 would leave a stall of 0.419 × 4 / 24 = 7.0% of the step’s compute); (2) ZeRO-3 over 50 GB/s IB faces the same 11,625.0-token floor per micro-batch, requiring <code>mbs</code><sub>min</sub> = ⌈11,625.0 / 8,192⌉ = <strong>2</strong>, which is why <code>mbs</code> = 2 hides <code>AllGather</code> at 0.7095× here while <code>mbs</code> = 1 would stall; (3) TP on an <i>h</i><sup>2</sup> linear gives <code>TP</code><sub>max</sub> = ⌊1 + 6,144 / 1,333.33⌋ = <strong>5</strong> on NVLink at 600 TFLOP/s (rising to <strong>10</strong> under <i>b</i> = 1, and higher for 4<i>h</i><sup>2</sup> MLP projections), versus <code>TP</code><sub>max</sub> = <strong>1</strong> on 50 GB/s IB; (4) PP over IB requires only <i>L</i><sub>min,PP</sub> = (2 × 12,000)/(32 × 6,144) = <strong>0.1221 layers/stage</strong>, so even one layer per stage overlaps with 8.2× margin.</p>
+          <p><strong>Part (c): topology placement takeaway.</strong> TP cannot be rescued by larger batches, and with one rank per node it would be 9× worse, so it belongs inside an 8-GPU NVLink node. At 39B, <code>TP</code> = 4 overlaps fully (below <code>TP</code><sub>max</sub> = 5), while <code>TP</code> = 8 at 1.5191 stalls even on NVLink. PP consumes under 0.8% of stage compute on 50 GB/s IB and spans nodes cleanly. DP and ZeRO-3 both overlap over IB here because long context (<code>seq</code> = 8,192) and <code>mbs</code> = 2 push <i>T</i><sub>micro</sub> = 16,384 above the 11,625-token threshold (verified in <code>checks/appA_checks.py</code>, Check 6).</p>
+        </div>
+      </details>
+    </article>
+  </section>
+
+  <footer class="end">
+    <p>Source: Nouamane Tazi et al., <i>The Ultra-Scale Playbook: Training LLMs on GPU Clusters</i> (Hugging Face, Feb 2025), Appendices A0–A3 (tiles 57–67). All simulated multi-rank collectives, exact byte counts, Ring-versus-Tree crossovers, local CPU <code>torch.profiler</code> and async-stream timing measurements, Appendix A2 scaling tables, Appendix A3 overlap inequalities, and companion self-checks are verified locally on Apple M3 Max arm64 CPU with PyTorch 2.15.0 in <code>code/appA_examples.py</code> and <code>checks/appA_checks.py</code> (logs: <code>data/appA-examples-2026-12-20.txt</code> and <code>data/appA-checks-2026-12-20.txt</code>). NVIDIA H100 CUDA, NCCL, and Nsight Compute (<code>ncu</code>) hardware timings on tiles 63–64 are quoted directly from the playbook rather than re-executed locally.</p>
+  </footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/appA-data.js"></script>
+<script src="assets/appA.js"></script>
+<script src="assets/appA-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

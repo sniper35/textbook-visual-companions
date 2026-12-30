@@ -1,0 +1,746 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>How to Scale Your Model · Chapter 10 Companion</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+  .sel-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 8px 12px; margin-bottom: 8px; }
+  .sel-grid label { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 12.5px; }
+  .sel-grid select { background: #141824; color: #e6eaf2; border: 1px solid #2c3347; border-radius: 4px; padding: 2px 6px; font-family: var(--mono); font-size: 12px; }
+  .slider-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 8px 14px; margin: 6px 0; }
+  .slider-row label { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
+  .slider-row input[type=range] { flex: 1; min-width: 90px; }
+  .slider-row output { font-family: var(--mono); font-size: 12px; min-width: 58px; text-align: right; color: #e6eaf2; }
+  .btn-row button.on, .btn-row button[aria-pressed="true"] { background: #1d2d46; color: #ffffff; border-color: #58c4dd; font-weight: 600; box-shadow: inset 0 0 0 1px rgba(88, 196, 221, 0.35); }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>Scaling TPUs</b> · Chapter 10</a>
+  <nav aria-label="Sections">
+    <a href="#s101"><span>10.1</span>JAX Parallelism</a>
+    <a href="#s1011"><span>10.1.1</span>jax.jit</a>
+    <a href="#s1012"><span>10.1.2</span>shard_map</a>
+    <a href="#since"><span>+</span>Since the book</a>
+    <a href="#exercises"><span>10.2</span>Exercises</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Jacob Austin, Sholto Douglas, Roy Frostig et al., How to Scale Your Model (Google DeepMind, 2025) · Chapter 10 · book pp. 119–125 · PDF pp. 120–126</p>
+  <h1>Programming TPUs in JAX</h1>
+  <p class="lede">Chapters 3 through 9 derived named-axis sharding rules, communication rooflines, and profiling diagnostics on paper. Chapter 10 translates those mathematical shardings into executable JAX code across two complementary programming models: automatic compiler partitioning with <code>jax.jit</code> (GSPMD) and explicit device-local collectives with <code>jax.shard_map</code>. You inspect real XLA HLO to verify compiler collectives, steer intermediates with <code>with_sharding_constraint</code>, and overlap communication behind matrix multiplication using ring-permuted collective matmuls.</p>
+  <p class="thesis"><span class="c-n">jax.jit</span>: global array + GSPMD &nbsp;&nbsp;&middot;&nbsp;&nbsp; <span class="c-h">jax.shard_map</span>: local shard + explicit <code>jax.lax</code> &nbsp;&nbsp;&middot;&nbsp;&nbsp; <span class="c-r">Overlap ridge (bf16)</span>: <span class="fr"><span><i>F</i></span><span><i>Y</i></span></span> &ge; <span class="fr"><span><span class="c-n"><i>C</i></span></span><span><span class="c-h"><i>W</i><sub>ICI</sub></span></span></span>
+    <small>Automatic <code>jax.jit</code> scales single-device code rapidly from boundary shardings, while <code>jax.shard_map</code> decomposes blocking collectives into overlapped ring <code>ppermute</code> hops that cut the book's blocking 311.989 &mu;s matmul down to 234.826 &mu;s (within 4.8% of the 224 &mu;s unsharded compute floor) and, with bidirectional rings, halve the overlap threshold from 5,100 to 2,550 on TPU v5p.</small></p>
+  <p>Every scene can be played, stepped, or scrubbed. Colours: <span class="c-n">green for compute-bound regions, peak FLOPs/s <i>C</i>, <i>T</i><sub>math</sub>, and backward <i>dL/dx</i></span>, <span class="c-bad">red for communication-bound regions, exposed collectives, and contracting dimensions</span>, <span class="c-u">purple for weight matrices <i>W</i>, <i>W</i><sub>in</sub>, and <i>W</i><sub>out</sub></span>, <span class="c-q">blue for activations and backward <i>dL/dW</i></span>, <span class="c-h">orange for ICI links and collectives (<code>all_gather</code>, <code>psum</code>, <code>psum_scatter</code>, <code>ppermute</code>, <code>all_to_all</code>)</span>, <span class="c-t">teal for mesh axis <i>X</i> (data / FSDP)</span>, <span class="c-r">gold for mesh axis <i>Y</i> (tensor parallelism) and roofline ridges</span>, <span class="c-pi">maroon for idle MXU bubbles and memory overhead</span>, and <span class="c-a">yellow for active ring hops, unreduced partial sums {<i>U</i><sub><i>Y</i></sub>}, and highlighted metrics</span>.</p>
+  <div class="note box"><span class="tag">Where the numbers come from</span><p>Every JAX program, HLO collective count, gradient parity test, book-slip check, analytical roofline table, and Exercise 10.1 through 10.4 solution on this page runs deterministically via <code>code/ch10_examples.py</code> (log: <code>data/ch10-examples-2026-12-20.txt</code>) and <code>checks/ch10_checks.py</code> (log: <code>data/ch10-checks-2026-12-20.txt</code>) on Apple M3 Max (arm64, Python 3.13, NumPy 2.5.5, JAX 0.12.1) across <b>8 virtual XLA CPU devices</b> enabled via <code>XLA_FLAGS="--xla_force_host_platform_device_count=8"</code>. Because no physical Cloud TPU v2, v5e, v5p, or v6e slice is attached locally, real TPU microsecond profiler benchmarks are skipped and disclosed; TPU wall-time comparisons quote the book's Trace Viewer screenshots (pp. 123–124) alongside analytical evaluations of the Chapter 2 hardware table (book p. 19, SI decimal bytes/s).</p></div>
+  <ol class="roadmap">
+    <li><a href="#s101"><span class="n">10.1</span><span>How does parallelism work in JAX?<small>Global-view automatic GSPMD versus device-local manual collectives on a named hardware mesh</small></span></a></li>
+    <li><a href="#s1011"><span class="n">10.1.1</span><span>jax.jit: automatic parallelism via GSPMD<small>NamedSharding, PartitionSpec, real XLA HLO inspection, and steering intermediates with with_sharding_constraint</small></span></a></li>
+    <li><a href="#s1012"><span class="n">10.1.2</span><span>shard_map: explicit parallelism control<small>slice_and_average, AllGather collective matmul, 2D FSDP+TP parity, the 5 jax.lax collectives, and unidirectional vs bidirectional overlap rooflines</small></span></a></li>
+    <li><a href="#exercises"><span class="n">10.2</span><span>Worked problems (Exercises 10.1 to 10.4)<small>AllReduce, ReduceScatter, end-to-end Transformer MLP, and bidirectional collective matmuls verified on 8 virtual XLA devices</small></span></a></li>
+  </ol>
+</header>
+
+<section id="s101">
+  <h2><span class="sec">10.1 · book pp. 119–124 · PDF pp. 120–125</span>How Does Parallelism Work in JAX?</h2>
+  <p>JAX supports two complementary schools of multi-device programming, both rooted in a named hardware <code>Mesh</code> that arranges physical accelerators into an <i>n</i>-dimensional grid of named axes such as <code>('X', 'Y')</code> and binds tensor dimensions to mesh axes via <code>NamedSharding(mesh, PartitionSpec(...))</code>. In the first school, <b>compiler-managed parallelism</b> (<code>jax.jit</code> with XLA GSPMD, Xu et al. 2021), you write single-device Python over global array shapes, specify boundary <code>in_shardings</code> and <code>out_shardings</code>, and let the compiler infer intermediate shardings and insert collectives. In the second school, <b>explicit manual parallelism</b> (<code>jax.shard_map</code>), your Python body sees only one device's local shard and zero cross-chip communication occurs unless you write an explicit <code>jax.lax</code> collective.</p>
+
+  <figure id="s-two-schools" class="wide"><figcaption><b>Scene 1</b>Two schools of JAX parallelism on an 8-device 2&times;4 mesh: global-view automatic GSPMD (jax.jit) versus local-view explicit collectives (jax.shard_map)</figcaption></figure>
+
+  <div class="note book"><span class="tag">JAX API evolution · book pp. 119, 121, 122 (PDF pp. 120, 122, 123)</span><p>The February 2025 book imports <code>from jax.experimental.shard_map import shard_map</code> and creates meshes with <code>jax.make_mesh((2, 2), ('X', 'Y'))</code>. Three changes matter by our local JAX 0.12.1. First, <code>shard_map</code> is now top-level <code>jax.shard_map</code>, and JAX 0.8.0 (October 2025) deprecated the experimental path. Second, <code>jax.make_mesh</code> now defaults to <code>axis_types=(AxisType.Explicit, ...)</code> (explicit sharding-in-types mode), whereas <code>Mesh(np.array(jax.devices()).reshape(...), axis_names=...)</code> or passing <code>axis_types=(AxisType.Auto, ...)</code> selects the classic automatic GSPMD mode demonstrated in Section 10.1.1. Our runnable examples in <code>code/ch10_examples.py</code> use <code>jax.shard_map</code> and explicit Auto-axis <code>Mesh</code> construction. Third, sharding propagation moved from GSPMD to the Shardy partitioner by default in 0.7.0 (July 2025, JAX changelog). This page keeps the book's name GSPMD for the automatic mode, but in our runs Shardy decides the shardings and XLA's SPMD partitioner inserts the collectives.</p></div>
+
+  <h3 id="s1011">10.1.1 <code>jax.jit</code>: the automatic parallelism solution (book pp. 119–121)</h3>
+  <p><code>jax.jit</code> performs two jobs at once: it traces a Python function into XLA HLO/LLO machine code for speed, and whenever inputs are sharded or <code>in_shardings</code> / <code>out_shardings</code> are provided, it invokes the GSPMD partitioner to distribute computation across every chip in the mesh and synthesize required communication ops. Arrays can be placed with a specific sharding in three equivalent ways (book p. 120 fn. 2): passing <code>device=NamedSharding(...)</code> to an array creation op like <code>jnp.zeros</code>, transferring an existing array via <code>jax.device_put(x, sharding)</code>, or returning a newly created array from a <code>jax.jit</code> function with <code>out_shardings</code> set.</p>
+  <p>On book pp. 119–120, the opening example runs on a <code>2&times;2</code> mesh <code>('X', 'Y')</code> with inputs <code>In</code> of global shape <code>bf16[8, 2048]</code> sharded <code>P('X', 'Y')</code> (local shard <code>bf16[4, 1024]</code>) and <code>W</code> of global shape <code>bf16[2048, 8192]</code> sharded <code>P('Y', None)</code> (local shard <code>bf16[1024, 8192]</code>). Because both operands shard the contracting dimension <i>D</i> along <i>Y</i> while <code>out_shardings=P('X', None)</code> requests a replicated output along <i>F</i>, each chip computes a local partial sum followed by a compiler-inserted <code>AllReduce</code> along <i>Y</i>:</p>
+  <p class="eq">Out[<i>B</i><sub><i>X</i></sub>, <i>F</i>]{<i>U</i><sub><i>Y</i></sub>} = In[<i>B</i><sub><i>X</i></sub>, <i>D</i><sub><i>Y</i></sub>] &middot;<sub><i>D</i></sub> <i>W</i>[<i>D</i><sub><i>Y</i></sub>, <i>F</i>]</p>
+  <p class="eq">Out[<i>B</i><sub><i>X</i></sub>, <i>F</i>] = AllReduce<sub><i>Y</i></sub>(Out[<i>B</i><sub><i>X</i></sub>, <i>F</i>]{<i>U</i><sub><i>Y</i></sub>}).</p>
+  <p>Compiling via <code>.lower(In, W).compile()</code> and printing <code>.as_text()</code> exposes the exact HLO instructions XLA generated. On our 8-device virtual CPU environment (using a <code>2&times;2</code> sub-mesh of 4 devices), real XLA HLO emits one local <code>dot</code> on <code>bf16[4, 1024]</code> and <code>bf16[1024, 8192]</code> followed by exactly one <code>all-reduce</code> over <code>replica_groups=[2,2]</code> tagged <code>is_spmd_generated="true"</code> (accumulating in promoted <code>f32</code> and casting back to <code>bf16</code>), matching unsharded <code>einsum</code> to <code>2.822e-3</code> relative error (well within 2&times; <code>bf16</code> machine epsilon, <code>1.562e-2</code>).</p>
+
+  <figure id="s-jit-matmul-hlo" class="wide"><figcaption><b>Scene 2</b>Code-mapped jax.jit matmul_square on a 2&times;2 mesh: local shard shapes, compiler-inserted AllReduce_Y in real XLA HLO, and the book p. 120 W[D_X, F] typo</figcaption></figure>
+
+  <div class="note book"><span class="tag">Sharding subscript slip · book p. 120 (PDF p. 121)</span><p>In Section 10.1.1 bullet 1 on book p. 120, the prose describes the code on p. 119 as <code>W[D_X, F]</code> and <code>In[B_X, D_Y]</code>. However, the code on p. 119 actually writes <code>W = jnp.zeros((2048, 8192), dtype=jnp.bfloat16, device=P('Y', None))</code>, which is <code>W[D_Y, F]</code>, and the numbered equations two paragraphs later on p. 120 correctly write <code>In[B_X, D_Y] *_D W[D_Y, F]</code>. Compiling the misprinted <code>W[D_X, F]</code> in real XLA HLO (<code>checks/ch10_checks.py</code>) proves the difference: because the contracting axis <i>D</i> is sharded on mismatched mesh axes (<i>Y</i> vs <i>X</i>), the compiler inserts an extra <code>collective-permute</code> on <i>W</i> (<code>source_target_pairs={{0,0},{1,2},{2,1},{3,3}}</code>: chips 1 and 2 swap their half of <i>W</i>, chips 0 and 3 already hold the right half) before running the <code>dot</code> and <code>all-reduce</code>, whereas the code's <code>W[D_Y, F]</code> emits 0 permutes and 1 <code>all-reduce</code>.</p></div>
+
+  <figure id="w-sharding-hlo" class="widget wide">
+    <figcaption><b>Explore</b>Interactive <code>Mesh</code> + <code>PartitionSpec</code> sharding: which collectives a hand rule inserts. Against compiled HLO on XLA CPU, five of the six presets match; Megatron Down compiles to an <code>all-reduce</code> plus a slice there. For free choices XLA often picks another route (an <code>all-to-all</code>, or a partial sum with an <code>all-reduce</code>), so read those as one valid plan</figcaption>
+    <div class="controls">
+      <div class="btn-row">
+        <button type="button" data-preset="book_1011" aria-pressed="true" class="on">Book 10.1.1 (AllReduce)</button>
+        <button type="button" data-preset="book_1012" aria-pressed="false">Book 10.1.2 (AllGather)</button>
+        <button type="button" data-preset="megatron_down" aria-pressed="false">Megatron Down (RS)</button>
+        <button type="button" data-preset="fsdp_up" aria-pressed="false">FSDP 2D Up (AG W)</button>
+        <button type="button" data-preset="zero_comm" aria-pressed="false">Pure Local (0 comms)</button>
+        <button type="button" data-preset="p120_slip" aria-pressed="false">Book p. 120 Slip</button>
+      </div>
+      <div class="btn-row">
+        <button type="button" data-mesh="2x2" aria-pressed="true" class="on">Mesh 2&times;2 (4)</button>
+        <button type="button" data-mesh="2x4" aria-pressed="false">Mesh 2&times;4 (8)</button>
+        <button type="button" data-mesh="4x2" aria-pressed="false">Mesh 4&times;2 (8)</button>
+        <button type="button" data-mesh="4x4" aria-pressed="false">Mesh 4&times;4 (16)</button>
+      </div>
+      <div class="sel-grid">
+        <label>In dim B: <select id="w-sh-inb"><option value="None">None</option><option value="X">X</option><option value="Y">Y</option></select></label>
+        <label>In dim D: <select id="w-sh-ind"><option value="None">None</option><option value="X">X</option><option value="Y">Y</option></select></label>
+        <label>W dim D: <select id="w-sh-wd"><option value="None">None</option><option value="X">X</option><option value="Y">Y</option></select></label>
+        <label>W dim F: <select id="w-sh-wf"><option value="None">None</option><option value="X">X</option><option value="Y">Y</option></select></label>
+        <label>Out dim B: <select id="w-sh-outb"><option value="None">None</option><option value="X">X</option><option value="Y">Y</option></select></label>
+        <label>Out dim F: <select id="w-sh-outf"><option value="None">None</option><option value="X">X</option><option value="Y">Y</option></select></label>
+      </div>
+    </div>
+    <div class="scroll"><svg id="w-sh-svg" role="img" aria-label="Interactive sharding and HLO collective predictor"></svg></div>
+    <div id="w-sh-readout" class="readout"><p>Select a preset or change any tensor <code>PartitionSpec</code> above to see the collectives the hand rule inserts.</p></div>
+  </figure>
+
+  <p><b>Steering GSPMD with <code>with_sharding_constraint</code> (book p. 121).</b> GSPMD propagates shardings across arbitrary computation graphs, yet its heuristics can occasionally mis-shard an intermediate tensor and emit an unintended <code>AllGather</code> consuming 80% of step time. Because <code>jax.jit</code> exposes no manual collectives, your primary corrective tool is <code>jax.lax.with_sharding_constraint(tensor, NamedSharding(...))</code>, which pins an intermediate tensor's layout inside the traced graph. The book's authors say 90% of what they do to control shardings under <code>jax.jit</code> is choosing input/output shardings and placing <code>with_sharding_constraint</code> on key intermediates (note that the two-layer snippet on book p. 121 stores <code>Wout</code> in transposed <code>[D, F]</code> layout for <code>einsum('bf,df-&gt;bd')</code>).</p>
+
+  <figure id="s-sharding-constraint" class="wide"><figcaption><b>Scene 3</b>Code-mapped with_sharding_constraint on a two-layer MLP: pinning hidden to P('X', 'Y') eliminates an unintended intermediate AllGather while keeping outputs bit-identical</figcaption></figure>
+
+  <h3>Implementation example</h3>
+  <p class="listing-cap">Executable <code>jax.jit</code> GSPMD <code>matmul_square</code> and <code>with_sharding_constraint</code> HLO inspection running on virtual XLA CPU devices (<code>code/ch10_examples.py#jit_matmul_hlo</code>).</p>
+  <pre class="listing" data-lang="py" data-src="code/ch10_examples.py#jit_matmul_hlo">def run_jit_matmul_hlo(seed: int = 1001) -&gt; dict[str, object]:
+    """Section 10.1.1: 2x2 mesh jax.jit matmul_square with HLO inspection.
+
+    Reproduces book pp. 119-120: In[B_X, D_Y] (8, 2048) and W[D_Y, F] (2048, 8192)
+    in bf16, with out_shardings=P('X', None), forcing GSPMD to insert AllReduce_Y.
+    Also verifies with_sharding_constraint on a 2-layer MLP (book p. 121).
+    """
+    mesh = _auto_mesh((2, 2), ("X", "Y"))
+    S = lambda *axes: NamedSharding(mesh, P(*axes))
+
+    k1, k2 = jax.random.split(jax.random.PRNGKey(seed), 2)
+    x_host = jax.random.normal(k1, (8, 2048), dtype=jnp.bfloat16) * 0.25
+    w_host = jax.random.normal(k2, (2048, 8192), dtype=jnp.bfloat16) * 0.05
+
+    x_sh = jax.device_put(x_host, S("X", "Y"))
+    w_sh = jax.device_put(w_host, S("Y", None))
+
+    def matmul_square(In, W):
+        return jnp.einsum("bd,df-&gt;bf", jnp.square(In), W)
+
+    compiled = (
+        jax.jit(matmul_square, out_shardings=S("X", None))
+        .lower(x_sh, w_sh)
+        .compile()
+    )
+    out = compiled(x_sh, w_sh)
+    out_ref = matmul_square(x_host, w_host)
+
+    hlo_text = compiled.as_text()
+    ops = _hlo_ops(hlo_text)
+    max_err = float(jnp.max(jnp.abs(out.astype(jnp.float32) - out_ref.astype(jnp.float32))))
+    ref_norm = float(jnp.linalg.norm(out_ref.astype(jnp.float32)))
+    rel_err = float(jnp.linalg.norm(out.astype(jnp.float32) - out_ref.astype(jnp.float32))) / ref_norm
+
+    # Verify with_sharding_constraint on a 2-layer MLP (book p. 121).
+    # Note: book p. 121 writes Wout as [D, F] with einsum 'bf,df-&gt;bd'.
+    k3, k4, k5 = jax.random.split(jax.random.PRNGKey(seed + 1), 3)
+    xm = jax.device_put(jax.random.normal(k3, (16, 128), dtype=jnp.float32), S("X", None))
+    win = jax.device_put(jax.random.normal(k4, (128, 256), dtype=jnp.float32) / math.sqrt(128), S(None, "Y"))
+    wout = jax.device_put(jax.random.normal(k5, (128, 256), dtype=jnp.float32) / math.sqrt(256), S(None, "Y"))
+
+    def mlp_constrained_tp(x, w_in, w_out):
+        hidden = jnp.einsum("bd,df-&gt;bf", x, w_in)
+        hidden = jax.lax.with_sharding_constraint(hidden, S("X", "Y"))
+        return jnp.einsum("bf,df-&gt;bd", hidden, w_out)
+
+    def mlp_constrained_rep(x, w_in, w_out):
+        hidden = jnp.einsum("bd,df-&gt;bf", x, w_in)
+        hidden = jax.lax.with_sharding_constraint(hidden, S("X", None))
+        return jnp.einsum("bf,df-&gt;bd", hidden, w_out)
+
+    c_tp = jax.jit(mlp_constrained_tp, out_shardings=S("X", None)).lower(xm, win, wout).compile()
+    c_rep = jax.jit(mlp_constrained_rep, out_shardings=S("X", None)).lower(xm, win, wout).compile()
+    ops_tp = _hlo_ops(c_tp.as_text())
+    ops_rep = _hlo_ops(c_rep.as_text())
+
+    y_tp = c_tp(xm, win, wout)
+    y_rep = c_rep(xm, win, wout)
+    mlp_diff = float(jnp.max(jnp.abs(y_tp - y_rep)))
+
+    return {
+        "in_local": x_sh.addressable_shards[0].data.shape,
+        "w_local": w_sh.addressable_shards[0].data.shape,
+        "out_local": out.addressable_shards[0].data.shape,
+        "ops": ops,
+        "has_spmd_all_reduce": "all-reduce(" in hlo_text and 'is_spmd_generated="true"' in hlo_text,
+        "max_abs_err": max_err,
+        "rel_err": rel_err,
+        "ops_tp": ops_tp,
+        "ops_rep": ops_rep,
+        "mlp_max_diff": mlp_diff,
+    }</pre>
+  <p>Running <code>code/ch10_examples.py</code> confirms both HLO predictions on real JAX 0.12.1: <code>matmul_square</code> compiles to local shapes <code>(4, 1024)</code>, <code>(1024, 8192)</code>, and <code>(4, 8192)</code> with <code>1 all-reduce</code> and <code>0 all-gather</code> (<code>bf16</code> relative error <code>2.822e-3</code>), while constraining the MLP hidden state to <code>P('X', 'Y')</code> yields <code>0 all-gather</code> versus <code>1 all-gather</code> under <code>P('X', None)</code> with zero numerical difference (<code>0.000e+0</code>). The engineering difficulty with <code>jax.jit</code> is observability: a single missing constraint or mismatched axis name silently alters XLA's communication plan without raising an error, so checking compiled HLO or a trace profile after every sharding change is mandatory.</p>
+
+  <h3 id="s1012">10.1.2 <code>shard_map</code>: explicit parallelism control over a program (book pp. 121–124)</h3>
+  <p>Where <code>jax.jit</code> presents a global cross-device view and leaves collective placement to GSPMD, <code>jax.shard_map</code> switches to a <b>device-local per-chip view</b>. You declare how inputs are partitioned via <code>in_specs</code> and how outputs reassemble via <code>out_specs</code>; inside the mapped function, every array has its local shard shape and every byte moving across ICI must be written with explicit <code>jax.lax</code> collectives (<code>pmean</code>, <code>psum</code>, <code>all_gather</code>, <code>psum_scatter</code>, <code>ppermute</code>, or <code>all_to_all</code>). The book's warm-up example (p. 121) shards <code>jnp.arange(0, 512)</code> across an 8-chip <code>2&times;4</code> mesh with <code>P(('x', 'y'))</code>, slices each chip's local first four entries <code>x[:4]</code> (namely <code>[0..3]</code>, <code>[64..67]</code>, ..., <code>[448..451]</code>), and averages them with <code>jax.lax.pmean(..., axis_name=('x', 'y'))</code> to produce <code>[224.0, 225.0, 226.0, 227.0]</code>.</p>
+
+  <figure id="s-slice-average" class="wide"><figcaption><b>Scene 4</b>Code-mapped slice_and_average in jax.shard_map: each of 8 chips slices local_x[:4] from its 64-element shard and reduces via pmean to [224, 225, 226, 227]</figcaption></figure>
+
+  <h3>Implementation example</h3>
+  <p class="listing-cap">Executable 8-device <code>jax.shard_map</code> <code>slice_and_average</code> reproducing book p. 121 exactly (<code>code/ch10_examples.py#shard_map_slice</code>).</p>
+  <pre class="listing" data-lang="py" data-src="code/ch10_examples.py#shard_map_slice">def run_shard_map_slice() -&gt; dict[str, object]:
+    """Section 10.1.2: local per-shard view with jax.shard_map (book p. 121).
+
+    Shards arange(512) across a 2x4 mesh (64 elements per chip), slices the
+    first 4 local elements x[:4] on each chip, and averages across ('x', 'y').
+    """
+    mesh = _auto_mesh((2, 4), ("x", "y"))
+    x = jax.device_put(
+        jnp.arange(0, 512, dtype=jnp.int32),
+        NamedSharding(mesh, P(("x", "y"))),
+    )
+
+    @functools.partial(
+        jax.shard_map,
+        mesh=mesh,
+        in_specs=P(("x", "y")),
+        out_specs=P(None),
+        check_vma=False,
+    )
+    def slice_and_average(local_x):
+        assert local_x.shape == (512 // 8,)
+        return jax.lax.pmean(local_x[:4], axis_name=("x", "y"))
+
+    out = slice_and_average(x)
+    assert out.shape == (4,)
+
+    # Independent closed-form check: mean of 64*k + [0,1,2,3] for k = 0..7.
+    expected = np.mean([np.arange(64 * k, 64 * k + 4, dtype=np.float32) for k in range(8)], axis=0)
+    max_err = float(np.max(np.abs(np.asarray(out) - expected)))
+    return {
+        "local_shape": x.addressable_shards[0].data.shape,
+        "out_shape": out.shape,
+        "out_values": [float(v) for v in np.asarray(out)],
+        "expected": [float(v) for v in expected],
+        "max_abs_err": max_err,
+    }</pre>
+  <p>Running this region on 8 virtual XLA CPU devices confirms <code>local_shape = (64,)</code>, <code>out_shape = (4,)</code>, and <code>out = [224.0, 225.0, 226.0, 227.0]</code> with <code>max_abs_err = 0.0</code>. Note the <code>check_vma=False</code> keyword in JAX 0.12.1 (replacing the earlier <code>check_rep</code> flag from <code>jax.experimental.shard_map</code>): it turns off the tracking of which values vary along which manual mesh axes. That tracking rejects an output declared replicated when it may differ between chips, and it also changes how <code>psum</code> is differentiated, as the gradient example below shows.</p>
+
+  <p><b>AllGather Collective Matmul (book pp. 122–124).</b> The flagship motivation for <code>shard_map</code> is overlapping dependent communication with matrix multiplication (Wang et al., 2023). Consider the model-parallel up-projection <code>A[B_X, D_Y] &middot;_D W[D, F_Y] &rarr; Out[B_X, F_Y]</code> on a <code>2&times;4</code> mesh (<i>X</i> = 2, <i>Y</i> = 4) with <i>B</i> = 1,024, <i>D</i> = 2,048, and <i>F</i> = 8,192. Naive <code>jax.jit</code> executes a blocking <code>AllGather_Y</code> to materialize the full <code>A[B_X, D]</code> before launching a single local matmul, leaving the MXU completely idle during communication. The <b>collective matmul</b> decomposes that blocking gather into <i>Y</i> local chunk matmuls of width <i>D</i> / <i>Y</i> overlapped with <i>Y</i> &minus; 1 circular left shifts via <code>jax.lax.ppermute</code>:</p>
+  <p class="eq">Out<sub><i>r</i></sub> = &sum;<sub><i>i</i>=0</sub><sup><i>Y</i>&minus;1</sup> <i>A</i><sub>(<i>r</i> + <i>i</i>) mod <i>Y</i></sub> &middot; <i>W</i><sub>[(<i>r</i> + <i>i</i>) mod <i>Y</i>, &nbsp;<i>r</i>]</sub></p>
+  <p>At step <i>i</i>, chip <i>r</i> multiplies whichever shard of <i>A</i> currently sits in local HBM/VMEM by the matching <code>D/Y</code> row slice of <i>W</i> (extracted with <code>jax.lax.dynamic_slice_in_dim</code>) while <code>ppermute</code> simultaneously shifts <code>lhs</code> one step left around the <i>Y</i>-ring (<code>j &rarr; (j &minus; 1) mod Y</code>). Because <code>fori_loop(..., unroll=True)</code> unrolls the <i>Y</i> &minus; 1 iterations at compile time, XLA's instruction scheduler pipelines the <code>collective-permute</code> ops on ICI directly underneath the MXU <code>dot_general</code> kernels.</p>
+
+  <figure id="s-collective-matmul-ring" class="wide"><figcaption><b>Scene 5</b>Code-mapped AllGather collective matmul on a 4-chip Y-ring: rotating lhs via ppermute while slicing matching W chunks eliminates the blocking AllGather</figcaption></figure>
+
+  <div class="note book"><span class="tag">Loop comment slip · book p. 123 (PDF p. 124)</span><p>At the bottom of <code>collective_matmul_allgather_lhs_contracting</code> on book p. 123, the comment above the final chunk reads: <code># Compute the last chunk after the final permute to leave lhs in the state we found it</code>. In fact, after <code>axis_size - 1 = 3</code> circular left shifts on a 4-chip ring, chip <code>idx</code> holds shard <code>(idx + 3) % 4</code> (yielding <code>[3, 0, 1, 2]</code> across chips 0 through 3, not <code>[0, 1, 2, 3]</code>). Returning immediately after the 4th chunk does <i>not</i> restore <code>lhs</code> to its initial state; rather, omitting the 4th permute saves one redundant ICI hop because <code>lhs</code> is discarded when the function returns.</p></div>
+
+  <figure id="s-overlap-timeline" class="wide"><figcaption><b>Scene 6</b>TPU Trace Viewer execution timelines (book pp. 123–124): blocking jax.jit (311.989 &mu;s) versus overlapped shard_map (234.826 &mu;s screenshot / 244 &mu;s prose) versus unsharded compute floor (224 &mu;s)</figcaption></figure>
+
+  <div class="note book"><span class="tag">Profile timing discrepancy · book p. 124 (PDF p. 125)</span><p>The prose on book p. 124 writes that the overlapped <code>shard_map</code> collective matmul takes <b>244 &mu;s</b>, whereas the TPU Trace Viewer screenshot printed immediately beneath that sentence clearly displays <b>234.826 &mu;s</b> in its top measurement span (a 3.9% difference; on p. 123 the blocking baseline span reads <b>311.989 &mu;s</b> while the prose rounds to 311 &mu;s). Against the unsharded compute floor of <b>224 &mu;s</b>, the screenshot span represents a <b>1.329&times;</b> speedup over blocking <code>jax.jit</code> and cuts communication overhead by <b>87.7%</b> (from 87.99 &mu;s down to 10.83 &mu;s), whereas the prose numbers correspond to a <b>1.275&times;</b> speedup and <b>77.0%</b> overhead cut. The book does not say which TPU ran this. Its operands come from <code>jnp.arange</code>, so they are <code>int32</code>, and 224 &mu;s is ten times the 21.8 &mu;s that a TPU v5e needs for the same shapes in <code>bf16</code> at peak. The rooflines below are therefore a separate <code>bf16</code> model, not a fit to these screenshots.</p></div>
+
+  <h3>Implementation example</h3>
+  <p class="listing-cap">Executable 8-device AllGather collective matmul verified against <code>jax.jit</code> in both exact <code>int32</code> and <code>fp32</code> with HLO collective counts (<code>code/ch10_examples.py#collective_matmul_ag</code>).</p>
+  <pre class="listing" data-lang="py" data-src="code/ch10_examples.py#collective_matmul_ag">def collective_matmul_allgather_lhs_contracting(lhs, rhs):
+    """Section 10.1.2: AllGather collective matmul (book pp. 122-123).
+
+    Computes A[B_X, D_Y] *_D W[D, F_Y] -&gt; Out[B_X, F_Y] by overlapping
+    local chunk matmuls with circular left ppermute of lhs along axis 'Y'.
+    """
+    axis_size = jax.lax.axis_size("Y")
+    idx = jax.lax.axis_index("Y")
+    chunk_size = lhs.shape[1]
+    assert rhs.shape[0] % chunk_size == 0
+
+    def step(i, carry):
+        accum, cur_lhs = carry
+        offset = ((idx + i) % axis_size) * chunk_size
+        rhs_chunk = jax.lax.dynamic_slice_in_dim(rhs, offset, chunk_size, axis=0)
+        update = cur_lhs @ rhs_chunk
+        next_lhs = jax.lax.ppermute(
+            cur_lhs,
+            axis_name="Y",
+            perm=[(j, (j - 1) % axis_size) for j in range(axis_size)],
+        )
+        return accum + update, next_lhs
+
+    accum = jnp.zeros((lhs.shape[0], rhs.shape[1]), dtype=lhs.dtype)
+    accum, cur_lhs = jax.lax.fori_loop(0, axis_size - 1, step, (accum, lhs), unroll=True)
+
+    # Final chunk i = axis_size - 1; no trailing permute needed since lhs is discarded.
+    last_offset = ((idx + axis_size - 1) % axis_size) * chunk_size
+    rhs_last = jax.lax.dynamic_slice_in_dim(rhs, last_offset, chunk_size, axis=0)
+    return accum + cur_lhs @ rhs_last
+
+
+def run_collective_matmul_ag(B: int = 128, D: int = 256, F: int = 512, seed: int = 1002) -&gt; dict[str, object]:
+    """Verify Section 10.1.2 AllGather collective matmul (int32 exact + fp32 + HLO)."""
+    mesh = _auto_mesh((2, 4), ("X", "Y"))
+    S = lambda *axes: NamedSharding(mesh, P(*axes))
+
+    # 1. Exact integer check matching book p. 122-123 pattern (small scale to avoid int32 overflow).
+    A_int = jax.device_put(jnp.arange(16 * 32, dtype=jnp.int32).reshape(16, 32) % 7, S("X", "Y"))
+    W_int = jax.device_put(jnp.arange(32 * 64, dtype=jnp.int32).reshape(32, 64) % 5, S(None, "Y"))
+
+    shmapped_cm = jax.jit(
+        jax.shard_map(
+            collective_matmul_allgather_lhs_contracting,
+            mesh=mesh,
+            in_specs=(P("X", "Y"), P(None, "Y")),
+            out_specs=P("X", "Y"),
+            check_vma=False,
+        )
+    )
+    jit_baseline = jax.jit(lambda a, w: a @ w, out_shardings=S("X", "Y"))
+
+    int_cm = shmapped_cm(A_int, W_int)
+    int_jit = jit_baseline(A_int, W_int)
+    int_exact_equal = bool(np.array_equal(np.asarray(int_cm), np.asarray(int_jit)))
+
+    # 2. Floating-point check + real HLO comparison.
+    k1, k2 = jax.random.split(jax.random.PRNGKey(seed), 2)
+    A_f = jax.device_put(jax.random.normal(k1, (B, D), dtype=jnp.float32) * 0.5, S("X", "Y"))
+    W_f = jax.device_put(jax.random.normal(k2, (D, F), dtype=jnp.float32) / math.sqrt(D), S(None, "Y"))
+
+    c_cm = shmapped_cm.lower(A_f, W_f).compile()
+    c_jit = jit_baseline.lower(A_f, W_f).compile()
+
+    out_cm = c_cm(A_f, W_f)
+    out_jit = c_jit(A_f, W_f)
+    ref_norm = float(jnp.linalg.norm(out_jit))
+    rel_err = float(jnp.linalg.norm(out_cm - out_jit)) / ref_norm
+    max_err = float(jnp.max(jnp.abs(out_cm - out_jit)))
+
+    return {
+        "int_exact_equal": int_exact_equal,
+        "rel_err": rel_err,
+        "max_abs_err": max_err,
+        "hlo_cm": _hlo_ops(c_cm.as_text()),
+        "hlo_jit": _hlo_ops(c_jit.as_text()),
+    }</pre>
+  <p>On our 8 virtual XLA CPU devices (<code>2&times;4</code> mesh), <code>run_collective_matmul_ag</code> passes exact <code>int32</code> equality (<code>True</code>) and <code>fp32</code> relative error <code>3.001e-7</code> against the <code>jax.jit</code> baseline. Real compiled HLO confirms the structural win: blocking <code>jax.jit</code> emits <code>1 all-gather + 1 dot</code>, whereas <code>shard_map</code> emits <code>3 collective-permute + 4 dot + 0 all-gather</code>. Note also that the book's code uses <code>jax.lax.psum(1, axis_name='Y')</code> to read the axis size; we use the self-documenting <code>jax.lax.axis_size('Y')</code> (both return Python <code>int</code> 4 in JAX 0.12.1).</p>
+
+  <p><b>Full 2D FSDP + Tensor Parallelism parity in <code>shard_map</code>.</b> Real LLM layers combine FSDP along axis <span class="c-t"><i>X</i></span> with Megatron Tensor Parallelism along axis <span class="c-r"><i>Y</i></span> and require exact reverse-mode gradients. Writing a complete forward-and-backward MLP step inside <code>jax.shard_map</code> on a <code>4&times;2</code> mesh exercises four collectives together: <code>all_gather</code> collects weights along <i>X</i>, <code>psum</code> reduces forward activations and backward input gradients along <i>Y</i>, <code>psum_scatter</code> reduce-scatters weight gradients back into sharded FSDP layout along <i>X</i>, and <code>all_to_all</code> transposes sharding between batch and feature axes (<code>[B, D_Y] &rarr; [B_Y, D]</code>). One subtle pitfall inside <code>shard_map</code> is differentiating a replicated loss after <code>psum('Y')</code>: with <code>check_vma=False</code>, as here, the VJP of <code>psum_Y</code> is <code>psum_Y</code> again and sums <i>Y</i> identical upstream gradients, so the per-chip loss inside <code>local_forward</code> must divide by <code>X &middot; Y</code> (not just <i>X</i>). With JAX's default <code>check_vma=True</code> the loss is known to be replicated, the VJP only broadcasts, and dividing by <i>X</i> alone is right: the <code>X &middot; Y</code> version then returns gradients exactly half as large as they should be on this mesh (Check 12 in <code>checks/ch10_checks.py</code> runs all four cases). In the listing, the partial input gradient <code>dX{U_Y}</code> must be reduced with <code>psum('Y')</code>.</p>
+
+  <figure id="s-fsdp-tp-shardmap" class="wide"><figcaption><b>Scene 7</b>Code-mapped 2D FSDP (X=4) + Megatron TP (Y=2) forward and backward pass in jax.shard_map achieving 2.51e-7 gradient parity with unsharded value_and_grad and jax.jit</figcaption></figure>
+
+  <h3>Implementation example</h3>
+  <p class="listing-cap">Executable 8-device <code>4&times;2</code> FSDP + TP forward/backward parity test comparing unsharded, <code>jax.jit</code>, and manual <code>jax.shard_map</code> plus <code>all_to_all</code> (<code>code/ch10_examples.py#fsdp_tp_parity</code>).</p>
+  <pre class="listing" data-lang="py" data-src="code/ch10_examples.py#fsdp_tp_parity">def run_fsdp_tp_parity(B: int = 32, D: int = 64, F: int = 128, seed: int = 1003) -&gt; dict[str, object]:
+    """Compare unsharded, jax.jit GSPMD, and explicit jax.shard_map on a 4x2 (FSDP x TP) MLP.
+
+    Sharding: In[B_X, D] . W_in[D_X, F_Y] -&gt; gelu -&gt; W_out[F_Y, D_X] -&gt; Out[B_X, D].
+    Verifies forward loss, all three gradients (dX, dW_in, dW_out), and all_to_all resharding.
+    """
+    mesh = _auto_mesh((4, 2), ("X", "Y"))
+    S = lambda *axes: NamedSharding(mesh, P(*axes))
+
+    k1, k2, k3 = jax.random.split(jax.random.PRNGKey(seed), 3)
+    x_ref = jax.random.normal(k1, (B, D), dtype=jnp.float32) * 0.5
+    win_ref = jax.random.normal(k2, (D, F), dtype=jnp.float32) / math.sqrt(D)
+    wout_ref = jax.random.normal(k3, (F, D), dtype=jnp.float32) / math.sqrt(F)
+
+    def ref_loss(x, w_in, w_out):
+        h = jax.nn.gelu(x @ w_in)
+        y = h @ w_out
+        return 0.5 * jnp.mean(y**2)
+
+    loss_ref, (dx_ref, dwin_ref, dwout_ref) = jax.value_and_grad(ref_loss, argnums=(0, 1, 2))(
+        x_ref, win_ref, wout_ref
+    )
+
+    x_sh = jax.device_put(x_ref, S("X", None))
+    win_sh = jax.device_put(win_ref, S("X", "Y"))
+    wout_sh = jax.device_put(wout_ref, S("Y", "X"))
+
+    # Automatic jax.jit (GSPMD) with intermediate sharding constraint.
+    def jit_loss(x, w_in, w_out):
+        h = jax.nn.gelu(x @ w_in)
+        h = jax.lax.with_sharding_constraint(h, S("X", "Y"))
+        y = h @ w_out
+        y = jax.lax.with_sharding_constraint(y, S("X", None))
+        return 0.5 * jnp.mean(y**2)
+
+    loss_jit, (dx_jit, dwin_jit, dwout_jit) = jax.jit(
+        jax.value_and_grad(jit_loss, argnums=(0, 1, 2))
+    )(x_sh, win_sh, wout_sh)
+
+    # Explicit jax.shard_map using all_gather, psum, and psum_scatter.
+    @functools.partial(
+        jax.shard_map,
+        mesh=mesh,
+        in_specs=(P("X", None), P("X", "Y"), P("Y", "X")),
+        out_specs=(P(), P("X", None), P("X", "Y"), P("Y", "X")),
+        check_vma=False,
+    )
+    def smap_value_and_grad(x_loc, win_loc, wout_loc):
+        # Gather full weights along FSDP axis X; TP axis Y stays sharded.
+        win_full = jax.lax.all_gather(win_loc, "X", axis=0, tiled=True)     # [D, F/Y]
+        wout_full = jax.lax.all_gather(wout_loc, "X", axis=1, tiled=True)   # [F/Y, D]
+
+        def local_forward(xl, wi, wo):
+            h = jax.nn.gelu(xl @ wi)                                         # [B/X, F/Y]
+            y_partial = h @ wo                                               # [B/X, D]{U_Y}
+            y = jax.lax.psum(y_partial, "Y")                                 # [B/X, D]
+            # Divide by X*Y: with check_vma=False the VJP of psum_Y is psum_Y, which sums Y copies.
+            return 0.5 * jnp.mean(y**2) / (jax.lax.axis_size("X") * jax.lax.axis_size("Y"))
+
+        # Forward + local VJP on the gathered weights, then reduce-scatter weight grads along X.
+        loc_loss, (dx_partial, dwin_full, dwout_full) = jax.value_and_grad(
+            local_forward, argnums=(0, 1, 2)
+        )(x_loc, win_full, wout_full)
+        total_loss = jax.lax.psum(loc_loss, ("X", "Y"))
+        dx_loc = jax.lax.psum(dx_partial, "Y")
+        dwin_sh = jax.lax.psum_scatter(dwin_full, "X", scatter_dimension=0, tiled=True)
+        dwout_sh = jax.lax.psum_scatter(dwout_full, "X", scatter_dimension=1, tiled=True)
+        return total_loss, dx_loc, dwin_sh, dwout_sh
+
+    loss_sm, dx_sm, dwin_sm, dwout_sm = jax.jit(smap_value_and_grad)(x_sh, win_sh, wout_sh)
+
+    # Also verify jax.lax.all_to_all: reshard [B, D_Y] -&gt; [B_Y, D] along axis 'Y'.
+    a2a_in = jax.device_put(x_ref, S(None, "Y"))
+
+    @functools.partial(
+        jax.shard_map,
+        mesh=mesh,
+        in_specs=P(None, "Y"),
+        out_specs=P("Y", None),
+        check_vma=False,
+    )
+    def reshard_a2a(loc):
+        return jax.lax.all_to_all(loc, "Y", split_axis=0, concat_axis=1, tiled=True)
+
+    a2a_out = jax.jit(reshard_a2a)(a2a_in)
+    a2a_err = float(jnp.max(jnp.abs(a2a_out - x_ref)))
+
+    def _rel(a, b):
+        return float(jnp.linalg.norm(a - b)) / float(jnp.linalg.norm(b))
+
+    return {
+        "loss_ref": float(loss_ref),
+        "loss_jit_err": abs(float(loss_jit) - float(loss_ref)),
+        "loss_sm_err": abs(float(loss_sm) - float(loss_ref)),
+        "jit_dx_rel": _rel(dx_jit, dx_ref),
+        "jit_dwin_rel": _rel(dwin_jit, dwin_ref),
+        "jit_dwout_rel": _rel(dwout_jit, dwout_ref),
+        "sm_dx_rel": _rel(dx_sm, dx_ref),
+        "sm_dwin_rel": _rel(dwin_sm, dwin_ref),
+        "sm_dwout_rel": _rel(dwout_sm, dwout_ref),
+        "a2a_max_err": a2a_err,
+    }</pre>
+  <p>All three implementations agree on loss (<code>0.039012</code>, error &le; <code>1.49e-8</code>) and all three gradient tensors (<code>dX</code> relative error <code>2.51e-7</code>, <code>dW_in</code> <code>2.03e-7</code>, <code>dW_out</code> <code>1.81e-7</code>), while <code>jax.lax.all_to_all</code> reshards <code>[B, D_Y] &rarr; [B_Y, D]</code> with <code>0.00e+0</code> error. The engineering lesson is that manual <code>shard_map</code> backward passes require tracking replication factors across every reduction axis explicitly; verifying every custom <code>shard_map</code> kernel against unsharded <code>jax.value_and_grad</code> on 8 virtual CPU devices catches scaling bugs like a missing factor of <i>Y</i> immediately before touching a TPU pod.</p>
+
+  <p><b>Atlas of the five core <code>jax.lax</code> collectives and the overlap roofline.</b> Every distributed TPU algorithm in Chapters 3 through 10 is built from five explicit primitives inside <code>shard_map</code>. Scene 8 maps each primitive to its sharding transformation, bidirectional ring cost, reverse-mode VJP dual, and XLA HLO op; Scene 9 derives the exact operational intensity threshold governing when overlapped collective matmuls hide communication completely.</p>
+
+  <figure id="s-collective-primitives" class="wide"><figcaption><b>Scene 8</b>Visual ring atlas of the five core jax.lax collectives inside shard_map: all_gather, psum_scatter, psum, ppermute, and all_to_all</figcaption></figure>
+
+  <div class="tablewrap">
+    <table class="data prose">
+      <thead><tr><th>JAX primitive</th><th>Sharding transform</th><th>ICI cost, wrapped axis, large <i>Y</i></th><th>Reverse VJP dual</th><th>XLA HLO op</th></tr></thead>
+      <tbody>
+        <tr><td><code>jax.lax.all_gather</code></td><td><code>[A, B_Y] &rarr; [A, B]</code></td><td><i>V</i> / <i>W</i><sub>ICI, bidi</sub></td><td><code>psum_scatter</code></td><td><code>all-gather</code></td></tr>
+        <tr><td><code>jax.lax.psum_scatter</code></td><td><code>[A, B]{U_Y} &rarr; [A, B_Y]</code></td><td><i>V</i> / <i>W</i><sub>ICI, bidi</sub></td><td><code>all_gather</code></td><td><code>reduce-scatter</code></td></tr>
+        <tr><td><code>jax.lax.psum</code></td><td><code>[A, B]{U_Y} &rarr; [A, B]</code></td><td>2<i>V</i> / <i>W</i><sub>ICI, bidi</sub></td><td><code>psum</code> with <code>check_vma=False</code>; a broadcast with no traffic by default</td><td><code>all-reduce</code></td></tr>
+        <tr><td><code>jax.lax.ppermute</code></td><td><code>chip j &rarr; perm(j)</code></td><td>(<i>V</i> / <i>Y</i>) / <i>W</i><sub>ICI, 1way</sub> per hop</td><td><code>ppermute</code> (inverse)</td><td><code>collective-permute</code></td></tr>
+        <tr><td><code>jax.lax.all_to_all</code></td><td><code>[A, B_Y] &rarr; [A_Y, B]</code></td><td><i>V</i> / (4 <i>W</i><sub>ICI, bidi</sub>)</td><td><code>all_to_all</code> (swapped)</td><td><code>all-to-all</code></td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <p><b>Overlap roofline condition.</b> In an AllGather or ReduceScatter collective matmul across a <i>Y</i>-chip ring, each of the <i>Y</i> chunk steps executes 2(<i>B</i>/<i>X</i>)(<i>D</i>/<i>Y</i>)(<i>F</i>/<i>Y</i>) FLOPs while transmitting (<i>B</i>/<i>X</i>)(<i>D</i>/<i>Y</i>)&middot;<i>bpe</i> bytes across ICI. Setting chunk compute time &ge; chunk communication time cancels <i>B</i>/<i>X</i> and <i>D</i>/<i>Y</i> completely, leaving a pure per-shard width threshold (for <code>bf16</code>, <i>bpe</i> = 2):</p>
+  <p class="eq"><span class="fr"><span>2 (<i>B</i>/<i>X</i>)(<i>D</i>/<i>Y</i>)(<i>F</i>/<i>Y</i>)</span><span><i>C</i></span></span> &ge; <span class="fr"><span>2 (<i>B</i>/<i>X</i>)(<i>D</i>/<i>Y</i>)</span><span><i>W</i><sub>ICI</sub></span></span> &nbsp;&hArr;&nbsp; <span class="fr"><span><i>F</i></span><span><i>Y</i></span></span> &ge; <span class="fr"><span><i>C</i></span><span><i>W</i><sub>ICI</sub></span></span>.</p>
+  <p>This inequality separates <b>unidirectional</b> rings (which use only one link direction, <i>W</i><sub>ICI, 1way</sub>) and <b>bidirectional</b> dual-ring schedules (which saturate both directions simultaneously, <i>W</i><sub>ICI, bidi</sub> = 2 <i>W</i><sub>ICI, 1way</sub>). The second kind needs an axis that closes into a ring: a multiple of 4 inside a v5p cube, or 16 on v5e and v6e. On an open line of chips the wrap-around message of each ring travels back along the links the other ring wants, so a dual ring moves no more than a single one. On TPU v5p (<code>bf16</code>), unidirectional overlap stalls whenever <i>F</i> / <i>Y</i> &lt; <b>5,100</b>, whereas bidirectional overlap stays compute-bound all the way down to <i>F</i> / <i>Y</i> &ge; <b>2,550</b> (on TPU v5e: 4,378 unidirectional vs 2,189 bidirectional, the second only at <i>Y</i> = 16; on TPU v6e: 10,222 vs 5,111 under the same condition). At LLaMA-3 70B scale (<i>F</i> = 28,672) with <i>Y</i> = 8 (<i>F</i> / <i>Y</i> = 3,584), bidirectional overlap sits at the 131.0 &mu;s compute floor while unidirectional drops into the ICI-bound zone at 179.5 &mu;s; at <i>Y</i> = 16 (<i>F</i> / <i>Y</i> = 1,792), unidirectional (178.9 &mu;s) is actually <i>slower</i> than blocking <code>jax.jit</code> (152.9 &mu;s, whose built-in collective uses both links), while bidirectional reaches 91.5 &mu;s (<b>1.96&times;</b> over unidirectional).</p>
+
+  <figure id="s-overlap-roofline" class="wide"><figcaption><b>Scene 9</b>Collective matmul overlap roofline on TPU v5p (bf16): bidirectional dual-ring ppermute halves the overlap ridge from F/Y = 5,100 down to 2,550</figcaption></figure>
+
+  <figure id="w-collective-overlap" class="widget wide">
+    <figcaption><b>Explore</b>Interactive blocking <code>jax.jit</code> versus unidirectional and bidirectional <code>shard_map</code> collective matmul timeline simulator</figcaption>
+    <div class="controls">
+      <div class="btn-row">
+        <button type="button" data-preset="book_p122" aria-pressed="false">p. 122 shapes (v5e bf16)</button>
+        <button type="button" data-preset="llama_y8" aria-pressed="true" class="on">LLaMA-3 70B Y=8 (v5p)</button>
+        <button type="button" data-preset="llama_y16" aria-pressed="false">LLaMA-3 70B Y=16 (v5p)</button>
+        <button type="button" data-preset="v6e_ar" aria-pressed="false">v6e AllReduce (Y=4)</button>
+      </div>
+      <div class="btn-row">
+        <button type="button" data-chip="tpu_v5e" aria-pressed="false">TPU v5e</button>
+        <button type="button" data-chip="tpu_v5p" aria-pressed="true" class="on">TPU v5p</button>
+        <button type="button" data-chip="tpu_v6e" aria-pressed="false">TPU v6e</button>
+        <button type="button" data-kind="allgather" aria-pressed="false">AllGather CM</button>
+        <button type="button" data-kind="reducescatter" aria-pressed="false">ReduceScatter CM</button>
+        <button type="button" data-kind="allreduce" aria-pressed="false">AllReduce CM</button>
+        <button type="button" data-kind="mlp_block" aria-pressed="true" class="on">Full MLP Block</button>
+        <button type="button" data-bpe="2" aria-pressed="true" class="on">bf16 (2 B)</button>
+        <button type="button" data-bpe="1" aria-pressed="false">int8 (1 B)</button>
+      </div>
+      <div class="sel-grid">
+        <label>Ring size Y: <select id="w-co-y"><option value="2">Y = 2</option><option value="4">Y = 4</option><option value="8">Y = 8</option><option value="16">Y = 16</option></select></label>
+      </div>
+      <div class="slider-row">
+        <label>Local batch B/X: <input id="w-co-b" type="range" min="64" max="2048" step="64" value="512"><output id="w-co-b-out">512</output></label>
+        <label>Model dim D: <input id="w-co-d" type="range" min="1024" max="8192" step="512" value="8192"><output id="w-co-d-out">8192</output></label>
+        <label>MLP width F: <input id="w-co-f" type="range" min="4096" max="32768" step="1024" value="28672"><output id="w-co-f-out">28672</output></label>
+      </div>
+    </div>
+    <div class="scroll"><svg id="w-co-svg" role="img" aria-label="Interactive collective matmul overlap timeline simulator"></svg></div>
+    <div id="w-co-readout" class="readout"><p>Adjust hardware, ring size <i>Y</i>, or tensor dimensions to compare blocking <code>jax.jit</code> against unidirectional and bidirectional <code>shard_map</code> overlap.</p></div>
+  </figure>
+</section>
+
+<section id="since">
+  <h2><span class="sec">Beyond the book · reviewed December 2026</span>Since the book</h2>
+  <p>Between the February 2025 PDF build and December 2026, three changes in the JAX/XLA stack affect Chapter 10's code patterns:</p>
+  <ol>
+    <li><b>Graduation of <code>jax.shard_map</code> and explicit sharding-in-types (verified locally on JAX 0.12.1):</b> As checked directly in our local environment, <code>shard_map</code> has moved out of <code>jax.experimental.shard_map</code> to top-level <code>jax.shard_map</code> (with <code>check_vma</code> superseding <code>check_rep</code>), and <code>jax.make_mesh</code> now defaults to <code>AxisType.Explicit</code> so shardings are part of JAX's array types instead of being left to the compiler.</li>
+    <li><b>Shardy replacing GSPMD (JAX changelog):</b> JAX moved sharding propagation to the MLIR-based Shardy partitioner by default in 0.7.0 (July 2025), and 0.12.1 (November 2026) always uses it. The HLO counts on this page come from that setup, so a 2025 run under GSPMD may have placed collectives differently.</li>
+    <li><b>Pallas TPU kernels and compiler collective-matmul fusion (JAX / Google DeepMind, 2024–2025, from memory, not checked):</b> While <code>shard_map</code> controls inter-chip ICI scheduling, production TPU stacks increasingly pair it with Pallas (JAX's Mosaic TPU kernel language) for intra-chip VMEM/MXU tiling (such as Splash Attention and Megablox MoE) and rely on XLA's latency-hiding scheduler plus experimental async collective-matmul compiler passes so practitioners only hand-roll <code>ppermute</code> loops when compiler overlap leaves measurable profile gaps.</li>
+  </ol>
+</section>
+
+<section id="recap">
+  <h2><span class="sec">Recap</span>What Chapter 10 establishes</h2>
+  <p>Programming TPUs efficiently in JAX means matching the abstraction to the bottleneck. Start with <code>jax.jit</code>, a named <code>Mesh</code>, and <code>NamedSharding(mesh, PartitionSpec(...))</code> on inputs, outputs, and critical intermediates via <code>jax.lax.with_sharding_constraint</code>, and always inspect compiled XLA HLO (<code>.lower(...).compile().as_text()</code>) to verify which collectives GSPMD inserted. When profiling reveals blocking communication on the critical path (such as an <code>AllGather</code> or <code>ReduceScatter</code> stalling the MXU), drop into <code>jax.shard_map</code> with explicit <code>jax.lax</code> collectives and ring-permuted collective matmuls. Assuming <i>D</i>, <i>F</i>, and <i>B</i> divide evenly across the mesh axes (and 2<i>Y</i> divides the split output dimension for dual-ring bidirectional schedules), per-chunk overlap hides 100% of steady-state ICI traffic in <code>bf16</code> whenever <i>F</i> / <i>Y</i> &ge; <i>C</i> / <i>W</i><sub>ICI</sub>. On an axis with wraparound links, bidirectional rings double usable ICI bandwidth (<i>W</i><sub>ICI, bidi</sub> = 2 <i>W</i><sub>ICI, 1way</sub>) and halve that critical width from 5,100 to 2,550 on TPU v5p (4,378 to 2,189 on TPU v5e, where only a 16-chip axis wraps).</p>
+</section>
+
+<section id="exercises">
+  <h2><span class="sec">10.2 · book pp. 124–125 · PDF pp. 125–126</span>Worked Problems (Exercises 10.1 to 10.4)</h2>
+  <p>Chapter 12 contains no printed solutions for Chapter 10 (verified directly on PDF p. 137 / book p. 136). All four exercises below are derived from first principles, implemented as runnable <code>jax.shard_map</code> kernels in <code>code/ch10_examples.py</code>, verified numerically and via compiled HLO across 8 virtual XLA CPU devices (<code>2&times;4</code> mesh, <i>X</i> = 2, <i>Y</i> = 4) in <code>checks/ch10_checks.py</code>, and evaluated analytically against the Chapter 2 TPU v5e and v5p hardware table (no physical Colab TPUv2-8 or TPU pod is attached locally).</p>
+
+  <article class="ex" id="ex10-1">
+    <h3><span class="num">Exercise 10.1</span><span>AllReduce collective matmul</span><span class="where">book p. 124 · PDF p. 125</span></h3>
+    <p class="q">Implement an AllReduce collective matmul computing <i>A</i>[<i>B</i><sub><i>X</i></sub>, <i>D</i><sub><i>Y</i></sub>] &middot;<sub><i>D</i></sub> <i>W</i>[<i>D</i><sub><i>Y</i></sub>, <i>F</i>] &rarr; Out[<i>B</i><sub><i>X</i></sub>, <i>F</i>], where the output is sharded along <i>X</i> (not globally replicated) and replicated along <i>Y</i>. Compare the naive local matmul plus <code>AllReduce</code> against an overlapped collective version by tiling over the output dimension <i>F</i> with <code>jax.lax.psum</code> (and analyze why XLA's handling of tiled <code>psum</code> may prevent a speedup over the baseline). See <a href="#s-jit-matmul-hlo">Scene 2</a> and <a href="#s-collective-matmul-ring">Scene 5</a> for the setup.</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>Problem setup and byte budget.</b> Both operands shard the contracting axis <i>D</i> across mesh axis <i>Y</i>: each chip holds local <i>A</i> of shape <code>[B/X, D/Y]</code> and local <i>W</i> of shape <code>[D/Y, F]</code>. The desired output <code>Out[B_X, F]</code> has local shape <code>[B/X, F]</code> (sharded along <i>X</i>, replicated along <i>Y</i>). A local matmul produces unreduced <code>Out[B_X, F]{U_Y}</code>, requiring an <code>AllReduce_Y</code> of total volume 2 &middot; ((<i>Y</i> &minus; 1) / <i>Y</i>) &middot; (<i>B</i> / <i>X</i>) &middot; <i>F</i> &middot; <i>bpe</i> bytes per chip (twice the volume of a single <code>ReduceScatter</code> or <code>AllGather</code>).</p>
+      <p><b>Route A (book hint: output-tiled <code>jax.lax.psum</code>) and the XLA combiner discovery.</b> Partitioning <i>W</i> along its output columns <i>F</i> into <i>K</i> tiles of width <i>F</i> / <i>K</i> lets chip <i>r</i> run <code>lhs @ rhs_t</code> and immediately call <code>jax.lax.psum(..., axis_name='Y')</code> on tile <i>t</i> while starting <code>lhs @ rhs_{t+1}</code> on the MXU, then concatenating all <i>K</i> reduced tiles along <code>axis=1</code>. Compiling this exact 4-tile function in real JAX 0.12.1 XLA (<code>code/ch10_examples.py#ex10_1_allreduce_cm</code>) shows one likely reason for the book's cautionary note ("due to the way XLA handles this, it may not actually be faster than the baseline"): although Python issues <b>4 separate</b> <code>jax.lax.psum</code> calls and HLO retains <b>4</b> <code>dot</code> ops, XLA's all-reduce combiner pass merges all four reductions back into <b>1 single blocking <code>all-reduce</code></b> (<code>HLO = {'all-reduce': 1, 'dot': 4}</code>), which undoes the tile-level overlap. Compiling again with that pass disabled (<code>cpu-all-reduce-combiner</code>) leaves all 4 <code>all-reduce</code> ops, so the combiner is the cause here. This is the CPU backend; we had no TPU to repeat it on.</p>
+      <p><b>Route B (explicit ring ReduceScatter + AllGather decomposition).</b> To guarantee genuine hardware overlap without XLA coalescing collectives back into one barrier, we decompose <code>AllReduce = ReduceScatter + AllGather</code> using explicit <code>jax.lax.ppermute</code> calls. Phase 1 runs a <i>Y</i>-step ring ReduceScatter (slicing <i>W</i> into <i>Y</i> column chunks of width <i>F</i> / <i>Y</i> and permuting the <code>[B/X, F/Y]</code> accumulator clockwise <i>Y</i> &minus; 1 times), overlapping all 2(<i>B</i>/<i>X</i>)(<i>D</i>/<i>Y</i>)<i>F</i> FLOPs with the ReduceScatter half of the communication. Phase 2 performs <i>Y</i> &minus; 1 clockwise ring <code>ppermute</code> hops to AllGather the reduced <code>[B/X, F/Y]</code> shards into full <code>[B/X, F]</code>. Real XLA HLO confirms <code>0 all-reduce</code> and <code>6 collective-permute</code> ops (3 for ReduceScatter plus 3 for AllGather on <i>Y</i> = 4).</p>
+      <p class="listing-cap">Runnable Exercise 10.1 implementations (both Route A tiled <code>psum</code> and Route B ring RS+AG) verified on 8 virtual XLA CPU devices (<code>code/ch10_examples.py#ex10_1_allreduce_cm</code>).</p>
+      <pre class="listing" data-lang="py" data-src="code/ch10_examples.py#ex10_1_allreduce_cm">def collective_matmul_allreduce_tiled_psum(lhs, rhs, num_tiles: int = 4):
+    """Exercise 10.1 (Route A): output-tiled AllReduce collective matmul via jax.lax.psum.
+
+    Computes A[B_X, D_Y] *_D W[D_Y, F] -&gt; Out[B_X, F] by tiling rhs along F into
+    num_tiles chunks so each tile's psum can overlap with the next tile's local matmul.
+    """
+    F_total = rhs.shape[1]
+    assert F_total % num_tiles == 0
+    tile = F_total // num_tiles
+    chunks = []
+    for t in range(num_tiles):
+        rhs_t = jax.lax.dynamic_slice_in_dim(rhs, t * tile, tile, axis=1)
+        chunks.append(jax.lax.psum(lhs @ rhs_t, axis_name="Y"))
+    return jnp.concatenate(chunks, axis=1)
+
+
+def collective_matmul_allreduce_ring(lhs, rhs):
+    """Exercise 10.1 (Route B): explicit ring ReduceScatter + ring AllGather collective matmul.
+
+    Phase 1 overlaps all local matmuls with a ring ReduceScatter into Out[B_X, F_Y].
+    Phase 2 gathers Out[B_X, F_Y] -&gt; Out[B_X, F] via ring ppermute.
+    """
+    axis_size = jax.lax.axis_size("Y")
+    idx = jax.lax.axis_index("Y")
+    chunk_f = rhs.shape[1] // axis_size
+    assert rhs.shape[1] % axis_size == 0
+    perm_cw = [(j, (j + 1) % axis_size) for j in range(axis_size)]
+
+    # Phase 1: overlapped ReduceScatter along Y -&gt; local_shard[B/X, F/Y].
+    def rs_step(i, accum):
+        target = (idx + axis_size - 1 - i) % axis_size
+        rhs_chunk = jax.lax.dynamic_slice_in_dim(rhs, target * chunk_f, chunk_f, axis=1)
+        accum = accum + lhs @ rhs_chunk
+        return jax.lax.ppermute(accum, axis_name="Y", perm=perm_cw)
+
+    init = jnp.zeros((lhs.shape[0], chunk_f), dtype=lhs.dtype)
+    accum = jax.lax.fori_loop(0, axis_size - 1, rs_step, init, unroll=True)
+    rhs_last = jax.lax.dynamic_slice_in_dim(rhs, idx * chunk_f, chunk_f, axis=1)
+    local_shard = accum + lhs @ rhs_last
+
+    # Phase 2: ring AllGather along Y -&gt; full Out[B/X, F].
+    out = jnp.zeros((lhs.shape[0], rhs.shape[1]), dtype=lhs.dtype)
+    out = jax.lax.dynamic_update_slice_in_dim(out, local_shard, idx * chunk_f, axis=1)
+
+    def ag_step(i, carry):
+        buf, cur = carry
+        cur = jax.lax.ppermute(cur, axis_name="Y", perm=perm_cw)
+        src = (idx - i - 1) % axis_size
+        buf = jax.lax.dynamic_update_slice_in_dim(buf, cur, src * chunk_f, axis=1)
+        return buf, cur
+
+    out, _ = jax.lax.fori_loop(0, axis_size - 1, ag_step, (out, local_shard), unroll=True)
+    return out</pre>
+      <p><b>Verification and roofline limit.</b> On a <code>2&times;4</code> virtual CPU mesh (<i>B</i> = 64, <i>D</i> = 128, <i>F</i> = 256, <code>fp32</code>), both implementations match the unsharded reference <code>A @ W</code> cleanly: Route A achieves relative error <code>2.194e-7</code> and Route B achieves <code>2.200e-7</code> (both well below 100 &epsilon;<sub>f32</sub> = <code>1.19e-5</code>). Analytically, Phase 2 (AllGather) of Route B has no matmul left to overlap with, so Route B can hide at most half of the communication. Route A with its <i>K</i> psums kept apart would do better when compute is long enough: every tile's AllReduce but the last hides behind the next matmul, which is 75% at <i>K</i> = 4. On book p. 122 shapes (<i>B</i>/<i>X</i> = 512, <i>D</i> = 2,048, <i>F</i> = 8,192, <i>Y</i> = 4, <code>bf16</code>) neither helps much, because <i>D</i> / <i>Y</i> = 512 is far below the ridge and the AllReduce dominates. On a TPU v5p axis of 4 with wraparound, blocking <code>jax.jit</code> takes 79.26 &mu;s (9.36 &mu;s math + 69.91 &mu;s bidirectional AllReduce), unidirectional ring RS+AG takes 142.15 &mu;s (slower, since it uses one link direction), and the bidirectional version (Exercise 10.4) takes 72.24 &mu;s, only <b>1.097&times;</b> faster than blocking. On a TPU v5e line of 4 chips, which has no wraparound, blocking takes 301.42 &mu;s and either ring takes 285.07 &mu;s. A down-projection that ends in a ReduceScatter (Exercise 10.2) avoids the exposed second phase and moves half the bytes.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex10-2">
+    <h3><span class="num">Exercise 10.2</span><span>ReduceScatter collective matmul</span><span class="where">book p. 125 · PDF p. 126</span></h3>
+    <p class="q">Implement an overlapped ReduceScatter collective matmul for the Transformer down-projection <code>Tmp[B_X, F_Y] &middot;_F W2[F_Y, D] &rarr; Out[B_X, D_Y]</code> in JAX. Pass only the minimal amount of data required on each hop. Hint: permute the partial result as you accumulate it. See <a href="#s-collective-matmul-ring">Scene 5</a> and <a href="#s-collective-primitives">Scene 8</a> for ring notation.</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>Exact ring index alignment and minimal traffic proof.</b> On chip <code>idx</code> &isin; {0, ..., <i>Y</i> &minus; 1}, local <code>Tmp</code> has shape <code>[B/X, F/Y]</code> and local <code>W2</code> has shape <code>[F/Y, D]</code>. Partition the output dimension <i>D</i> of <code>W2</code> into <i>Y</i> column chunks of width <i>c</i> = <i>D</i> / <i>Y</i>, so target chip <i>t</i> needs the reduced sum Out<sub><i>t</i></sub> = &sum;<sub><i>r</i>=0</sub><sup><i>Y</i>&minus;1</sup> Tmp<sub><i>r</i></sub> &middot; W2<sub>[<i>r</i>, <i>t</i>]</sub> of shape <code>[B/X, D/Y]</code>. Rather than reducing the full <code>[B/X, D]</code> matrix (which would transmit <i>Y</i>&times; too much data), each chip maintains a single small accumulator of shape <code>[B/X, D/Y]</code> and shifts it clockwise (<code>j &rarr; (j + 1) mod Y</code>) after each chunk matmul.</p>
+      <p>To determine which column chunk of <code>W2</code> chip <code>idx</code> must multiply at iteration <i>i</i> &isin; {0, ..., <i>Y</i> &minus; 1}, trace where the accumulator currently sitting on chip <code>idx</code> will land after the remaining (<i>Y</i> &minus; 1 &minus; <i>i</i>) clockwise shifts:</p>
+      <p class="eq">target(<code>idx</code>, <i>i</i>) = (<code>idx</code> + <i>Y</i> &minus; 1 &minus; <i>i</i>) mod <i>Y</i>.</p>
+      <p>Check this formula explicitly for target chip <i>t</i> = 2 on a <i>Y</i> = 4 ring: at <i>i</i> = 0, chip 3 satisfies (3 + 3) mod 4 = 2, computes Tmp<sub>3</sub> &middot; W2<sub>[3,2]</sub>, and shifts clockwise to chip 0; at <i>i</i> = 1, chip 0 has (0 + 2) mod 4 = 2, adds Tmp<sub>0</sub> &middot; W2<sub>[0,2]</sub>, and shifts to chip 1; at <i>i</i> = 2, chip 1 has (1 + 1) mod 4 = 2, adds Tmp<sub>1</sub> &middot; W2<sub>[1,2]</sub>, and shifts to chip 2; at the final step <i>i</i> = 3, chip 2 has (2 + 0) mod 4 = 2, adds Tmp<sub>2</sub> &middot; W2<sub>[2,2]</sub>, and returns immediately without a trailing permute. Every chip sends exactly <i>Y</i> &minus; 1 messages of size <code>[B/X, D/Y]</code>, transferring:</p>
+      <p class="eq">Bytes / chip = (<i>Y</i> &minus; 1) &middot; <span class="fr"><span><i>B</i></span><span><i>X</i></span></span> &middot; <span class="fr"><span><i>D</i></span><span><i>Y</i></span></span> &middot; <i>bpe</i> = <span class="fr"><span><i>Y</i> &minus; 1</span><span><i>Y</i></span></span> &middot; <span class="fr"><span><i>B</i></span><span><i>X</i></span></span> &middot; <i>D</i> &middot; <i>bpe</i>.</p>
+      <p>This achieves the exact information-theoretic minimum of <code>ReduceScatter_Y</code> (half the traffic of <code>AllReduce</code>), with zero wasted bandwidth and all <i>Y</i> &minus; 1 ring hops overlapped behind the <i>Y</i> chunk matmuls.</p>
+      <p class="listing-cap">Runnable Exercise 10.2 ReduceScatter collective matmul verified on 8 virtual XLA CPU devices (<code>code/ch10_examples.py#ex10_2_reducescatter_cm</code>).</p>
+      <pre class="listing" data-lang="py" data-src="code/ch10_examples.py#ex10_2_reducescatter_cm">def collective_matmul_reducescatter(lhs, rhs):
+    """Exercise 10.2: ReduceScatter collective matmul (unidirectional ring).
+
+    Computes Tmp[B_X, F_Y] *_F W2[F_Y, D] -&gt; Out[B_X, D_Y].
+    Permutes only the [B/X, D/Y] partial accumulator around the Y-ring, transferring
+    the information-theoretic minimum ((Y-1)/Y) * (B/X) * D elements per chip.
+    """
+    axis_size = jax.lax.axis_size("Y")
+    idx = jax.lax.axis_index("Y")
+    chunk_d = rhs.shape[1] // axis_size
+    assert rhs.shape[1] % axis_size == 0
+    perm_cw = [(j, (j + 1) % axis_size) for j in range(axis_size)]
+
+    def step(i, accum):
+        # Accumulator on chip idx at step i will travel (axis_size - 1 - i) more CW hops.
+        target = (idx + axis_size - 1 - i) % axis_size
+        rhs_chunk = jax.lax.dynamic_slice_in_dim(rhs, target * chunk_d, chunk_d, axis=1)
+        accum = accum + lhs @ rhs_chunk
+        return jax.lax.ppermute(accum, axis_name="Y", perm=perm_cw)
+
+    init = jnp.zeros((lhs.shape[0], chunk_d), dtype=lhs.dtype)
+    accum = jax.lax.fori_loop(0, axis_size - 1, step, init, unroll=True)
+
+    # Final step i = axis_size - 1: target is idx; no trailing permute.
+    rhs_last = jax.lax.dynamic_slice_in_dim(rhs, idx * chunk_d, chunk_d, axis=1)
+    return accum + lhs @ rhs_last</pre>
+      <p><b>Verification.</b> Executed on our <code>2&times;4</code> virtual CPU mesh (<i>B</i> = 64, <i>F</i> = 256, <i>D</i> = 128, <code>fp32</code>), <code>collective_matmul_reducescatter</code> matches unsharded <code>Tmp @ W2</code> to relative error <code>2.966e-7</code>. Real compiled XLA HLO confirms <code>3 collective-permute</code> ops, <code>4 dot</code> ops, <code>0 reduce-scatter</code> ops, and <code>0 all-reduce</code> ops. Notice the exact symmetry with Section 10.1.2's AllGather collective matmul: AllGather shifts the <i>input</i> activation <code>lhs</code> before multiplying, whereas ReduceScatter shifts the <i>output</i> accumulator after multiplying, and both carry the exact same byte volume and overlap ridge <i>F</i> / <i>Y</i> &ge; <i>C</i> / <i>W</i><sub>ICI</sub> (<code>bf16</code>).</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex10-3">
+    <h3><span class="num">Exercise 10.3</span><span>End-to-end overlapped Transformer MLP block</span><span class="where">book p. 125 · PDF p. 126</span></h3>
+    <p class="q">Combine the AllGather collective matmul (Section 10.1.2) and the ReduceScatter collective matmul (Exercise 10.2) into an end-to-end Transformer MLP block computing <code>In[B_X, D_Y] &middot;_D W_in[D, F_Y] &rarr; &sigma;(&middot;) &rarr; &middot;_F W_out[F_Y, D] &rarr; Out[B_X, D_Y]</code> with overlapped communication (including an elementwise nonlinearity so <i>W</i><sub>in</sub> and <i>W</i><sub>out</sub> cannot be pre-multiplied, book p. 125 fn. 10). How much faster is this than a <code>jax.jit</code> implementation? See <a href="#s-overlap-roofline">Scene 9</a> and <a href="#w-collective-overlap">Widget 2</a> to compare regimes.</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>Chaining zero-glue collective matmuls.</b> The beauty of pairing Section 10.1.2's AllGather collective matmul with Exercise 10.2's ReduceScatter collective matmul is that their boundary shardings match identically with zero intermediate resharding. The block starts with activation-sharded <code>In[B_X, D_Y]</code> (Megatron sequence / residual sharding), runs the AllGather collective matmul with <code>W_in[D, F_Y]</code> to emit <code>hidden[B_X, F_Y]</code>, applies the elementwise nonlinearity <code>jax.nn.gelu(hidden)</code> strictly locally on each chip (zero communication), and feeds <code>hidden[B_X, F_Y]</code> straight into the ReduceScatter collective matmul with <code>W_out[F_Y, D]</code> to return <code>Out[B_X, D_Y]</code> ready for the next Transformer residual addition and LayerNorm.</p>
+      <p class="listing-cap">Runnable Exercise 10.3 end-to-end overlapped Transformer MLP block verified in both forward and backward passes on 8 virtual XLA CPU devices (<code>code/ch10_examples.py#ex10_3_transformer_mlp</code>).</p>
+      <pre class="listing" data-lang="py" data-src="code/ch10_examples.py#ex10_3_transformer_mlp">def collective_transformer_mlp_block(x_loc, w_in_loc, w_out_loc):
+    """Exercise 10.3: end-to-end overlapped Transformer MLP block in shard_map.
+
+    In[B_X, D_Y] *_D W_in[D, F_Y] -&gt; gelu -&gt; *_F W_out[F_Y, D] -&gt; Out[B_X, D_Y].
+    Chains Section 10.1.2 AllGather CM with Exercise 10.2 ReduceScatter CM.
+    """
+    hidden = collective_matmul_allgather_lhs_contracting(x_loc, w_in_loc)
+    hidden = jax.nn.gelu(hidden)
+    return collective_matmul_reducescatter(hidden, w_out_loc)</pre>
+      <p><b>Forward and reverse-mode autodiff verification.</b> On our <code>2&times;4</code> virtual CPU mesh (<i>B</i> = 64, <i>D</i> = 128, <i>F</i> = 256, <code>fp32</code>), <code>collective_transformer_mlp_block</code> matches the unsharded baseline to <code>4.086e-7</code> relative error in the forward pass, and real compiled HLO contains exactly <code>6 collective-permute</code> ops (3 for up-projection plus 3 for down-projection), <code>8 dot</code> ops, <code>0 all-gather</code> ops, and <code>0 reduce-scatter</code> ops. Differentiating through <code>jax.shard_map</code> with <code>jax.value_and_grad</code> automatically transposes every ring <code>ppermute</code> into its reverse direction, matching unsharded loss to <code>3.725e-9</code> and all three gradients to <code>dX = 4.394e-7</code>, <code>dW_in = 4.000e-7</code>, and <code>dW_out = 3.747e-7</code>.</p>
+      <p><b>Speedup over <code>jax.jit</code> (analytical TPU v5p model; no physical TPU locally).</b> Because we do not have a physical Cloud TPU slice attached locally, we compute exact analytical step times from the Chapter 2 TPU v5p hardware table (<i>C</i> = 4.59 &times; 10<sup>14</sup> FLOPs/s, <i>W</i><sub>ICI, 1way</sub> = 90 GB/s, <i>W</i><sub>ICI, bidi</sub> = 180 GB/s) on LLaMA-3 70B MLP shapes (<i>D</i> = 8,192, <i>F</i> = 28,672, local batch <i>B</i>/<i>X</i> = 512, <code>bf16</code>). Per layer, blocking <code>jax.jit</code> pays <i>T</i><sub>jit</sub> = <i>T</i><sub>math</sub> + <i>T</i><sub>comms, bidi</sub>, whereas the overlapped block pays <i>T</i><sub>overlap</sub> = 2[<i>T</i><sub>chunk, math</sub> + (<i>Y</i> &minus; 1) max(<i>T</i><sub>chunk, math</sub>, <i>T</i><sub>chunk, comm</sub>)]:</p>
+      <div class="tablewrap">
+        <table class="data">
+          <thead><tr><th>Ring <i>Y</i></th><th><i>F</i> / <i>Y</i></th><th>Floor (&mu;s)</th><th>Blocking <code>jit</code> (&mu;s)</th><th>Uni <code>shard_map</code> (&mu;s)</th><th>Bidi <code>shard_map</code> (&mu;s)</th><th>Uni / jit</th><th>Bidi / jit</th></tr></thead>
+          <tbody>
+            <tr><td>2</td><td>14,336</td><td>524.0</td><td>617.2</td><td>524.0</td><td>524.0</td><td>1.178&times;</td><td>1.178&times;</td></tr>
+            <tr><td>4</td><td>7,168</td><td>262.0</td><td>331.9</td><td>262.0</td><td>262.0</td><td>1.267&times;</td><td>1.267&times;</td></tr>
+            <tr><td>8</td><td>3,584</td><td>131.0</td><td>212.6</td><td>179.5</td><td>131.0</td><td>1.184&times;</td><td>1.623&times;</td></tr>
+            <tr><td>16</td><td>1,792</td><td>65.5</td><td>152.9</td><td>178.9</td><td>91.5</td><td>0.855&times;</td><td>1.671&times;</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>The <i>Y</i> = 2 row has no wraparound: two neighbours share one link, so the blocking gather runs at the one-way rate. The other rows assume axes that close into a ring. Two regimes stand out. First, at moderate tensor parallelism (<i>Y</i> = 4, <i>F</i> / <i>Y</i> = 7,168 &gt; 5,100), even unidirectional overlap reaches the exact 262.0 &mu;s compute floor for a <b>1.267&times;</b> speedup over blocking <code>jax.jit</code>. Second, once <i>Y</i> grows to 8 or 16 so <i>F</i> / <i>Y</i> drops below the unidirectional ridge <i>C</i> / <i>W</i><sub>ICI, 1way</sub> = 5,100, unidirectional <code>shard_map</code> leaves half the ICI bandwidth idle and at <i>Y</i> = 16 actually runs <b>slower</b> (0.855&times;) than blocking <code>jax.jit</code> (whose XLA collectives use both ring directions), motivating Exercise 10.4's bidirectional upgrade to capture <b>1.62&times;–1.67&times;</b> speedups.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex10-4">
+    <h3><span class="num">Exercise 10.4</span><span>Bidirectional AllReduce and ReduceScatter collective matmuls</span><span class="where">book p. 125 · PDF p. 126</span></h3>
+    <p class="q">All of the collective matmuls above are unidirectional (they only permute in one direction around the ring). Rewrite both the collective ReduceScatter matmul and the collective AllReduce matmul to use bidirectional communication. How much faster are these? See <a href="#s-overlap-roofline">Scene 9</a> and <a href="#w-collective-overlap">Widget 2</a> for the bidirectional ICI roofline.</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <p><b>Dual-ring bidirectional splitting.</b> Every TPU ICI link is full-duplex: chip <i>j</i> can simultaneously transmit to <code>(j + 1) mod Y</code> (clockwise, CW) at <i>W</i><sub>ICI, 1way</sub> and to <code>(j &minus; 1) mod Y</code> (counter-clockwise, CCW) at <i>W</i><sub>ICI, 1way</sub>, yielding aggregate bandwidth <i>W</i><sub>ICI, bidi</sub> = 2 <i>W</i><sub>ICI, 1way</sub>. On an axis with wraparound, a unidirectional ring leaves the reverse direction idle. To load both directions equally (provided 2<i>Y</i> divides the output width), we split every target output slice of width <i>c</i> = <i>D</i> / <i>Y</i> into two half-slices of width <i>h</i> = <i>c</i> / 2 = <i>D</i> / (2<i>Y</i>):</p>
+      <p class="eq"><i>t</i><sub>CW</sub>(<code>idx</code>, <i>i</i>) = (<code>idx</code> + <i>Y</i> &minus; 1 &minus; <i>i</i>) mod <i>Y</i>, &nbsp;&nbsp; shift <code>j &rarr; (j + 1) mod Y</code></p>
+      <p class="eq"><i>t</i><sub>CCW</sub>(<code>idx</code>, <i>i</i>) = (<code>idx</code> + <i>i</i> + 1) mod <i>Y</i>, &nbsp;&nbsp; shift <code>j &rarr; (j &minus; 1) mod Y</code>.</p>
+      <p>On each step <i>i</i> = 0, ..., <i>Y</i> &minus; 2, chip <code>idx</code> computes two half-width local matmuls (for the left half of target <i>t</i><sub>CW</sub> and the right half of target <i>t</i><sub>CCW</sub>) and launches two independent <code>jax.lax.ppermute</code> calls in opposite directions simultaneously. On a closed ring the CW and CCW shifts use opposite link directions, so both run at once with half the bytes each. On an open line they do not: the CW wrap-around message has to travel back through the links the CCW shifts use, and each direction again carries a full slice per step. The gain is then 1.0&times;, unless the <i>Y</i> chips are laid out as a closed loop, such as a 2&times;2 block for <i>Y</i> = 4. At the final step <i>i</i> = <i>Y</i> &minus; 1, both targets equal <code>idx</code>, so chip <code>idx</code> adds its final local halves and concatenates <code>[out_cw, out_ccw]</code> along <code>axis=1</code> to recover the exact full <code>[B/X, D/Y]</code> slice.</p>
+      <p><b>Bidirectional AllReduce collective matmul.</b> Applying the same dual-ring pattern to <code>A[B_X, D_Y] &middot;_D W[D_Y, F] &rarr; Out[B_X, F]</code> runs two phases: Phase 1 calls <code>collective_matmul_reducescatter_bidi</code> to compute <code>Out[B_X, F_Y]</code> overlapped with bidirectional ReduceScatter across all matmul FLOPs; Phase 2 runs <i>Y</i> &minus; 1 bidirectional dual-ring AllGather steps (sending the left half <code>local[:, :half_f]</code> clockwise and the right half <code>local[:, half_f:]</code> counter-clockwise simultaneously, writing arriving slices into offsets <code>(idx &minus; i &minus; 1) mod Y</code> and <code>(idx + i + 1) mod Y</code>).</p>
+      <p class="listing-cap">Runnable Exercise 10.4 bidirectional ReduceScatter and AllReduce collective matmuls verified on 8 virtual XLA CPU devices (<code>code/ch10_examples.py#ex10_4_bidirectional_cm</code>).</p>
+      <pre class="listing" data-lang="py" data-src="code/ch10_examples.py#ex10_4_bidirectional_cm">def collective_matmul_reducescatter_bidi(lhs, rhs):
+    """Exercise 10.4 (Part A): bidirectional dual-ring ReduceScatter collective matmul.
+
+    Computes Tmp[B_X, F_Y] *_F W2[F_Y, D] -&gt; Out[B_X, D_Y].
+    Splits every target D/Y slice into CW and CCW half-slices of width D/(2Y),
+    saturating both directional ICI links simultaneously (2x effective bandwidth).
+    """
+    axis_size = jax.lax.axis_size("Y")
+    idx = jax.lax.axis_index("Y")
+    chunk_d = rhs.shape[1] // axis_size
+    assert rhs.shape[1] % (2 * axis_size) == 0
+    half_d = chunk_d // 2
+    perm_cw = [(j, (j + 1) % axis_size) for j in range(axis_size)]
+    perm_ccw = [(j, (j - 1) % axis_size) for j in range(axis_size)]
+
+    def step(i, carry):
+        acc_cw, acc_ccw = carry
+        t_cw = (idx + axis_size - 1 - i) % axis_size
+        t_ccw = (idx + i + 1) % axis_size
+        rhs_cw = jax.lax.dynamic_slice_in_dim(rhs, t_cw * chunk_d, half_d, axis=1)
+        rhs_ccw = jax.lax.dynamic_slice_in_dim(rhs, t_ccw * chunk_d + half_d, half_d, axis=1)
+        acc_cw = jax.lax.ppermute(acc_cw + lhs @ rhs_cw, axis_name="Y", perm=perm_cw)
+        acc_ccw = jax.lax.ppermute(acc_ccw + lhs @ rhs_ccw, axis_name="Y", perm=perm_ccw)
+        return acc_cw, acc_ccw
+
+    z = jnp.zeros((lhs.shape[0], half_d), dtype=lhs.dtype)
+    acc_cw, acc_ccw = jax.lax.fori_loop(0, axis_size - 1, step, (z, z), unroll=True)
+
+    rhs_last_cw = jax.lax.dynamic_slice_in_dim(rhs, idx * chunk_d, half_d, axis=1)
+    rhs_last_ccw = jax.lax.dynamic_slice_in_dim(rhs, idx * chunk_d + half_d, half_d, axis=1)
+    out_cw = acc_cw + lhs @ rhs_last_cw
+    out_ccw = acc_ccw + lhs @ rhs_last_ccw
+    return jnp.concatenate([out_cw, out_ccw], axis=1)
+
+
+def collective_matmul_allreduce_bidi(lhs, rhs):
+    """Exercise 10.4 (Part B): bidirectional dual-ring AllReduce collective matmul.
+
+    Computes A[B_X, D_Y] *_D W[D_Y, F] -&gt; Out[B_X, F] via bidirectional ReduceScatter
+    (overlapped with all matmul FLOPs) followed by bidirectional ring AllGather.
+    """
+    axis_size = jax.lax.axis_size("Y")
+    idx = jax.lax.axis_index("Y")
+    chunk_f = rhs.shape[1] // axis_size
+    assert rhs.shape[1] % (2 * axis_size) == 0
+    half_f = chunk_f // 2
+    perm_cw = [(j, (j + 1) % axis_size) for j in range(axis_size)]
+    perm_ccw = [(j, (j - 1) % axis_size) for j in range(axis_size)]
+
+    # Phase 1: bidirectional overlapped ReduceScatter into Out[B_X, F_Y].
+    local_shard = collective_matmul_reducescatter_bidi(lhs, rhs)
+    cw_cur = local_shard[:, :half_f]
+    ccw_cur = local_shard[:, half_f:]
+
+    # Phase 2: bidirectional dual-ring AllGather into Out[B_X, F].
+    out = jnp.zeros((lhs.shape[0], rhs.shape[1]), dtype=lhs.dtype)
+    out = jax.lax.dynamic_update_slice_in_dim(out, local_shard, idx * chunk_f, axis=1)
+
+    def ag_step(i, carry):
+        buf, c_cw, c_ccw = carry
+        c_cw = jax.lax.ppermute(c_cw, axis_name="Y", perm=perm_cw)
+        c_ccw = jax.lax.ppermute(c_ccw, axis_name="Y", perm=perm_ccw)
+        src_cw = (idx - i - 1) % axis_size
+        src_ccw = (idx + i + 1) % axis_size
+        buf = jax.lax.dynamic_update_slice_in_dim(buf, c_cw, src_cw * chunk_f, axis=1)
+        buf = jax.lax.dynamic_update_slice_in_dim(buf, c_ccw, src_ccw * chunk_f + half_f, axis=1)
+        return buf, c_cw, c_ccw
+
+    out, _, _ = jax.lax.fori_loop(0, axis_size - 1, ag_step, (out, cw_cur, ccw_cur), unroll=True)
+    return out</pre>
+      <p><b>Verification and exact speedup analysis.</b> On our <code>2&times;4</code> virtual CPU mesh (<i>B</i> = 64, <i>D</i> = 128, <i>F</i> = 256, <code>fp32</code>), bidirectional ReduceScatter matches unsharded <code>Tmp @ W2</code> to relative error <code>2.970e-7</code> with <code>6 collective-permute</code> ops (3 CW + 3 CCW) and <code>8 dot</code> ops in real HLO; bidirectional AllReduce matches unsharded <code>A @ W</code> to <code>2.199e-7</code> with <code>12 collective-permute</code> ops (6 RS + 6 AG) and <code>8 dot</code> ops. Analytically (<code>checks/ch10_checks.py</code>), bidirectional rings on a wrapped axis halve the communication time, producing three distinct speedup regimes:</p>
+      <ol>
+        <li><b>Compute-bound (<i>F</i> / <i>Y</i> &ge; <i>C</i> / <i>W</i><sub>ICI, 1way</sub>, e.g. LLaMA-3 70B at <i>Y</i> &le; 4 on v5p):</b> Unidirectional already saturates the MXU, so bidirectional matches unidirectional at <b>1.00&times;</b> (both sit at the compute floor, 1.27&times; over blocking <code>jax.jit</code> at <i>Y</i> = 4).</li>
+        <li><b>Overlap transition band (<i>C</i> / <i>W</i><sub>ICI, bidi</sub> &le; <i>F</i> / <i>Y</i> &lt; <i>C</i> / <i>W</i><sub>ICI, 1way</sub>, e.g. 2,550 &le; <i>F</i> / <i>Y</i> &lt; 5,100 on v5p):</b> Unidirectional stalls on ICI while bidirectional restores 100% MXU utilization. On LLaMA-3 70B at <i>Y</i> = 8 (<i>F</i> / <i>Y</i> = 3,584), bidirectional runs <b>1.370&times;</b> faster than unidirectional (131.0 &mu;s vs 179.5 &mu;s) and <b>1.623&times;</b> faster than blocking <code>jax.jit</code>.</li>
+        <li><b>Communication-bound (<i>F</i> / <i>Y</i> &lt; <i>C</i> / <i>W</i><sub>ICI, bidi</sub> or AllReduce Phase 2):</b> Total step time approaches <b>2.0&times;</b> faster than unidirectional. On LLaMA-3 70B at <i>Y</i> = 16 (<i>F</i> / <i>Y</i> = 1,792, v5p), bidirectional ReduceScatter/MLP achieves <b>1.955&times;</b> over unidirectional (91.5 &mu;s vs 178.9 &mu;s); on book p. 122 shapes (<i>F</i> / <i>Y</i> = 2,048, v5p, <i>Y</i> = 4) the ReduceScatter goes from 19.82 to 11.08 &mu;s (<b>1.789&times;</b>) and the AllReduce from 142.15 to 72.24 &mu;s (<b>1.968&times;</b>). The same shapes on a v5e line of 4 chips gain nothing: 40.40 and 285.07 &mu;s either way. Note on hop latency: dual-ring splitting uses <i>Y</i> &minus; 1 half-size hops per link (optimal bandwidth, perfect 50/50 link balance); for very small latency-bound tensors where <i>T</i><sub>hop</sub> dominates bandwidth, a meet-in-the-middle schedule taking &lceil;<i>Y</i> / 2&rceil; hops halves hop count as well.</li>
+      </ol>
+    </div></details>
+  </article>
+</section>
+
+<footer class="end">
+  <p>Companion to Jacob Austin, Sholto Douglas, Roy Frostig et al., <i>How to Scale Your Model: A Systems View of LLMs on TPUs</i> (Google DeepMind, PDF build Feb 16, 2025), Chapter 10 (book pp. 119–125, PDF pp. 120–126), covering Sections 10.1, 10.1.1, 10.1.2, and Exercises 10.1–10.4. Verified locally on Apple M3 Max arm64 (JAX 0.12.1, 8 virtual XLA CPU devices; no physical TPU pod) by <code>code/ch10_examples.py</code> (<code>data/ch10-examples-2026-12-20.txt</code>) and <code>checks/ch10_checks.py</code> (<code>data/ch10-checks-2026-12-20.txt</code>).</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch10-data.js"></script>
+<script src="assets/ch10.js"></script>
+<script src="assets/ch10-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

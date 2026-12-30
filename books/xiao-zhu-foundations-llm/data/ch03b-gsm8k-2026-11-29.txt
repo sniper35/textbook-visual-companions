@@ -1,0 +1,61 @@
+# ch03b GSM8K measurements, analysed 2026-11-29 (runs dated 2026-11-29)
+# accuracy = exact match of the extracted number with the GSM8K answer; ± is one standard error over problems
+# sampled paths: temperature 0.7, top-k 20 (the model default, not overridden; see checks/ch03b_gsm8k.py), top-p 1.0, no repetition penalty
+
+## Qwen2.5-0.5B-Instruct: 300 GSM8K test problems, 16 sampled paths each at T = 0.7, run 455 s on NVIDIA GeForce RTX 5080
+direct   accuracy   5.0% ± 1.3
+zs_cot   accuracy  46.0% ± 2.9
+cot_A    accuracy  43.0% ± 2.9
+cot_B    accuracy  37.0% ± 2.8
+cot_C    accuracy  39.3% ± 2.8
+prompt ensemble of A, B, C (vote, Eq. 3.6): 42.8% ± 2.7
+self-consistency, accuracy of the vote over n sampled paths (exact mean over all n-subsets):
+  n       1      2      3      4      5      8     12     16
+  SC   35.6   35.6   40.1   43.4   46.0   50.8   54.0   55.4
+  any  35.6   48.2   55.5   60.5   64.1   71.1   76.3   79.7
+paired cot_A − direct: +38.0 ± 3.1 points
+paired zs_cot − direct: +41.0 ± 3.1 points
+paired cot_A − cot_B: +6.0 ± 2.3 points
+paired cot_A − cot_C: +3.7 ± 2.6 points
+paired cot_B − cot_C: -2.3 ± 2.4 points
+paired zs_cot − cot_A: +3.0 ± 3.1 points
+paired sc16 − cot_A: +12.4 ± 2.4 points
+paired sc1 − cot_A: -7.4 ± 2.0 points
+paired sc3 − prompt_ens3: -2.7 ± 1.7 points
+paired prompt_ens3 − cot_A: -0.2 ± 1.7 points
+accuracy of the 16-sample vote, by the winning answer's share of the votes:
+  winner has ≤ 5 of 16 votes: 156 problems, vote correct  27.8%
+  winner has 6–9       votes:  60 problems, vote correct  71.7%
+  winner has 10–13     votes:  41 problems, vote correct  90.2%
+  winner has 14–16     votes:  43 problems, vote correct 100.0%
+problems where some path was right but the vote was wrong: 70; no path right: 61
+example problem 3: gold 540.0, greedy CoT 180.0, votes {'540': 8, '180': 7, '60': 1}
+
+## Qwen2.5-1.5B-Instruct: 300 GSM8K test problems, 16 sampled paths each at T = 0.7, run 928 s on NVIDIA GeForce RTX 5080
+direct   accuracy   9.0% ± 1.7
+zs_cot   accuracy  66.0% ± 2.7
+cot_A    accuracy  66.7% ± 2.7
+cot_B    accuracy  67.3% ± 2.7
+cot_C    accuracy  64.3% ± 2.8
+prompt ensemble of A, B, C (vote, Eq. 3.6): 68.3% ± 2.6
+self-consistency, accuracy of the vote over n sampled paths (exact mean over all n-subsets):
+  n       1      2      3      4      5      8     12     16
+  SC   59.6   59.6   65.8   69.1   71.3   74.7   76.5   77.1
+  any  59.6   72.9   79.0   82.7   85.1   89.4   92.1   93.7
+paired cot_A − direct: +57.7 ± 3.1 points
+paired zs_cot − direct: +57.0 ± 3.1 points
+paired cot_A − cot_B: -0.7 ± 2.4 points
+paired cot_A − cot_C: +2.3 ± 2.3 points
+paired cot_B − cot_C: +3.0 ± 2.3 points
+paired zs_cot − cot_A: -0.7 ± 3.0 points
+paired sc16 − cot_A: +10.4 ± 2.5 points
+paired sc1 − cot_A: -7.0 ± 2.0 points
+paired sc3 − prompt_ens3: -2.6 ± 1.9 points
+paired prompt_ens3 − cot_A: +1.7 ± 1.6 points
+accuracy of the 16-sample vote, by the winning answer's share of the votes:
+  winner has ≤ 5 of 16 votes:  54 problems, vote correct  35.6%
+  winner has 6–9       votes:  68 problems, vote correct  63.2%
+  winner has 10–13     votes:  68 problems, vote correct  92.6%
+  winner has 14–16     votes: 110 problems, vote correct  96.4%
+problems where some path was right but the vote was wrong: 49; no path right: 19
+example problem 5: gold 64.0, greedy CoT 0.0, votes {'78': 2, '68': 2, '16': 1, '64': 6, '128': 1, '48': 1, '60': 1, '112': 1, '50': 1}

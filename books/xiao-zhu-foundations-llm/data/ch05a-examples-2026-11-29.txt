@@ -1,0 +1,17 @@
+# Section 5.1 examples: tiny random LM (vocabulary 50, d = 32, 2 layers), float64
+cached decoding vs one full pass: max |logit difference| = 6.7e-16; prefill in two chunks vs one: 1.0e-15
+cache after [x, y]: 2 layers x K, V of shape (12, 32)
+log Pr(y|x): (5.4) -18.8950825040   (5.2) -18.8950825040   difference 3.6e-15
+greedy, 12 tokens with the cache:  [17, 40, 15, 47, 6, 23, 14, 42, 2, 5, 8, 18]
+greedy, 12 tokens recomputing all: [17, 40, 15, 47, 6, 23, 14, 42, 2, 5, 8, 18]
+with eos = 47 the loop stops after 4 tokens
+Fig. 5.5(c), top-k with k = 3: [0.3908, 0.3678, 0.2414, 0.0, 0.0]
+Fig. 5.5(d), top-p with p = 0.6: [0.5152, 0.4848, 0.0, 0.0, 0.0]
+temperature 0.1: [0.644, 0.351, 0.005, 0.0, 0.0]   temperature 2.0: [0.284, 0.275, 0.223, 0.169, 0.049]
+20,000 top-k draws: frequencies [0.39, 0.367, 0.243, 0.0, 0.0]
+repetition penalty 1.3 on logits [2.0, 1.9, 0.0] after token 0: greedy picks token 1 (2.0 / 1.3 = 1.54 < 1.9)
+beam K = 1: 'cute . <EOS>'  Pr = 0.1360
+beam K = 2: 'on the <EOS>'  Pr = 0.2880
+beam K = 3: 'on the <EOS>'  Pr = 0.2880
+speculative sampling, tau = 2, 20,000 runs of 3 tokens over 4 symbols: total variation from the target 0.0158 (sampling noise alone ~0.0155; the draft model itself is 0.888 away); 1.26 tokens per target call
+all checks passed

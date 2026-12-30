@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>How to Scale Your Model (Austin et al., Google DeepMind) · Visual Companion</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>Scaling TPUs</b> · Visual companion</a>
+  <nav aria-label="Library"><a href="../../index.html"><span>←</span>Library</a></nav>
+</div></div>
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Jacob Austin, Sholto Douglas, Roy Frostig et al. · How to Scale Your Model (Google DeepMind, 2025)</p>
+  <h1>How to Scale Your Model</h1>
+  <p class="lede">Ten visual companion chapters on LLM systems engineering and TPU scaling: single-chip and network rooflines, TPU MXU and torus topology, named-axis sharding and collective primitives, Transformer FLOPs and memory accounting, data/FSDP/tensor/pipeline training parallelism, inference latency versus throughput, LLaMA 3 case studies, XLA profiling, and explicit parallelism in JAX. Every roofline bound, collective cost, and sharded matrix multiply is verified numerically in Python and JAX, with all 48 worked exercises answered inside folds.</p>
+</header>
+<section id="chapters">
+  <h2><span class="sec">Contents · 10 pages</span>Chapters</h2>
+  <ul class="book-list" id="chapter-list"></ul>
+</section>
+<footer class="end"><p>An independent companion to Jacob Austin et al., How to Scale Your Model (Google DeepMind, 2025), <a href="https://github.com/jax-ml/scaling-book">published by its authors</a> under MIT. It explains the work in its own words and pictures, is not endorsed by the authors or publisher, and may contain mistakes that are not theirs. Companion pages: CC BY-NC-SA 4.0.</p></footer>
+</main>
+<script src="book.js"></script>
+<script>
+(function () {
+  const about = {
+    ch01: 'Strong scaling, compute versus communication time, arithmetic intensity, memory and network rooflines, and the B > 240 matrix-multiply rule. Exercises 1.1–1.5.',
+    ch02: 'TPU TensorCore architecture (MXU systolic array, VPU, VMEM, HBM), PCIe host trays, 2D and 3D ICI torus pods, DCN multi-slice links, and GPU comparison. Exercises 2.1–2.6.',
+    ch03: 'Named-axis sharding notation A[I_X, J_Y] and unreduced {U_X}, the four cases of sharded matrix multiplication, and ring-based AllGather, ReduceScatter, AllReduce, and AllToAll costs. Exercises 3.1–3.10.',
+    ch04: 'Forward and backward matmul FLOPs (6 B P), attention versus MLP accounting, Mixture-of-Experts, gradient checkpointing, KV caching, and Flash Attention tiling. Exercises 4.1–4.7.',
+    ch05: 'Data parallelism, FSDP (ZeRO), tensor parallelism, mixed FSDP plus tensor parallelism, pipeline schedules and bubbles, and cross-pod DCN scaling thresholds. Exercises 5.1–5.4.',
+    ch06: 'End-to-end training calculations for LLaMA 3-70B on TPU v5p: parameter and FLOP counts, activation and optimizer memory, and FSDP plus TP topology selection. Exercises 6.1–6.2.',
+    ch07: 'Prefill versus autoregressive decode rooflines, KV-cache bottlenecks, GQA and quantization, speculative sampling, distributed inference sharding, continuous batching, and JetStream. Exercises 7.1–7.7.',
+    ch08: 'Serving LLaMA 3-70B on TPU v5e: prefill and decode budgets, disaggregated prefill-to-decode server ratios, and the latency versus throughput Pareto frontier. Exercises 8.1–8.3.',
+    ch09: 'The JAX to XLA HLO to LLO TPU compiler stack, reading XLA fusion ops and memory profiles, and diagnosing communication and compute bottlenecks in Trace Viewer.',
+    ch10: 'Automatic GSPMD parallelism with jax.jit and NamedSharding versus explicit SPMD collectives and overlapped collective matmuls with shard_map. Exercises 10.1–10.4.'
+  };
+  document.getElementById('chapter-list').innerHTML = window.BOOK.pages.map(p => p[4] === false
+    ? `<li class="todo">${p[2]} · ${p[3]}<small>Not written yet. ${about[p[0]] || ''}</small></li>`
+    : `<li><a href="${p[1]}">${p[2]} · ${p[3]}</a><small>${about[p[0]] || ''}</small></li>`).join('');
+})();
+</script>
+</body>
+</html>

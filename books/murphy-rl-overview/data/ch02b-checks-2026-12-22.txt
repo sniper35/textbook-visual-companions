@@ -1,0 +1,108 @@
+Checks for Chapter 2, second half (books/murphy-rl-overview/checks/ch02b_checks.py)
+
+== 1. The ledge: SARSA and Q-learning have different exact answers
+path of Q* (7 moves): [18, 12, 13, 14, 15, 16, 17, 23]
+path of the best 0.1-greedy policy (9 moves): [18, 12, 6, 7, 8, 9, 10, 11, 17, 23]
+mean return from the start: edge0 -7.000, edge0.1 -11.020, safe0 -9.000, safe0.1 -10.707
+the best epsilon-greedy policy leaves the edge at epsilon = 0.0945
+one update into cell 15: Q-learning target -4.000; SARSA after a slip down -31, on average -4.775
+q     20 seeds, table after episode 6,000: gap to own exact table 0.001 (se 0.000), to the other 1.465 (se 0.000); greedy path equals the exact one in 20 of 20
+q     20 seeds, mean of 30 tables, episodes 3,100 to 6,000: gap to own exact table 0.009 (se 0.001), to the other 1.467 (se 0.000); greedy path equals the exact one in 20 of 20
+sarsa 20 seeds, table after episode 6,000: gap to own exact table 0.498 (se 0.031), to the other 1.665 (se 0.030); greedy path equals the exact one in 16 of 20
+sarsa 20 seeds, mean of 30 tables, episodes 3,100 to 6,000: gap to own exact table 0.344 (se 0.018), to the other 1.641 (se 0.018); greedy path equals the exact one in 20 of 20
+SARSA with epsilon falling from 0.1 to 0 over 4,000 episodes, then 4,000 more at 0: gap to Q* 0.006 (se 0.001); greedy path equals the edge path in 20 of 20
+
+== 2. Figure 2.5 replayed, with the misprinted rows corrected
+end of each episode, rows s1..s3, columns up, down: [[[0.0, 0.0], [0.0, 0.0], [0.0, 1.0]], [[0.0, 0.0], [0.0, 0.9], [0.0, 1.0]], [[0.0, 0.81], [0.0, 0.9], [0.81, 1.0]], [[0.0, 0.81], [0.729, 0.9], [0.81, 1.0]], [[0.0, 0.81], [0.729, 0.9], [0.81, 1.0]]]
+after episode 5 the table equals Q*; 21 transitions
+
+== 3. SARSA(lambda) on a corridor of 8 cells, reward 1 behind the last one, gamma = 0.9
+lambda = 0.0: cells whose "right" value is positive after the first episode 1.00; episodes until right beats left in every cell 8.00 (se 0.00), 200 seeds
+lambda = 0.8: cells whose "right" value is positive after the first episode 8.00; episodes until right beats left in every cell 1.79 (se 0.12), 200 seeds
+traces at the last step of the walk 0 1 2 1 2 3 4 exit, lambda = 0.8 (left, right): [[0.0, 0.1393], [0.0, 0.5667], [0.2687, 0.5184], [0.0, 0.72], [0.0, 1.0]]
+
+== 4. The deadly triad with one weight: V(A) = w, V(B) = 2w, no rewards, gamma = 0.99
+all       change of w per update +0.1933 * eta * w, factor 1.01933, after 200 updates 46.0517
+onpolicy  change of w per update -0.3073 * eta * w, factor 0.96927, after 200 updates 0.0019
+mc        change of w per update -2.6667 * eta * w, factor 0.73333, after 200 updates 0.0000
+table     change of w per update -0.0606 * eta * w, factor 0.99394, after 200 updates 0.2968
+table, V(A) after 200 updates 0.6802, V(B) 0.5935
+sampled with importance weights, eta = 0.01, 40 updates: mean w 1.0802 (se 0.0001), exact 1.0803
+drift is zero when the data leave B with probability 0.4449 (= 0.4449 by hand): share of A 0.3079
+fitting w to frozen targets to the end multiplies it by 1.0725 off-policy, 0.9176 on-policy
+with V(B) = c w the same data diverge for 1.212 < c < 6.054
+two weights: online updates have M - N eigenvalues [-0.0664+0.15j -0.0664-0.15j], factor 1.0068 per update
+target frozen for G steps: factor per round [(1, 1.0068), (2, 1.0102), (5, 1.0094), (8, 1.0012), (9, 0.9978), (20, 0.9567), (50, 0.85), (100, 0.8636), (200, 0.8846)]; below 1 from G = 9 on; limit 0.8910
+G = 1: largest |V| after 600 gradient steps 76.99, at 200 7.036
+G = 50: largest |V| after 600 gradient steps 0.689, at 200 1.644
+
+== 5. Baird's counterexample (Figure 2.6), step size 0.01, w = (1, 1, 1, 1, 1, 1, 10, 1)
+exact: the fastest direction grows by the factor 1.002393 per step, 10.91 in 1000 steps
+w8 after 1000 steps: expected update 335.0; sampled runs, median of 20 seeds 332.7, range 208.9 to 447.7; seed 0 345.5
+on-policy data: eigenvalues of the update matrix between 0.0000 and 0.0500, none negative
+
+== 6. Algorithm 2 on the maze: replay and target network switched off one at a time (20 seeds, paired)
+known answer: V* between 0.599 and 1.000 on 23 cells
+both         value of the greedy policy as a share of the best: 2000:0.47 4000:0.91 6000:0.98 8000:1.00 (se at the end 0.000); rms error at the end, median 0.007, mean 0.008; largest Q at any step 1.98, seeds that exceeded 1.5 at any step: 4, 100: 0; seeds with the best policy everywhere at the end 20
+target only  value of the greedy policy as a share of the best: 2000:0.11 4000:0.21 6000:0.45 8000:0.61 (se at the end 0.080); rms error at the end, median 0.030, mean 0.065; largest Q at any step 2.23, seeds that exceeded 1.5 at any step: 16, 100: 0; seeds with the best policy everywhere at the end 2
+replay only  value of the greedy policy as a share of the best: 2000:0.32 4000:0.52 6000:0.49 8000:0.63 (se at the end 0.092); rms error at the end, median 0.035, mean 233.898; largest Q at any step 6836.66, seeds that exceeded 1.5 at any step: 20, 100: 2; seeds with the best policy everywhere at the end 7
+neither      value of the greedy policy as a share of the best: 2000:0.15 4000:0.13 6000:0.38 8000:0.16 (se at the end 0.051); rms error at the end, median 0.193, mean 0.263; largest Q at any step 71.14, seeds that exceeded 1.5 at any step: 20, 100: 0; seeds with the best policy everywhere at the end 0
+paired difference at 8,000 steps, both minus target only: 0.391 (se 0.080)
+paired difference at 8,000 steps, both minus replay only: 0.371 (se 0.092)
+paired difference at 8,000 steps, both minus neither: 0.840 (se 0.051)
+20 other seeds (seed=1), share of the best at 8,000 steps: both 0.99 (se 0.005), target only 0.61 (se 0.083), replay only 0.64 (se 0.091), neither 0.19 (se 0.063); above 1.5 at any step: 1, 14, 20, 20 of 20
+20 other seeds (seed=101), share of the best at 8,000 steps: both 0.99 (se 0.005), target only 0.74 (se 0.070), replay only 0.79 (se 0.087), neither 0.32 (se 0.076); above 1.5 at any step: 6, 11, 19, 20 of 20
+all 60 seeds: both 1.00 (se 0.002), target only 0.65 (se 0.045), replay only 0.69 (se 0.052), neither 0.22 (se 0.037)
+both minus target only, paired: +0.391 (se 0.080), +0.379 (se 0.085), +0.257 (se 0.069), +0.342 (se 0.045) (the last one: all seeds)
+both minus replay only, paired: +0.371 (se 0.092), +0.354 (se 0.093), +0.206 (se 0.088), +0.310 (se 0.052) (the last one: all seeds)
+both minus neither, paired: +0.840 (se 0.051), +0.801 (se 0.062), +0.678 (se 0.076), +0.773 (se 0.037) (the last one: all seeds)
+target only minus replay only, paired: -0.021 (se 0.137), -0.024 (se 0.115), -0.051 (se 0.117), -0.032 (se 0.070) (the last one: all seeds)
+target only minus neither, paired: +0.449 (se 0.080), +0.422 (se 0.117), +0.421 (se 0.089), +0.431 (se 0.055) (the last one: all seeds)
+replay only minus neither, paired: +0.469 (se 0.111), +0.446 (se 0.105), +0.472 (se 0.126), +0.463 (se 0.065) (the last one: all seeds)
+
+== 7. Maximization bias
+mean of the largest of 10 standard normals 1.5388; with 20 samples per action the maximum of the means is biased by +0.3441
+simulated, truth -0.1: single estimator 0.2439 (se 0.0003), double estimator -0.1008 (se 0.0007)
+one action better by 0.5: single +0.0413, double -0.2318 (exact, 20 samples in all)
+the scene's draw (seed 3): largest of the ten means 0.329; half A picks action 10 at 0.408, half B says -0.216
+q        10,000 runs: left chosen at most 0.939 (episode 17), 0.123 in episode 300; mean estimate of Q(A, left) highest +0.107, at episode 300 -0.027; truth -0.100
+double   10,000 runs: left chosen at most 0.514 (episode 4), 0.071 in episode 300; mean estimate of Q(A, left) highest +0.003, at episode 300 -0.038; truth -0.100
+printed  10,000 runs: left chosen at most 0.939 (episode 17), 0.123 in episode 300; mean estimate of Q(A, left) highest +0.107, at episode 300 -0.027; truth -0.100
+printed rule against Q-learning: largest difference over 300 episodes 0.0e+00
+
+== 8. Prioritised replay
+chain of 10 cells: 2046 stored transitions, 1 of them with the reward
+step size 0.25, no correcting weights; median updates until the mean squared error is below 0.01: alpha = 0.0: 20305, alpha = 0.6: 2820, alpha = 1.0: 2875
+alpha = 0.0: updates until the mean squared error is below 0.001, median 28890, range 19200 to 43470 (20 seeds)
+alpha = 0.6: updates until the mean squared error is below 0.001, median 2855, range 2320 to 6330 (20 seeds)
+alpha = 1.0: updates until the mean squared error is below 0.001, median 2910, range 2300 to 6100 (20 seeds)
+a reward of 1 that comes one time in ten, value 0.1; exact resting points: uniform 0.1000, a06 0.2021, a1 0.2500, a1b1 0.1000; simulated alpha = 1: 0.2496 without weights, 0.1009 with beta = 1
+
+== 9. One transition, several targets
+{'dqn': 3.6999999284744263, 'double': 2.799999952316284, 'clipped': 2.349999964237213, 'redq': 3.3399999380111693}
+dueling: V = 2, Adv = (1, 0, -1) and V = 7, Adv = (-4, -5, -6) give the same sum [3. 2. 1.]; minus the max [2. 1. 0.], minus the mean [3. 2. 1.]
+
+== Self-check 1: a fork with a detour (-1) and an edge (0, then a slip costs 10), two actions, gamma = 1
+epsilon 0.0: Q(fork, detour) -1.00, Q(fork, edge) 0.00
+epsilon 0.1: Q(fork, detour) -1.00, Q(fork, edge) -0.50
+epsilon 0.2: Q(fork, detour) -1.00, Q(fork, edge) -1.00
+epsilon 0.3: Q(fork, detour) -1.00, Q(fork, edge) -1.50
+mean return while acting with epsilon = 0.3: greedy in Q* -1.425, greedy in the SARSA values -1.075
+
+== Self-check 4: a two-step target from someone else's data, gamma = 0.9
+half the time wrong: mean two-step target 0.451 (se 0.001), exact 0.450; Q*(s0, a0) = 0.900
+epsilon-greedy with epsilon = 0.1: mean two-step target 0.856 (se 0.001), exact 0.855; Q*(s0, a0) = 0.900
+
+== 10. Hindsight relabelling on an open 9 x 9 grid, 16 moves per episode, reward 1 at the goal only
+relabelling off: success over all start and goal pairs 0:0.030 250:0.071 500:0.116 1000:0.221 1500:0.337 2000:0.445 3000:0.624 4000:0.743 (se at the end 0.004); episodes that met a reward 0.412
+relabelling on : success over all start and goal pairs 0:0.030 250:0.318 500:0.471 1000:0.662 1500:0.776 2000:0.847 3000:0.917 4000:0.949 (se at the end 0.001); episodes that met a reward 0.713
+  the learned values never exceed the exact ones; 0.52 of the entries are positive
+relabelling bug: success over all start and goal pairs 0:0.030 250:0.091 500:0.165 1000:0.302 1500:0.423 2000:0.529 3000:0.678 4000:0.749 (se at the end 0.008); episodes that met a reward 0.494
+
+== 11. LayerNorm and extrapolation (Section 2.5.2.9, Figure 2.7)
+norm of a LayerNorm output with 64 units: 8.0000 to 8.0000 (sqrt 64 = 8)
+RMSNorm of (1, 1, 1, 1): 1.0 by the definition and by torch (1.0); the footnote as printed gives 2.0
+plain fit error on the data 0.0037; mean output on the circle of radius 0.0: 0.03, 0.25: 0.25, 0.5: 0.50, 0.75: 0.72, 1: 0.91, 1.5: 1.23, 2: 1.54, 3: 2.16, 4: 2.78, 5: 3.41 (20 seeds, se at radius 5 0.192)
+ln    fit error on the data 0.0024; mean output on the circle of radius 0.0: 0.03, 0.25: 0.25, 0.5: 0.50, 0.75: 0.69, 1: 0.81, 1.5: 0.93, 2: 0.98, 3: 1.02, 4: 1.04, 5: 1.05 (20 seeds, se at radius 5 0.029)
+
+all assertions passed

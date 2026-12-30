@@ -1,0 +1,50 @@
+# Chapter 11 checks, numpy 2.0.0, 2026-11-29
+## A  on-policy against off-policy pairs (11.2)
+true reward r*(c, s) = 3 tanh(c) + s; reward model linear in (c, s); score = agreement with r* on fresh policy pairs
+off  n=100: 0.801+-0.031  n=300: 0.825+-0.016  n=1000: 0.849+-0.009  n=3000: 0.860+-0.004  n=10000: 0.861+-0.002
+on   n=100: 0.895+-0.027  n=300: 0.961+-0.004  n=1000: 0.970+-0.002  n=3000: 0.975+-0.001  n=10000: 0.980+-0.001
+mix  n=100: 0.875+-0.016  n=300: 0.872+-0.008  n=1000: 0.889+-0.004  n=3000: 0.882+-0.002  n=10000: 0.889+-0.001
+label agrees with the true order: policy pairs 0.635, pool pairs 0.823
+scene fits (3,000 pairs): off-policy w = (1.457, 1.081) acc 0.884; on-policy w = (0.227, 1.000) acc 0.961; slope of r* in c at c = 1.6: 0.452
+
+## B  ratings against rankings (11.2.2)
+4 completions/prompt, q ~ N(0,1); rating = clip(round(3 + q + b + e), 1, 5); e ~ N(0, 0.5); b ~ N(0, sd_b) per annotator
+sd_b 0.00: ratings, many raters acc 0.926 (yield 0.979, mean gap 1.42) | ratings, one rater acc 0.929 (yield 0.979) | one annotator ranks all four acc 0.891 (mean gap 1.32) | pairwise acc 0.852 (mean gap 1.12)
+sd_b 0.25: ratings, many raters acc 0.914 (yield 0.981, mean gap 1.39) | ratings, one rater acc 0.925 (yield 0.978) | one annotator ranks all four acc 0.886 (mean gap 1.31) | pairwise acc 0.850 (mean gap 1.12)
+sd_b 0.50: ratings, many raters acc 0.877 (yield 0.984, mean gap 1.34) | ratings, one rater acc 0.928 (yield 0.978) | one annotator ranks all four acc 0.890 (mean gap 1.32) | pairwise acc 0.849 (mean gap 1.13)
+sd_b 0.75: ratings, many raters acc 0.836 (yield 0.988, mean gap 1.30) | ratings, one rater acc 0.928 (yield 0.971) | one annotator ranks all four acc 0.889 (mean gap 1.32) | pairwise acc 0.853 (mean gap 1.14)
+sd_b 1.00: ratings, many raters acc 0.795 (yield 0.991, mean gap 1.26) | ratings, one rater acc 0.928 (yield 0.950) | one annotator ranks all four acc 0.892 (mean gap 1.32) | pairwise acc 0.853 (mean gap 1.12)
+sd_b 1.50: ratings, many raters acc 0.731 (yield 0.991, mean gap 1.21) | ratings, one rater acc 0.931 (yield 0.870) | one annotator ranks all four acc 0.891 (mean gap 1.31) | pairwise acc 0.850 (mean gap 1.12)
+standard error of each accuracy: at most 0.0025 (40000 prompts)
+
+## C  verbosity bias (11.3)
+labels ~ sigma(2 dq + beta dl); corr(q, l) = 0.3; reward model sees l exactly and q + N(0, 0.7^2); best-of-16 over 4,000 prompts
+beta 0.00: chosen longer 0.579  w_q 0.919  w_l 0.152  best-of-16 (q, l): RM 1.462, 0.669 | length dropped 1.451, 0.451 | by true q 1.765, 0.550  | quality RM minus length-dropped +0.011 +- 0.005 (paired)
+beta 0.25: chosen longer 0.611  w_q 0.918  w_l 0.336  best-of-16 (q, l): RM 1.436, 0.872 | length dropped 1.443, 0.437 | by true q 1.763, 0.521  | quality RM minus length-dropped -0.007 +- 0.006 (paired)
+beta 0.50: chosen longer 0.645  w_q 0.964  w_l 0.498  best-of-16 (q, l): RM 1.414, 1.004 | length dropped 1.434, 0.420 | by true q 1.762, 0.519  | quality RM minus length-dropped -0.020 +- 0.007 (paired)
+beta 1.00: chosen longer 0.697  w_q 0.923  w_l 0.881  best-of-16 (q, l): RM 1.298, 1.286 | length dropped 1.434, 0.432 | by true q 1.757, 0.519  | quality RM minus length-dropped -0.137 +- 0.010 (paired)
+control, quality seen exactly, beta 0.5: w_q 1.996 (expect 2)  w_l 0.491 (expect 0.5)
+
+## D  online Elo against Bradley-Terry on the same votes (11.2.1, Arena)
+6000 votes, 15% ties, true ratings (mean 1000): [1088.3, 1048.3, 1018.3, 1008.3, 948.3, 888.3]
+Bradley-Terry: [1066.3, 1044.8, 1016.6, 1014.3, 970.5, 887.4]
+online Elo K=4: [1064.9, 1036.7, 1032.0, 1006.8, 958.8, 900.9]   K=32: [1103.3, 1055.9, 963.7, 1041.1, 973.1, 862.9]
+same votes, 200 orders: spread (sd) of final rating K=4 [15.0, 15.2, 14.5, 16.0, 13.8, 14.7]  K=32 [44.5, 46.0, 43.6, 47.5, 43.5, 44.4]
+M4 above M3 (true gap 10): K=4 in 48% of orders, K=32 in 52%; Bradley-Terry does not depend on order
+Bradley-Terry 95% bootstrap intervals: M1 [1052, 1077], M2 [1034, 1058], M3 [1004, 1029], M4 [1003, 1026], M5 [960, 983], M6 [875, 900]
+M4 above M3 in 46% of bootstrap resamples (this is sampling noise in the votes, not order)
+
+## E  Fig. 38 arithmetic (11.2.5)
+batches [2000, 5000, 10000, 20000, 30000, 30000]: total 97000; at $500,000 that is $5.15 per labeled comparison if every one is kept
+share delivered by the end of week 3: 0.175; weeks 5-6: 0.619
+
+## F  agreement, majority votes and a split population (11.4)
+agreement a = p^2 + (1-p)^2 = 0.726  =>  p = 0.8362 (if every annotator were right with the same p, independently)
+majority of k right: k=1: 0.836  k=3: 0.928  k=5: 0.966  k=7: 0.983  k=9: 0.992
+Monte Carlo, k = 3: 0.9290 against 0.9283
+f = 0.55: P(majority says A) k=1: 0.550  k=3: 0.575  k=5: 0.593  k=9: 0.621   reward gap learned: soft 0.201, majority-of-5 0.377
+f = 0.6: P(majority says A) k=1: 0.600  k=3: 0.648  k=5: 0.683  k=9: 0.733   reward gap learned: soft 0.405, majority-of-5 0.766
+f = 0.7: P(majority says A) k=1: 0.700  k=3: 0.784  k=5: 0.837  k=9: 0.901   reward gap learned: soft 0.847, majority-of-5 1.635
+
+wrote data/ch11-results.json (18838 bytes) and assets/ch11-data.js
+total 4s

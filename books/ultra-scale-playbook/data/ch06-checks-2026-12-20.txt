@@ -1,0 +1,12 @@
+=== Chapter 6 Verification Suite (Apple M3 Max arm64 CPU, PyTorch) ===
+[Check 1 PASS] PyTorch EP MoE parity (t_per_rank=16, seed=2026): FP64 E8/EP4 max_err=1.78e-15 (remote=101/128=78.9%), FP32 E8/EP4 max_err=1.43e-06, FP64 E16/EP8 max_err=3.11e-15
+[Check 2 PASS] Node-bounded routing (E=256, 32 nodes, k=8): exact unconstrained=7.0397 (MC 7.048), exact M=4=3.8750 (MC 3.871), mean IB reduction=1.817x, worst-case cap=2.0x; a=0.35 CF1.25 drop=44.19%, a=0.80 CF1.25 drop=73.67%, CF2.00=64.85%
+[Check 3 PASS] 8B 6-strategy memory grid (16*Psi): s=16K selective: NoPar=201.01 GB, ZeRO-3=89.01 GB, TP+SP=25.13 GB, PP=89.01 GB, EP=117.01 GB
+[Check 4 PASS] ZeRO-3 vs PP (h=8192): ZeRO-3=6.442 GB/layer vs PP(s=4K,mbs=1)=0.134 GB (48.0x smaller), crossover=196,608 tokens/mb; PP=8 bubble drops 46.67% (GAS=8) -> 9.86% (GAS=64)
+[Check 5] Model on the 26 measured winners: below the measured MFU in 11, mean |error| 7.2 points, 1.34B on 64 nodes 19.6% vs 5.25%, 80B on 4 nodes 39.8% vs 14.76%
+[Check 5] Measured memory / modeled memory (selective recomputation) on the 26 winners: 1.28 to 2.03; 80B on 16 nodes: measured 61.18 GB, model 32.8 GB selective, 11.3 GB full
+[Check 5 PASS] 5D solver invariants: 80B OOM at 1-2 nodes, fits at 4 nodes (77.817 GB); NVLink TP=8 (30.4% MFU, TP comm 1042.18 ms) beats cross-node TP=16 (26.77% MFU, TP comm 3159.22 ms); Mixtral EP8+Z1 static=37.356 GB
+[Check 6 PASS] All 26 heatmap cells (p-40.png) pass DP*TP*PP=8*nodes & DP*GAS*MBS=256. Peak MFU=46.68% (3.57B @ 1n); 1.34B drop=8.44x (64n speedup only 7.58x); 80B peak=34.29% @ 16n; ZeRO counts={0: 10, 1: 16, 2: 0, 3: 0}
+[Check 7 PASS] Self-Checks verified: SC1 IB 16.53->9.10 ms & hot drop 58%->33%; SC2 70B Z3=108.77/22.87 GB, TP8+PP8=28.91 GB, MoE=114.40->37.36 GB; SC3 1.34B T_ideal=16.65 ms < T_AR=26.59 ms (bubble 50.0%)
+[Check 8 PASS] Wrote data/ch06-results.json and assets/ch06-data.js
+=== ALL 8 CHAPTER 6 CHECKS PASSED ===

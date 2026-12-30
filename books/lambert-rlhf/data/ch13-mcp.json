@@ -1,0 +1,511 @@
+{
+ "v1": "1.30.0",
+ "v2": "2.3.0",
+ "runs": [
+  {
+   "label": "A. the book's server, mcp 1.30.0",
+   "exchanges": [
+    {
+     "request": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "initialize",
+      "params": {
+       "protocolVersion": "2025-11-25",
+       "capabilities": {},
+       "clientInfo": {
+        "name": "companion-check",
+        "version": "0.1"
+       }
+      }
+     },
+     "response": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {
+       "protocolVersion": "2025-11-25",
+       "capabilities": {
+        "experimental": {},
+        "tools": {
+         "listChanged": false
+        }
+       },
+       "serverInfo": {
+        "name": "weather-server",
+        "version": "1.30.0"
+       }
+      }
+     }
+    },
+    {
+     "request": {
+      "jsonrpc": "2.0",
+      "method": "notifications/initialized"
+     },
+     "response": null
+    },
+    {
+     "request": {
+      "jsonrpc": "2.0",
+      "id": 2,
+      "method": "tools/list"
+     },
+     "response": {
+      "jsonrpc": "2.0",
+      "id": 2,
+      "result": {
+       "tools": [
+        {
+         "name": "get_weather",
+         "description": "Get current weather",
+         "inputSchema": {
+          "type": "object",
+          "properties": {
+           "location": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "location"
+          ]
+         }
+        }
+       ]
+      }
+     }
+    },
+    {
+     "request": {
+      "jsonrpc": "2.0",
+      "id": 3,
+      "method": "tools/call",
+      "params": {
+       "name": "get_weather",
+       "arguments": {
+        "location": "Lisbon"
+       }
+      }
+     },
+     "response": {
+      "jsonrpc": "2.0",
+      "id": 3,
+      "result": {
+       "content": [
+        {
+         "type": "text",
+         "text": "Lisbon: 12 C, light rain"
+        }
+       ],
+       "isError": false
+      }
+     }
+    },
+    {
+     "request": {
+      "jsonrpc": "2.0",
+      "id": 4,
+      "method": "tools/call",
+      "params": {
+       "name": "get_weather",
+       "arguments": {}
+      }
+     },
+     "response": {
+      "jsonrpc": "2.0",
+      "id": 4,
+      "result": {
+       "content": [
+        {
+         "type": "text",
+         "text": "Input validation error: 'location' is a required property"
+        }
+       ],
+       "isError": true
+      }
+     }
+    },
+    {
+     "request": {
+      "jsonrpc": "2.0",
+      "id": 5,
+      "method": "tools/call",
+      "params": {
+       "name": "get_time",
+       "arguments": {}
+      }
+     },
+     "response": {
+      "jsonrpc": "2.0",
+      "id": 5,
+      "result": {
+       "content": [
+        {
+         "type": "text",
+         "text": "Unexpected return type from tool: NoneType"
+        }
+       ],
+       "isError": true
+      }
+     }
+    }
+   ],
+   "stderr_tail": [
+    "Tool 'get_time' not listed, no validation will be performed"
+   ]
+  },
+  {
+   "label": "B. the book's server, mcp 2.3.0",
+   "exchanges": [
+    {
+     "request": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "initialize",
+      "params": {
+       "protocolVersion": "2025-11-25",
+       "capabilities": {},
+       "clientInfo": {
+        "name": "companion-check",
+        "version": "0.1"
+       }
+      }
+     },
+     "response": null
+    }
+   ],
+   "stderr_tail": [
+    "    @server.list_tools()",
+    "     ^^^^^^^^^^^^^^^^^",
+    "AttributeError: 'Server' object has no attribute 'list_tools'"
+   ]
+  },
+  {
+   "label": "C. code/ch13_examples.py --serve v2, mcp 2.3.0",
+   "exchanges": [
+    {
+     "request": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "initialize",
+      "params": {
+       "protocolVersion": "2025-11-25",
+       "capabilities": {},
+       "clientInfo": {
+        "name": "companion-check",
+        "version": "0.1"
+       }
+      }
+     },
+     "response": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {
+       "capabilities": {
+        "prompts": {
+         "listChanged": false
+        },
+        "resources": {
+         "listChanged": false,
+         "subscribe": false
+        },
+        "tools": {
+         "listChanged": false
+        }
+       },
+       "protocolVersion": "2025-11-25",
+       "serverInfo": {
+        "name": "weather-server",
+        "version": ""
+       }
+      }
+     }
+    },
+    {
+     "request": {
+      "jsonrpc": "2.0",
+      "method": "notifications/initialized"
+     },
+     "response": null
+    },
+    {
+     "request": {
+      "jsonrpc": "2.0",
+      "id": 2,
+      "method": "tools/list"
+     },
+     "response": {
+      "jsonrpc": "2.0",
+      "id": 2,
+      "result": {
+       "tools": [
+        {
+         "description": "Get current weather for a location.",
+         "inputSchema": {
+          "properties": {
+           "location": {
+            "title": "Location",
+            "type": "string"
+           }
+          },
+          "required": [
+           "location"
+          ],
+          "type": "object",
+          "title": "get_weatherArguments"
+         },
+         "name": "get_weather",
+         "outputSchema": {
+          "properties": {
+           "result": {
+            "title": "Result",
+            "type": "string"
+           }
+          },
+          "required": [
+           "result"
+          ],
+          "type": "object",
+          "title": "get_weatherOutput"
+         }
+        }
+       ]
+      }
+     }
+    },
+    {
+     "request": {
+      "jsonrpc": "2.0",
+      "id": 3,
+      "method": "tools/call",
+      "params": {
+       "name": "get_weather",
+       "arguments": {
+        "location": "Lisbon"
+       }
+      }
+     },
+     "response": {
+      "jsonrpc": "2.0",
+      "id": 3,
+      "result": {
+       "content": [
+        {
+         "text": "Lisbon: 12 C, light rain",
+         "type": "text"
+        }
+       ],
+       "isError": false,
+       "structuredContent": {
+        "result": "Lisbon: 12 C, light rain"
+       }
+      }
+     }
+    },
+    {
+     "request": {
+      "jsonrpc": "2.0",
+      "id": 4,
+      "method": "tools/call",
+      "params": {
+       "name": "get_weather",
+       "arguments": {}
+      }
+     },
+     "response": {
+      "jsonrpc": "2.0",
+      "id": 4,
+      "result": {
+       "content": [
+        {
+         "text": "Error executing tool get_weather: 1 validation error for get_weatherArguments\nlocation\n  Field required [type=missing, input_value={}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.12/v/missing",
+         "type": "text"
+        }
+       ],
+       "isError": true
+      }
+     }
+    },
+    {
+     "request": {
+      "jsonrpc": "2.0",
+      "id": 5,
+      "method": "tools/call",
+      "params": {
+       "name": "get_time",
+       "arguments": {}
+      }
+     },
+     "response": {
+      "jsonrpc": "2.0",
+      "id": 5,
+      "result": {
+       "content": [
+        {
+         "text": "Unknown tool: get_time",
+         "type": "text"
+        }
+       ],
+       "isError": true
+      }
+     }
+    }
+   ],
+   "stderr_tail": [
+    "                             arguments: ['location']                            ",
+    "                    INFO     Tool 'get_time' failed: 'Unknown      server.py:453",
+    "                             tool: get_time'"
+   ]
+  },
+  {
+   "label": "D. code/ch13_examples.py --serve v1, mcp 1.30.0",
+   "exchanges": [
+    {
+     "request": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "initialize",
+      "params": {
+       "protocolVersion": "2025-11-25",
+       "capabilities": {},
+       "clientInfo": {
+        "name": "companion-check",
+        "version": "0.1"
+       }
+      }
+     },
+     "response": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {
+       "protocolVersion": "2025-11-25",
+       "capabilities": {
+        "experimental": {},
+        "tools": {
+         "listChanged": false
+        }
+       },
+       "serverInfo": {
+        "name": "weather-server",
+        "version": "1.30.0"
+       }
+      }
+     }
+    },
+    {
+     "request": {
+      "jsonrpc": "2.0",
+      "method": "notifications/initialized"
+     },
+     "response": null
+    },
+    {
+     "request": {
+      "jsonrpc": "2.0",
+      "id": 2,
+      "method": "tools/list"
+     },
+     "response": {
+      "jsonrpc": "2.0",
+      "id": 2,
+      "result": {
+       "tools": [
+        {
+         "name": "get_weather",
+         "description": "Get current weather",
+         "inputSchema": {
+          "type": "object",
+          "properties": {
+           "location": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "location"
+          ]
+         }
+        }
+       ]
+      }
+     }
+    },
+    {
+     "request": {
+      "jsonrpc": "2.0",
+      "id": 3,
+      "method": "tools/call",
+      "params": {
+       "name": "get_weather",
+       "arguments": {
+        "location": "Lisbon"
+       }
+      }
+     },
+     "response": {
+      "jsonrpc": "2.0",
+      "id": 3,
+      "result": {
+       "content": [
+        {
+         "type": "text",
+         "text": "Lisbon: 12 C, light rain"
+        }
+       ],
+       "isError": false
+      }
+     }
+    },
+    {
+     "request": {
+      "jsonrpc": "2.0",
+      "id": 4,
+      "method": "tools/call",
+      "params": {
+       "name": "get_weather",
+       "arguments": {}
+      }
+     },
+     "response": {
+      "jsonrpc": "2.0",
+      "id": 4,
+      "result": {
+       "content": [
+        {
+         "type": "text",
+         "text": "Input validation error: 'location' is a required property"
+        }
+       ],
+       "isError": true
+      }
+     }
+    },
+    {
+     "request": {
+      "jsonrpc": "2.0",
+      "id": 5,
+      "method": "tools/call",
+      "params": {
+       "name": "get_time",
+       "arguments": {}
+      }
+     },
+     "response": {
+      "jsonrpc": "2.0",
+      "id": 5,
+      "result": {
+       "content": [
+        {
+         "type": "text",
+         "text": "unknown tool get_time"
+        }
+       ],
+       "isError": true
+      }
+     }
+    }
+   ],
+   "stderr_tail": [
+    "Tool 'get_time' not listed, no validation will be performed"
+   ]
+  }
+ ]
+}

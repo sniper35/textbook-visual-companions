@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Ch 6a · Inner Product Spaces: Inner Products, Norms, Cauchy-Schwarz, Parallelogram Equality, Orthonormal Bases, Gram-Schmidt, Schur's Theorem & Riesz Representation (Sections 6A-6B): Axler LADR 4e Companion</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+.c-bd { color: #29ABCA; }
+.c-te { color: #49A88F; }
+.c-ge { color: #C78D46; }
+.w-auto-body { display: grid; gap: 12px; }
+.w-auto-body .controls label { display: inline-flex; gap: 8px; align-items: center; margin-right: 14px; flex-wrap: wrap; }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="index.html"><b>LADR 4e</b> · Ch 6a · Inner Products, Gram-Schmidt & Riesz</a>
+  <nav aria-label="Sections">
+    <a href="#s6a-inner-products-norms"><span>6A.1</span>Inner Products & Norms</a>
+    <a href="#s6a-cauchy-schwarz-inequalities"><span>6A.2</span>Cauchy-Schwarz & Laws</a>
+    <a href="#s6b-orthonormal-gram-schmidt-riesz"><span>6B</span>Gram-Schmidt & Riesz</a>
+    <a href="#impl"><span>Py</span>Code</a>
+    <a href="#ex-pages"><span>Ex</span>Pages</a>
+    <a href="#since"><span>+</span>Since 2024</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Chapter 6 Part A · Inner Product Spaces · Sections 6A-6B · Book pp. 181-210 · PDF pp. 195-224</p>
+  <h1>Inner Products & Conjugate Symmetry, Norms & Orthogonality, Pythagorean Theorem, Orthogonal Decomposition, Cauchy-Schwarz, Triangle & Parallelogram Laws, Orthonormal Bases & Parseval's Identity, Gram-Schmidt Procedure, Schur's Theorem, and the Riesz Representation Theorem</h1>
+  <p class="lede">Opening Chapter 6 across Sections 6A-6B (Book pp. 181-210, PDF pp. 195-224), Axler equips abstract vector spaces over F in {R, C} with geometric length and right-angle orthogonality: generalizing R^n dot products to sesquilinear inner products &lt;u, v&gt; (6.1-6.6) and induced norms ||v|| = sqrt(&lt;v, v&gt;) (6.7-6.9); deriving the Pythagorean theorem (6.12), one-vector orthogonal decomposition (6.13), Cauchy-Schwarz inequality (6.14), triangle inequality (6.17), and parallelogram equality (6.21); building orthonormal bases (6.22-6.31) via the Gram-Schmidt procedure (6.32-6.36) to upgrade Theorem 5.47 into Schur's theorem (6.37-6.38); and identifying every linear functional phi in V' with a unique vector v in V via the Riesz representation theorem (6.39-6.45).</p>
+  <p class="thesis">Sections 6A-6B install Euclidean and unitary geometry into coordinate-free linear algebra: <span class="c-n">first-slot linearity plus conjugate symmetry <code>&lang;u, v&rang; = conj(&lang;v, u&rang;)</code> keep <code>&lang;v, v&rang; &ge; 0</code> real and positive-definite over both <b>R</b> and <b>C</b> (6.2-6.9)</span>; <span class="c-u">subtracting the rank-1 projection <code>c = &lang;u, v&rang; / &Vert;v&Vert;<sup>2</sup></code> splits <code>u = cv + w</code> orthogonally (6.13), proving Cauchy-Schwarz <code>|&lang;u, v&rang;| &le; &Vert;u&Vert; &Vert;v&Vert;</code> (6.14) and the triangle inequality (6.17) in three lines</span>; <span class="c-q">Gram-Schmidt orthogonalization (6.32) preserves every prefix flag <code>span(v<sub>1</sub>.v<sub>k</sub>) = span(e<sub>1</sub>.e<sub>k</sub>)</code>, turning Parseval coordinates <code>v = &Sigma;&lang;v, e<sub>k</sub>&rang;e<sub>k</sub></code> (6.30) and Schur's unitary triangularization (6.38) into direct corollaries</span>; and <span class="c-pi">Riesz representation <code>&phi;(u) = &lang;u, v&rang;</code> with <code>v = &Sigma; conj(&phi;(e<sub>k</sub>))e<sub>k</sub></code> (6.42-6.43) canonically identifies finite-dimensional <i>V</i> with its dual <code>V&prime;</code></span>.</p>
+  <p class="src">Colour key: <span class="c-q">vector <i>v</i> &isin; <i>V</i>, domain basis &amp; coordinates &#8499;(<i>v</i>) (blue)</span> · <span class="c-t">codomain vector <i>w</i> &isin; <i>W</i>, image <i>Tv</i> &amp; range <i>T</i> (teal)</span> · <span class="c-r">linear map / operator <i>T</i> &amp; matrix &#8499;(<i>T</i>) (gold)</span> · <span class="c-n">scalar in <b>F</b>, norm, inner product, dim &amp; rank (green)</span> · <span class="c-u">subspace <i>U</i>, sum <i>U</i><sub>1</sub> + <i>U</i><sub>2</sub>, eigenspace &amp; projection <i>P<sub>U</sub>v</i> (purple)</span> · <span class="c-e">eigenvalue &lambda;, singular value <i>s<sub>k</sub></i> &amp; polynomial zero (pink)</span> · <span class="c-h">polynomial <i>p</i>(<i>z</i>) &amp; operator polynomial <i>p</i>(<i>T</i>) (orange)</span> · <span class="c-pi">functional &phi; &isin; <i>V</i>&prime;, dual/adjoint <i>T</i>&prime;, <i>T</i><sup>&lowast;</sup> &amp; form (maroon)</span> · <span class="c-bad">null <i>T</i>, dependent vector, residual &amp; failed hypothesis (red)</span>.</p>
+</header>
+
+<section id="s6a-inner-products-norms">
+  <h2><span class="sec">Section 6A Part 1 · Inner Products, Norms & Orthogonality (6.1-6.12) · Book pp. 181-187 · PDF pp. 195-201</span>Dot Products, Complex Conjugate Symmetry, Five Inner-Product Axioms, Weighted & Integral Examples, Induced Norms, Orthogonality, and the Pythagorean Theorem</h2>
+  <p>Chapters 1 through 5 studied pure linear structure (addition and scalar multiplication) while ignoring length and angle (Book p. 181, illustrated by Johns Hopkins's George Peabody Library from James Sylvester's tenure). On <code><b>R</b><sup>n</sup></code>, Euclidean length <code>&Vert;x&Vert; = &radic;(x<sub>1</sub><sup>2</sup> + ⋯ + x<sub>n</sub><sup>2</sup>)</code> is nonlinear, so Definition 6.1 introduces the <b>dot product</b> <code>x &middot; y = x<sub>1</sub>y<sub>1</sub> + ⋯ + x<sub>n</sub>y<sub>n</sub></code> satisfying <code>x &middot; x = &Vert;x&Vert;<sup>2</sup> &ge; 0</code>. On <code><b>C</b><sup>n</sup></code>, however, <code>z<sub>1</sub><sup>2</sup> + ⋯ + z<sub>n</sub><sup>2</sup></code> can be negative or nonreal; requiring <code>&Vert;z&Vert;<sup>2</sup> = |z<sub>1</sub>|<sup>2</sup> + ⋯ + |z<sub>n</sub>|<sup>2</sup> = z<sub>1</sub>conj(z<sub>1</sub>) + ⋯ + z<sub>n</sub>conj(z<sub>n</sub>) &ge; 0</code> motivates conjugating the second slot: <code>&lang;w, z&rang; = w<sub>1</sub>conj(z<sub>1</sub>) + ⋯ + w<sub>n</sub>conj(z<sub>n</sub>)</code>.</p>
+  <p><b>Definition 6.2</b> defines an <b>inner product</b> on a vector space <i>V</i> over <b>F</b> (where <code>&lambda; &ge; 0</code> in <b>C</b> means <code>&lambda; &isin; [0, &infin;) &sub; <b>R</b></code>) by five axioms: <b>positivity</b> (<code>&lang;v, v&rang; &ge; 0</code>), <b>definiteness</b> (<code>&lang;v, v&rang; = 0 &hArr; v = 0</code>), <b>additivity in the first slot</b> (<code>&lang;u + v, w&rang; = &lang;u, w&rang; + &lang;v, w&rang;</code>), <b>homogeneity in the first slot</b> (<code>&lang;&lambda;u, v&rang; = &lambda;&lang;u, v&rang;</code>, whereas physics conventions put linearity in the second slot), and <b>conjugate symmetry</b> (<code>&lang;u, v&rang; = conj(&lang;v, u&rang;)</code>). Example 6.3 exhibits five canonical inner products: Euclidean <code>&Sigma; w<sub>k</sub>conj(z<sub>k</sub>)</code> on <code><b>F</b><sup>n</sup></code> (6.3a, default whenever <code><b>F</b><sup>n</sup></code> is an inner product space, 6.4-6.5), positive-weight <code>&Sigma; c<sub>k</sub>w<sub>k</sub>conj(z<sub>k</sub>)</code> with <code>c<sub>k</sub> &gt; 0</code> (6.3b), <code>L<sup>2</sup></code> integral <code>&int;<sub>&minus;1</sub><sup>1</sup> fg</code> on <code>C[&minus;1, 1]</code> (6.3c), Sobolev-style <code>p(0)q(0) + &int;<sub>&minus;1</sub><sup>1</sup> p&prime;q&prime;</code> on <code>&#8473;(<b>R</b>)</code> (6.3d), and Laguerre-weighted <code>&int;<sub>0</sub><sup>&infin;</sup> p(x)q(x)e<sup>&minus;x</sup> dx</code> on <code>&#8473;(<b>R</b>)</code> (6.3e). Theorem 6.6 derives first-slot linearity, <code>&lang;0, v&rang; = &lang;v, 0&rang; = 0</code>, second-slot additivity, and <b>second-slot conjugate homogeneity</b> <code>&lang;u, &lambda;v&rang; = conj(&lambda;)&lang;u, v&rang;</code>.</p>
+  <p>Every inner product induces a <b>norm</b> <b><code>&Vert;v&Vert; = &radic;&lang;v, v&rang;</code></b> (6.7-6.8) satisfying <code>&Vert;v&Vert; = 0 &hArr; v = 0</code> and <code>&Vert;&lambda;v&Vert; = |&lambda;|&Vert;v&Vert;</code> (6.9, proved cleanly by squaring norms: <code>&Vert;&lambda;v&Vert;<sup>2</sup> = &lambda;conj(&lambda;)&lang;v, v&rang; = |&lambda;|<sup>2</sup>&Vert;v&Vert;<sup>2</sup></code>). Two vectors <code>u, v &isin; V</code> are <b>orthogonal</b> if <code>&lang;u, v&rang; = 0</code> (6.10, symmetric since <code>conj(0) = 0</code>, matching <code>cos &theta; = 0</code> in <code><b>R</b><sup>2</sup></code> by Exercise 6A.15); <code>0</code> is orthogonal to every vector and is the unique vector orthogonal to itself (6.11). Expanding <code>&Vert;u + v&Vert;<sup>2</sup> = &lang;u + v, u + v&rang; = &Vert;u&Vert;<sup>2</sup> + &lang;u, v&rang; + &lang;v, u&rang; + &Vert;v&Vert;<sup>2</sup></code> yields the 3,500-year-old <b>Pythagorean theorem (6.12)</b> in one line: <b>if <i>u</i> and <i>v</i> are orthogonal, then <code>&Vert;u + v&Vert;<sup>2</sup> = &Vert;u&Vert;<sup>2</sup> + &Vert;v&Vert;<sup>2</sup></code></b>.</p>
+  <figure id="s-inner-product-axioms-norms-601-609" class="scene"><figcaption><b>Scene 1</b>6.1-6.9: From the <span class="keep">R<sup>n</sup></span> dot product to complex inner products <span class="keep">⟨u, v⟩</span>, their five axioms and norms</figcaption></figure>
+  <figure id="s-orthogonality-pythagorean-decomp-610-613" class="scene"><figcaption><b>Scene 2</b>6.10-6.13: Orthogonal vectors <span class="keep">⟨u, v⟩ = 0</span>, the Pythagorean theorem and the decomposition <span class="keep">u = cv + w</span></figcaption></figure>
+  <figure id="w-sesquilinear-decomp-cauchy-schwarz-lab" class="widget wide"><figcaption><b>6.13-6.14 Decomposition & CS Lab</b>Section 6A (6.13-6.14): Interactive Orthogonal Decomposition <span class="keep">u = cv + w</span> and Cauchy-Schwarz Gap <span class="keep">‖w‖<sup>2</sup></span> Explorer</figcaption><div class="w-auto-body"></div></figure>
+</section>
+<section id="s6a-cauchy-schwarz-inequalities">
+  <h2><span class="sec">Section 6A Part 2 · Orthogonal Decomposition, Cauchy-Schwarz, Triangle & Parallelogram Laws (6.13-6.21) · Book pp. 188-196 · PDF pp. 202-210</span>One-Vector Orthogonal Decomposition, Cauchy-Schwarz Inequality & Equality Criterion, Triangle Inequality, and the Parallelogram Equality</h2>
+  <p>Given <code>u, v &isin; V</code> with <code>v &ne; 0</code>, how do we decompose <code>u = cv + w</code> with <code>&lang;w, v&rang; = 0</code>? Solving <code>0 = &lang;u &minus; cv, v&rang; = &lang;u, v&rang; &minus; c&Vert;v&Vert;<sup>2</sup></code> uniquely forces <code>c = &lang;u, v&rang;/&Vert;v&Vert;<sup>2</sup></code>, proving <b>Orthogonal Decomposition (6.13)</b>: <b><code>u = (&lang;u, v&rang;/&Vert;v&Vert;<sup>2</sup>)v + w</code> with <code>w = u &minus; (&lang;u, v&rang;/&Vert;v&Vert;<sup>2</sup>)v</code> orthogonal to <i>v</i></b>. Applying the Pythagorean theorem (6.12) to <code>cv</code> and <i>w</i> gives <code>&Vert;u&Vert;<sup>2</sup> = (|&lang;u, v&rang;|<sup>2</sup> / &Vert;v&Vert;<sup>2</sup>) + &Vert;w&Vert;<sup>2</sup> &ge; |&lang;u, v&rang;|<sup>2</sup> / &Vert;v&Vert;<sup>2</sup></code> (6.15), proving the <b>Cauchy-Schwarz inequality (6.14)</b> (Cauchy 1821 for finite sums 6.16a, Bunyakovsky 1859 &amp; Schwarz for integrals 6.16b, celebrated on Book p. 196 with a Shakespearean sonnet): <b><code>|&lang;u, v&rang;| &le; &Vert;u&Vert; &Vert;v&Vert;</code>, with equality if and only if <code>w = 0</code>, i.e., one of <code>u, v</code> is a scalar multiple of the other</b>.</p>
+  <p>Expanding <code>&Vert;u + v&Vert;<sup>2</sup> = &Vert;u&Vert;<sup>2</sup> + &Vert;v&Vert;<sup>2</sup> + 2 Re&lang;u, v&rang; &le; &Vert;u&Vert;<sup>2</sup> + &Vert;v&Vert;<sup>2</sup> + 2|&lang;u, v&rang;| &le; (&Vert;u&Vert; + &Vert;v&Vert;)<sup>2</sup></code> via Cauchy-Schwarz proves the <b>triangle inequality (6.17-6.20)</b>: <b><code>&Vert;u + v&Vert; &le; &Vert;u&Vert; + &Vert;v&Vert;</code>, with equality if and only if <code>&lang;u, v&rang; = &Vert;u&Vert; &Vert;v&Vert;</code>, meaning one of <code>u, v</code> is a nonnegative real multiple of the other</b> (and yielding the reverse triangle inequality <code>|&Vert;u&Vert; &minus; &Vert;v&Vert;| &le; &Vert;u &minus; v&Vert;</code> in Exercise 6A.20). Adding <code>&Vert;u + v&Vert;<sup>2</sup></code> and <code>&Vert;u &minus; v&Vert;<sup>2</sup></code> cancels the cross terms <code>&plusmn;(&lang;u, v&rang; + &lang;v, u&rang;)</code> outright to prove the <b>parallelogram equality (6.21)</b>: <b><code>&Vert;u + v&Vert;<sup>2</sup> + &Vert;u &minus; v&Vert;<sup>2</sup> = 2(&Vert;u&Vert;<sup>2</sup> + &Vert;v&Vert;<sup>2</sup>)</code></b>, the exact signature separating inner-product norms from non-Hilbert <code>&ell;<sup>p</sup></code> norms (Exercises 6A.24-6A.28).</p>
+  <figure id="s-cauchy-schwarz-pythagorean-proof-614-616" class="scene"><figcaption><b>Scene 3</b>6.14-6.16: Axler's Pythagorean proof of the Cauchy-Schwarz inequality <span class="keep">|⟨u, v⟩| ≤ ‖u‖ ‖v‖</span></figcaption></figure>
+  <figure id="s-triangle-and-parallelogram-laws-617-621" class="scene"><figcaption><b>Scene 4</b>6.17-6.21: Triangle inequality <span class="keep">‖u + v‖ ≤ ‖u‖ + ‖v‖</span>, its equality case and the parallelogram law</figcaption></figure>
+  <figure id="w-triangle-parallelogram-lp-tester" class="widget wide"><figcaption><b>6.17-6.21 & 6A.25 Norm Laws</b>Section 6A (6.17-6.21 &amp; Exercises 6A.24-28): Parallelogram Equality Test Across <span class="keep">l<sup>p</sup></span> Norms on <span class="keep">R<sup>2</sup> (p = 1</span>, 2, 4, ∞)</figcaption><div class="w-auto-body"></div></figure>
+</section>
+<section id="s6b-orthonormal-gram-schmidt-riesz">
+  <h2><span class="sec">Section 6B · Orthonormal Bases, Gram-Schmidt, Schur's Theorem & Riesz Representation (6.22-6.45) · Book pp. 197-210 · PDF pp. 211-224</span>Orthonormal Lists, Bessel's Inequality, Parseval's Identity, Gram-Schmidt Procedure, Legendre Polynomials, Schur's Theorem, and the Riesz Representation Theorem</h2>
+  <p>A list <code>e<sub>1</sub>, &hellip;, e<sub>m</sub> &isin; V</code> is <b>orthonormal</b> if <code>&lang;e<sub>j</sub>, e<sub>k</sub>&rang; = &delta;<sub>j,k</sub></code> (6.22; standard basis of <code><b>F</b><sup>n</sup></code>, normalized trigonometric functions <code>1/&radic;(2&pi;), cos(kx)/&radic;&pi;, sin(kx)/&radic;&pi;</code> on <code>C[&minus;&pi;, &pi;]</code> in 6.23d). Repeated Pythagorean expansion gives <b><code>&Vert;a<sub>1</sub>e<sub>1</sub> + ⋯ + a<sub>m</sub>e<sub>m</sub>&Vert;<sup>2</sup> = |a<sub>1</sub>|<sup>2</sup> + ⋯ + |a<sub>m</sub>|<sup>2</sup></code> (6.24)</b>, immediately proving <b>every orthonormal list is linearly independent (6.25)</b> and, by decomposing <code>v = &Sigma;&lang;v, e<sub>k</sub>&rang;e<sub>k</sub> + w</code> with <code>w &perp; e<sub>k</sub></code>, proving <b>Bessel's inequality (6.26): <code>|&lang;v, e<sub>1</sub>&rang;|<sup>2</sup> + ⋯ + |&lang;v, e<sub>m</sub>&rang;|<sup>2</sup> &le; &Vert;v&Vert;<sup>2</sup></code></b>. An orthonormal list of length <code>dim V</code> is automatically an <b>orthonormal basis</b> (6.27-6.28, illustrated by the Hadamard basis <code>(&frac12;, &frac12;, &frac12;, &frac12;), &hellip;</code> of <code><b>F</b><sup>4</sup></code> in 6.29-6.31), turning basis expansion into linear-time inner products without solving linear systems (<b>Theorem 6.30, Parseval's 1799 identity</b>): <b><code>v = &Sigma;<sub>k=1</sub><sup>n</sup> &lang;v, e<sub>k</sub>&rang;e<sub>k</sub></code>, <code>&Vert;v&Vert;<sup>2</sup> = &Sigma;<sub>k=1</sub><sup>n</sup> |&lang;v, e<sub>k</sub>&rang;|<sup>2</sup></code>, and <code>&lang;u, v&rang; = &Sigma;<sub>k=1</sub><sup>n</sup> &lang;u, e<sub>k</sub>&rang;conj(&lang;v, e<sub>k</sub>&rang;)</code></b>.</p>
+  <p>To construct orthonormal bases systematically, the <b>Gram-Schmidt procedure (6.32)</b> converts any linearly independent list <code>v<sub>1</sub>, &hellip;, v<sub>m</sub></code> into an orthonormal list <code>e<sub>1</sub>, &hellip;, e<sub>m</sub></code> by setting <code>f<sub>1</sub> = v<sub>1</sub></code>, subtracting all previous orthogonal projections <b><code>f<sub>k</sub> = v<sub>k</sub> &minus; &Sigma;<sub>j=1</sub><sup>k&minus;1</sup> (&lang;v<sub>k</sub>, f<sub>j</sub>&rang;/&Vert;f<sub>j</sub>&Vert;<sup>2</sup>)f<sub>j</sub></code></b> (nonzero since <code>v<sub>k</sub> &notin; span(v<sub>1</sub>.v<sub>k&minus;1</sub>)</code>), and normalizing <code>e<sub>k</sub> = f<sub>k</sub>/&Vert;f<sub>k</sub>&Vert;</code> while preserving every prefix subspace: <b><code>span(v<sub>1</sub>, &hellip;, v<sub>k</sub>) = span(e<sub>1</sub>, &hellip;, e<sub>k</sub>)</code> for <code>k = 1.m</code> (6.33)</b>. Example 6.34 orthonormalizes <code>1, x, x<sup>2</sup></code> on <code>[&minus;1, 1]</code> into normalized Legendre polynomials <code>&radic;(1/2), &radic;(3/2)x, &radic;(45/8)(x<sup>2</sup> &minus; 1/3)</code>. Consequently, <b>every finite-dimensional inner product space has an orthonormal basis (6.35)</b>, <b>every orthonormal list extends to an orthonormal basis (6.36)</b>, and applying Gram-Schmidt to an upper-triangular flag basis (5.39, 5.44) preserves every invariant prefix span to prove <b>Theorem 6.37 (orthonormal upper-triangularizability iff <code>minpoly(T)</code> splits over <b>F</b>)</b> and <b>Schur's theorem (6.38, 1909): every operator on a finite-dimensional complex inner product space has an upper-triangular matrix with respect to some orthonormal basis</b>.</p>
+  <p>Closing Section 6B (alongside the 2010 U.S. Supreme Court <i>Briscoe v. Virginia</i> transcript where Justice Scalia delighted in Professor Richard Friedman's word <i>orthogonal</i>, Book p. 210), Axler revisits linear functionals <code>&phi; &isin; V&prime; = &#8466;(V, <b>F</b>)</code> (6.39-6.41) and proves the <b>Riesz representation theorem (6.42)</b>: <b>if <i>V</i> is finite-dimensional and <code>&phi; &isin; V&prime;</code>, there exists a unique <code>v &isin; V</code> such that <code>&phi;(u) = &lang;u, v&rang;</code> for all <code>u &isin; V</code></b>, given in <i>any</i> orthonormal basis <code>e<sub>1</sub>, &hellip;, e<sub>n</sub></code> by <b><code>v = conj(&phi;(e<sub>1</sub>))e<sub>1</sub> + ⋯ + conj(&phi;(e<sub>n</sub>))e<sub>n</sub></code> (6.43)</b>. In Example 6.44, even though <code>cos(&pi;t) &notin; &#8473;<sub>2</sub>(<b>R</b>)</code>, formula 6.43 computes the exact polynomial <code>q(x) = (15 / 2&pi;<sup>2</sup>)(1 &minus; 3x<sup>2</sup>) &isin; &#8473;<sub>2</sub>(<b>R</b>)</code> satisfying <code>&int;<sub>&minus;1</sub><sup>1</sup> p(t)cos(&pi;t) dt = &int;<sub>&minus;1</sub><sup>1</sup> p(t)q(t) dt</code> for all <code>p &isin; &#8473;<sub>2</sub>(<b>R</b>)</code> (and its degree-5 counterpart in <code>&#8473;<sub>5</sub>(<b>R</b>)</code>).</p>
+  <figure id="s-orthonormal-bessel-parseval-622-631" class="scene"><figcaption><b>Scene 5</b>6.22-6.31: Orthonormal lists <span class="keep">⟨e<sub>j</sub>, e<sub>k</sub>⟩ = δ<sub>j,k</sub></span>, their norm formula, Bessel and Parseval</figcaption></figure>
+  <figure id="s-gram-schmidt-procedure-legendre-632-634" class="scene"><figcaption><b>Scene 6</b>6.32-6.34: Gram-Schmidt keeps <span class="keep">span(v<sub>1</sub></span>, …, <span class="keep">v<sub>k</sub>) = span(e<sub>1</sub></span>, …, <span class="keep">e<sub>k</sub>)</span>, and the Legendre basis</figcaption></figure>
+  <figure id="s-orthonormal-extension-schur-635-638" class="scene"><figcaption><b>Scene 7</b>6.35-6.38: Orthonormal bases exist and extend, and Schur's upper-triangular form in an orthonormal basis</figcaption></figure>
+  <figure id="s-riesz-representation-theorem-639-643" class="scene"><figcaption><b>Scene 8</b>6.39-6.43: Linear functionals and the Riesz representation theorem <span class="keep">φ(u) = ⟨u, v⟩</span></figcaption></figure>
+  <figure id="s-riesz-polynomial-projection-644-645" class="scene"><figcaption><b>Scene 9</b>6.44-6.45 &amp; Ex 6B.11-12: Exact Riesz representers <span class="keep">q ∈ P<sub>m</sub>(R)</span> for integrals against <span class="keep">cos(π t)</span></figcaption></figure>
+  <figure id="w-hadamard-parseval-explorer-629-631" class="widget wide"><figcaption><b>6.29-6.31 Parseval Coordinates</b>Section 6B (6.29-6.31): Live Hadamard Orthonormal Basis Expansion &amp; Parseval Energy Identity on F<sup>4</sup></figcaption><div class="w-auto-body"></div></figure>
+  <figure id="w-gram-schmidt-cgs-vs-mgs-lab-632" class="widget wide"><figcaption><b>6.32 & Listing 6.1 Gram-Schmidt</b>Section 6B (6.32 &amp; Listing 6.1): Classical vs Modified Gram-Schmidt Orthogonality Stability on Nearly Collinear Vectors</figcaption><div class="w-auto-body"></div></figure>
+  <figure id="w-riesz-cos-pi-representer-644" class="widget wide"><figcaption><b>6.42-6.44 Riesz Representer Lab</b>Section 6B (6.42-6.44 &amp; Ex 6B.11-12): Exact Polynomial Riesz Representers on [−1, 1] and [0, 1]</figcaption><div class="w-auto-body"></div></figure>
+  <figure id="w-ch06a-table" class="widget wide"><figcaption><b>Summary</b>Verified Definitions, Inequalities, Algorithms &amp; Theorems Across Chapter 6 Part A (Sections 6A-6B)</figcaption><div class="tablewrap"><table class="data"><thead><tr><th>Section</th><th>Core Concept / Theorem</th><th>Verified Formula & Geometric / Computational Role</th></tr></thead><tbody id="ch06a-summary-tbody"></tbody></table></div></figure>
+</section>
+
+<section id="impl">
+  <h2><span class="sec">Python & NumPy · Sections 6A-6B</span>Implementation examples</h2>
+  <p>Two numerical subtleties matter immediately when translating Sections 6A-6B into code: first, <code>np.vdot(y, x)</code> conjugates its <i>first</i> argument (<code>sum conj(y_k) x_k</code>), so Axler's first-slot-linear inner product <code>&lt;u, v&gt;</code> equals <code>np.vdot(v, u)</code> (not <code>np.vdot(u, v)</code>); second, while Theorem 6.32's <b>Classical Gram-Schmidt (CGS)</b> is exact over <code>Q</code>, in IEEE-754 floating-point it suffers catastrophic cancellation on nearly dependent columns (<code>err = 0.707</code> at <code>eps = 1e-8</code>), cured by updating the working residual sequentially (<b>Modified Gram-Schmidt</b>) or using Householder reflections (<code>np.linalg.qr</code>):</p>
+  <p class="listing-cap"><b>Listing 6.1</b>Exact rational polynomial Gram-Schmidt on <code>[-1, 1]</code> and <code>[0, 1]</code> (Example 6.34 & Exercise 6B.8) plus Classical vs Modified Gram-Schmidt floating-point orthogonality loss</p>
+  <pre class="listing" data-lang="python" data-src="code/ch06a_examples.py#gram-schmidt-and-classical-vs-modified-stability">def exact_poly_inner_product(p: list[Fraction], q: list[Fraction], a: int, b: int) -&gt; Fraction:
+    """Exact rational integral int_a^b p(x) q(x) dx for polynomials in monomial basis 1, x, x^2, ..."""
+    prod = [Fraction(0)] * (len(p) + len(q) - 1)
+    for i, pi in enumerate(p):
+        for j, qj in enumerate(q):
+            prod[i + j] += pi * qj
+    total = Fraction(0)
+    fa, fb = Fraction(a), Fraction(b)
+    for deg, coeff in enumerate(prod):
+        total += coeff * (fb ** (deg + 1) - fa ** (deg + 1)) / (deg + 1)
+    return total
+
+
+def exact_unnormalized_gram_schmidt_poly(n_deg: int, a: int, b: int) -&gt; list[tuple[list[Fraction], Fraction]]:
+    """Exact rational unnormalized Gram-Schmidt f_k and ||f_k||^2 on 1, x, ..., x^n over [a, b]."""
+    fs: list[list[Fraction]] = []
+    norm_sqs: list[Fraction] = []
+    for k in range(n_deg + 1):
+        vk = [Fraction(1 if i == k else 0) for i in range(n_deg + 1)]
+        fk = list(vk)
+        for j, fj in enumerate(fs):
+            c = exact_poly_inner_product(vk, fj, a, b) / norm_sqs[j]
+            for i in range(n_deg + 1):
+                fk[i] -= c * fj[i]
+        nsq = exact_poly_inner_product(fk, fk, a, b)
+        fs.append(fk)
+        norm_sqs.append(nsq)
+    return list(zip(fs, norm_sqs))
+
+
+def cgs_vs_mgs_orthogonality_loss(eps: float = 1e-8) -&gt; tuple[float, float]:
+    """Compare classical Gram-Schmidt (6.32) vs modified Gram-Schmidt on nearly collinear vectors in R^3."""
+    V = np.array([[1.0, 1.0, 1.0], [eps, 0.0, 0.0], [0.0, eps, 0.0]], dtype=float)
+    # Classical Gram-Schmidt (subtracts projections against original v_k)
+    Q_cgs = np.zeros_like(V)
+    for k in range(3):
+        vk = V[:, k].copy()
+        fk = vk.copy()
+        for j in range(k):
+            fk -= np.dot(vk, Q_cgs[:, j]) * Q_cgs[:, j]
+        Q_cgs[:, k] = fk / np.linalg.norm(fk)
+    # Modified Gram-Schmidt (updates working residual fk sequentially)
+    Q_mgs = np.zeros_like(V)
+    for k in range(3):
+        fk = V[:, k].copy()
+        for j in range(k):
+            fk -= np.dot(fk, Q_mgs[:, j]) * Q_mgs[:, j]
+        Q_mgs[:, k] = fk / np.linalg.norm(fk)
+    err_cgs = float(np.max(np.abs(Q_cgs.T @ Q_cgs - np.eye(3))))
+    err_mgs = float(np.max(np.abs(Q_mgs.T @ Q_mgs - np.eye(3))))
+    return err_cgs, err_mgs</pre>
+  <p>Numerical verification: At <code>eps = 1e-8</code>, Classical Gram-Schmidt loses almost all orthogonality between <code>e_2</code> and <code>e_3</code> (<code>max |Q^T Q - I| = 7.071e-01</code>), whereas Modified Gram-Schmidt reduces orthogonality error to <code>8.16e-09</code> (and Householder <code>np.linalg.qr</code> achieves <code>~1e-16</code> regardless of <code>kappa(V)</code>).</p>
+  <p class="listing-cap"><b>Listing 6.2</b>Exact Riesz polynomial representers for <code>int_{-1}^1 p(t) cos(pi t) dt</code> on <code>P_2(R)</code> and <code>P_5(R)</code> (Example 6.44) and for <code>p(1/2)</code> and <code>int_0^1 p(x) cos(pi x) dx</code> on <code>P_2([0, 1])</code> (Exercises 6B.11-12)</p>
+  <pre class="listing" data-lang="python" data-src="code/ch06a_examples.py#riesz-polynomial-representers-and-schur">def simpson(y: np.ndarray, x: np.ndarray) -&gt; float:
+    """Fourth-order composite Simpson rule on odd-length uniform grid."""
+    h = float(x[1] - x[0])
+    return float((h / 3.0) * (y[0] + y[-1] + 4.0 * np.sum(y[1:-1:2]) + 2.0 * np.sum(y[2:-2:2])))
+
+
+def riesz_cos_pi_on_minus1_1() -&gt; tuple[np.ndarray, np.ndarray, float, float]:
+    """Verify Axler Example 6.44 Riesz representers q_2 in P_2(R) and q_5 in P_5(R) for phi(p) = int_{-1}^1 p(t)cos(pi t)dt."""
+    t = np.linspace(-1.0, 1.0, 2001)
+    pi = math.pi
+    q2 = (15.0 / (2.0 * pi**2)) * (1.0 - 3.0 * t**2)
+    q5 = (105.0 / (8.0 * pi**4)) * (
+        (27.0 - 2.0 * pi**2) + (24.0 * pi**2 - 270.0) * t**2 + (315.0 - 30.0 * pi**2) * t**4
+    )
+    max_err_p2 = max(abs(simpson(t**k * (np.cos(pi * t) - q2), t)) for k in range(3))
+    max_err_p5 = max(abs(simpson(t**k * (np.cos(pi * t) - q5), t)) for k in range(6))
+    return q2, q5, float(max_err_p2), float(max_err_p5)
+
+
+def riesz_exercises_6b11_6b12() -&gt; dict[str, object]:
+    """Exact Riesz representers in P_2(R) on [0, 1] for Ex 6B.11 (p(1/2)) and Ex 6B.12 (int_0^1 p(x)cos(pi x)dx)."""
+    q11 = [Fraction(-3, 2), Fraction(15, 1), Fraction(-15, 1)]
+    for k in range(3):
+        pk = [Fraction(1 if i == k else 0) for i in range(3)]
+        lhs = Fraction(1, 2) ** k
+        rhs = exact_poly_inner_product(pk, q11, 0, 1)
+        assert lhs == rhs, f"Mismatch at deg {k}: {lhs} != {rhs}"
+
+    x = np.linspace(0.0, 1.0, 2001)
+    q12_vals = (12.0 / (math.pi**2)) * (1.0 - 2.0 * x)
+    max_err_12 = max(abs(simpson(x**k * (np.cos(math.pi * x) - q12_vals), x)) for k in range(3))
+    assert max_err_12 &lt; 1e-13
+    return {"q11_coeffs": [str(c) for c in q11], "max_err_12": float(max_err_12)}</pre>
+  <p>Why orthonormal bases dominate numerical quadrature and Galerkin PDE solvers: computing a Riesz representer in the monomial basis <code>1, x, .., x^m</code> requires inverting the famously ill-conditioned Hilbert matrix <code>H_{j,k} = 1/(j + k + 1)</code> (<code>kappa(H_6) > 10^7</code>), whereas formula 6.43 in the Legendre orthonormal basis evaluates <code>m + 1</code> decoupled inner products with condition number <code>1</code>.</p>
+</section>
+
+<section id="ex-pages">
+  <h2><span class="sec">Exercises · Sections 6A-6B (58 Exercises)</span>Chapter Exercise Pages</h2>
+  <p>Complete rigorous proofs, counterexamples, polarization derivations, and closed-form Riesz/Gram-Schmidt computations for all 58 exercises in Sections 6A-6B appear across five dedicated pages:</p>
+  <ul class="book-list">
+    <li><a href="ch06x1.html"><b>Ch 6x1 · Exercises 6A.1-6A.12</b> · Double inner-product sum >= 0, pullback &lt;Su,Sv&gt;, failed inner products, ||Tv||<=||v|| => T-sqrt(2)I injective, rhombus diagonals, variational orthogonality, and CS bounds.</a></li>
+    <li><a href="ch06x2.html"><b>Ch 6x2 · Exercises 6A.13-6A.24</b> · QM-AM inequality, closest unit vector v/||v||, R^n angles, weighted & improper-integral CS (f(x)=c/x^2), Frobenius eigenvalue bound, reverse triangle, +-1 signs, and max-norm.</a></li>
+    <li><a href="ch06x3.html"><b>Ch 6x3 · Exercises 6A.25-6A.35</b> · l^p norm iff p=2, real/complex polarization, Jordan-von Neumann parallelogram theorem, product & complexification inner products, midpoint uniqueness, Apollonius, and harmonic sphere extension.</a></li>
+    <li><a href="ch06x4.html"><b>Ch 6x4 · Exercises 6B.1-6B.12</b> · Converse of 6.24, R^2 ONBs, Fourier trig list & Bessel series bound, sharp 1/sqrt(n) basis perturbation, shifted Legendre ONB + D matrix, GS uniqueness, and Riesz polynomials.</a></li>
+    <li><a href="ch06x5.html"><b>Ch 6x5 · Exercises 6B.13-6B.23</b> · GS dependence test, 2^m flag ONBs, same orthogonality => c&lt;u,v&gt;, contraction eig 1 => T=I, biorthogonal basis, simultaneous Schur, spectral-radius power decay, and C[-1,1] Riesz failure.</a></li>
+  </ul>
+</section>
+
+<section id="since">
+  <h2><span class="sec">Householder QR, Reproducing Kernel Hilbert Spaces & Formalization · 2024-2026</span>Since the book</h2>
+  <p class="src">Numerical linear-algebra references, LAPACK conventions, and Lean 4 mathlib identifiers cited below that were not executed locally are summarized from memory, not checked.</p>
+  <p><b>Householder reflections, Reproducing Kernel Hilbert Spaces (RKHS), and attention cosine similarity.</b> In modern numerical libraries (<code>LAPACK</code> <code>dgeqrf</code> / <code>zgeqrf</code> and <code>zgees</code>), Theorem 6.32's Gram-Schmidt flag <code>span(v_1, .., v_k) = span(e_1, .., e_k)</code> is computed to full machine precision via Householder reflections (previewed in Section 7E's <code>QR</code> factorization), while Theorem 6.38 (Schur's theorem) is the exact target computed by every dense nonsymmetric eigensolver (<code>scipy.linalg.schur</code>). Meanwhile, Theorem 6.42 (Riesz representation) extends from finite-dimensional spaces to infinite-dimensional Hilbert spaces where point evaluation <code>phi_x(f) = f(x)</code> is continuous (unlike <code>L^2[-1, 1]</code> in Exercise 6B.22.), producing a unique <b>reproducing kernel</b> <code>K(y, x)</code> with <code>f(x) = &lt;f, K(., x)&gt;</code> (generalizing Exercise 6B.11's polynomial <code>q(x) = -3/2 + 15x - 15x^2</code>) that underpins Gaussian processes and kernel ridge regression.</p>
+  <p><b>Lean 4 mathlib formalization.</b> In Lean 4's <code>mathlib</code>, conjugate-symmetric inner product spaces (<code>InnerProductSpace 𝕜 E</code> in <code>Mathlib.Analysis.InnerProductSpace.Basic</code>, note <code>mathlib</code> conjugates the <i>first</i> slot following physics/Bourbaki convention) formalize Cauchy-Schwarz (6.14) as <code>norm_inner_le_norm</code>, the parallelogram equality (6.21) as <code>parallelogram_law_with_norm</code>, Jordan-von Neumann reconstruction from the parallelogram law (Exercise 6A.28) as <code>InnerProductSpace.ofNorm</code>, Gram-Schmidt (6.32) in <code>Mathlib.Analysis.InnerProductSpace.GramSchmidtOrtho</code>, and the Riesz representation theorem (6.42) as <code>InnerProductSpace.toDual</code>.</p>
+</section>
+
+<footer class="end">
+  <p>Verified by <code>checks/ch06a_checks.py</code> (<code>data/ch06a-checks-2026-12-07.txt</code>). Throughout Axler 4e, <b>F</b> denotes <b>R</b> or <b>C</b>, lists are ordered tuples (not sets), inner products are linear in the first slot and conjugate-linear in the second, and PDF page = Book page + 14.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch06a-data.js"></script>
+<script src="assets/ch06a.js"></script>
+<script src="assets/ch06a-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

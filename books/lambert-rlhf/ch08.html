@@ -1,0 +1,443 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>RLHF Chapter 8 Companion</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>p.eq:has(br) { line-height: 2.3; }</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>RLHF</b> · Chapter 8</a>
+  <nav aria-label="Sections">
+    <a href="#s80"><span>8</span>The idea</a>
+    <a href="#s81"><span>8.1</span>DPO</a>
+    <a href="#s82"><span>8.2</span>Weaknesses</a>
+    <a href="#s83"><span>8.3</span>Implementation</a>
+    <a href="#s84"><span>8.4</span>Synthetic data</a>
+    <a href="#s85"><span>8.5</span>Online vs offline</a>
+    <a href="#since"><span>+</span>Since the book</a>
+    <a href="#lines"><span>≡</span>Recap</a>
+    <a href="#exercises"><span>8.6</span>Experiments</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Lambert, Reinforcement Learning from Human Feedback (web edition, 11 November 2026) · Chapter 8 · book pp. 113–124 · PDF pp. 113–124</p>
+  <h1>Direct alignment algorithms</h1>
+  <p class="lede">RLHF as Chapter 3 wrote it trains a reward model, then samples from the policy and scores the samples with that model, over and over. Direct Preference Optimization reaches the optimum of the same objective with neither step. The trick is that the optimal policy for any reward has a closed form, and turning it inside out expresses the reward through the policy. Preference data can then be fitted to the policy directly, with a loss as short as the one for a classifier. This chapter derives that loss, looks at where it misleads, and asks why online RL still edges it out.</p>
+  <p class="thesis">ℒ<sub>DPO</sub> = −𝔼 log <i>σ</i>( <span class="c-u"><i>β</i></span> log <span class="fr"><span><span class="c-q"><i>π<sub>θ</sub></i></span>(<span class="c-n"><i>y<sub>c</sub></i></span> | <i>x</i>)</span><span><span class="c-t"><i>π</i><sub>ref</sub></span>(<span class="c-n"><i>y<sub>c</sub></i></span> | <i>x</i>)</span></span> − <span class="c-u"><i>β</i></span> log <span class="fr"><span><span class="c-q"><i>π<sub>θ</sub></i></span>(<span class="c-bad"><i>y<sub>r</sub></i></span> | <i>x</i>)</span><span><span class="c-t"><i>π</i><sub>ref</sub></span>(<span class="c-bad"><i>y<sub>r</sub></i></span> | <i>x</i>)</span></span> )
+    <small>a logistic regression on pairs, whose score is how far the policy has moved each completion away from the reference model (eq. 94).</small></p>
+  <p>Every scene can be played, stepped or scrubbed: <b>Play</b> runs it, <b>Next</b> and <b>Back</b> move one idea at a time, and the arrow keys do the same once a scene has focus. <b>Notation.</b> As the book says on p. 113, this chapter writes <i>x</i> for the prompt and <i>y</i> for a whole completion (Chapters 3 and 6 call them <i>s</i> and <i>a</i>). All logs are natural. <b>Colours</b> keep one meaning in every chapter of this companion: <span class="c-q">the policy being trained and its log-probabilities are blue</span>, <span class="c-t">the frozen reference model is teal</span>, <span class="c-r">rewards, including DPO’s implicit reward, are gold</span>, <span class="c-h">the gradient weight <i>w</i> is orange</span>, <span class="c-pi">the partition function <i>Z</i>(<i>x</i>) is rose</span>, <span class="c-u"><i>β</i> and the KL term are lavender</span>, <span class="c-n">chosen completions are green</span>, <span class="c-bad">rejected ones red</span>, <span class="c-e">a completion in no pair, and sampling, pink</span>, and <span class="c-a">yellow marks what is being worked on</span>. Numbers labelled “measured” come from three scripts in <code>checks/</code>: <code>ch08_toy.py</code> (exact small problems, numpy), <code>ch08_box_runs.py</code> (the book’s own trainer on a GPU) and the self-test of <code>code/ch08_examples.py</code>. Their logs are in <code>data/</code>.</p>
+  <ol class="roadmap">
+    <li><a href="#s80"><span class="n">8</span><span>The idea<small>Same objective, same data, no reward model and no sampling</small></span></a></li>
+    <li><a href="#s81"><span class="n">8.1</span><span>Direct Preference Optimization<small>The loss, the optimal policy in closed form, the Bradley-Terry step, the gradient</small></span></a></li>
+    <li><a href="#s82"><span class="n">8.2</span><span>Numerical concerns, weaknesses, and alternatives<small>cDPO, IPO, SimPO, ORPO and others; preference displacement</small></span></a></li>
+    <li><a href="#s83"><span class="n">8.3</span><span>Implementation details<small>The book’s listing, line by line; a fixed β; caching the reference</small></span></a></li>
+    <li><a href="#s84"><span class="n">8.4</span><span>DAAs with synthetic preference data<small>Judges, on-policy completions, delta learning</small></span></a></li>
+    <li><a href="#s85"><span class="n">8.5</span><span>DAAs vs. RL: online vs. offline data<small>Why the online methods stay a hair ahead</small></span></a></li>
+    <li><a href="#since"><span class="n">+</span><span>Since the book<small>Who still uses a DAA, displacement explained, and three things found in the companion code</small></span></a></li>
+    <li><a href="#lines"><span class="n">≡</span><span>Recap<small>The chapter in seven lines</small></span></a></li>
+    <li><a href="#exercises"><span class="n">8.6</span><span>Suggested experiments 1–4<small>Run with the book’s trainer on a GPU at reduced size, each with a picture and a measured answer</small></span></a></li>
+  </ol>
+</header>
+
+<!-- ============================================================ 8 -->
+<section id="s80">
+  <h2><span class="sec">8 · book p. 113 · PDF p. 113</span>The idea</h2>
+  <p>Direct alignment algorithms (DAAs) solve the same problem as the RL methods of Chapter 6, from the same preference data, without training a reward model and without sampling from the policy during training. The problem is the KL-regularised objective of Chapter 3:</p>
+  <p class="eq">max<sub><i>π</i></sub> 𝔼<sub><i>x</i>∼𝒟</sub> 𝔼<sub><i>y</i>∼<i>π</i>(<i>y</i>|<i>x</i>)</sub> [ <span class="c-r"><i>r<sub>θ</sub></i>(<i>x</i>, <i>y</i>)</span> ]<br>− <span class="c-u"><i>β</i> 𝒟<sub>KL</sub></span>( <span class="c-q"><i>π</i>(<i>y</i>|<i>x</i>)</span> ‖ <span class="c-t"><i>π</i><sub>ref</sub>(<i>y</i>|<i>x</i>)</span> )<span class="no">(93)</span></p>
+  <p>The best known DAA is Direct Preference Optimization (DPO; Rafailov et al., May 2023). After a few months in which people learned that it wants a surprisingly low learning rate, it trained Zephyr-<i>β</i> (October 2023), Tülu 2 and 3, Llama 3 Instruct, Nemotron 4 340B and many others. SLiC-HF came earlier and did not catch on. The book’s judgement of DPO’s main contribution is practical: it lowered the cost of experimenting with post-training, because it needs less compute, is easier to write from scratch, and works on toy and production problems alike.</p>
+</section>
+
+<!-- ============================================================ 8.1 -->
+<section id="s81">
+  <h2><span class="sec">8.1 · book pp. 113–119 · PDF pp. 113–119</span>Direct Preference Optimization</h2>
+
+  <h3>8.1.1 · How DPO works</h3>
+  <p>DPO trains the policy on pairs (<i>x</i>, <i>y<sub>c</sub></i>, <i>y<sub>r</sub></i>), a prompt with a chosen and a rejected completion. For each completion it asks how much the policy has raised or lowered its log-probability compared with a frozen copy of the starting model, the reference <i>π</i><sub>ref</sub>. The loss compares the two shifts:</p>
+  <p class="eq">ℒ<sub>DPO</sub>(<i>π<sub>θ</sub></i>; <i>π</i><sub>ref</sub>) = −𝔼<sub>(<i>x</i>, <i>y<sub>c</sub></i>, <i>y<sub>r</sub></i>)∼𝒟</sub> [ log <i>σ</i>(<br><span class="c-u"><i>β</i></span> log <span class="fr"><span><span class="c-q"><i>π<sub>θ</sub></i>(<i>y<sub>c</sub></i> | <i>x</i>)</span></span><span><span class="c-t"><i>π</i><sub>ref</sub>(<i>y<sub>c</sub></i> | <i>x</i>)</span></span></span> − <span class="c-u"><i>β</i></span> log <span class="fr"><span><span class="c-q"><i>π<sub>θ</sub></i>(<i>y<sub>r</sub></i> | <i>x</i>)</span></span><span><span class="c-t"><i>π</i><sub>ref</sub>(<i>y<sub>r</sub></i> | <i>x</i>)</span></span></span> ) ]<span class="no">(94)</span></p>
+  <p>Each log-probability is a sum over the tokens of the completion, so a “shift” is measured in nats for the whole answer. The loss goes down when the chosen completion’s shift exceeds the rejected one’s, which is when the policy has learned to prefer the right answer more than the reference did.</p>
+
+  <figure id="s-loss" class="wide"><figcaption><b>Scene 1</b>Two shifts, one sigmoid</figcaption></figure>
+
+  <p>The term <i>β</i> log <i>π</i>/<i>π</i><sub>ref</sub> is the <b>implicit reward</b>. The book writes it as</p>
+  <p class="eq"><span class="c-r"><i>r</i>(<i>x</i>, <i>y</i>)</span> = <span class="c-u"><i>β</i></span> log <span class="fr"><span><i>π<sub>r</sub></i>(<i>y</i> | <i>x</i>)</span><span><span class="c-t"><i>π</i><sub>ref</sub>(<i>y</i> | <i>x</i>)</span></span></span><span class="no">(95)</span></p>
+  <p>where <i>π<sub>r</sub></i> is the optimal policy for reward <i>r</i>. Section 8.1.2 shows where this comes from, and that the exact relation has an extra term <i>β</i> log <i>Z</i>(<i>x</i>), which cancels in every comparison of two completions of the same prompt and so is dropped here. <i>β</i> is the same knob as in (93): it sets how far the trained model may drift from the reference, and therefore how much over-optimisation is possible. The gradient of the loss shows what an update does:</p>
+  <p class="eq">∇<sub><i>θ</i></sub>ℒ<sub>DPO</sub> = −<span class="c-u"><i>β</i></span> 𝔼 [ <span class="c-h"><i>w</i></span> · ( ∇<sub><i>θ</i></sub> log <span class="c-q"><i>π<sub>θ</sub></i>(<i>y<sub>c</sub></i> | <i>x</i>)</span> − ∇<sub><i>θ</i></sub> log <span class="c-q"><i>π<sub>θ</sub></i>(<i>y<sub>r</sub></i> | <i>x</i>)</span> ) ],<br><span class="c-h"><i>w</i></span> = <i>σ</i>( <span class="c-r"><i>r<sub>θ</sub></i>(<i>x</i>, <i>y<sub>r</sub></i>)</span> − <span class="c-r"><i>r<sub>θ</sub></i>(<i>x</i>, <i>y<sub>c</sub></i>)</span> )<span class="no">(96)</span></p>
+  <p>Gradient descent therefore raises the log-probability of the chosen completion and lowers that of the rejected one, each with weight <i>β w</i>. The weight is between 0 and 1 and is largest when the implicit reward ranks the pair the wrong way round. In the figure, set two shifts and a <i>β</i> and read off the loss and the weight.</p>
+
+  <figure id="w-loss" class="widget wide"><figcaption><b>Explore</b>The loss and the weight of eq. (96) for one pair</figcaption></figure>
+
+  <p>The book stresses a reading that is easy to miss: DPO is fitting a <b>reward model</b>, one whose optimal policy can be read off in closed form, which is the subtitle of the paper, <i>Your Language Model is Secretly a Reward Model</i>. Because the preference data is fixed and no samples are drawn, DPO solves for the exact policy that the data and the chosen <i>β</i> imply, step by step on batches of pairs. That makes <i>β</i> easier to tune than in online RL, though its best value still depends on the model and the data. The book’s Figure 29, a meme by Tom Goldstein, sums up the debate DPO started: the beginner and the expert both say “gradient descent on good stuff, gradient ascent on bad stuff”, while the middle of the bell curve insists on PPO, value functions and on-policy RL.</p>
+
+  <h3>8.1.2 · DPO derivation</h3>
+  <p>Two parts. First, the policy that maximises (93) has a closed form. Second, writing the reward in terms of that policy and substituting into the Bradley-Terry model of preferences gives a likelihood with no reward model in it.</p>
+
+  <h3>8.1.2.1 · Deriving the optimal RLHF solution</h3>
+  <p>For one prompt, expand the KL as an expectation over <i>y</i> ∼ <i>π</i> and combine it with the reward term (eq. 98). Split the expectation (99), multiply by −1 to turn the maximisation into a minimisation (100) and divide by <i>β</i> (101):</p>
+  <p class="eq">min<sub><i>π</i></sub> 𝔼<sub><i>x</i></sub> 𝔼<sub><i>y</i>∼<i>π</i></sub> [ log <span class="fr"><span><i>π</i>(<i>y</i>|<i>x</i>)</span><span><i>π</i><sub>ref</sub>(<i>y</i>|<i>x</i>)</span></span> − <span class="fr"><span>1</span><span><i>β</i></span></span> <i>r</i>(<i>x</i>, <i>y</i>) ]<span class="no">(101)</span></p>
+  <p>Now define the <b>partition function</b>, the normaliser that turns the reference reweighted by exp(<i>r</i>/<i>β</i>) into a distribution over completions:</p>
+  <p class="eq"><span class="c-pi"><i>Z</i>(<i>x</i>)</span> = <span style="font-size:1.3em">Σ</span><sub><i>y</i></sub> <span class="c-t"><i>π</i><sub>ref</sub>(<i>y</i>|<i>x</i>)</span> exp( <span class="fr"><span>1</span><span><i>β</i></span></span> <span class="c-r"><i>r</i>(<i>x</i>, <i>y</i>)</span> )<span class="no">(102)</span></p>
+  <p>Add and subtract log <i>Z</i>(<i>x</i>) inside the bracket (104–107) and the bracket becomes a log-ratio against that normalised distribution, minus log <i>Z</i>. The expectation of a log-ratio under <i>π</i> is a KL divergence (108–109):</p>
+  <p class="eq">min<sub><i>π</i></sub> 𝔼<sub><i>x</i></sub> [ 𝒟<sub>KL</sub>( <i>π</i>(<i>y</i>|<i>x</i>) ‖ <span class="fr"><span>1</span><span><i>Z</i>(<i>x</i>)</span></span> <i>π</i><sub>ref</sub>(<i>y</i>|<i>x</i>) exp( <span class="fr"><span>1</span><span><i>β</i></span></span> <i>r</i>(<i>x</i>, <i>y</i>) ) ) − log <i>Z</i>(<i>x</i>) ]<span class="no">(109)</span></p>
+  <p>log <i>Z</i>(<i>x</i>) does not depend on <i>π</i>, and a KL divergence is zero exactly when its two arguments are equal (Gibbs’ inequality). So</p>
+  <p class="eq"><span class="c-q"><i>π</i><sup>*</sup>(<i>y</i>|<i>x</i>)</span> = <span class="fr"><span>1</span><span><span class="c-pi"><i>Z</i>(<i>x</i>)</span></span></span> <span class="c-t"><i>π</i><sub>ref</sub>(<i>y</i>|<i>x</i>)</span> exp( <span class="fr"><span>1</span><span><span class="c-u"><i>β</i></span></span></span> <span class="c-r"><i>r</i>(<i>x</i>, <i>y</i>)</span> )<span class="no">(110)</span></p>
+
+  <figure id="s-optimal" class="wide"><figcaption><b>Scene 2</b>Six completions: tilt the reference toward reward, then renormalise</figcaption></figure>
+
+  <figure id="w-beta" class="widget wide"><figcaption><b>Explore</b>The optimal policy as β moves</figcaption></figure>
+
+  <div class="note box">
+    <span class="tag">Checked · two routes · 200 random problems · 2026-11-29</span>
+    <p><code>checks/ch08_toy.py</code> (part A) draws 200 problems with 3 to 11 completions, a random reference, random rewards and <i>β</i> between 0.2 and 5. On every one: gradient ascent on (97) from <i>π</i><sub>ref</sub> ends within 1.2 × 10⁻⁵ of the closed form (110); the gradient of (97) along the simplex vanishes at <i>π</i><sup>*</sup> to 2.4 × 10⁻¹⁵; none of 10,000 random policies scores higher; and the identity <i>J</i>(<i>π</i>) = <i>β</i> log <i>Z</i> − <i>β</i> KL(<i>π</i> ‖ <i>π</i><sup>*</sup>) used in Scene 2 holds to 2.7 × 10⁻¹⁵. Log: <code>data/ch08-toy-2026-11-29.txt</code>.</p>
+  </div>
+
+  <h3>8.1.2.2 · Deriving DPO objectives for Bradley-Terry models</h3>
+  <p>The Bradley-Terry model of Chapter 5 says a labeller prefers <i>y</i><sub>1</sub> to <i>y</i><sub>2</sub> with probability</p>
+  <p class="eq"><i>p</i><sup>*</sup>(<i>y</i><sub>1</sub> ≻ <i>y</i><sub>2</sub> | <i>x</i>) = <span class="fr"><span>exp( <i>r</i><sup>*</sup>(<i>x</i>, <i>y</i><sub>1</sub>) )</span><span>exp( <i>r</i><sup>*</sup>(<i>x</i>, <i>y</i><sub>1</sub>) ) + exp( <i>r</i><sup>*</sup>(<i>x</i>, <i>y</i><sub>2</sub>) )</span></span><span class="no">(111)</span></p>
+  <p>Take logs of (110) and solve for the reward (112–114):</p>
+  <p class="eq"><span class="c-r"><i>r</i><sup>*</sup>(<i>x</i>, <i>y</i>)</span> = <span class="c-u"><i>β</i></span> log <span class="fr"><span><i>π</i><sup>*</sup>(<i>y</i> | <i>x</i>)</span><span><i>π</i><sub>ref</sub>(<i>y</i> | <i>x</i>)</span></span> + <span class="c-pi"><i>β</i> log <i>Z</i>(<i>x</i>)</span><span class="no">(115)</span></p>
+  <p>Substitute into (111). Both exponentials carry the factor <i>e</i><sup><i>β</i> log <i>Z</i>(<i>x</i>)</sup>, which cancels (116–117); dividing through by the numerator (118) leaves a sigmoid:</p>
+  <p class="eq"><i>p</i><sup>*</sup>(<i>y</i><sub>1</sub> ≻ <i>y</i><sub>2</sub> | <i>x</i>) = <i>σ</i>(<br><i>β</i> log <span class="fr"><span><i>π</i><sup>*</sup>(<i>y</i><sub>1</sub> | <i>x</i>)</span><span><i>π</i><sub>ref</sub>(<i>y</i><sub>1</sub> | <i>x</i>)</span></span> − <i>β</i> log <span class="fr"><span><i>π</i><sup>*</sup>(<i>y</i><sub>2</sub> | <i>x</i>)</span><span><i>π</i><sub>ref</sub>(<i>y</i><sub>2</sub> | <i>x</i>)</span></span> )<span class="no">(119)</span></p>
+
+  <figure id="s-bt" class="wide"><figcaption><b>Scene 3</b>The partition function cancels in a comparison</figcaption></figure>
+
+  <p>Replacing <i>π</i><sup>*</sup> by the trainable <i>π<sub>θ</sub></i> and maximising the likelihood of the observed preferences, exactly as for the reward model of Chapter 5, gives the DPO loss (120), which is (94). The DPO paper also derives a version for rankings of more than two completions under the Plackett-Luce model; it is rarely used.</p>
+  <p>If the derivation is right, fitting (120) to enough Bradley-Terry labels should land on <i>π</i><sup>*</sup> of (110), with no reward model ever trained. On the six-completion problem it does: the fitted policy approaches <i>π</i><sup>*</sup> as the number of labelled pairs grows, roughly as one over the number of pairs.</p>
+
+  <figure id="w-recover" class="widget wide"><figcaption><b>Measured</b>DPO fitted to sampled preferences lands on the closed-form optimum</figcaption></figure>
+
+  <p>With 30 pairs the mean is pulled up by a few runs. In 6 of the 20, some completion won every comparison it appeared in, or lost every one; the DPO loss then has no finite minimum and gradient descent keeps pushing that completion’s probability, because nothing in the data says where to stop. Those six average a KL of 3.1, the other fourteen 0.36 (<code>checks/ch08_toy.py</code>, part B). Section 8.2 comes back to this.</p>
+
+  <h3>8.1.2.3 · Deriving the Bradley-Terry DPO gradient</h3>
+  <p>Write <i>u</i> for the argument of the sigmoid in (120). Then ∇ℒ = −𝔼[ <i>σ</i>′(<i>u</i>)/<i>σ</i>(<i>u</i>) · ∇<i>u</i> ] (eq. 122). Two facts finish it: <i>σ</i>′(<i>u</i>) = <i>σ</i>(<i>u</i>)(1 − <i>σ</i>(<i>u</i>)), so the ratio is 1 − <i>σ</i>(<i>u</i>) = <i>σ</i>(−<i>u</i>); and ∇<i>u</i> = <i>β</i>(∇ log <i>π<sub>θ</sub></i>(<i>y<sub>c</sub></i>|<i>x</i>) − ∇ log <i>π<sub>θ</sub></i>(<i>y<sub>r</sub></i>|<i>x</i>)), because the reference terms do not depend on <i>θ</i>. Together:</p>
+  <p class="eq">∇<sub><i>θ</i></sub>ℒ<sub>DPO</sub> = −𝔼 [ <span class="c-u"><i>β</i></span> <span class="c-h"><i>σ</i>( <i>β</i> log <span class="fr"><span><i>π<sub>θ</sub></i>(<i>y<sub>r</sub></i>|<i>x</i>)</span><span><i>π</i><sub>ref</sub>(<i>y<sub>r</sub></i>|<i>x</i>)</span></span> − <i>β</i> log <span class="fr"><span><i>π<sub>θ</sub></i>(<i>y<sub>c</sub></i>|<i>x</i>)</span><span><i>π</i><sub>ref</sub>(<i>y<sub>c</sub></i>|<i>x</i>)</span></span> )</span><br>· ( ∇<sub><i>θ</i></sub> log <i>π<sub>θ</sub></i>(<i>y<sub>c</sub></i>|<i>x</i>) − ∇<sub><i>θ</i></sub> log <i>π<sub>θ</sub></i>(<i>y<sub>r</sub></i>|<i>x</i>) ) ]<span class="no">(123)</span></p>
+  <p>which is (96) with the weight written out.</p>
+  <div class="note box">
+    <span class="tag">Checked · two routes · 2026-11-29</span>
+    <p>Against central differences on a tabular policy, 200 random problems: largest difference 1.8 × 10⁻⁹ (<code>checks/ch08_toy.py</code>, part A). Against PyTorch autograd on all 7,116 weights of a small recurrent language model, one pair, <i>β</i> = 0.5: largest difference 2.4 × 10⁻⁷, at weight <i>w</i> = 0.865 (<code>code/ch08_examples.py</code>; log <code>data/ch08-examples-2026-11-29.txt</code>).</p>
+  </div>
+</section>
+
+<!-- ============================================================ 8.2 -->
+<section id="s82">
+  <h2><span class="sec">8.2 · book pp. 120–121 · PDF pp. 120–121</span>Numerical concerns, weaknesses, and alternatives</h2>
+  <p>DPO counts every pair once, at full weight, and trusts every label. Several variants change that.</p>
+  <ul>
+    <li><b>REBEL</b> (Gao et al., 2024) regresses the gap in log-ratios onto the gap in scores from a reward model, so a pair that is barely different counts for less than one that is very different.</li>
+    <li><b>cDPO</b> (conservative DPO) assumes a fraction <i>ε</i> of the labels are flipped. The loss becomes (1 − <i>ε</i>) times DPO’s plus <i>ε</i> times DPO’s with the pair reversed.</li>
+    <li><b>IPO</b> (Identity Preference Optimization; Azar et al., 2023) replaces the sigmoid by a squared error that pulls the log-ratio gap toward a fixed target, 1/(2<i>β</i>), instead of pushing it up for ever.</li>
+    <li><b>ODPO</b> (DPO with an offset) requires the chosen completion to beat the rejected one by a margin that depends on the pair.</li>
+    <li><b>ORPO</b> (Hong et al., 2024) adds to the ordinary fine-tuning loss on the chosen completion a penalty on the log-odds ratio of rejected to chosen. It needs no reference model. The book calls it DPO-inspired rather than a DPO variant.</li>
+    <li><b>SimPO</b> (Meng et al., 2024) uses the average token log-probability in place of the sum, drops the reference model, and asks for a fixed margin <i>γ</i>.</li>
+  </ul>
+  <p>The figure compares the three that share DPO’s inputs. All are functions of the same number, the gap <i>h</i> between the two log-ratios; they differ in what they do with a gap that is already large.</p>
+
+  <figure id="w-variants" class="widget wide"><figcaption><b>Explore</b>DPO, cDPO and IPO as functions of the log-ratio gap</figcaption></figure>
+
+  <div class="note book">
+    <span class="tag">Checked against the book · p. 120</span>
+    <p>The book says IPO moves away from Bradley-Terry “with Ψ(<i>q</i>) = log(<i>q</i>/(1 − <i>q</i>))”. In Azar et al. (2023) it is the other way round. Their general objective, ΨPO, maximises 𝔼[Ψ(<i>p</i>(<i>y</i> ≻ <i>y</i>′))] − <i>τ</i> KL. With Ψ(<i>q</i>) = log(<i>q</i>/(1 − <i>q</i>)) and Bradley-Terry preferences, Ψ(<i>p</i>) is exactly the reward difference, and ΨPO becomes the RLHF objective (93), which is what DPO optimises. IPO is the choice Ψ(<i>q</i>) = <i>q</i>, the identity, which gives the method its name and its squared-error loss. The log-odds Ψ is the reason DPO can drive a margin to infinity on a pair labelled the same way every time; the bounded identity is IPO’s fix.</p>
+  </div>
+  <div class="note book">
+    <span class="tag">A detail · p. 120</span>
+    <p>“By averaging the log-probabilities rather than summing them or adding length normalization” describes one change twice: the average over tokens <i>is</i> the length normalisation. What else SimPO changes is the removal of the reference model and the target margin <i>γ</i>; the book’s third experiment (p. 124) does call it reference-free.</p>
+  </div>
+
+  <h3>Implementation example</h3>
+  <p>The variants as loss functions of the same few tensors as the DPO listing. The two reference-free ones take per-token averages, <code>sequence_logps</code> of Section 8.3 divided by the number of completion tokens.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch08_examples.py</code> · four variants</p>
+  <pre class="listing" data-lang="py" data-src="code/ch08_examples.py#variants">def ipo_loss(pi_logratios, ref_logratios, beta=0.1):
+    """IPO (Azar et al., 2023): regress the log-ratio gap onto the fixed target 1 / (2 beta)."""
+    h = pi_logratios - ref_logratios                                  # (B,)
+    return (h - 1 / (2 * beta)) ** 2
+
+
+def cdpo_loss(pi_logratios, ref_logratios, beta=0.1, eps=0.1):
+    """Conservative DPO: assume a fraction eps of the labels are flipped (label smoothing)."""
+    h = beta * (pi_logratios - ref_logratios)
+    return -(1 - eps) * F.logsigmoid(h) - eps * F.logsigmoid(-h)
+
+
+def simpo_loss(avg_chosen_logps, avg_rejected_logps, beta=2.0, gamma=0.5):
+    """SimPO (Meng et al., 2024): per-token average log-probs, no reference model, a target margin.
+
+    gamma here is the gamma/beta ratio, as in the companion code's config, so the shift inside is beta * gamma.
+    """
+    return -F.logsigmoid(beta * (avg_chosen_logps - avg_rejected_logps - gamma))
+
+
+def orpo_loss(avg_chosen_logps, avg_rejected_logps, chosen_nll, lam=0.1):
+    """ORPO (Hong et al., 2024): SFT loss on the chosen completion plus a log-odds-ratio penalty. No reference.
+
+    odds(y) = p / (1 - p) with p = exp(average token log-prob); log(1 - p) is computed as log(-expm1(log p)).
+    """
+    log_odds = (avg_chosen_logps - avg_rejected_logps) - (
+        torch.log(-torch.expm1(avg_chosen_logps)) - torch.log(-torch.expm1(avg_rejected_logps)))
+    return chosen_nll - lam * F.logsigmoid(log_odds)</pre>
+  <p class="src">The self-test checks each at margin zero against a hand value: IPO 25.0 = (1/(2 × 0.1))², cDPO log 2, SimPO −log <i>σ</i>(−1) = 1.3133, ORPO 0.5 + 0.1 log 2 = 0.5693.</p>
+  <p>The hard part is not these lines. It is the scale of their inputs. On the held-out UltraFeedback completions of Section 8.6 (about 420 tokens each) the summed log-probability under SmolLM2-360M has a median of −500 nats, with 80% between −1,010 and −140; the log-ratios that matter are a few nats, and the targets above (5 nats for IPO at <i>β</i> = 0.1) are set in those units. The same <i>β</i> means something different with per-token averages, which is why SimPO’s config uses <i>β</i> = 2. And ORPO’s log(1 − <i>p</i>) needs <code>expm1</code> to stay finite when <i>p</i> is near 1.</p>
+
+  <h3>Preference displacement</h3>
+  <p>DPO only ever asks for the margin to grow. In practice, as the book’s Figure 30 sketches, both log-probabilities fall during training, the rejected one faster. Where does the probability go? To completions in neither the chosen nor the rejected set, which may include behaviour no one wanted (Razin et al., 2024, and others cited on p. 120). The scene shows the mechanism with three completions and two features.</p>
+
+  <figure id="s-displace" class="wide"><figcaption><b>Scene 4</b>Margin up, both log-probabilities down</figcaption></figure>
+
+  <p>Does it happen in a real run? The figure shows the logged shifts from the book’s trainer on UltraFeedback (SmolLM2-135M-Instruct in float32, 2,000 pairs, one epoch; the runs of Section 8.6). With per-token log-probabilities (DPO-norm) the pattern of Figure 30 is there: the margin grows while both shifts go negative, and on 400 held-out pairs the chosen completions lost 3.1 ± 0.3 nats and the rejected ones 8.4 ± 0.3. Plain DPO on 2,000 pairs did not show it: held-out chosen completions gained 2.3 ± 0.4 nats while rejected ones lost 3.3 ± 0.3. Trained three times as long, on 6,000 pairs, the same loss turned: chosen −0.7 ± 0.4, rejected −8.2 ± 0.4, with the held-out accuracy unchanged at 75%. So displacement is common, not guaranteed, and here it set in with longer training.</p>
+
+  <figure id="w-fig30" class="widget wide"><figcaption><b>Measured</b>Figure 30 with real numbers: what DPO does to the chosen and rejected log-probabilities</figcaption></figure>
+
+  <p>Cal-DPO and AlphaPO are among the fixes the book names: one calibrates the implicit reward to an absolute scale, the other changes the shape of the reward. Their exact effect is not well known. The second weakness is the one Section 8.5 takes up: DPO learns only from completions someone else wrote. Online DPO samples fresh completions from the current model and labels them during training; D2PO relabels new pairs with a reward model on the fly. Direct Nash Optimization, Binary Classifier Optimization and many more exist, but the book’s verdict is that the choice among them matters far less than the starting model and the data.</p>
+</section>
+
+<!-- ============================================================ 8.3 -->
+<section id="s83">
+  <h2><span class="sec">8.3 · book pp. 121–122 · PDF pp. 121–122</span>Implementation details</h2>
+  <p>A DAA needs no sampling loop and no value network. The whole method is a loss on four tensors that a standard training step already has, once the reference model’s log-probabilities are added. The book prints the loss as it appears in the original implementation. The scene runs it on three pairs.</p>
+
+  <figure id="s-listing" class="wide"><figcaption><b>Scene 5</b>The book’s listing, one line at a time</figcaption></figure>
+
+  <h3>Implementation example</h3>
+  <p>The listing starts from <code>policy_chosen_logps</code> and its three siblings. Those come from one function: run the model, take the log-softmax, pick out the log-probability of each actual next token, and add them up over the completion only.</p>
+  <p class="listing-cap"><b>Code</b><code>code/ch08_examples.py</code> · sequence log-probabilities</p>
+  <pre class="listing" data-lang="py" data-src="code/ch08_examples.py#seq_logps">def sequence_logps(model, input_ids, completion_mask):
+    """Sum of log pi(token | everything before it) over the completion tokens of each sequence.
+
+    input_ids:        (B, L)  prompt + completion + padding
+    completion_mask:  (B, L)  1 on completion tokens, 0 on prompt and padding
+    returns:          (B,)    log pi(y | x), the number the DPO listing calls *_logps
+    """
+    logits = model(input_ids).logits[:, :-1, :]                       # (B, L-1, V) position t predicts token t+1
+    labels = input_ids[:, 1:]                                         # (B, L-1)
+    mask = completion_mask[:, 1:].float()                             # (B, L-1)
+    per_token_logps = torch.gather(logits.log_softmax(-1), 2, labels.unsqueeze(-1)).squeeze(-1)   # (B, L-1)
+    return (per_token_logps * mask).sum(-1)                           # (B,) prompt and padding contribute 0</pre>
+  <p class="listing-cap"><b>Code</b><code>code/ch08_examples.py</code> · the book’s listing as a function</p>
+  <pre class="listing" data-lang="py" data-src="code/ch08_examples.py#dpo_loss">def dpo_loss(policy_chosen_logps, policy_rejected_logps,
+             reference_chosen_logps, reference_rejected_logps, beta=0.1):
+    """The book's listing (p. 121) as a function. Every argument is (B,): one summed log-prob per completion."""
+    # Log-probability gaps for the policy and the frozen reference model
+    pi_logratios = policy_chosen_logps - policy_rejected_logps        # (B,)
+    ref_logratios = reference_chosen_logps - reference_rejected_logps  # (B,)
+
+    # Difference of log-ratios: positive when the policy has shifted toward the chosen completion
+    logits = pi_logratios - ref_logratios                             # (B,)
+
+    # DPO loss (eq. 94): negative log-sigmoid widens the gap between chosen and rejected
+    losses = -F.logsigmoid(beta * logits)                             # (B,)
+
+    # Implicit rewards (eq. 95, without the beta log Z(x) that cancels): for logging only
+    chosen_rewards = beta * (policy_chosen_logps - reference_chosen_logps).detach()
+    rejected_rewards = beta * (policy_rejected_logps - reference_rejected_logps).detach()
+    return losses, chosen_rewards, rejected_rewards</pre>
+  <p class="listing-cap"><b>Code</b><code>code/ch08_examples.py</code> · one training step</p>
+  <pre class="listing" data-lang="py" data-src="code/ch08_examples.py#dpo_step">def dpo_step(policy, reference, optimizer, batch, beta=0.1):
+    """One DPO update. batch holds chosen and rejected sequences, (B, L) each, and their completion masks."""
+    ids = torch.cat([batch["chosen_ids"], batch["rejected_ids"]])        # (2B, L) one forward pass for both
+    mask = torch.cat([batch["chosen_mask"], batch["rejected_mask"]])     # (2B, L)
+    B = batch["chosen_ids"].shape[0]
+
+    policy_logps = sequence_logps(policy, ids, mask)                     # (2B,) with gradient
+    with torch.no_grad():                                                # the reference is frozen
+        reference_logps = sequence_logps(reference, ids, mask)           # (2B,)
+
+    losses, chosen_rewards, rejected_rewards = dpo_loss(
+        policy_logps[:B], policy_logps[B:], reference_logps[:B], reference_logps[B:], beta)
+    optimizer.zero_grad()
+    losses.mean().backward()
+    optimizer.step()
+    return {"loss": losses.mean().item(),
+            "accuracy": (chosen_rewards &gt; rejected_rewards).float().mean().item(),   # what trainers log
+            "margins": (chosen_rewards - rejected_rewards).mean().item(),
+            "chosen_rewards": chosen_rewards.mean().item(), "rejected_rewards": rejected_rewards.mean().item()}</pre>
+  <p class="src">Self-test (<code>data/ch08-examples-2026-11-29.txt</code>): on Scene 5’s three pairs the function returns losses 0.6210, 0.6685, 0.6492, mean 0.6462, as computed by hand; with policy equal to reference every loss is log 2; 48 steps on synthetic pairs take a small recurrent model from 50% to 100% accuracy on 256 held-out pairs, while the held-out log-probability of the chosen completions falls by 6.2 nats and of the rejected ones by 37.6, displacement again.</p>
+  <p>Where the engineering is. (1) <b>Masks.</b> Prompt tokens and padding must contribute exactly zero, and the shift by one position (logits at <i>t</i> predict token <i>t</i> + 1) is the most common bug. Tokens the two completions share before their first difference cancel exactly in the margin, so the gradient lands on the tokens from the first difference on; the self-test prints the per-token contributions, zero until the first differing token. (2) <b>Precision.</b> A sum of several hundred log-probabilities rounded to bfloat16 is off by about a nat (measured below), which is the size of the signal at the start of training. (3) <b>One forward pass.</b> Real trainers concatenate chosen and rejected into one batch, as <code>dpo_step</code> does, to halve the number of passes.</p>
+
+  <p>The book then lists two ways in which DAAs differ from RL in practice.</p>
+  <ol>
+    <li><b>The KL is static.</b> <i>β</i> sets the strength of the pull toward the reference once, for the whole run, and DPO steps toward the optimum for that <i>β</i> and that data. RL optimisers take steps based on the current batch and recent samples, and the KL they actually incur moves with the run.</li>
+    <li><b>Caching log-probabilities.</b> A simple implementation runs the reference model beside the policy on every batch. Since the reference never changes, its log-probabilities can be computed once over the whole dataset and stored, four numbers per pair, and the reference model need never be loaded during training.</li>
+  </ol>
+  <p class="listing-cap"><b>Code</b><code>code/ch08_examples.py</code> · caching the reference</p>
+  <pre class="listing" data-lang="py" data-src="code/ch08_examples.py#ref_cache">@torch.no_grad()
+def cache_reference_logps(reference, dataset):
+    """Section 8.3: score every pair with the reference once, before training, then free the reference.
+
+    dataset: list of batches as in dpo_step. Returns one (B,) tensor pair per batch, a few bytes per example.
+    """
+    cache = []
+    for batch in dataset:
+        cache.append((sequence_logps(reference, batch["chosen_ids"], batch["chosen_mask"]),
+                      sequence_logps(reference, batch["rejected_ids"], batch["rejected_mask"])))
+    return cache          # training now calls dpo_loss(..., *cache[i]) and never loads the reference</pre>
+  <div class="note book" id="n-memory">
+    <span class="tag">Checked against the book · p. 122 · measured on an RTX 5080</span>
+    <p>The book says running the reference beside the policy “doubles the memory used” and that caching cuts peak memory “by 50%”. That holds only if the policy also costs nothing but its weights. Training it costs more: with bfloat16 weights and AdamW, as in the book’s trainer, each parameter of the policy needs its weight, its gradient and two optimizer states, 8 bytes, against 2 for the frozen reference, so the reference is 2 of 10 bytes per parameter, a 20% saving before activations (11% with float32 optimizer states). <span id="mem-measured">The measurement is in the table.</span></p>
+    <div class="tablewrap" id="t-memory"></div>
+  </div>
+</section>
+
+<!-- ============================================================ 8.4 -->
+<section id="s84">
+  <h2><span class="sec">8.4 · book pp. 122–123 · PDF pp. 122–123</span>DAAs with synthetic preference data</h2>
+  <p>Most preference datasets used with DAAs today are synthetic: a frontier model judges which of two completions is better. UltraFeedback was the first; Tülu 3’s data extends its recipe, and SmolLM 3’s data and Olmo 3’s Dolci Pref followed.</p>
+
+  <figure id="s-synthetic" class="wide"><figcaption><b>Scene 6</b>Where the pairs come from</figcaption></figure>
+
+  <p>Best practice is still settling. Tülu 3 found in late 2024 that the data needs to be partly on-policy, with some completions from the model being trained, so that a contrastive loss acts on the part of the output space the model actually uses. Olmo 3 and SmolLM 3 in 2025 independently adopted the delta-learning view, that the quality gap within a pair matters more than which models produced it. The book’s advice is that this, synthetic preferences with a DAA, is where most practitioners should start, given how simple the implementation is and how well it performs against RL-based preference tuning. It also notes judge biases as a minor issue: frontier judges such as GPT-4 have length bias and favour outputs stylistically close to their own (Chapter 12).</p>
+  <p>How do the generations change? Most DAAs raise the margin, and, as in Section 8.2, that often means both probabilities fall. The book adds that each token in a sequence receives a different gradient according to its contribution to the margin, which is how the optimiser finds the tokens that matter: shared tokens before the first difference receive nothing at all (Section 8.3), and the rest receive a share that depends on how differently the policy and the reference score them.</p>
+</section>
+
+<!-- ============================================================ 8.5 -->
+<section id="s85">
+  <h2><span class="sec">8.5 · book p. 123 · PDF p. 123</span>DAAs vs. RL: online vs. offline data</h2>
+  <p>Do we need value functions, policy gradients and the rest of RL to align language models? The book calls the question too simple. Several reports trained with different algorithms on controlled data, or studied on-policy data inside the RL loop, and found policy-gradient methods ahead. In all of them DPO was “a hair behind”. DAAs are still used widely, because they make iteration on data cheap, and data usually matters more than the algorithm. The book expects that RL infrastructure built for reasoning models will pull preference tuning back toward RL.</p>
+
+  <figure id="s-online" class="wide"><figcaption><b>Scene 7</b>Who writes the completions</figcaption></figure>
+
+  <p>A small analogue makes the coverage argument concrete. Twenty completions per prompt; the best ones are rare under the reference; the true reward is known, so the objective (93) can be scored exactly. Both methods use the DPO loss and the same budget of 400 labelled pairs. Offline draws all pairs from the reference before training. Online draws them in ten rounds from the current policy.</p>
+
+  <figure id="w-online" class="widget wide"><figcaption><b>Measured</b>An analogue of Section 8.5: offline against online pairs, same label budget</figcaption></figure>
+
+  <p>Online ends closer to the optimum on most problems. The readout shows why: offline reaches about the same expected reward but goes further from the reference than <i>π</i><sup>*</sup> does, paying more KL than the reward is worth. A likely reason is the one in Scene 4: pairs drawn from the reference say little about the rare completions that the policy moves toward, and DPO pushes probability there without labels that would tell it where to stop. This is a toy with a known reward and exact fitting; it shows a mechanism, not the size of the gap in language-model training.</p>
+</section>
+
+<!-- ============================================================ since -->
+<section id="since">
+  <h2><span class="sec">Beyond the book · written 2026-11-29</span>Since the book</h2>
+  <p class="src">Post-book developments and external citations below that were not opened locally are summarized from memory, not checked.</p>
+  <p>The PDF is dated 11 November 2026, eighteen days before this page, and the chapter itself says DAAs are now mostly a starting point. The book’s repository at commit <code>b0926fd</code> (18 November 2026) has no change to Chapter 8 after the PDF, and its errata for the October 2026 reprint list nothing for this chapter. So this section is about where DAAs stand, plus what running the companion code turned up.</p>
+
+  <h3>Who still uses a DAA</h3>
+  <ul>
+    <li><b>Open recipes keep a DPO stage between instruction tuning and RL with verifiable rewards.</b> Tülu 3 (Lambert et al., 2024) used length-normalised DPO there; Olmo 3 (Olmo team, 2025) used DPO on delta-learning pairs, chosen from Qwen 3 32B and rejected from Qwen 3 0.6B, as the book describes on p. 122; SmolLM 3 (Hugging Face, 2025) used Anchored Preference Optimization (D’Oosterlinck et al., 2024), a DPO relative that fixes whether each log-probability should go up or down. These are established from the reports.</li>
+    <li><b>Some frontier pipelines use DPO as a short final polish after online RL</b>: Meta described Llama 4 (April 2025) as lightweight SFT, then online RL, then lightweight DPO. Other large open reports of 2025 (Qwen 3, DeepSeek-V3 and R1, Kimi K2) describe RL stages and no DAA. My reading: DPO survived as a cheap stage for style and preference polish around RL, not as the main preference-tuning algorithm, which matches the book’s prediction on p. 123.</li>
+    <li><b>Trainers.</b> TRL’s <code>DPOTrainer</code> exposes many of Section 8.2’s losses through one <code>loss_type</code> option, and TRL also ships an <code>OnlineDPOTrainer</code> for the online loop of Scene 7.</li>
+  </ul>
+
+  <h3>Displacement has an explanation</h3>
+  <p>Razin et al. (ICLR 2025, “Unintentional unalignment”) trace likelihood displacement to chosen and rejected completions whose hidden representations are similar, the situation of Scene 4 where the two completions share a feature, and propose filtering pairs by a similarity score. Rafailov et al. (2024, “From <i>r</i> to <i>Q</i><sup>*</sup>”) give the token-level reading the book alludes to at the end of Section 8.4: DPO’s implicit reward decomposes over tokens as a Q-function. On the online-versus-offline question, Xu et al. (2024, “Is DPO superior to PPO for LLM alignment?”) and Tajwar et al. (2024, “Preference fine-tuning of LLMs should leverage suboptimal, on-policy data”) are the controlled comparisons usually cited; the measured analogue in Section 8.5 shows the coverage mechanism they describe.</p>
+
+  <h3>Three things the companion code does that the chapter does not mention</h3>
+  <p>All found while running Section 8.6’s experiments with <code>direct_alignment/train.py</code> at commit <code>b0926fd</code>, measured on the box (one RTX 5080, PyTorch 2.14.1 with CUDA 13.0). They are about this implementation, not about DPO.</p>
+  <ol>
+    <li><b>bfloat16 log-probabilities.</b> <code>compute_logprobs</code> runs the log-softmax and the sum in the model’s dtype, bfloat16. <span id="bf16-measured">On 800 held-out UltraFeedback completions the rounded sums differ from float32 ones by a measurable amount.</span> The original DPO implementation (Rafailov et al.’s repository) casts the logits to float32 before the log-softmax, which avoids this.</li>
+    <li><b>The default learning rate barely moves bfloat16 weights.</b> The trainer keeps weights and AdamW states in bfloat16. An AdamW step is about the size of the learning rate, and a bfloat16 weight of size |<i>w</i>| can only move in steps of about |<i>w</i>|/256, so at the CLI default of 5 × 10⁻⁷ almost every update rounds to nothing. <span id="changed-measured">Exercise 1 measures how many weights changed at all.</span> The trainer’s own <code>bf16: false</code> option avoids it, at twice the memory for weights and optimizer states.</li>
+    <li><b><code>--model_name</code> does not change the reference.</b> <code>Config.__post_init__</code> copies the default model into <code>ref_model_name</code> before the command-line overrides are applied, so <code>--model_name X</code> trains X against an OLMo-2 1B reference with a different tokenizer. The first loss is then around 20 instead of log 2 = 0.69; this page’s runs set the reference explicitly.</li>
+  </ol>
+</section>
+
+<!-- ============================================================ recap -->
+<section id="lines">
+  <h2><span class="sec">Recap</span>The chapter in seven lines</h2>
+  <ol>
+    <li>DAAs optimise the RLHF objective (93) from preference pairs, with no reward model and no sampling during training.</li>
+    <li>The optimum of (93) is the reference reweighted by exp(<i>r</i>/<i>β</i>) and renormalised by <i>Z</i>(<i>x</i>) (eq. 110).</li>
+    <li>Solved for the reward, that gives <i>r</i> = <i>β</i> log <i>π</i>/<i>π</i><sub>ref</sub> + <i>β</i> log <i>Z</i>; in a Bradley-Terry comparison <i>Z</i> cancels, and the likelihood is the DPO loss (94, 120).</li>
+    <li>Its gradient raises the chosen and lowers the rejected log-probability, weighted by how wrong the implicit reward ranks the pair (96, 123).</li>
+    <li>DPO only widens margins: both log-probabilities often fall and the probability goes elsewhere. cDPO, IPO, SimPO, ORPO and others change the loss; the data matters more.</li>
+    <li>In code it is four tensors of summed log-probabilities and one log-sigmoid; the reference can be cached, which saves its weights, not half of memory.</li>
+    <li>Offline pairs do not cover what the policy drifts toward; online methods, RL included, label what the current policy writes and stay a hair ahead.</li>
+  </ol>
+</section>
+
+<!-- ============================================================ exercises -->
+
+  <figure id="s-ipo-kto" class="scene">
+    <figcaption><b>Scene 8</b>Beyond standard DPO: IPO margin targets and KTO unpaired prospect utility</figcaption>
+  </figure>
+
+  <section id="exercises">
+  <h2><span class="sec">8.6 · book pp. 123–124 · PDF pp. 123–124</span>Suggested experiments</h2>
+  <p>The book’s exercises are four runs of the companion repository’s trainer, <code>code/direct_alignment/</code>. They were run for real with that trainer, unchanged, at commit <code>b0926fd</code>, on one RTX 5080 of a shared machine. <b>Reduced size:</b> the configs name OLMo-2-1B-SFT, whose policy, reference and optimizer states do not fit beside the other jobs on a 16 GB card, and use 6,400 pairs, three epochs, 2,048 tokens and 64 pairs per step. Here the config-file runs use 2,000 pairs, one epoch, max_length 512 and 32 pairs per step, and two models:</p>
+  <ul>
+    <li><b>SmolLM2-360M-Instruct with the trainer’s default bfloat16 weights</b>, as configured (used in Experiment 1).</li>
+    <li><b>SmolLM2-135M-Instruct in float32</b>, through the trainer’s own <code>bf16: false</code> option (the 360M model does not fit in float32 on a shared card), used across Experiments 1 to 4.</li>
+  </ul>
+  <p>Both SmolLM2 instruct models were themselves trained with DPO on UltraFeedback (their model cards say so), so these runs continue an earlier preference stage on overlapping data. Besides the trainer’s own logs, every run is scored before and after training on 400 held-out UltraFeedback pairs, in float32, and samples 32 completions (temperature 0.7, seeded). Script: <code>checks/ch08_box_runs.py</code>; summary of every run: <code>data/ch08-box-2026-11-29.txt</code>; raw results: <code>data/ch08-box-runs/</code>. A held-out accuracy carries a standard error of about 2.5 points (400 pairs), so differences smaller than about 5 points are noise.</p>
+
+  <article class="ex" id="ex1">
+    <h3><span class="num">Experiment 1</span>A small DPO run on UltraFeedback<span class="where">book p. 123 · PDF p. 123</span></h3>
+    <p class="q">Run <code>uv run python -m direct_alignment.train --loss dpo --max_samples 1000</code>. Watch <code>loss</code>, <code>accuracy</code>, <code>margins</code>, <code>chosen_rewards</code> and <code>rejected_rewards</code>. The sanity check: the implicit reward margin should move in the right direction without the model’s samples collapsing.</p>
+    <p>The picture is <a href="#w-loss">the loss figure</a> for what each logged number means (accuracy counts pairs with a positive margin; margins is the mean of chosen minus rejected reward), and <a href="#s-displace">Scene 4</a> for what <code>chosen_rewards</code> can do while the margin grows. Predict: at <code>lr = 5e-7</code> for 63 steps, how far should the margin move?</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <figure class="widget wide" id="c-ex1"><figcaption><b>Measured</b>Logged margin, the book’s command: three bfloat16 runs and one float32 run</figcaption></figure>
+      <div class="tablewrap" id="t-ex1"></div>
+      <div id="a-ex1">
+        <p><b>As configured, the sanity check fails, and not because of DPO.</b> In three runs of the command the logged margin wanders between −0.15 and +0.14 with no trend, the loss stays between 0.63 and 0.78, and on the held-out pairs accuracy is 54.0%, 48.0% and 50.7% (± 2.5): chance. The chosen and rejected log-probabilities moved by less than a tenth of a nat. The last column says why: after 63 optimizer steps, 0.05% of the model’s weights differ from their starting value at all. The trainer keeps the weights in bfloat16, which can only move a weight of size |<i>w</i>| in steps of about |<i>w</i>|/256, and an AdamW step at learning rate 5 × 10⁻⁷ is smaller than that for every weight larger than about 2.6 × 10⁻⁴ in size. The updates are computed and then rounded away.</p>
+        <p><b>The logged accuracy of 26–29% is not a model getting worse.</b> The trainer counts a pair as correct only if the chosen implicit reward is strictly larger than the rejected one. When the policy still agrees with the reference to the last bit, both rewards are exactly 0 and the pair counts as wrong: the first logged step shows accuracy 0 and margin 0 for that reason. On top of that, the bfloat16 sums of Section 8.3 add rounding noise of about 0.08 to each implicit reward, as large as the step-to-step swings of the logged margin.</p>
+        <p class="src">The three bfloat16 runs were meant as three seeds. Through a mistake in this page’s harness they shuffled the data in the same order (the held-out sampling reseeded the global generator after the trainer had seeded it; fixed before the seed-43 runs of Experiment 2, the only runs on this page with a second seed). They differ only through non-deterministic GPU arithmetic, so their spread, 48–54% held-out accuracy, is the run-to-run noise of the setup with the data order fixed.</p>
+        <p><b>The same command in float32</b> (gold curve, the 135M model) behaves completely differently: 99.8% of the weights moved, the logged accuracy over the last ten steps is 74%, and held-out accuracy is 75.0% ± 2.2, with the chosen completions up 0.88 ± 0.07 nats and the rejected ones unchanged (+0.02 ± 0.04). So 5 × 10⁻⁷ is a workable learning rate for DPO, as the book says on p. 113. The two runs also differ in model size, but the count of changed weights, 0.05% against 99.8%, points at the bfloat16 weights as what wastes it.</p>
+        <p><b>What a passing run looks like.</b> The figure below is the config file’s learning rate, 5 × 10⁻⁶, in float32 on 2,000 pairs. The margin climbs to about 0.3–0.4 and the logged accuracy settles around 70%; on the 400 held-out pairs accuracy is 74.8% ± 2.2, the chosen completions gained 2.3 ± 0.4 nats and the rejected ones lost 3.3 ± 0.3. The model’s samples did not collapse: over 32 prompts the average length went from 229 to 244 tokens and the share of repeated 4-grams from 12% to 11%. Here, unlike Figure 30, the chosen log-probability rose; displacement is common, not universal, and in these short runs it appeared with DPO-norm and not with plain DPO (<a href="#w-fig30">Section 8.2</a>). The same learning rate with bfloat16 weights on the 360M model moved 0.48% of the weights and reached 55.5% ± 2.5 held-out accuracy (<code>data/ch08-box-2026-11-29.txt</code>).</p>
+      </div>
+      <figure class="widget wide" id="c-ex1b"><figcaption><b>Measured</b>A run that passes the sanity check: chosen_rewards, rejected_rewards and margins</figcaption></figure>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex2">
+    <h3><span class="num">Experiment 2</span>DPO, IPO and length-normalised DPO<span class="where">book pp. 123–124 · PDF pp. 123–124</span></h3>
+    <p class="q">Run the <code>dpo.yaml</code>, <code>ipo.yaml</code> and <code>dpo_norm.yaml</code> configs. Compare the scale of the margins and the sensitivity to learning rate. IPO’s loss is on a different numeric scale from DPO’s, so compare through <code>accuracy</code> and the margins.</p>
+    <p>The picture is <a href="#w-variants">the variants figure</a>: DPO pushes every margin up without end, IPO pulls it toward 1/(2<i>β</i>) = 5 nats. DPO-norm is DPO on per-token average log-probabilities with <i>β</i> = 2, so its margins are in nats per token.</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <figure class="widget wide" id="c-ex2"><figcaption><b>Measured</b>Logged accuracy per step</figcaption></figure>
+      <div class="tablewrap" id="t-ex2"></div>
+      <div id="a-ex2">
+        <p><b>Read through accuracy, the three are the same.</b> Held-out accuracy after 63 steps: DPO 74.8%, IPO 74.5%, DPO-norm 75.3%, each ± 2.2. The differences are a fraction of one standard error. A second run of each with a different data order (seed 43) lands within a point of the first: 74.0%, 74.8% and 75.3%. The logged training accuracy over the last ten steps agrees, 72–78% for all six runs. The bfloat16 360M run of the same DPO config, for contrast, logs 29% and reaches 55.5% held out (Experiment 1 explains why).</p>
+        <p><b>The margins are not on one scale.</b> DPO’s logged margin, 0.36, is <i>β</i> = 0.1 times a gap of 3.6 nats between summed log-ratios. IPO’s, 0.14, is 1.4 nats, still far short of its 5-nat target, so in 63 steps IPO’s pull back toward the target never acted as a brake. DPO-norm’s, 0.085, is <i>β</i> = 2 times a gap of 0.04 nats <i>per token</i>. The raw losses are even less comparable: averaged over the last ten steps, IPO’s loss is 18.0, DPO’s 0.58 and DPO-norm’s 0.66, which is the book’s warning in numbers.</p>
+        <p><b>Where the probability went differs most.</b> On the held-out pairs, DPO raised the chosen completions (+2.3 nats) and lowered the rejected (−3.3). IPO left the chosen where they were (+0.1 ± 0.1) and lowered the rejected (−1.8). DPO-norm lowered both, the rejected far more (−3.1 and −8.4): the displacement of Figure 30. Same accuracy, three different policies.</p>
+        <p><b>Learning-rate sensitivity</b> was measured for DPO only: at 5 × 10⁻⁷ (Experiment 1, float32, 1,000 pairs) held-out accuracy was 75.0%, at 5 × 10⁻⁶ it was 74.8%, while the chosen completions moved 0.9 and 2.3 nats. In this range the learning rate set how far the model moved, not how well it ranked held-out pairs. IPO and DPO-norm were run at one learning rate each; their sensitivity was not measured.</p>
+      </div>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex3">
+    <h3><span class="num">Experiment 3</span>The reference-free variants, carefully<span class="where">book p. 124 · PDF p. 124</span></h3>
+    <p class="q">Run SimPO or ORPO from their configs and inspect the generated samples logged during training. These losses are more sensitive to log-probability scaling and learning rate, which makes them useful debugging exercises.</p>
+    <p>The picture is <a href="#s-displace">Scene 4</a>: without a reference model nothing anchors the policy to where it started, so a margin can grow by pushing probability to completions no pair mentions. What would that look like in samples?</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <div class="tablewrap" id="t-ex3"></div>
+      <div id="a-ex3">
+        <p><b>No collapse, at either learning rate.</b> Over 32 sampled completions, length, the share that ran into the 256-token cap and the share of repeated 4-grams stay within a few points of the starting model for every run, and the two samples below read like the starting model’s. In 63 steps on 2,000 pairs nothing broke. What to watch for, if it does: answers that get longer every step, or loop.</p>
+        <p><b>The sensitivity is in how far the model moves.</b> SimPO at its config’s 8 × 10⁻⁷ shifted held-out completions by about half a nat; at 5 × 10⁻⁶ it lowered the rejected ones by 7.5 nats and left the chosen at −0.3 ± 0.5, while held-out accuracy stayed at 74–76%. ORPO moved both completions <i>up</i> at both learning rates (+3.2 and +1.5 nats at 10⁻⁶, +9.0 and +4.2 at 5 × 10⁻⁶): its fine-tuning term raises the chosen completion, and the rejected one shares most of its style with it. ORPO’s held-out accuracy, 67.5% and 66.0% (± 2.4), is 7 to 9 points below DPO’s 74.8%, two to three standard errors of a difference.</p>
+        <p><b>A debugging trap in the logs.</b> For SimPO and ORPO the trainer’s “accuracy” is the policy’s own ranking, average log-probability of chosen above rejected, not a change from a reference. It starts where the starting model already is and reads 48–56% here, against 72–75% for the DPO family, while their held-out accuracies, measured the same way for every run, are 66–76%. Comparing that column across losses compares two different quantities.</p>
+      </div>
+      <div id="s-ex3"></div>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex4">
+    <h3><span class="num">Experiment 4</span>Change the data before changing the loss<span class="where">book p. 124 · PDF p. 124</span></h3>
+    <p class="q">Keep the loss fixed and vary <code>--max_samples</code>, <code>--max_length</code> or the preference dataset. If results move more than they did between DPO-like objectives, that is a reminder that data usually dominates small algorithmic differences.</p>
+    <p>The picture is <a href="#w-recover">the recovery figure</a>: with the loss fixed, how close DPO gets to its target is a function of how many pairs it sees and which ones.</p>
+    <details class="answer"><summary>Show the answer</summary><div>
+      <figure class="widget wide" id="c-ex4"><figcaption><b>Measured</b>Held-out accuracy: five losses on the same data, against one loss on six data settings</figcaption></figure>
+      <div class="tablewrap" id="t-ex4"></div>
+      <div id="a-ex4">
+        <p><b>One data change moved the result more than every loss change put together.</b> Ten runs with five losses on the same 2,000 UltraFeedback pairs span 66.0% to 75.5% held-out accuracy; leaving out ORPO, the DPO family (DPO, IPO, DPO-norm, SimPO, at either learning rate or seed) spans 74.0% to 75.5%, within noise of each other. With DPO fixed, the amount and length of the same data barely matter in this range: 500 pairs give 72.8%, 2,000 give 74.8%, 6,000 give 75.0%, and max_length 256 or 1,024 instead of 512 gives 73.3% and 73.8% (each ± 2.2). Swapping the dataset for 2,000 Anthropic HH pairs gives 39.5% ± 2.4: below chance, so the model now ranks UltraFeedback pairs the wrong way more often than not.</p>
+        <p>Read that last number with its caveat: the held-out pairs are UltraFeedback’s, so an HH-trained model is being scored on a different labeller’s taste. That is the point of the experiment, not a flaw in it: what the preference data rewards is what the model learns, and HH’s short conversational pairs reward something UltraFeedback’s judge does not. More pairs of the same kind, by contrast, mostly changed how far the model moved (chosen +1.7, +2.3 and −0.7 nats for 500, 2,000 and 6,000 pairs), not its held-out ranking.</p>
+      </div>
+    </div></details>
+  </article>
+</section>
+
+<footer class="end">
+  <p>Companion to Chapter 8 of Nathan Lambert, <i>Reinforcement Learning from Human Feedback</i> (web edition of 11 November 2026; print edition Manning, 2026). The text paraphrases the book; the DPO listing is reproduced from p. 121. Measurements: <code>checks/ch08_toy.py</code> (numpy 2.0.0), <code>checks/ch08_box_runs.py</code> (the book’s <code>direct_alignment</code> trainer at commit b0926fd, PyTorch 2.14.1+cu130, transformers 5.24.1, one RTX 5080), <code>checks/ch08_build_data.py</code>; examples: <code>code/ch08_examples.py</code> (PyTorch 2.15.0 via uv); 2026-11-29.</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/kit.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/ch08-data.js"></script>
+<script src="assets/ch08.js"></script>
+<script src="assets/ch08-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>

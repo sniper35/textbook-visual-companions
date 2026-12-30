@@ -1,0 +1,495 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Ch 8 · Preference Optimisation and On-Policy RL · Smol Playbook</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<link rel="stylesheet" href="../../engine/companion.css">
+<style>
+  .c-base { color: #58C4DD; }
+  .c-cand { color: #5CD0B3; }
+  .c-lr   { color: #F0AC5F; }
+  .c-loss { color: #FF862F; }
+  .c-spk  { color: #FC6255; }
+  .c-ok   { color: #83C167; }
+  .c-data { color: #9A72AC; }
+  .c-pref { color: #FF729F; }
+  .c-hi   { color: #F4D345; }
+  .c-mem  { color: #C55F73; }
+  .widget .btn-row { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+  .widget .btn-row button { font: 500 12.5px var(--sans); padding: 5px 10px; border-radius: 6px; border: 1px solid var(--line); background: #0b0d12; color: var(--muted); cursor: pointer; }
+  .widget .btn-row button.on, .widget .btn-row button[aria-pressed="true"] { background: #58C4DD; border-color: #58C4DD; color: #06181f; font-weight: 600; }
+  .widget label { min-width: 175px; }
+  .widget input[type="range"] { width: auto; min-width: 0; flex: 1; }
+  .widget .ctrl-grid { display: grid; gap: 10px 18px; }
+  .tablewrap.mid { max-width: var(--wide-w); margin-inline: auto; margin-block: 18px; }
+  .stage canvas { min-width: 0; }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-in">
+  <a class="mark" href="#top"><b>Smol Playbook</b> · Ch 8</a>
+  <nav aria-label="Sections">
+    <a href="#s1">Data</a>
+    <a href="#s2">Losses</a>
+    <a href="#s3">Sweeps</a>
+    <a href="#s4">RLVR</a>
+    <a href="#s5">On-Policy</a>
+    <a href="#since">Since</a>
+    <a href="#selfchecks">Checks</a>
+  </nav>
+</div></div>
+
+<main id="top">
+<header class="hero">
+  <p class="eyebrow">Allal et al. · The Smol Training Playbook (Hugging Face, Oct. 2025) · Ch 8 · pp. 143–157 (PDF pp. 143–157)</p>
+  <h1>Preference Optimisation and On-Policy RL (DPO, APO and RLVR)</h1>
+  <p class="lede">Supervised fine-tuning teaches a checkpoint to imitate demonstrations, yet hits a ceiling when the model cannot distinguish a strong fix from a plausible bug. Comparative preference pairs and verifiable reinforcement learning push past imitation, provided their objectives anchor likelihoods against drift and cap runaway chain-of-thought length.</p>
+  <p class="thesis">Contrastive gradients and verifiable rewards beat imitation only when drift and length stay bounded<small>SmolLM3 climbs to the 3B Instruct Pareto frontier with offline APO-zero (LR 1e-6, β = 0.1, 169k pairs), then explores GRPO with a DAPO soft overlong penalty before contrasting online DPO and on-policy distillation.</small></p>
+  <p>Colour key: <span class="c-base">SFT / /no_think / vanilla DPO baseline</span>, <span class="c-cand">APO-zero / IPO / RLVR candidate</span>, <span class="c-lr">learning rate / KL penalty β / AMC23</span>, <span class="c-loss">/think mode / KL drift / mean length</span>, <span class="c-spk">likelihood displacement / overlong penalty / policy lag</span>, <span class="c-ok">verified reward / sweet spot</span>, <span class="c-data">datasets / trainer T / RL bars</span>, <span class="c-pref">chosen vs rejected / DiscoPOP</span>, <span class="c-hi">Pareto frontier / clip window / highlight</span>, and <span class="c-mem">reference policy and cache overhead</span>.</p>
+  <ol class="roadmap">
+    <li><a href="#s1"><span class="n">1</span><span>Creating preference datasets: strong vs weak and on-policy grading (pp. 143–144)</span></a></li>
+    <li><a href="#s2"><span class="n">2</span><span>Preference loss ablations: DPO, IPO, APO-zero, APO-down, and DiscoPOP (pp. 144–145)</span></a></li>
+    <li><a href="#s3"><span class="n">3</span><span>Key hyperparameters: small LR, KL penalty β sweep, and data scaling (pp. 146–149)</span></a></li>
+    <li><a href="#s4"><span class="n">4</span><span>Going on-policy: RLHF vs RLVR, GRPO, overlong penalty, and AIME25 tradeoffs (pp. 149–154)</span></a></li>
+    <li><a href="#s5"><span class="n">5</span><span>Online DPO, on-policy distillation, off-policy lag s, and wrap-up (pp. 155–157)</span></a></li>
+    <li><a href="#selfchecks"><span class="n">6</span><span>Three quantitative companion self-checks (worked answers folded)</span></a></li>
+  </ol>
+</header>
+
+<section id="s1">
+  <h2><span class="sec">1 · pp. 143–144 (PDF pp. 143–144)</span>From SFT to Preference Optimisation and Dataset Construction</h2>
+  <p>After mid-training or strong SFT, continuing to scale imitation data yields diminishing returns on tasks such as repairing buggy code (p. 143). Imitation learning rewards copying demonstrations without telling the model why one continuation beats another. Preference optimisation supplies explicit comparative triples (<i>x</i>, <i>y</i><sub><i>c</i></sub>, <i>y</i><sub><i>r</i></sub>), pairing a prompt <i>x</i> with a chosen response <i>y</i><sub><i>c</i></sub> and a rejected response <i>y</i><sub><i>r</i></sub>, and typically needs far less data than SFT because the starting checkpoint already follows instructions.</p>
+  <p>Because human annotation is expensive and slow to scale, modern pipelines rely primarily on two LLM-driven recipes (pp. 143–144). <b>Strong vs weak</b> draws one response from a capable model and one from a weaker model on the same prompt, labeling the stronger output as <i>y</i><sub><i>c</i></sub>. Intel built <code>orca_dpo_pairs</code> (12.9k rows) by pairing GPT-4 against GPT-3.5; lacking public reasoning preference data, SmolLM3 paired Qwen3-32B against Qwen3-0.6B in <code>/think</code> mode on Tülu 3 prompts, producing 250k+ preference triples. <b>On-policy with grading</b> samples multiple candidates directly from the policy being trained and scores them with a verifier or reward model. SnorkelAI applied that loop iteratively in <code>Snorkel-Mistral-PairRM-DPO-Dataset</code>, partitioning UltraFeedback into three splits (19.8k rows in <code>train_iteration_1</code>).</p>
+  <p>Every PyTorch implementation, gradient check, closed-form KL verification, and bandit simulation on this page runs locally on an Apple M3 Max arm64 CPU via <code>.venv/bin/python</code> (Python 3.13.9, PyTorch 2.15.0 CPU, NumPy 2.5.5). SmolLM3’s preference ablations and post-release RLVR sweeps ran on H100 nodes; no remote server or multi-GPU RL runs are reproduced here. Interactive web plots in the source PDF freeze at their default dropdown view, noted explicitly wherever digitized.</p>
+
+  <figure id="s-pref-data" class="wide">
+    <figcaption><b>Scene 1</b>Offline strong-vs-weak pair generation contrasted with iterative on-policy sampling and external grading (pp. 143–144).</figcaption>
+  </figure>
+
+  <div class="note book">
+    <span class="tag">Note · Source check (p. 143)</span>
+    <p>Paragraph two of “From SFT to preference optimisation” contains a minor typo: “enable to model performance to scale beyond the limits of SFT alone” (intended “the model’s performance”). Dataset row counts shown on <code>p-144.png</code> (12.9k for Intel’s split, 19.8k for SnorkelAI’s <code>train_iteration_1</code>) come directly from the Hugging Face dataset card screenshots.</p>
+  </div>
+</section>
+
+<section id="s2">
+  <h2><span class="sec">2 · pp. 144–145 (PDF pp. 144–145)</span>Preference Loss Ablations: DPO, IPO, APO and Likelihood Displacement</h2>
+  <p>Direct Preference Optimization (DPO; Rafailov et al., 2024) remains the standard baseline because it folds the RLHF reward model implicitly into the policy’s log-probability ratio against a frozen reference policy <i>π</i><sub>ref</sub> (usually the SFT checkpoint). Define the unscaled log-ratios and <i>β</i>-scaled implicit rewards for any pair (<i>x</i>, <i>y</i><sub><i>c</i></sub>, <i>y</i><sub><i>r</i></sub>):</p>
+
+  <p class="eq"><i>r</i><sub><i>c</i></sub> = log <i>π</i><sub><i>θ</i></sub>(<i>y</i><sub><i>c</i></sub> | <i>x</i>) − log <i>π</i><sub>ref</sub>(<i>y</i><sub><i>c</i></sub> | <i>x</i>)</p>
+  <p class="eq"><i>r</i><sub><i>r</i></sub> = log <i>π</i><sub><i>θ</i></sub>(<i>y</i><sub><i>r</i></sub> | <i>x</i>) − log <i>π</i><sub>ref</sub>(<i>y</i><sub><i>r</i></sub> | <i>x</i>)</p>
+  <p class="eq">Δ<sub><i>c</i></sub> = <i>β</i> · <i>r</i><sub><i>c</i></sub>, &nbsp; Δ<sub><i>r</i></sub> = <i>β</i> · <i>r</i><sub><i>r</i></sub>, &nbsp; <i>m</i> = Δ<sub><i>c</i></sub> − Δ<sub><i>r</i></sub></p>
+
+  <p>The playbook surveys alternatives selectable as a one-line change in TRL’s <code>DPOTrainer</code> (pp. 144–145): unpaired <b>KTO</b> (Ethayarajh et al., 2024) for thumbs-up/down logs, reference-free <b>ORPO</b> (Hong et al., 2024) combining SFT cross-entropy with an odds ratio, <b>IPO</b> (Azar et al., 2023, not in the playbook bibliography), <b>Anchored Preference Optimisation</b> (APO-zero and APO-down; D’Oosterlinck et al., 2024), and <b>DiscoPOP</b> (an LLM-discovered loss blending logistic and exponential terms; Lu et al., 2024, from memory, not checked, formula omitted from the playbook). Writing out the four paired reference-anchored losses makes their gradient geometry transparent:</p>
+
+  <p class="eq"><i>L</i><sub>DPO</sub> = −log <i>σ</i>(Δ<sub><i>c</i></sub> − Δ<sub><i>r</i></sub>)</p>
+  <p class="eq"><i>L</i><sub>IPO</sub> = (<i>r</i><sub><i>c</i></sub> − <i>r</i><sub><i>r</i></sub> − 1 / (2<i>β</i>))<sup>2</sup></p>
+  <p class="eq"><i>L</i><sub>APO-zero</sub> = −<i>σ</i>(Δ<sub><i>c</i></sub>) + <i>σ</i>(Δ<sub><i>r</i></sub>)</p>
+  <p class="eq"><i>L</i><sub>APO-down</sub> = <i>σ</i>(Δ<sub><i>c</i></sub>) − <i>σ</i>(Δ<sub><i>c</i></sub> − Δ<sub><i>r</i></sub>)</p>
+
+  <p>Differentiating with respect to Δ<sub><i>c</i></sub> and Δ<sub><i>r</i></sub> exposes why vanilla DPO can stumble. In DPO, ∂<i>L</i>/∂Δ<sub><i>c</i></sub> = −<i>σ</i>(−<i>m</i>) and ∂<i>L</i>/∂Δ<sub><i>r</i></sub> = +<i>σ</i>(−<i>m</i>): the two weights stay tied forever in equal and opposite magnitude. If <i>y</i><sub><i>c</i></sub> and <i>y</i><sub><i>r</i></sub> share strong hidden features or reasoning prefixes while another continuation <i>y</i><sub>other</sub> aligns even further along the update direction, the net gradient can widen the margin <i>m</i> &gt; 0 while driving <i>both</i> log <i>π</i>(<i>y</i><sub><i>c</i></sub>) and log <i>π</i>(<i>y</i><sub><i>r</i></sub>) downward below <i>π</i><sub>ref</sub> (<b>likelihood displacement</b>). APO-zero decouples the two terms: ∂<i>L</i>/∂Δ<sub><i>c</i></sub> = −<i>σ</i>′(Δ<sub><i>c</i></sub>) and ∂<i>L</i>/∂Δ<sub><i>r</i></sub> = +<i>σ</i>′(Δ<sub><i>r</i></sub>). Whenever Δ<sub><i>r</i></sub> drops farther from zero than Δ<sub><i>c</i></sub>, <i>σ</i>′(Δ<sub><i>c</i></sub>) exceeds <i>σ</i>′(Δ<sub><i>r</i></sub>), prioritizing upward anchoring on <i>y</i><sub><i>c</i></sub>. APO-down instead anchors both outputs downward (its chosen gradient is <i>σ</i>′(Δ<sub><i>c</i></sub>) − <i>σ</i>′(<i>m</i>)), suited for regimes where even the dataset’s chosen responses are weaker than the current checkpoint.</p>
+
+  <div class="tablewrap mid">
+    <table class="data prose">
+      <thead>
+        <tr>
+          <th>Method</th>
+          <th>Ref model?</th>
+          <th>Pairing</th>
+          <th>∂<i>L</i>/∂Δ<sub><i>c</i></sub></th>
+          <th>∂<i>L</i>/∂Δ<sub><i>r</i></sub></th>
+          <th>/no_think IFEval (p. 145)</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td>SFT baseline</td><td>no</td><td>demo only</td><td>n/a</td><td>n/a</td><td>47.6% (0.0 pp)</td></tr>
+        <tr><td>DPO</td><td>yes</td><td>paired</td><td>−<i>σ</i>(−<i>m</i>)</td><td>+<i>σ</i>(−<i>m</i>)</td><td>59.6% (+12.0 pp)</td></tr>
+        <tr><td>IPO</td><td>yes</td><td>paired</td><td>(2/<i>β</i>)(<i>r</i><sub><i>c</i></sub>−<i>r</i><sub><i>r</i></sub>−1/(2<i>β</i>))</td><td>−∂<i>L</i>/∂Δ<sub><i>c</i></sub></td><td>70.8% (+23.2 pp)</td></tr>
+        <tr><td>APO-zero</td><td>yes</td><td>paired</td><td>−<i>σ</i>′(Δ<sub><i>c</i></sub>)</td><td>+<i>σ</i>′(Δ<sub><i>r</i></sub>)</td><td>71.7% (+24.1 pp)</td></tr>
+        <tr><td>APO-down</td><td>yes</td><td>paired</td><td><i>σ</i>′(Δ<sub><i>c</i></sub>) − <i>σ</i>′(<i>m</i>)</td><td>+<i>σ</i>′(<i>m</i>)</td><td>53.5% (+5.9 pp)</td></tr>
+        <tr><td>DiscoPOP</td><td>yes</td><td>paired</td><td>discovered blend</td><td>discovered blend</td><td>50.0% (+2.4 pp)</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <p>Scene 2 reproduces the 1-epoch ablation on Tülu 3 Preference Personas IF (frozen dropdown view on <code>p-145.png</code>: <code>/no_think</code> on <code>IFEval</code>). The <code>/no_think</code> runs used Ai2’s own completions from that dataset; the Qwen3-32B versus Qwen3-0.6B pairs were generated for the <code>/think</code> runs (p. 145). APO-zero assumes that the chosen answers are better than what the model writes now, and its lead over APO-down is what that assumption predicts. The book does not test why APO-zero and IPO beat DPO here. Because APO-zero also held the strongest out-of-domain profile, SmolLM3 adopted it for all remaining preference sweeps (p. 145).</p>
+
+  <figure id="s-pref-ablation" class="wide">
+    <figcaption><b>Scene 2</b>Pixel-calibrated <code>/no_think</code> <code>IFEval</code> scores from the frozen <code>p-145.png</code> bar chart after 1 epoch of preference training.</figcaption>
+  </figure>
+
+  <p>Be precise about what APO-zero does and does not guarantee. In a 3-action linear softmax checked in <code>checks/ch08_checks.py</code> with <i>β</i> = 0.2, lr = 0.25, and 100 SGD steps, compare two regimes. When actions have <b>uncoupled logits</b> (starting at <i>π</i><sub>ref</sub> = [0.2, 0.2, 0.6]), DPO (+1.231), IPO (+0.946), and APO-zero (+0.917) all raise chosen log-probability above SFT while APO-down pushes both down (−0.340, −1.615). Under <b>extreme off-target feature coupling</b> (<i>φ</i><sub><i>c</i></sub> = [0.5, 1.0], <i>φ</i><sub><i>r</i></sub> = [0.0, 1.0], <i>φ</i><sub>other</sub> = [1.6, 0.2], writing <b>d</b> = <i>φ</i><sub><i>c</i></sub> − <i>φ</i><sub><i>r</i></sub>), at uniform <i>π</i><sub>ref</sub> the initial slope of log <i>π</i>(<i>y</i><sub><i>c</i></sub>) along +<b>d</b> is proportional to ||<b>d</b>||<sup>2</sup> − (<i>φ</i><sub>other</sub> − <i>φ</i><sub><i>c</i></sub>)<sup>⊤</sup><b>d</b>; initial displacement requires (<i>φ</i><sub>other</sub> − <i>φ</i><sub><i>c</i></sub>)<sup>⊤</sup><b>d</b> &gt; ||<b>d</b>||<sup>2</sup> (here 0.55 &gt; 0.25; by contrast <i>φ</i><sub>other</sub> = [0.6, 1.0] gives 0.05 &gt; 0 yet log <i>π</i>(<i>y</i><sub><i>c</i></sub>) still rises). In the displacing regime, every pairwise objective shifts probability mass toward <i>y</i><sub>other</sub>, yet APO-zero cuts chosen displacement by more than half compared to DPO (−0.215 vs −0.577) while keeping <i>y</i><sub>other</sub> probability much lower (0.534 vs 0.711). IPO drops farthest (−4.406) at fixed <i>β</i> = 0.2 because its target unscaled margin 1/(2<i>β</i>) = 2.5 yields gradients an order of magnitude larger than DPO’s.</p>
+
+  <figure id="s-likelihood-disp" class="wide">
+    <figcaption><b>Scene 3</b>Coupled-feature likelihood displacement trajectories in the chosen/rejected log-ratio plane (<i>β</i> = 0.2, 100 SGD steps, PyTorch verified).</figcaption>
+  </figure>
+
+  <figure id="w-pref-losses" class="widget wide"></figure>
+
+  <h3>Implementation example</h3>
+  <p class="listing-cap"><code>books/smol-training-playbook/code/ch08_examples.py</code> · Exact PyTorch DPO, IPO, APO-zero, and APO-down loss with margin diagnostics</p>
+  <pre class="listing" data-lang="py" data-src="code/ch08_examples.py#pref_losses">def preference_loss(
+    policy_chosen_logps: torch.Tensor,
+    policy_rejected_logps: torch.Tensor,
+    ref_chosen_logps: torch.Tensor,
+    ref_rejected_logps: torch.Tensor,
+    beta: float = 0.1,
+    loss_type: str = "apo_zero",
+) -&gt; tuple[torch.Tensor, dict[str, float]]:
+    """Compute DPO, IPO, APO-zero, or APO-down loss on sequence log-probs.
+
+    All four inputs have shape (B,). Implicit rewards are scaled log-ratios:
+        dc = beta * (log pi(y_c | x) - log pi_ref(y_c | x))
+        dr = beta * (log pi(y_r | x) - log pi_ref(y_r | x))
+    with relative margin m = dc - dr.
+    """
+    if beta &lt;= 0.0:
+        raise ValueError("beta must be strictly positive")
+
+    logratio_c = policy_chosen_logps - ref_chosen_logps
+    logratio_r = policy_rejected_logps - ref_rejected_logps
+    dc = beta * logratio_c
+    dr = beta * logratio_r
+    margin = dc - dr
+
+    if loss_type == "dpo":
+        # Rafailov et al. (2024): pushes margin dc - dr up; symmetric in dc and -dr.
+        per_ex = -F.logsigmoid(margin)
+    elif loss_type == "ipo":
+        # Azar et al. (2023): squared target on unscaled log-ratio diff = 1 / (2 * beta).
+        per_ex = (logratio_c - logratio_r - 1.0 / (2.0 * beta)) ** 2
+    elif loss_type == "apo_zero":
+        # D'Oosterlinck et al. (2024): independently pushes dc up and dr down.
+        per_ex = -torch.sigmoid(dc) + torch.sigmoid(dr)
+    elif loss_type == "apo_down":
+        # D'Oosterlinck et al. (2024): anchors both downward while widening margin.
+        per_ex = torch.sigmoid(dc) - torch.sigmoid(margin)
+    else:
+        raise ValueError(f"Unsupported loss_type: {loss_type}")
+
+    loss = per_ex.mean()
+    with torch.no_grad():
+        diag = {
+            "loss": float(loss.item()),
+            "chosen_reward": float(dc.mean().item()),
+            "rejected_reward": float(dr.mean().item()),
+            "margin": float(margin.mean().item()),
+            "accuracy": float((margin &gt; 0).float().mean().item()),
+        }
+    return loss, diag</pre>
+  <p>Measured check (<code>data/ch08-checks-2026-12-21.txt</code>): PyTorch autograd matches central finite differences across all four losses and six non-trivial (Δ<sub><i>c</i></sub>, Δ<sub><i>r</i></sub>, <i>β</i>) points with maximum relative error <b>2.31 × 10<sup>−9</sup></b>. In production, the main engineering subtlety lies outside the loss formula: log-probabilities must sum strictly over assistant completion tokens (matching Chat-Template masks from Chapter 6), and both <i>π</i><sub><i>θ</i></sub> and <i>π</i><sub>ref</sub> must evaluate identical token IDs. Precomputing <i>π</i><sub>ref</sub> log-probs once before epoch 1 saves a full forward pass and model copy in VRAM every step.</p>
+
+  <div class="note book">
+    <span class="tag">Note · Source check (p. 145)</span>
+    <p>Two copy-editing slips appear in the APO bullet (“the explicitly regularises” and “who’s choice”). More substantially, the prose states APO-zero improved <code>IFEval</code> by “15–20 percentage points”, whereas pixel calibration of the frozen <code>/no_think</code> <code>IFEval</code> chart on <code>p-145.png</code> reads 71.7% vs 47.6% SFT (<b>+24.1 pp</b>); hidden tabs (<code>/think</code>, <code>AIME25</code>) are not captured in the PDF export. Also note that IPO’s natural <i>β</i> scale differs from DPO because its target gap scales as 1/(2<i>β</i>).</p>
+  </div>
+</section>
+
+<section id="s3">
+  <h2><span class="sec">3 · pp. 146–149 (PDF pp. 146–149)</span>Key Hyperparameters: Small LR, KL Penalty β, and Data Scaling</h2>
+  <p>The playbook isolates three levers for preference optimisation starting from the full <code>smoltalk2</code> SFT checkpoint (SFT LR = 2e-5): learning rate, KL penalty <i>β</i>, and batch size (p. 146; note that no batch-size ablation chart is printed). Two of the three printed sweeps reveal sharp asymmetry between reasoning modes: <code>/think</code> responds far more sensitively to step size and to a very small β than <code>/no_think</code>.</p>
+  <p>First, scan <b>learning rates 5× to 20× smaller</b> than SFT (Echoing Zephyr 7B’s 10× rule of thumb). In the frozen Average-metric plot on <code>p-146.png</code>, <code>/think</code> stays above the dashed SFT baseline (46.5%) at 1e-7 (49.7%) and 5e-7 (48.2%), dips slightly below at 1e-6 (45.6%), and collapses at 1e-5 (37.1%). Meanwhile <code>/no_think</code> peaks at 5e-6 (40.5%), which the authors trace mostly to a single benchmark (LiveCodeBench v4), so SmolLM3 conservatively picks <b>LR = 1e-6</b>. Second, tuning <b><i>β</i></b> over [0.01, 1.00] shows <i>β</i> = 0.01 drops <code>/think</code> to 41.4% (5.0 pp below SFT 46.4%), while <b><i>β</i> = 0.10</b> peaks <code>/think</code> at 48.2% and lifts <code>/no_think</code> to 33.5% (dipping to 33.0% at <i>β</i> = 0.20 before reaching 33.7% at <i>β</i> = 1.00). Third, scaling <b>dataset size</b> from roughly 1.7k to 338k pairs (<code>p-148.png</code>) produces remarkably flat curves: <code>/think</code> peaks near 17k pairs (50.7%) and softens past 100k (45.5% at 169k), allowing rapid ablations on 10k–20k pairs before final runs (SmolLM3 used 169k pairs).</p>
+
+  <figure id="s-hparam-sweeps" class="wide">
+    <figcaption><b>Scene 4</b>Digitized SmolLM3 APO-zero sweeps for learning rate (p. 146), KL coefficient <i>β</i> (p. 147), and dataset size (p. 148), frozen at <code>Metric: Average</code>.</figcaption>
+  </figure>
+
+  <p>Why did <i>β</i> = 0.01 degrade <code>/think</code> below the SFT baseline? Under the KL-regularised RLHF objective max<sub><i>π</i></sub> <i>E</i><sub><i>π</i></sub>[<i>r</i>(<i>x</i>, <i>y</i>)] − <i>β</i> <i>D</i><sub>KL</sub>(<i>π</i> || <i>π</i><sub>ref</sub>), the exact closed-form optimum is the Boltzmann tilt of the reference policy:</p>
+
+  <p class="eq"><i>π</i>*(<i>y</i> | <i>x</i>) ∝ <i>π</i><sub>ref</sub>(<i>y</i> | <i>x</i>) · exp(<i>r</i>(<i>x</i>, <i>y</i>) / <i>β</i>)</p>
+
+  <p>Taking limits settles the role of <i>β</i> immediately: as <i>β</i> → ∞, <i>r</i>/<i>β</i> → 0 and <i>π</i>* → <i>π</i><sub>ref</sub> (zero KL drift). As <i>β</i> → 0<sup>+</sup>, exp(<i>r</i>/<i>β</i>) sharpens onto argmax <i>r</i>, relaxing the KL constraint completely and allowing large drift away from SFT. Scene 5 verifies this curve numerically on a 3-action bandit (<i>π</i><sub>ref</sub> = [0.15, 0.35, 0.50], <i>r</i> = [2, 1, 0]) against PyTorch L-BFGS optimization (max error 1.4 × 10<sup>−7</sup>): <i>D</i><sub>KL</sub> falls monotonically from <b>1.897 nats</b> at <i>β</i> = 0.05 to <b>0.011 nats</b> at <i>β</i> = 5.0. Beside it sits the pixel-calibrated <code>p-148.png</code> Instruct Pareto scatter, where SmolLM3 3B (3.80) scores above Qwen2.5 3B Instruct (by 1.28 points) and Llama3.2 3B Instruct (by 2.20) across 8 benchmarks without reasoning. The axis says “Win rate (%)”, but the five scores average 2.99, the mean rank of five models, so read them as rank-like points and not as percentages.</p>
+
+  <figure id="s-beta-kl-pareto" class="wide">
+    <figcaption><b>Scene 5</b>Analytical KL drift <i>D</i><sub>KL</sub>(<i>π</i>* || <i>π</i><sub>ref</sub>) versus <i>β</i> (left) and final Instruct Pareto scatter digitized from <code>p-148.png</code> (right).</figcaption>
+  </figure>
+
+  <div class="note book">
+    <span class="tag">Note · Source check (pp. 146–148, major β inversion)</span>
+    <p>Paragraph “Tune your β” on <code>p-146.png</code> reverses the sign of the KL penalty: “lower values of beta encourage staying close to the reference model while higher values allow the model to match the preference data more closely.” The opposite is true mathematically (see <i>π</i>* above and Scene 5) and empirically on <code>p-147.png</code> itself, where weak penalty <i>β</i> = 0.01 drifts <code>/think</code> 5.0 pp <i>below</i> SFT while <i>β</i> = 0.10–1.00 stay anchored at or above SFT. Relatedly, <code>p-147.png</code> warns that “higher values may erase capabilities”; it is <i>too-small</i> <i>β</i> that risks erasing SFT capabilities via KL drift (very large <i>β</i> instead restricts adaptation away from SFT). Five smaller artifacts also appear: eszett <code>ß</code> used for Greek <code>β</code> (pp. 146–147); <code>p-146.png</code> text calling the range “0.01 to 0.99” while <code>p-147.png</code> plots through 1.00; <code>p-146.png</code> claiming <i>β</i> = 0.1 is highest for both modes whereas <i>β</i> = 1.00 edges <code>/no_think</code> at 33.7% vs 33.5%; <code>p-146.png</code> calling LR = 1e-6 above the SFT line when the PNG places 1e-6 slightly below SFT on <code>/think</code> (45.6% vs 46.5%); and the clipped heading “.nstruct models without reasoning” on <code>p-148.png</code> (where Qwen3 1.7B is plotted at x = 2.00B, matching total params including embeddings).</p>
+  </div>
+
+  <p>The playbook closes offline preference optimisation with five rules of engagement (p. 149): generate your own strong-vs-weak pairs cheaply, start with DPO as a baseline and ablate APO/IPO/KTO/ORPO, use an LR roughly 10× smaller than SFT, scan <i>β</i> across [0.01, 0.5], and partition data into iterative epochs because offline PO overfits quickly after one epoch. Static datasets eventually exhaust their signal, motivating on-policy RL.</p>
+</section>
+
+<section id="s4">
+  <h2><span class="sec">4 · pp. 149–154 (PDF pp. 149–154)</span>Going On-Policy: RLHF vs RLVR, GRPO and Overlong Penalties</h2>
+  <p>When correctness can be checked automatically (math answers, unit tests, API executions) or requires multi-step planning, reinforcement learning replaces static pairs with outcome rewards (p. 149). The playbook separates two reward regimes: <b>RLHF</b> (Ouyang et al., 2022) trains a learned reward model on human comparisons, while <b>RLVR</b> (popularized by DeepSeek-R1) grades outputs directly against deterministic verifiers. Because autoregressive rollouts dominate wall-clock cost, frameworks such as <code>verl</code> and <code>PipelineRL</code> run asynchronous “in-flight” weight updates, reporting <b>4–5× higher throughput</b> than synchronous generation for long-tail reasoning traces (p. 150).</p>
+  <p>Group Relative Policy Optimization (<b>GRPO</b>) samples a group of <i>G</i> completions {<i>y</i><sub>1</sub>, …, <i>y</i><sub><i>G</i></sub>} for one prompt <i>x</i>, removes the learned value critic, and normalizes rewards inside the group. Because trainers reuse each rollout batch for <i>k</i> gradient updates (only the first step is strictly on-policy), token-level importance ratios <i>ρ</i><sub><i>t</i></sub>(<i>θ</i>) = <i>π</i><sub><i>θ</i></sub>(<i>y</i><sub><i>t</i></sub> | <i>x</i>, <i>y</i><sub>&lt;<i>t</i></sub>) / <i>π</i><sub>old</sub>(<i>y</i><sub><i>t</i></sub> | <i>x</i>, <i>y</i><sub>&lt;<i>t</i></sub>) and PPO clipping bound policy drift, alongside Schulman’s non-negative <i>k</i><sub>3</sub> KL estimator:</p>
+
+  <p class="eq"><i>Â</i><sub><i>i</i></sub> = (<i>R</i><sub><i>i</i></sub> − mean(<b>R</b>)) / (std(<b>R</b>) + <i>δ</i>)</p>
+  <p class="eq"><i>g</i><sub><i>t</i></sub> = min(<i>ρ</i><sub><i>t</i></sub> <i>Â</i><sub><i>i</i></sub>, clip(<i>ρ</i><sub><i>t</i></sub>, 1 − <i>ε</i>, 1 + <i>ε</i>) <i>Â</i><sub><i>i</i></sub>)</p>
+  <p class="eq"><i>D</i><sub>KL</sub><sup><i>k</i><sub>3</sub></sup> = <i>r</i><sub>ref</sub> − log <i>r</i><sub>ref</sub> − 1 ≥ 0</p>
+  <p class="eq">where <i>r</i><sub>ref</sub> = <i>π</i><sub>ref</sub> / <i>π</i><sub><i>θ</i></sub></p>
+
+  <p>Note a crucial degenerate hypothesis: when every rollout in a prompt group earns identical total reward (std(<b>R</b>) = 0), <i>Â</i><sub><i>i</i></sub> must be set to 0 so the group contributes zero policy gradient (only optional KL regularization remains). Although SmolLM3 shipped without RL, the authors later tested RLVR on hybrid reasoning (pp. 150–154). On AIME25, SmolLM3’s APO checkpoint exhibits wildly different lengths across modes: <code>/no_think</code> is sharply right-skewed (Mean 2,097, Median 723), while <code>/think</code> is spread almost evenly up to the 32k edge of the chart (Mean 16,733, Median 16,769), with its tallest bar at only 3k to 4k tokens. Naively running GRPO on <code>/no_think</code> prompts from Big-Math (250k+ verified problems) triggers length reward hacking: reward climbs from 0.266 to 0.836 over 600 steps, while mean terminated length grows 8.2× to 7,225 tokens at step 350 and stays near 6,600 to 6,900 afterwards (read every 50 steps; the plotted curve tops out near 7,400 around step 365), spontaneously generating “Wait, …” self-verification habits (Gandhi et al., 2025; p. 152 jogger-and-train trace).</p>
+
+  <figure id="s-hybrid-lengths" class="wide">
+    <figcaption><b>Scene 6</b>AIME25 length histograms digitized from <code>p-150.png</code> (left) and digitized naive GRPO reward/length explosion on Big-Math from <code>p-151.png</code> (right).</figcaption>
+  </figure>
+
+  <p>To prevent <code>/no_think</code> from morphing into <code>/think</code>, the playbook adopts the <b>DAPO soft overlong penalty</b> (Yu et al., 2025, p. 152), parameterized by hard maximum completion length <i>L</i><sub>max</sub> and soft cache ramp width <i>L</i><sub>cache</sub> (requiring 0 &lt; <i>L</i><sub>cache</sub> ≤ <i>L</i><sub>max</sub>):</p>
+
+  <p class="eq"><i>R</i><sub>len</sub>(<i>y</i>) = 0, &nbsp;&nbsp; |<i>y</i>| ≤ <i>L</i><sub>max</sub> − <i>L</i><sub>cache</sub></p>
+  <p class="eq"><i>R</i><sub>len</sub>(<i>y</i>) = (<i>L</i><sub>max</sub> − <i>L</i><sub>cache</sub> − |<i>y</i>|) / <i>L</i><sub>cache</sub></p>
+  <p class="eq"><i>R</i><sub>len</sub>(<i>y</i>) = −1, &nbsp;&nbsp; |<i>y</i>| &gt; <i>L</i><sub>max</sub></p>
+
+  <p>The soft ramp holds on the interval <i>L</i><sub>max</sub> − <i>L</i><sub>cache</sub> &lt; |<i>y</i>| ≤ <i>L</i><sub>max</sub>, decaying linearly from 0 down to −1 so concise correct answers earn higher advantage than verbose correct ones, without cliff-discontinuously punishing a slightly long solution identically to a truncated failure. Scene 7 walks variable-by-variable through one concrete <i>G</i> = 4 group (<i>L</i><sub>max</sub> = 2560, <i>L</i><sub>cache</sub> = 512, <i>ε</i> = 0.20, <i>β</i><sub>KL</sub> = 0.04).</p>
+
+  <figure id="s-grpo-anatomy" class="wide">
+    <figcaption><b>Scene 7</b>Step-by-step GRPO code walkthrough on a 4-rollout group, showing the DAPO ramp, group normalization, and zero-gradient clipping.</figcaption>
+  </figure>
+
+  <figure id="w-grpo-overlong" class="widget wide"></figure>
+
+  <p>Sweeping the soft penalty window in steps of 512 tokens (pp. 152–154) makes the accuracy-versus-length tradeoff explicit. On the frozen <code>Metric: Reward</code> panel of <code>p-153.png</code>, looser caps earn slightly higher training reward (0.84–0.85 at <code>4-4.5k</code> vs 0.805 at <code>1.5-2k</code>). On AIME25 (bottom of <code>p-153.png</code>, step 400), <code>1-1.5k</code> stalls at 11.8%, <code>2.5-3k</code> reaches 19.9%, <code>3-3.5k</code> peaks at 23.4% at step 300 (22.4% at step 400), and <code>3.5-4k</code> climbs to 23.6%. Selecting <code>2.5-3k</code> prioritizes compact <code>/no_think</code> length over the final 3.7 pp, lifting AIME25 to <b>20.0%</b> vs offline APO (8.5%) and SFT (4.1%) on <code>p-154.png</code>. That is 2.4× APO, although the text on the same page says GRPO “nearly doubles” it. Joint RL on both modes at once stayed unstable because each mode needs its own length penalty (p. 155), mirroring why developers often ship separate instruct and reasoning checkpoints.</p>
+
+  <figure id="s-overlong-tradeoff" class="wide">
+    <figcaption><b>Scene 8</b>Digitized DAPO overlong sweeps (<code>p-153.png</code>, <code>p-154.png</code>) paired with a 10-seed local Apple M3 Max toy RLVR length-bandit verification.</figcaption>
+  </figure>
+
+  <h3>Implementation example</h3>
+  <p class="listing-cap"><code>books/smol-training-playbook/code/ch08_examples.py</code> · DAPO overlong penalty, guarded group advantages, clipped GRPO surrogate, and Schulman <i>k</i><sub>3</sub> KL</p>
+  <pre class="listing" data-lang="py" data-src="code/ch08_examples.py#grpo_overlong">def overlong_penalty(
+    lengths: torch.Tensor,
+    l_max: int,
+    l_cache: int,
+) -&gt; torch.Tensor:
+    """DAPO soft overlong penalty R_length(y) in [-1, 0] (Yu et al., 2025).
+
+    lengths: integer or float tensor of completion token counts, shape (...).
+    Returns 0 for |y| &lt;= l_max - l_cache, linear ramp down to -1 over
+    (l_max - l_cache, l_max], and -1 for |y| &gt; l_max.
+    """
+    if l_cache &lt;= 0 or l_cache &gt; l_max:
+        raise ValueError("Require 0 &lt; l_cache &lt;= l_max")
+    y = lengths.to(dtype=torch.float64)
+    start = float(l_max - l_cache)
+    ramp = (start - y) / float(l_cache)
+    return torch.where(
+        y &lt;= start,
+        torch.zeros_like(y),
+        torch.where(y &lt;= float(l_max), ramp, -torch.ones_like(y)),
+    )
+
+
+def grpo_step_loss(
+    policy_logps: torch.Tensor,
+    old_logps: torch.Tensor,
+    ref_logps: torch.Tensor,
+    mask: torch.Tensor,
+    verifier_rewards: torch.Tensor,
+    lengths: torch.Tensor,
+    *,
+    l_max: int = 3072,
+    l_cache: int = 512,
+    clip_eps: float = 0.2,
+    kl_beta: float = 0.04,
+    adv_eps: float = 1e-6,
+) -&gt; tuple[torch.Tensor, dict[str, torch.Tensor | float]]:
+    """Compute token-level clipped GRPO loss for one prompt group of G rollouts.
+
+    policy_logps, old_logps, ref_logps, mask: shape (G, T).
+    verifier_rewards, lengths: shape (G,).
+    """
+    if verifier_rewards.ndim != 1 or verifier_rewards.shape[0] &lt; 2:
+        raise ValueError("Need at least G = 2 rollouts per group")
+
+    r_len = overlong_penalty(lengths, l_max=l_max, l_cache=l_cache).to(verifier_rewards.dtype)
+    r_tot = verifier_rewards + r_len
+
+    # Group-relative advantages; guard zero-variance groups so gradients become 0.
+    r_std = r_tot.std(unbiased=False)
+    if float(r_std.item()) &lt;= adv_eps:
+        advantages = torch.zeros_like(r_tot)
+    else:
+        advantages = (r_tot - r_tot.mean()) / (r_std + adv_eps)
+
+    # Token importance ratio rho_t = pi_theta / pi_old and PPO/GRPO clipping.
+    ratio = torch.exp(policy_logps - old_logps)
+    adv_tok = advantages.unsqueeze(1).expand_as(ratio)
+    surr1 = ratio * adv_tok
+    surr2 = torch.clamp(ratio, 1.0 - clip_eps, 1.0 + clip_eps) * adv_tok
+    clipped_obj = torch.minimum(surr1, surr2)
+
+    # Non-negative Schulman k3 KL estimator: r_ref - log(r_ref) - 1 &gt;= 0.
+    log_ref_ratio = ref_logps - policy_logps
+    kl_k3 = torch.exp(log_ref_ratio) - log_ref_ratio - 1.0
+
+    # Per-token objective masked strictly to completion tokens (mask = 1).
+    token_loss = -(clipped_obj - kl_beta * kl_k3) * mask
+    denom = mask.sum().clamp_min(1.0)
+    loss = token_loss.sum() / denom
+
+    with torch.no_grad():
+        is_clipped = ((ratio &lt; 1.0 - clip_eps) | (ratio &gt; 1.0 + clip_eps)) &amp; (mask &gt; 0)
+        clip_frac = float(is_clipped.float().sum().item() / denom.item())
+        mean_kl = float((kl_k3 * mask).sum().item() / denom.item())
+        stats: dict[str, torch.Tensor | float] = {
+            "loss": float(loss.item()),
+            "r_len": r_len,
+            "r_tot": r_tot,
+            "advantages": advantages,
+            "mean_kl": mean_kl,
+            "clip_frac": clip_frac,
+        }
+    return loss, stats</pre>
+  <p>Measured check (<code>data/ch08-checks-2026-12-21.txt</code>): Schulman’s <i>k</i><sub>3</sub> KL stays non-negative across log-ratios in [−3, +3] (min 0.0), clipping zeroes gradients strictly on helpful overshoots (<i>ρ</i> &gt; 1+<i>ε</i> with <i>Â</i> &gt; 0, or <i>ρ</i> &lt; 1−<i>ε</i> with <i>Â</i> &lt; 0) while preserving corrective gradients in the opposite direction, and our 10-seed toy RLVR bandit shows the incentive at work. We built accuracy to rise with length, so growth is expected there and is no evidence about SmolLM3. Naive GRPO climbs to 2,925.9 ± 114.1 tokens (accuracy 0.815) versus 1,795.4 ± 0.5 tokens (accuracy 0.652) under <i>L</i><sub>max</sub> = 2560, <i>L</i><sub>cache</sub> = 512. In production, real RLVR complexity centers on distributed rollout-trainer synchronization, masking padded/tool-output tokens out of both loss and KL, handling truncated generations cleanly, and preventing entropy collapse.</p>
+
+  <div class="note book">
+    <span class="tag">Note · Source check (pp. 150, 152–154)</span>
+    <p>On <code>p-150.png</code>, the prose swaps mean and median for <code>/no_think</code>: it writes “a median length of around 2k tokens”, whereas the histogram footer reads <b>Mean: 2097 | Median: 723</b> (heavy right skew). On <code>p-152.png</code>, “This issue can mitigated” drops “be”. In the <code>p-153.png</code> legends, the label <code>Lcache - Lmax</code> denotes the ramp interval [<i>L</i><sub>max</sub> − <i>L</i><sub>cache</sub>, <i>L</i><sub>max</sub>] with 512-token width (not the difference <i>L</i><sub>cache</sub> − <i>L</i><sub>max</sub>, which would be negative), and the PDF freezes the top plot on <code>Metric: Reward</code> so the <code>Length</code> curves are unprinted; similarly, the top histogram on <code>p-154.png</code> freezes its interactive slider at <code>1.5-2k</code> (comparing step-400 GRPO against baseline APO No-Think). Finally, the prose describes a 1.5k–4k sweep while the top plot displays <code>1.5-2k</code> through <code>4-4.5k</code> and the AIME25 plot displays <code>1-1.5k</code> through <code>3.5-4k</code>.</p>
+  </div>
+</section>
+
+<section id="s5">
+  <h2><span class="sec">5 · pp. 155–157 (PDF pp. 155–157)</span>Online DPO, On-Policy Distillation, and Off-Policy Lag</h2>
+  <p>Reinforcement learning is not the only route to fresh on-policy feedback (p. 155). <b>Online DPO</b> (Guo et al., 2024) repeatedly generates new pairs from the current policy, scores them with a cheap reward model or grader, and runs DPO updates without PPO value/ratio machinery. <b>On-policy distillation</b> (Agarwal et al., 2024) samples a single completion per prompt from the student and minimizes token-level KL divergence against a stronger teacher’s logits in one forward-backward pass. Requiring only one rollout per prompt rather than a large GRPO group delivers major compute savings, though student and teacher must share a tokenizer unless cross-tokenizer methods such as <b>GOLD</b> (General On-Policy Logit Distillation, p. 156; formula not given in the playbook) are used.</p>
+
+  <div class="tablewrap mid">
+    <table class="data prose">
+      <thead>
+        <tr>
+          <th>Method (Qwen3, p. 156)</th>
+          <th>AIME’24</th>
+          <th>AIME’25</th>
+          <th>MATH500</th>
+          <th>LCB v5</th>
+          <th>MMLU-R</th>
+          <th>GPQA-D</th>
+          <th>GPU hrs</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td>Off-policy Distillation</td><td>55.0</td><td>42.8</td><td>92.4</td><td>42.0</td><td>86.4</td><td>55.6</td><td>n/a</td></tr>
+        <tr><td>+ Reinforcement Learning</td><td>67.6</td><td>55.5</td><td>94.8</td><td>52.9</td><td>86.9</td><td>61.3</td><td>17,920</td></tr>
+        <tr><td>+ On-policy Distillation</td><td>74.4</td><td>65.5</td><td>97.0</td><td>60.3</td><td>88.3</td><td>63.3</td><td>1,800</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <p>The Qwen3 report numbers reprinted on p. 156 show on-policy distillation beating RL across all six benchmarks at roughly one tenth the GPU hours (<b>1,800</b> vs <b>17,920</b>). Note that the playbook discusses “models under 32B parameters” without naming the exact checkpoint row in the table header; do not assume a size not printed. Meanwhile, FAIR’s study of policy lag <i>s</i> (Lanchantin et al., 2025, p. 157) varies how many trainer updates run between syncing Trainer (<i>T</i>) weights to Generator (<i>G</i>): offline (<i>s</i> = ∞, sync at step 0 only), semi-online (<i>s</i> = <i>k</i>), and online (<i>s</i> = 1).</p>
+
+  <figure id="s-offpolicy-lag" class="wide">
+    <figcaption><b>Scene 9</b>Corrected Trainer/Generator sync swimlanes for <i>s</i> = ∞, <i>k</i>, 1 and published Llama-3.1-8B-Instruct math scores (p. 157).</figcaption>
+  </figure>
+
+  <figure id="s-distill-vs-rl" class="wide">
+    <figcaption><b>Scene 10</b>Qwen3 compute-versus-accuracy jump (p. 156) paired with a 10-seed local PyTorch DPO lag-bandit simulation on Apple M3 Max CPU.</figcaption>
+  </figure>
+
+  <div class="note book">
+    <span class="tag">Note · Source check (pp. 155–157)</span>
+    <p>Three PDF-export artifacts affect the closing pages: on <code>p-155.png</code>, “each mode requires it’s own length penalty” misuses <code>it’s</code> and the “Which method do I pick?” table clips off its right-hand cell (“Can be used with…”); on <code>p-156.png</code>, “it’s prior performance” misuses <code>it’s</code> and the Thinking Machines catastrophic-forgetting table renders as a blank white gap (no numbers are invented here); on <code>p-157.png</code>, the top diagram’s dashed reward-to-trainer arrow stops short of the Trainer box and its <code>Reward/Verifier Model → Rollouts</code> arrow points backward (from grader to rollouts instead of rollouts to grader; redrawn cleanly in Scene 9).</p>
+  </div>
+
+  <p>With post-training wrapped (p. 157), Chapters 9 and 10 shift downward into GPU architecture, roofline bounds, NVLink/EFA interconnects, storage throughput, and 3D parallelism sizing.</p>
+</section>
+
+<section id="since">
+  <h2><span class="sec">Since the book</span>Status as of December 2026</h2>
+  <p>Published October 30, 2025, this chapter describes one team’s choices; we did not survey which of them later open pipelines kept. Two fast-moving post-release directions worth checking independently (both from memory, not checked) are sequence-level importance-ratio variants that reduce token-level variance under high policy lag (such as GSPO-style clipping, Qwen team, 2025) and broader cross-tokenizer logit-alignment schemes extending GOLD. For foundational policy-gradient derivations behind PPO and GRPO, see our companion to Sutton and Barto.</p>
+</section>
+
+<section id="recap">
+  <h2><span class="sec">Recap</span>What Chapter 8 Establishes</h2>
+  <p>Five testable principles unite Chapter 8 under their explicit hypotheses. First, <b>preference pairs</b> (strong-vs-weak offline or iterative on-policy grading) break past SFT imitation ceilings with far smaller datasets. Second, <b>loss geometry controls anchoring</b>: DPO ties |∂<i>L</i>/∂Δ<sub><i>c</i></sub>| = |∂<i>L</i>/∂Δ<sub><i>r</i></sub>|, whereas APO-zero decouples them to favor chosen likelihood upward when chosen outputs beat the starting policy (cutting chosen displacement by more than half vs DPO in our coupled 3-action softmax test, though extreme off-target feature coupling can still push <i>y</i><sub><i>c</i></sub> negative). Third, <b>KL penalty <i>β</i> acts oppositely to the p. 146 sentence</b>: <i>π</i>*(<i>y</i>) ∝ <i>π</i><sub>ref</sub>(<i>y</i>) exp(<i>r</i>/<i>β</i>) proves larger <i>β</i> pulls strictly closer to <i>π</i><sub>ref</sub> while small <i>β</i> drifts (matching <code>p-147.png</code> where <i>β</i> = 0.01 dropped <code>/think</code> 5.0 pp below SFT). Fourth, <b>on-policy RLVR on hybrid models</b> hacks length unless constrained by a DAPO soft ramp (0 &lt; <i>L</i><sub>cache</sub> ≤ <i>L</i><sub>max</sub>), with zero-variance prompt groups guarded to <i>Â</i> = 0 and Schulman’s <i>k</i><sub>3</sub> KL guaranteeing non-negative drift estimates. Fifth, <b>moderate policy lag and distillation</b> (semi-online DPO <i>s</i> = 100 in FAIR; on-policy distillation at 1,800 vs 17,920 GPU hours in Qwen3) capture most or all of RL’s benchmark gain at lower complexity. All local checks executed on Apple M3 Max arm64 CPU; SmolLM3 runs used H100 nodes.</p>
+</section>
+
+<section id="selfchecks">
+  <h2><span class="sec">Companion Self-Checks</span>Practice Problems (Playbook has 0 numbered exercises)</h2>
+  <p>Because the playbook contains no numbered exercises, these three original problems exercise exact preference gradients, the KL-constrained optimum, DAPO/GRPO advantage clipping, and compute/sampling-noise audits of the published tables. Work every calculation by hand before opening its folded answer.</p>
+
+  <article class="ex" id="ex1">
+    <h3><span class="num">Self-Check 1</span><span>Preference gradients, displacement points, and KL direction check</span><span class="where">Companion · Sections 2 and 3</span></h3>
+    <p class="q">(a) Compare with <a href="#w-pref-losses">Widget 1</a>. Set <i>β</i> = 0.2 and take <i>r</i><sub>ref</sub> = 0. Evaluate exact losses <i>L</i> and scaled gradients ∂<i>L</i>/∂Δ<sub><i>c</i></sub>, ∂<i>L</i>/∂Δ<sub><i>r</i></sub> for <b>DPO</b>, <b>IPO</b>, <b>APO-zero</b>, and <b>APO-down</b> at two points: (i) <i>A</i> = (Δ<sub><i>c</i></sub>, Δ<sub><i>r</i></sub>) = (+0.4, −0.6), and (ii) displaced point <i>B</i> = (−0.5, −2.0). At point <i>B</i>, state which loss pushes Δ<sub><i>c</i></sub> upward strongest, which pushes Δ<sub><i>c</i></sub> downward, and why IPO reverses sign relative to DPO. (b) On a 3-action bandit with uniform <i>π</i><sub>ref</sub> = [1/3, 1/3, 1/3] and rewards <i>r</i> = [2.4, 1.0, 0.0], compute the exact KL-optimal policy <i>π</i>*(<i>y</i>), KL divergence <i>D</i><sub>KL</sub>(<i>π</i>* || <i>π</i><sub>ref</sub>) in nats, and expected reward <i>E</i>[<i>r</i>] at <i>β</i> = 0.25 and <i>β</i> = 2.50. Explain in one sentence why this refutes the p. 146 wording.</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>Part (a): Exact losses and gradients at <i>β</i> = 0.2.</b> Recall <i>σ</i>(<i>z</i>) = 1/(1 + <i>e</i><sup>−<i>z</i></sup>), <i>σ</i>′(<i>z</i>) = <i>σ</i>(<i>z</i>)(1 − <i>σ</i>(<i>z</i>)), <i>m</i> = Δ<sub><i>c</i></sub> − Δ<sub><i>r</i></sub>, and for IPO note unscaled difference <i>r</i><sub><i>c</i></sub> − <i>r</i><sub><i>r</i></sub> = <i>m</i> / <i>β</i> = 5<i>m</i> while target gap is 1/(2<i>β</i>) = 2.5.</p>
+      <p><b>Point <i>A</i> = (+0.4, −0.6):</b> Here <i>m</i> = 1.0 and <i>r</i><sub><i>c</i></sub> − <i>r</i><sub><i>r</i></sub> = 5.0. Needed sigmoid values are <i>σ</i>(1.0) = 0.7311, <i>σ</i>(−1.0) = 0.2689, <i>σ</i>′(1.0) = 0.1966, <i>σ</i>(0.4) = 0.5987, <i>σ</i>′(0.4) = 0.2403, <i>σ</i>(−0.6) = 0.3543, and <i>σ</i>′(−0.6) = 0.2288.<br>
+      <b>DPO:</b> <i>L</i> = −log <i>σ</i>(1.0) = <b>0.3133</b>; ∂<i>L</i>/∂Δ<sub><i>c</i></sub> = −<i>σ</i>(−1.0) = <b>−0.2689</b>; ∂<i>L</i>/∂Δ<sub><i>r</i></sub> = <b>+0.2689</b>.<br>
+      <b>IPO:</b> <i>d</i> = 5.0 − 2.5 = +2.5, so <i>L</i> = 2.5<sup>2</sup> = <b>6.2500</b>; ∂<i>L</i>/∂Δ<sub><i>c</i></sub> = (2/0.2)(2.5) = <b>+25.0000</b>; ∂<i>L</i>/∂Δ<sub><i>r</i></sub> = <b>−25.0000</b> (margin already overshot 2.5, so IPO pulls it back).<br>
+      <b>APO-zero:</b> <i>L</i> = −0.5987 + 0.3543 = <b>−0.2443</b>; ∂<i>L</i>/∂Δ<sub><i>c</i></sub> = <b>−0.2403</b>; ∂<i>L</i>/∂Δ<sub><i>r</i></sub> = <b>+0.2288</b>.<br>
+      <b>APO-down:</b> <i>L</i> = 0.5987 − 0.7311 = <b>−0.1324</b>; ∂<i>L</i>/∂Δ<sub><i>c</i></sub> = 0.2403 − 0.1966 = <b>+0.0436</b>; ∂<i>L</i>/∂Δ<sub><i>r</i></sub> = <b>+0.1966</b>.</p>
+      <p><b>Point <i>B</i> = (−0.5, −2.0) (both displaced):</b> Here <i>m</i> = 1.5 and <i>r</i><sub><i>c</i></sub> − <i>r</i><sub><i>r</i></sub> = 7.5. Sigmoids: <i>σ</i>(1.5) = 0.8176, <i>σ</i>(−1.5) = 0.1824, <i>σ</i>′(1.5) = 0.1491, <i>σ</i>(−0.5) = 0.3775, <i>σ</i>′(−0.5) = 0.2350, <i>σ</i>(−2.0) = 0.1192, and <i>σ</i>′(−2.0) = 0.1050.<br>
+      <b>DPO:</b> <i>L</i> = −log(0.8176) = <b>0.2014</b>; ∂<i>L</i>/∂Δ<sub><i>c</i></sub> = <b>−0.1824</b>; ∂<i>L</i>/∂Δ<sub><i>r</i></sub> = <b>+0.1824</b>.<br>
+      <b>IPO:</b> <i>d</i> = 7.5 − 2.5 = +5.0, so <i>L</i> = <b>25.0000</b>; ∂<i>L</i>/∂Δ<sub><i>c</i></sub> = <b>+50.0000</b>; ∂<i>L</i>/∂Δ<sub><i>r</i></sub> = <b>−50.0000</b>.<br>
+      <b>APO-zero:</b> <i>L</i> = −0.3775 + 0.1192 = <b>−0.2583</b>; ∂<i>L</i>/∂Δ<sub><i>c</i></sub> = <b>−0.2350</b>; ∂<i>L</i>/∂Δ<sub><i>r</i></sub> = <b>+0.1050</b>.<br>
+      <b>APO-down:</b> <i>L</i> = 0.3775 − 0.8176 = <b>−0.4400</b>; ∂<i>L</i>/∂Δ<sub><i>c</i></sub> = 0.2350 − 0.1491 = <b>+0.0859</b>; ∂<i>L</i>/∂Δ<sub><i>r</i></sub> = <b>+0.1491</b>.</p>
+      <p>Notice the sharp contrast in the displaced quadrant <i>B</i>: gradient descent moves opposite ∂<i>L</i>/∂Δ<sub><i>c</i></sub>, so <b>APO-zero</b> delivers the strongest upward rescue on chosen (+0.2350 vs DPO’s +0.1824) while applying a gentler push downward on the already-depressed rejected response (−0.1050). <b>APO-down</b> pushes chosen <i>further down</i> (−0.0859) and rejected down faster (−0.1491). <b>IPO</b> flips sign completely (+50.0 on ∂<i>L</i>/∂Δ<sub><i>c</i></sub>) because it penalizes any unscaled gap exceeding 1/(2<i>β</i>) = 2.5, actively pulling Δ<sub><i>c</i></sub> downward to shrink the margin back toward 2.5.</p>
+      <p><b>Part (b): Exact KL-optimal policy at <i>β</i> = 0.25 vs <i>β</i> = 2.50.</b> Since <i>π</i><sub>ref</sub> is uniform, <i>π</i>*(<i>y</i><sub><i>i</i></sub>) = exp(<i>r</i><sub><i>i</i></sub>/<i>β</i>) / Σ<sub><i>j</i></sub> exp(<i>r</i><sub><i>j</i></sub>/<i>β</i>).<br>
+      At <b><i>β</i> = 0.25</b>: exponents are <i>r</i>/<i>β</i> = [9.6, 4.0, 0.0], giving unnormalized weights [14,764.8, 54.60, 1.00] summing to 14,820.4. Therefore <i>π</i>* = <b>[0.9962, 0.0037, 0.0001]</b>, expected reward <i>E</i>[<i>r</i>] = <b>2.3947</b>, and <i>D</i><sub>KL</sub> = Σ <i>π</i>*<sub><i>i</i></sub> log(3<i>π</i>*<sub><i>i</i></sub>) = <b>1.0736 nats</b> (nearly maximal log 3 = 1.0986 nats).<br>
+      At <b><i>β</i> = 2.50</b>: exponents are <i>r</i>/<i>β</i> = [0.96, 0.40, 0.0], giving weights [2.6117, 1.4918, 1.0000] summing to 5.1035. Therefore <i>π</i>* = <b>[0.5117, 0.2923, 0.1959]</b>, <i>E</i>[<i>r</i>] = <b>1.5205</b>, and <i>D</i><sub>KL</sub> = <b>0.0769 nats</b>.</p>
+      <p>Increasing <i>β</i> tenfold cuts KL drift by roughly 14× (from 1.0736 down to 0.0769 nats) and pulls <i>π</i>* firmly back toward <i>π</i><sub>ref</sub> = [0.333, 0.333, 0.333], directly refuting the p. 146 claim that lower <i>β</i> keeps the model closer to the reference policy. All numbers verified in <code>checks/ch08_checks.py</code>.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex2">
+    <h3><span class="num">Self-Check 2</span><span>GRPO group advantages, DAPO overlong ramp, and clipping gradient test</span><span class="where">Companion · Section 4</span></h3>
+    <p class="q">Compare with <a href="#s-grpo-anatomy">Scene 7</a> and <a href="#w-grpo-overlong">Widget 2</a>. A single GRPO prompt group of <i>G</i> = 4 rollouts uses DAPO overlong penalty parameters <i>L</i><sub>max</sub> = 3,072 and <i>L</i><sub>cache</sub> = 512, PPO clip <i>ε</i> = 0.20, and zero KL weight (<i>β</i><sub>KL</sub> = 0). The four rollouts have verifier rewards <i>R</i><sub>ver</sub> = [1, 1, 1, 0], completion lengths |<i>y</i>| = [1800, 2400, 2816, 3500], and single-token importance ratios <i>ρ</i> = [1.15, 0.72, 1.35, 0.85]. (a) Compute exact <i>R</i><sub>length</sub>, <i>R</i><sub>tot</sub>, population mean and std (unbiased=False), and group-relative advantage <i>Â</i><sub><i>i</i></sub> for each rollout. (b) Compute both terms of min(<i>ρ</i><i>Â</i>, clip(<i>ρ</i>, 0.8, 1.2)<i>Â</i>) and identify every rollout whose policy gradient becomes zero. (c) Briefly explain what happens if all four rollouts are correct and under 2,560 tokens, and why <i>y</i><sub>2</sub> still keeps a nonzero gradient despite <i>ρ</i><sub>2</sub> = 0.72 sitting outside [0.80, 1.20].</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>Part (a): Overlong penalties and group-relative advantages.</b> First find where the soft penalty ramp starts: <i>L</i><sub>max</sub> − <i>L</i><sub>cache</sub> = 3,072 − 512 = <b>2,560 tokens</b>. The ramp runs linearly from 0 at 2,560 down to −1 at 3,072.<br>
+      <b><i>y</i><sub>1</sub> (1,800 tok, <i>R</i><sub>ver</sub> = 1):</b> 1,800 ≤ 2,560, so <i>R</i><sub>len</sub> = <b>0.000</b> and <i>R</i><sub>tot</sub> = <b>+1.000</b>.<br>
+      <b><i>y</i><sub>2</sub> (2,400 tok, <i>R</i><sub>ver</sub> = 1):</b> 2,400 ≤ 2,560, so <i>R</i><sub>len</sub> = <b>0.000</b> and <i>R</i><sub>tot</sub> = <b>+1.000</b>.<br>
+      <b><i>y</i><sub>3</sub> (2,816 tok, <i>R</i><sub>ver</sub> = 1):</b> sits exactly halfway through the ramp: (2,560 − 2,816) / 512 = −256 / 512 = <b>−0.500</b>, giving <i>R</i><sub>tot</sub> = 1.0 − 0.5 = <b>+0.500</b>.<br>
+      <b><i>y</i><sub>4</sub> (3,500 tok, <i>R</i><sub>ver</sub> = 0):</b> 3,500 &gt; 3,072, so <i>R</i><sub>len</sub> = <b>−1.000</b> and <i>R</i><sub>tot</sub> = 0.0 − 1.0 = <b>−1.000</b>.</p>
+      <p>Compute the group mean and population standard deviation (dividing by <i>G</i> = 4):<br>
+      mean(<b>R</b>) = (1.0 + 1.0 + 0.5 − 1.0) / 4 = 1.5 / 4 = <b>0.3750</b>.<br>
+      Squared deviations: (0.625)<sup>2</sup> + (0.625)<sup>2</sup> + (0.125)<sup>2</sup> + (−1.375)<sup>2</sup> = 0.390625 + 0.390625 + 0.015625 + 1.890625 = 2.6875. Dividing by 4 gives variance 0.671875, so std(<b>R</b>) = √0.671875 = <b>0.8197</b>.</p>
+      <p>Dividing each centered reward by 0.8197 (with negligible <i>δ</i> = 10<sup>−6</sup>) gives the four advantages:<br>
+      <i>Â</i><sub>1</sub> = <i>Â</i><sub>2</sub> = +0.625 / 0.8197 = <b>+0.7625</b>.<br>
+      <i>Â</i><sub>3</sub> = +0.125 / 0.8197 = <b>+0.1525</b> (still positive, yet five times smaller than concise solves).<br>
+      <i>Â</i><sub>4</sub> = −1.375 / 0.8197 = <b>−1.6775</b>.</p>
+      <p><b>Part (b): Clipped surrogate evaluation (clip band [0.80, 1.20]).</b> Evaluate both unclipped <i>u</i><sub>1</sub> = <i>ρ</i><i>Â</i> and clipped <i>u</i><sub>2</sub> = clip(<i>ρ</i>, 0.8, 1.2)<i>Â</i>, then take min(<i>u</i><sub>1</sub>, <i>u</i><sub>2</sub>):<br>
+      <b><i>y</i><sub>1</sub> (<i>ρ</i> = 1.15, <i>Â</i> = +0.7625):</b> inside band, <i>u</i><sub>1</sub> = <i>u</i><sub>2</sub> = <b>+0.8769</b> → active gradient.<br>
+      <b><i>y</i><sub>2</sub> (<i>ρ</i> = 0.72, <i>Â</i> = +0.7625):</b> <i>u</i><sub>1</sub> = 0.72 × 0.7625 = <b>+0.5490</b>, <i>u</i><sub>2</sub> = 0.80 × 0.7625 = +0.6100. The minimum chooses <i>u</i><sub>1</sub> = <b>+0.5490</b> → active gradient.<br>
+      <b><i>y</i><sub>3</sub> (<i>ρ</i> = 1.35, <i>Â</i> = +0.1525):</b> <i>u</i><sub>1</sub> = 1.35 × 0.1525 = +0.2059, <i>u</i><sub>2</sub> = 1.20 × 0.1525 = <b>+0.1830</b>. The minimum selects the flat clipped branch <i>u</i><sub>2</sub> = <b>+0.1830</b> → <b>gradient = 0</b>.<br>
+      <b><i>y</i><sub>4</sub> (<i>ρ</i> = 0.85, <i>Â</i> = −1.6775):</b> inside band, <i>u</i><sub>1</sub> = <i>u</i><sub>2</sub> = <b>−1.4259</b> → active gradient.<br>
+      Averaging −min(<i>u</i><sub>1</sub>, <i>u</i><sub>2</sub>) over the four tokens gives mean group loss = −(0.8769 + 0.5490 + 0.1830 − 1.4259) / 4 = <b>−0.0457</b>. Only <b><i>y</i><sub>3</sub></b> has zero policy gradient.</p>
+      <p><b>Part (c): Degenerate groups and asymmetric clipping.</b> If all four rollouts are correct and under 2,560 tokens, then <b>R</b> = [1, 1, 1, 1] and std(<b>R</b>) = 0; guarding the denominator sets every <i>Â</i><sub><i>i</i></sub> = 0 so the group produces zero policy gradient (preventing division by zero or amplification of floating-point noise). Rollout <i>y</i><sub>2</sub> keeps an active gradient even though <i>ρ</i><sub>2</sub> = 0.72 &lt; 0.80 because its advantage is <i>positive</i>: probability dropped relative to <i>π</i><sub>old</sub> on a good answer, so the pessimistic minimum keeps the unclipped branch to pull the policy back up rather than blocking recovery. Verified in <code>checks/ch08_checks.py</code>.</p>
+    </div></details>
+  </article>
+
+  <article class="ex" id="ex3">
+    <h3><span class="num">Self-Check 3</span><span>Compute-efficiency audit and small-N binomial noise check</span><span class="where">Companion · Section 5</span></h3>
+    <p class="q">Compare with <a href="#s-offpolicy-lag">Scene 9</a> and <a href="#s-distill-vs-rl">Scene 10</a>. (a) Using the published Qwen3 table on <code>p-156.png</code>, compute the exact GPU-hour ratio (RL / On-policy Distillation) and the benchmark gain over Off-policy Distillation <i>per 1,000 GPU hours</i> for both methods on AIME’24, AIME’25, MATH500, LiveCodeBench v5, and GPQA-Diamond. (b) Using the Lanchantin et al. (2025) table on <code>p-157.png</code>, compute the unweighted 3-benchmark macro-average (Math500, NuminaMath, AMC23) for all six rows. (c) Assuming <i>k</i> = 1 independent draw per problem (as a conservative single-draw check; exact paper <i>k</i> is not reported in the playbook), compute the binomial standard error on AMC23 (<i>N</i> = 40 problems, <i>p</i> = 0.351 for <code>s = 100</code>) and the unpaired difference SE on AIME’25 (<i>N</i> = 30 problems, <i>p</i> = 0.655 vs 0.555). What does that imply when comparing <code>s = 100</code> (35.1) against <code>s = 1</code> (32.9)?</p>
+    <details class="answer"><summary>Show the worked answer</summary><div>
+      <p><b>Part (a): Qwen3 efficiency ratio and gain per 1,000 GPU hours.</b> Dividing GPU hours gives 17,920 / 1,800 = <b>9.956×</b> (nearly ten times more compute for RL than for on-policy distillation). Express budgets in thousands of GPU hours: <b>17.92</b> for RL and <b>1.80</b> for on-policy distillation (OPD). Subtracting the Off-policy Distillation baseline row (55.0, 42.8, 92.4, 42.0, 55.6) from each row gives raw gains and gains per 1,000 GPU hours:<br>
+      <b>AIME’24:</b> RL +12.6 pp → 12.6 / 17.92 = <b>+0.703 pp/1k hr</b>; OPD +19.4 pp → 19.4 / 1.80 = <b>+10.778 pp/1k hr</b>.<br>
+      <b>AIME’25:</b> RL +12.7 pp → 12.7 / 17.92 = <b>+0.709 pp/1k hr</b>; OPD +22.7 pp → 22.7 / 1.80 = <b>+12.611 pp/1k hr</b>.<br>
+      <b>MATH500:</b> RL +2.4 pp → 2.4 / 17.92 = <b>+0.134 pp/1k hr</b>; OPD +4.6 pp → 4.6 / 1.80 = <b>+2.556 pp/1k hr</b>.<br>
+      <b>LiveCodeBench v5:</b> RL +10.9 pp → 10.9 / 17.92 = <b>+0.608 pp/1k hr</b>; OPD +18.3 pp → 18.3 / 1.80 = <b>+10.167 pp/1k hr</b>.<br>
+      <b>GPQA-Diamond:</b> RL +5.7 pp → 5.7 / 17.92 = <b>+0.318 pp/1k hr</b>; OPD +7.7 pp → 7.7 / 1.80 = <b>+4.278 pp/1k hr</b>.<br>
+      Across these five benchmarks, OPD delivers roughly <b>13× to 19×</b> more benchmark gain per GPU hour than RL (remember the caveat: OPD assumes access to a stronger teacher sharing the same tokenizer, excluding the teacher’s own training cost).</p>
+      <p><b>Part (b): Lanchantin et al. (2025) 3-benchmark macro-averages.</b> Averaging (Math500 + NuminaMath + AMC23) / 3 for every row:<br>
+      Seed (Llama-3.1-8B-Instruct): (47.4 + 33.9 + 23.7) / 3 = 105.0 / 3 = <b>35.00%</b>.<br>
+      Offline DPO (<i>s</i> = ∞): (53.7 + 36.4 + 28.8) / 3 = 118.9 / 3 = <b>39.63%</b> (+4.63 pp vs Seed).<br>
+      Semi-online DPO (<i>s</i> = 100): (58.9 + 39.3 + 35.1) / 3 = 133.3 / 3 = <b>44.43%</b> (+9.43 pp vs Seed).<br>
+      Semi-online DPO (<i>s</i> = 10): (57.2 + 39.4 + 31.4) / 3 = 128.0 / 3 = <b>42.67%</b> (+7.67 pp vs Seed).<br>
+      Online DPO (<i>s</i> = 1): (58.7 + 39.6 + 32.9) / 3 = 131.2 / 3 = <b>43.73%</b> (+8.73 pp vs Seed).<br>
+      GRPO: (58.1 + 38.8 + 33.6) / 3 = 130.5 / 3 = <b>43.50%</b> (+8.50 pp vs Seed).</p>
+      <p><b>Part (c): Single-draw binomial standard errors.</b> Using SE = √[<i>p</i>(1 − <i>p</i>) / <i>N</i>] × 100 pp:<br>
+      On <b>AMC23</b> (<i>N</i> = 40, <i>p</i> = 0.351): SE = √(0.351 × 0.649 / 40) × 100 = √0.005695 × 100 = <b>7.55 pp</b>. Therefore the +2.2 pp lead of <code>s = 100</code> (35.1%) over <code>s = 1</code> (32.9%) is less than one third of a single-problem-set SE (even with <code>avg@k</code> reducing decoding noise, between-problem variance remains). Do not interpret <code>s = 100</code> as strictly superior to <code>s = 1</code> or GRPO; the defensible conclusion is parity within noise while syncing far less often.<br>
+      On <b>AIME’25</b> (<i>N</i> = 30), OPD has SE = √(0.655 × 0.345 / 30) × 100 = <b>8.68 pp</b> and RL has SE = √(0.555 × 0.445 / 30) × 100 = <b>9.07 pp</b>. The conservative unpaired difference SE is √(8.68<sup>2</sup> + 9.07<sup>2</sup>) = <b>12.56 pp</b>, placing even the +10.0 pp AIME’25 lead within one unpaired SE on a single draw (meaning consistent wins across all six benchmarks simultaneously and multi-rollout <code>avg@k</code> evaluation are what actually make Qwen3’s evidence persuasive). Verified in <code>checks/ch08_checks.py</code>.</p>
+    </div></details>
+  </article>
+</section>
+
+<footer class="end">
+  <p>Companion page for Loubna Ben Allal et al., <i>The Smol Training Playbook: The Secrets to Building World-Class LLMs</i> (Hugging Face, Oct. 30, 2025), Chapter 8 “Preference Optimisation and On-Policy RL (DPO, APO and RLVR)”, pp. 143–157 (PDF pp. 143–157). Charts, dropdown states, and source slips verified directly on page images <code>p-143.png</code> through <code>p-157.png</code>. Deterministic checks: <code>checks/ch08_checks.py</code> (log: <code>data/ch08-checks-2026-12-21.txt</code>) and <code>code/ch08_examples.py</code> (log: <code>data/ch08-examples-2026-12-21.txt</code>), executed offline on Apple M3 Max arm64 CPU (no multi-GPU H100 or remote server runs).</p>
+</footer>
+</main>
+
+<script src="../../engine/scene.js"></script>
+<script src="../../engine/plot.js"></script>
+<script src="assets/fig.js"></script>
+<script src="assets/ch08-data.js"></script>
+<script src="assets/ch08.js"></script>
+<script src="assets/ch08-widgets.js"></script>
+<script src="book.js"></script>
+<script src="../../engine/nav.js"></script>
+</body>
+</html>
