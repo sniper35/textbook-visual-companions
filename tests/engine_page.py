@@ -1,5 +1,5 @@
 """What engine/ owes to a page: its typefaces, before the page's own scripts start and without a network or a font link; x₁ and 10⁻⁴ that look like scripts in the serif face;
-and no line of code or chart that makes the page wider than the window.
+no line of code or chart that makes the page wider than the window; and a folded scene inside the border of its fold.
 
 Needs Chrome. ENGINE_DIR selects another copy of engine/."""
 import os
@@ -23,12 +23,17 @@ JS = """Promise.all(['Inter', 'JetBrains Mono', 'STIX Two Text'].map(f => docume
     return { loaded, digit: m('1'), sub: m('\u2081'), minus: m('\u207b'), four: m('\u2074') }; }))"""
 
 
+FOLDS = "".join(f'<details class="{c}" open><summary>Show</summary><div><figure class="scene">Scene.</figure></div></details>' for c in ("scene-fold answer", "scene-fold answer wide", "answer"))
+INSETS = """[...document.querySelectorAll('figure.scene')].map(f => { const a = f.getBoundingClientRect(), b = f.closest('details').getBoundingClientRect();
+  return [a.left - b.left, b.right - a.right]; })"""
+
+
 def look(browser, head):
     with tempfile.TemporaryDirectory() as d:
         page = Path(d) / "page.html"
         page.write_text(f'<!doctype html><meta charset="utf-8">{head}<link rel="stylesheet" href="{(ENGINE / "companion.css").as_uri()}"><main><p>x\u2081 <code>x</code></p><pre><code>{"long " * 60}</code></pre>'
                         '<div class="scroll"><svg viewBox="0 0 9 9" style="min-width:700px"></svg></div>'
-                        '<details class="answer" open><summary>Show</summary><p id="ans-p">Proof.</p></details></main>')
+                        '<details class="answer" open><summary>Show</summary><p id="ans-p">Proof.</p></details>' + FOLDS + '</main>')
         c = browser.c
         c.deadline = time.monotonic() + 40
         c.call("Page.navigate", {"url": page.as_uri()})
@@ -36,8 +41,9 @@ def look(browser, head):
             time.sleep(.03)
         found = page_scan.evaluate(c, JS, wait=True)
         ans_inset = page_scan.evaluate(c, "document.getElementById('ans-p').getBoundingClientRect().left - document.querySelector('details.answer').getBoundingClientRect().left")
+        insets = page_scan.evaluate(c, INSETS)
         c.call("Emulation.setDeviceMetricsOverride", {"width": 500, "height": 900, "deviceScaleFactor": 1, "mobile": False})
-        return found | {"wide": page_scan.evaluate(c, "document.documentElement.scrollWidth"), "ans_inset": ans_inset}
+        return found | {"wide": page_scan.evaluate(c, "document.documentElement.scrollWidth"), "ans_inset": ans_inset, "insets": [insets, page_scan.evaluate(c, INSETS)]}
 
 
 WIDTHS = """<main></main><script src="%s?v=a/b"></script><script>
@@ -83,7 +89,9 @@ def main():
                      (linked["sub"][1] < -5 and linked["sub"][0] < 0.75 * top, f"\u2081 is small and goes below the line ({linked['sub']}, a digit is {linked['digit']})"),
                      (linked["four"][1] > 0.25 * top and linked["minus"][1] > 0.4 * top, f"\u2074 and \u207b are raised ({linked['four']}, {linked['minus']})"),
                      (linked["wide"] <= 500, f"a long line of code and a wide chart scroll in their own boxes at 500 px (the page is {linked['wide']} px wide)"),
-                     (linked["ans_inset"] >= 16, f"an unwrapped details.answer indents its paragraph ({linked['ans_inset']} px)")):
+                     (linked["ans_inset"] >= 16, f"an unwrapped details.answer indents its paragraph ({linked['ans_inset']} px)"),
+                     (all(side >= 0 for folds in linked["insets"] for fold in folds[:2] for side in fold), f"a folded scene stays inside its fold ({linked['insets']} px: scene-fold, scene-fold wide, plain answer)"),
+                     (all(side == 6 for folds in linked["insets"] for side in folds[2]), "a scene in a plain answer keeps its margin of -13 px")):
         print("ok  " if ok else "FAIL", what)
         bad += not ok
     return bad

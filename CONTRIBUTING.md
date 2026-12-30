@@ -15,7 +15,7 @@ Open an issue and name the page and the passage. If you would rather not write i
 1. Change the page, or its files in `assets/`. A listing on a page is a copy: edit the file in `code/`, then run `python3 tools/listings.py --write books/<book>/<page>.html`.
 2. A number on a page comes from a script in `checks/`. Change the script, run it, and commit the new result in `data/`.
 3. Run `python3 tools/check.py --tests`.
-4. Open a pull request that says what was wrong and how you know.
+4. Open a pull request that says what was wrong and how you know. The automatic check starts after the maintainer approves the run.
 
 This repository is exported from a private working copy. Accepted changes are carried over there, and come back with the next export.
 
