@@ -102,6 +102,15 @@
     const name = el => (el.id ? '#' + el.id : el.tagName.toLowerCase() + (typeof el.className === 'string' && el.className ? '.' + el.className.split(' ')[0] : '')) + (el.closest('[id]') && !el.id ? ' in #' + el.closest('[id]').id : '');
     for (const w of document.querySelectorAll('.tablewrap')) if (w.scrollWidth > w.clientWidth + 1 && w.clientWidth) add('table-cut', name(w), `${w.scrollWidth} > ${w.clientWidth}`, (w.scrollWidth - w.clientWidth) / WIDE.px);
     for (const e of document.querySelectorAll('.eq')) if (e.scrollWidth > e.clientWidth + 1 && e.clientWidth) add('formula-cut', name(e), `${e.scrollWidth} > ${e.clientWidth}: ${e.textContent.trim().slice(0, 60)}`, (e.scrollWidth - e.clientWidth) / WIDE.px);
+    for (const t of document.querySelectorAll('table')) if (t.querySelector('th')) {      // rows with different numbers of cells, colspan and rowspan counted: a number stands under the wrong heading
+      let hanging = [];
+      const widths = [...t.rows].map(r => {
+        const cells = [...r.cells], w = cells.reduce((n, c) => n + c.colSpan, 0) + hanging.reduce((n, h) => n + h.cols, 0);
+        hanging = hanging.map(h => ({ cols: h.cols, rows: h.rows - 1 })).concat(cells.map(c => ({ cols: c.colSpan, rows: c.rowSpan - 1 }))).filter(h => h.rows > 0);
+        return w;
+      });
+      if (new Set(widths).size > 1) add('uneven-rows', name(t), `cells per row ${widths.join(' ')}: ${t.rows[0].textContent.trim().replace(/\s+/g, ' ').slice(0, 60)}`);
+    }
     for (const f of document.querySelectorAll('figure')) if (captioned.has(f) || f.classList.contains('widget')) {
       const c = [...f.querySelectorAll('figcaption')].find(x => x.closest('figure') === f);
       if (!c || c.hidden || getComputedStyle(c).display === 'none' || !c.textContent.trim())
@@ -146,6 +155,15 @@
         const pic = colours(s.canvas) + (s.codeLines ? s.codeLines.map(l => +l.classList.contains('on')).join('') + s.varSpans.map(v => +v.el.classList.contains('on')).join('') + (s.watchBox ? s.watchBox.innerHTML + s.traceBox.innerHTML : '') : '');
         if (pic === last) add('still-step', where, s.steps[k].caption.replace(/<[^>]+>/g, '').slice(0, 120));
         last = pic;
+      });
+      // something still moves when the step has come to rest: mostly a negative delay that pulls a movement of the next step to before its start,
+      // so that its label or number shows under the caption before
+      s.steps.forEach((st, k) => {
+        const after = (t0, t1) => t0 >= st.t0 - 1e-6 && t0 < st.t1 - 1e-6 && t1 > st.tEnd + 0.03, late = new Set();
+        for (const ob of s.objs) for (const p in ob.tracks) for (const q of ob.tracks[p])
+          if (q.peak === undefined && after(q.t0, q.t1) && JSON.stringify(q.from) !== JSON.stringify(q.to)) late.add(`${ob.type} ${p}`);
+        for (const [what, list] of [['lines', s._hl], ['names', s._tok], ['values', s._watch], ['trace', s._trace]]) for (const q of list) if (after(q.t, q.t)) late.add(what);
+        if (late.size) add('early-rest', `#${id} step ${k + 1}`, `still to come when the step rests: ${[...late].slice(0, 5).join(', ')}`);
       });
       const val = (ob, p, t) => { s.T = t; return ob.tracks[p] ? s._value(ob, p) : ob.p0[p]; };
       const seen = new Set();
