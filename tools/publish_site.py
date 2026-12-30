@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
-"""Copy the files the public site needs into dist/site/.
+"""Copy the files the website needs into dist/site/.
 
     python3 tools/publish_site.py
 
-Only committed or staged files that match PUBLIC are copied, so notes, plans, reviews, check scripts
-and raw data stay out of the site unless someone adds them here. Exits 1 when a page needs a script,
-stylesheet or picture that would not be published.
-Links to pages that do not exist are printed as warnings.
+Only committed or staged files that match SITE are copied: the pages, their scripts and pictures, and the engine. Exits 1 when a
+page needs a script, stylesheet or picture that the site would not have, or links to a page that does not exist.
+.github/workflows/check.yml runs it and publishes the result with GitHub Pages.
 """
 import posixpath
 import re
@@ -16,54 +15,48 @@ import sys
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-ROOT = Path(__file__).resolve().parent.parent
-PUBLIC = re.compile(
+ROOT = Path(__file__).resolve().parents[1]
+SITE = re.compile(
     r"index\.html"
     r"|engine/[^/]+\.(?:js|css)"
-    r"|books/[^/]+/[^/]+\.html"
-    r"|books/[^/]+/book\.js"
-    r"|books/[^/]+/assets/.+"
-    r"|books/[^/]+/data/[^/]+\.(?:png|jpe?g|webp|gif|svg)"      # pictures a run made; the rest of data/ stays private
+    r"|books/[^/]+/(?:[^/]+\.html|book\.js|assets/.+)"
+    r"|books/[^/]+/data/[^/]+\.(?:png|jpe?g|webp|gif|svg)"
 )
-TAG = re.compile(r"""<(script|link|img|a)\b[^>]*?\s(?:src|href)=["']([^"']+)["']""")
+TAG = re.compile(r"""<(?:script|link|img|a)\b[^>]*?\s(?:src|href)=["']([^"']+)["']""")
 
 
-def public_files(root: Path, *more: str) -> set[str]:
-    """The files of the site. `more` goes to git ls-files: the gate also counts files that are not added yet."""
-    listed = subprocess.run(["git", "ls-files", "-z", *more], cwd=root, capture_output=True, text=True, check=True)
-    return {f for f in listed.stdout.split("\0") if PUBLIC.fullmatch(f) and (root / f).is_file()}
+def site_files(root):
+    listed = subprocess.run(["git", "ls-files", "-z"], cwd=root, capture_output=True, text=True, check=True)
+    return {f for f in listed.stdout.split("\0") if SITE.fullmatch(f) and (root / f).is_file()}
 
 
-def unresolved(root: Path, files: set[str]) -> tuple[list[str], list[str]]:
-    """References the site cannot serve: (needed to render a page, links to another page)."""
-    needed, links = [], []
+def unresolved(root, files):
+    """References of the pages to local files that the site would not have."""
+    out = []
     for page in sorted(f for f in files if f.endswith(".html")):
-        for tag, ref in TAG.findall((root / page).read_text(encoding="utf-8")):
+        for ref in TAG.findall((root / page).read_text(encoding="utf-8")):
             url = urlsplit(ref)
-            if url.scheme or url.netloc or not url.path or "${" in ref:   # ${...}: a link built by script
+            if url.scheme or url.netloc or not url.path or "${" in ref:       # ${...}: a link built by a script
                 continue
             target = posixpath.normpath(posixpath.join(posixpath.dirname(page), unquote(url.path)))
             if target not in files and f"{target}/index.html" not in files:
-                (links if tag == "a" else needed).append(f"{page} -> {ref}")
-    return needed, links
+                out.append(f"{page} -> {ref}")
+    return out
 
 
-def publish(root: Path) -> int:
-    files = public_files(root)
-    needed, links = unresolved(root, files)
-    for line in links:
-        print(f"warning: broken link: {line}")
-    for line in needed:
-        print(f"error: missing file: {line}", file=sys.stderr)
-    if needed:
+def publish(root):
+    files = site_files(root)
+    missing = unresolved(root, files)
+    for line in missing:
+        print(f"error: not on the site: {line}", file=sys.stderr)
+    if missing:
         return 1
     out = root / "dist" / "site"
     shutil.rmtree(out, ignore_errors=True)
     for name in files:
         (out / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(root / name, out / name)
-    size = sum((out / name).stat().st_size for name in files)
-    print(f"{len(files)} files, {size / 1e6:.0f} MB in {out.relative_to(root)}")
+    print(f"{len(files)} files, {sum((out / name).stat().st_size for name in files) / 1e6:.0f} MB in {out.relative_to(root)}")
     return 0
 
 

@@ -4,7 +4,9 @@ Interactive study companions for 8 openly licensed books and long-form guides on
 
 ![A companion page with one of its animated scenes](docs/preview.png)
 
-**To start,** clone the repository and open `index.html` in a browser. There is nothing to install and no server to run.
+**Read them online: <https://sniper35.github.io/textbook-visual-companions/>**
+
+To read offline, clone the repository and open `index.html` in a browser. There is nothing to install and no server to run.
 
 ## What is here
 
