@@ -18,7 +18,7 @@ import sys
 import textwrap
 from pathlib import Path
 
-PRE = re.compile(r'(<pre class="listing"[^>]*\bdata-src="([^"#]+)(?:#([\w-]+))?"[^>]*>)(.*?)(</pre>)', re.S)
+PRE = re.compile(r'(<pre class="listing(?: [^"]*)?"[^>]*\bdata-src="([^"#]+)(?:#([\w-]+))?"[^>]*>)(.*?)(</pre>)', re.S)
 
 
 def region(path: Path, name):
